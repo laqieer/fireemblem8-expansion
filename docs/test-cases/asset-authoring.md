@@ -1126,13 +1126,16 @@ turn budgets.
 
 `FE8_PROJECT=default` leaves vanilla FE8 chapters untouched. In
 `test_grado_maps_overhaul.py`, reverting any fixed chapter defect — CH-01 X2 to
-`(15,7)`/`AI_B_04` or X1 to `(7,4)`/`AI_B_04`, CH-04 Bael `(16,8)` or Mercenary
+`(15,7)`/`AI_B_04` or X1 to `(7,4)`/`AI_B_04`, CH-02 `CENTRAL` Oathsworn Fighter
+`(10,3)`/`AI_A_00, AI_B_00` or Thief `(10,6)`, CH-04 Bael `(16,8)` or Mercenary
 `AI_A_00, AI_B_00` / `AI_A_00, AI_B_03`, CH-09 Brigand `(4,3)`, CH-10 Assassins
 `(2,6)`/`(14,6)`, CH-11 Brigand `(8,4)`, CH-13 Old-Guard Wyverns `AI_A_00, AI_B_00`
 / `AI_A_00, AI_B_03` or Gargoyle `(12,4)`, CH-14 Cavalier `(11,5)` or Myrmidon
 `(14,7)`, CH-16 Gorgon `AI_A_00, AI_B_00`, CH-18 Paladin/Hero `(6,10)`/`(13,10)`,
 or CH-FINAL Draco Zombie `(6,5)` / Gorgon `(5,5)`/`AI_A_00, AI_B_00` (on Normal
-and Hard) / Paladin `(14,9)` — fails closed deterministically.
+and Hard) / Paladin `(14,9)` — as well as Brave, crit-only, autolevel-roll,
+chest-theft, ending-turn, and CH-15 pickup-budget boundary mutations fail closed
+deterministically.
 
 ### Interactions and save compatibility
 
@@ -1146,11 +1149,13 @@ vanilla FE8 builds.
 - `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival -v`
   verifies all 22 chapters' multi-turn village and eligible chest pillage
   counterplay (matching `AiGetChestUnlockItemSlot`), Turn-1 Green NPC survival
-  across Easy/Normal/Hard (modeling conservative per-stage
-  `GetAutoleveledStatIncrease` variance/rounding bounds, FE8 promoted autolevel
-  bonuses, Hard non-autolevel enemy bonuses, stat caps, and
-  `AI_A_03..05`/stay-flag semantics), persuadable-squad safety, timed/escort
-  budgets, and 25 pre-fix / boundary failure-injection negative controls.
+  across Easy/Normal/Hard and opening-event faction transitions (`CH-02`
+  `CENTRAL`/`COUNCIL`/`LOCAL`) under FE8's complete `bmbattle.c` combat upper
+  bound (per-stage `GetAutoleveledStatIncrease` variance/rounding, promoted &
+  Hard bonuses, stat caps, WTA/Reaver, effectiveness, `IA_BRAVE`, 3x crits &
+  `IA_NEGATE_CRIT`, and `AI_A_03..05`/stay-flag semantics), persuadable-squad
+  safety, Blue-Phase ending-turn timed/two-leg escort budgets, and 29 pre-fix /
+  boundary failure-injection negative controls.
 - Grado M1/M2/M4/M5/M6/M9/M10 native harnesses and live `libmGBA` scenarios
   (including M10's zero-cheat 22-chapter `legal_full` and 20-chapter
   `legal_main` campaigns) prove compiled event and runtime behavior on the

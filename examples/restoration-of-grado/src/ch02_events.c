@@ -292,17 +292,17 @@ static const struct UnitDefinition sGradoCh02WaveringUnits[] = {
 
 /* Oathsworn street troops X5/X6/X7 + Boss Drus on Seize Dais (14,1). */
 static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
-    /* X5: Oathsworn Hand-Axe Fighter Lv 6 */
+    /* X5: Oathsworn Hand-Axe Fighter Lv 6 (guards dais entrance outside Turn-1 CENTRAL Green reach) */
     {
         .charIndex = GRADO_CHAR_CH02_OATHSWORN,
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 6,
         .autolevel = TRUE,
-        .xPosition = 10,
+        .xPosition = 13,
         .yPosition = 3,
         .items = { ITEM_AXE_HANDAXE },
-        .ai = { AI_A_00, AI_B_00, 0, 0 },
+        .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     /* X6: Oathsworn Archer Lv 5 */
     {
@@ -316,15 +316,15 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
         .items = { ITEM_BOW_IRON },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
-    /* X7: Oathsworn Agitator Thief Lv 4 (targets Ingrid; drops Chest Key for East Vault (14,5)) */
+    /* X7: Oathsworn Agitator Thief Lv 4 (east corridor outside vault; drops Chest Key for East Vault (14,5)) */
     {
         .charIndex = GRADO_CHAR_CH02_INGRID_THIEF,
         .classIndex = CLASS_THIEF,
         .allegiance = FACTION_ID_RED,
         .level = 4,
         .autolevel = TRUE,
-        .xPosition = 10,
-        .yPosition = 6,
+        .xPosition = 14,
+        .yPosition = 7,
         .itemDrop = TRUE,
         .items = { ITEM_SWORD_IRON, ITEM_CHESTKEY },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
@@ -363,8 +363,8 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
         .allegiance = FACTION_ID_RED,
         .level = 2,
         .autolevel = TRUE,
-        .xPosition = 10,
-        .yPosition = 6,
+        .xPosition = 14,
+        .yPosition = 7,
         .itemDrop = TRUE,
         .items = { ITEM_SWORD_IRON, ITEM_CHESTKEY },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
