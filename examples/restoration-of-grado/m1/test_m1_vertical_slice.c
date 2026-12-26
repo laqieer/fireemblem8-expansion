@@ -1573,6 +1573,7 @@ static int CountConvoyItemId(int itemId)
 
 static int sTestGiveItemCount = 0;
 static int sTestGiveItemOverflowCount = 0;
+static u16 sTestLastMsgBeforeGiveItem = 0;
 
 static void TestGiveItemToUnitOrConvoy(struct Unit * target, u16 item)
 {
@@ -1718,6 +1719,8 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
     int steps = 0;
     int msgCount = 0;
 
+    sTestLastMsgBeforeGiveItem = 0;
+
     while (steps < 1024)
     {
         EventScr word = scr[pc];
@@ -1809,6 +1812,7 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
         if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTO)
         {
             struct Unit * target = NULL;
+            sTestLastMsgBeforeGiveItem = (msgCount > 0) ? msgsOut[msgCount - 1] : 0;
             if ((s16)arg0 == CHAR_EVT_ACTIVE_UNIT)
                 target = gActiveUnit;
             else if (arg0 == CHAR_EVT_PLAYER_LEADER)
@@ -2808,10 +2812,24 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(killed == wantKill);
         GradoCh00_CheckCortegeStatus();
 
-        ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        int nMsgs = ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        int hasLostMsg = 0, hasIntactMsg = 0, hasPartialMsg = 0;
+        for (k = 0; k < nMsgs; k++)
+        {
+            if (msgs[k] == GRADO_MSG_SCN_CH00_END_01_CORTEGE_LOST)
+                hasLostMsg = 1;
+            if (msgs[k] == GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT)
+                hasIntactMsg = 1;
+            if (msgs[k] == GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL)
+                hasPartialMsg = 1;
+        }
 
         if (surv == 0)
         {
+            EXPECT(hasLostMsg == 1);
+            EXPECT(hasIntactMsg == 0);
+            EXPECT(hasPartialMsg == 0);
+            EXPECT(sTestLastMsgBeforeGiveItem == 0);
             EXPECT(sTestGiveItemCount == 0);
             EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
             EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
@@ -2820,6 +2838,10 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         }
         else if (surv == 1 || surv == 2)
         {
+            EXPECT(hasLostMsg == 0);
+            EXPECT(hasIntactMsg == 0);
+            EXPECT(hasPartialMsg == 1);
+            EXPECT(sTestLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL);
             EXPECT(sTestGiveItemCount == 1);
             EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 1);
             EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
@@ -2828,6 +2850,10 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         }
         else
         {
+            EXPECT(hasLostMsg == 0);
+            EXPECT(hasIntactMsg == 1);
+            EXPECT(hasPartialMsg == 0);
+            EXPECT(sTestLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT);
             EXPECT(sTestGiveItemCount == 1);
             EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 1);
             EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
@@ -2836,12 +2862,12 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         }
     }
 
-    /* 1b. Zero survivors also grants nothing even if CORTEGE_LOST flag was not yet triggered. */
+    /* 1b. Zero survivors also grants nothing and shows no thank-you dialogue even if CORTEGE_LOST was not pre-set. */
     {
         struct Unit * amelia;
         struct Unit * u;
         u16 msgs[16];
-        int k;
+        int k, nMsgs;
 
         ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
         memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
@@ -2856,7 +2882,13 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
             if (u->pCharacterData != NULL && u->pCharacterData->number == GRADO_CHAR_CORTEGE)
                 u->state |= US_DEAD;
         }
-        ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        nMsgs = ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        for (k = 0; k < nMsgs; k++)
+        {
+            EXPECT(msgs[k] != GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT);
+            EXPECT(msgs[k] != GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL);
+        }
+        EXPECT(sTestLastMsgBeforeGiveItem == 0);
         EXPECT(sTestGiveItemCount == 0);
         EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
         EXPECT(CountUnitItemId(amelia, ITEM_ELIXIR) == 0);
@@ -2864,23 +2896,29 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(CountConvoyItemId(ITEM_ELIXIR) == 0);
     }
 
-    /* 1c. Convoy overflow when Amelia's 5-slot inventory is full (3 Cortege survivors -> Elixir to convoy). */
+    /* 1c. Convoy overflow + Duessel-retired control (3 Cortege survivors -> CORTEGE_INTACT before Elixir to convoy). */
     {
         struct Unit * amelia;
         u16 msgs[16];
-        int k;
+        int k, nMsgs, hasDuesselAbsent = 0;
 
         ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
         memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
         sTestGiveItemCount = 0;
         sTestGiveItemOverflowCount = 0;
         GradoCh00_InitOpeningState();
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_PROLOGUE, 1);
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         EXPECT(amelia != NULL);
         for (k = 0; k < UNIT_ITEM_COUNT; k++)
             amelia->items[k] = ITEM_LANCE_IRON;
 
-        ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        nMsgs = ExecuteTestEventScript(ch00EndScr, msgs, 16);
+        for (k = 0; k < nMsgs; k++)
+            if (msgs[k] == GRADO_MSG_SCN_CH00_END_01_DUESSEL_ABSENT)
+                hasDuesselAbsent = 1;
+        EXPECT(hasDuesselAbsent == 1);
+        EXPECT(sTestLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT);
         EXPECT(sTestGiveItemCount == 1);
         EXPECT(sTestGiveItemOverflowCount == 1);
         EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);

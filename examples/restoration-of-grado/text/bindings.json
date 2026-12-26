@@ -1421,7 +1421,7 @@
       "msg_id": "0x0233"
     }
   ],
-  "target_count": 1006,
+  "target_count": 1010,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -19574,6 +19574,80 @@
         "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/fireemblem8-expansion#568:examples/restoration-of-grado/src/ch03_events.c#EventScr_GradoCh03_TalkKahnByAmelia",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-END-01.CORTEGE_INTACT",
+      "kind": "branch",
+      "chapter": "CH-00",
+      "msg_id": "0x03EE",
+      "macro": "GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_clear",
+        "field": "GRADO_FLAG_CH00_CORTEGE_LOST"
+      },
+      "speakers": [
+        "NPC-HERALD",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch00_events.c#EventScr_GradoCh00_Ending",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-END-01.CORTEGE_PARTIAL",
+      "kind": "branch",
+      "chapter": "CH-00",
+      "msg_id": "0x03EF",
+      "macro": "GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_clear",
+        "field": "GRADO_FLAG_CH00_CORTEGE_LOST"
+      },
+      "speakers": [
+        "NPC-HERALD",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch00_events.c#EventScr_GradoCh00_Ending",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-END-01.REWARD_HIGH",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x03F0",
+      "macro": "GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH04-CIVILIAN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch04_events.c#EventScr_GradoCh04_Ending",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH04-END-01.REWARD_MID",
+      "kind": "branch",
+      "chapter": "CH-04",
+      "msg_id": "0x03F1",
+      "macro": "GRADO_MSG_SCN_CH04_END_01_REWARD_MID",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH04-CIVILIAN",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch04_events.c#EventScr_GradoCh04_Ending",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": null
     }

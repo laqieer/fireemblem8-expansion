@@ -3016,3 +3016,15 @@ The continent of Magvel.[A][NL2][NL]Six months ago, the War of the Stones[NL]tor
 
 ## GRADO_MSG_SCN_CH03_TALK_KAHN_AMELIA
 [OpenMidRight][LoadFace][FID_GradoKahn]A young Grado soldier?[....][NL]Did you come to demand our surrender?[A][OpenMidLeft][LoadFace][FID_Amelia]Not surrender.[....] I'm Amelia.[NL]Please stop dying for a fallen throne.[A][NL2]Grado still needs living riders[NL]to protect the people below.[A][OpenMidRight]...Fair enough, recruit.[....][NL]The wavering squad will stand down.[A][X]
+
+## GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT
+[OpenMidRight][LoadFace][FID_VillagerOldMan]Lady soldier, our deepest thanks.[NL]Not one mourner fell today.[A][NL2]Because of you, His Majesty and[NL]Prince Lyon reached their rest.[A][NL2]Please take this Elixir as the[NL]cortege's thanks for your guard.[A][OpenMidLeft][LoadFace][FID_Amelia]Thank you. We'll put it to good[NL]use for Grado's living.[A][X]
+
+## GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL
+[OpenMidRight][LoadFace][FID_VillagerOldMan]Though we lost companions today,[NL]you kept the rest of us alive.[A][NL2]Because you held the line, we[NL]could still finish the rites.[A][NL2]It is little enough, but please[NL]take this Vulnerary with thanks.[A][OpenMidLeft][LoadFace][FID_Amelia]Thank you. I'm sorry we couldn't[NL]save everyone... We'll stay strong.[A][X]
+
+## GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH
+[OpenMidRight][LoadFace][FID_VillagerWoman]Wait, miss! We made it past the[NL]western pass because of you![A][NL2]We feared soldiers at first, but[NL]you risked yourselves to save us.[A][NL2]Please take this Elixir our village[NL]kept safe. You earned our thanks![A][OpenMidLeft][LoadFace][FID_Amelia]Thank you! Stay safe on the road.[NL]We'll keep fighting for Grado.[A][X]
+
+## GRADO_MSG_SCN_CH04_END_01_REWARD_MID
+[OpenMidRight][LoadFace][FID_VillagerWoman]Please, miss... Don't blame yourself[NL]alone. You brought us out alive.[A][NL2]Without your escort, none of us[NL]would have crossed that pass.[A][NL2]Take this Vulnerary. It's all we[NL]could carry, with our gratitude.[A][OpenMidLeft][LoadFace][FID_Amelia]Thank you. I won't forget those[NL]we lost... or those we saved.[A][X]

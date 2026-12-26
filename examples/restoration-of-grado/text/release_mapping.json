@@ -19104,6 +19104,82 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH03-TALK-KAHN.AMELIA.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1143",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.CORTEGE_INTACT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch00_events.c#EventScr_GradoCh00_Ending",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT",
+        "source_key": "SCN-CH00-END-01.CORTEGE_INTACT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.CORTEGE_INTACT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1144",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.CORTEGE_PARTIAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch00_events.c#EventScr_GradoCh00_Ending",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL",
+        "source_key": "SCN-CH00-END-01.CORTEGE_PARTIAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.CORTEGE_PARTIAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1145",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH04-END-01.REWARD_HIGH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch04_events.c#EventScr_GradoCh04_Ending",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH",
+        "source_key": "SCN-CH04-END-01.REWARD_HIGH",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH04-END-01.REWARD_HIGH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1146",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH04-END-01.REWARD_MID"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch04_events.c#EventScr_GradoCh04_Ending",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH04_END_01_REWARD_MID",
+        "source_key": "SCN-CH04-END-01.REWARD_MID",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH04-END-01.REWARD_MID.",
+        "confidence": "explicit"
+      }
     }
   ]
 }
