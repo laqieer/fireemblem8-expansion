@@ -105,19 +105,41 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 else:
                     targets = self.game.promo_branches.get(pc.join_class) or [pc.join_class]
                 class_name = cells[1].split(" → ")[-1].split(" (")[0]
-                matches = [self.game.classes_by_id[cid] for cid in targets
+                matches = [cid for cid in targets
                            if generate_wiki.esc_md(generate_wiki.fmt_class(self.game, cid, locale))
                            == class_name]
                 self.assertTrue(matches, class_name)
-                caps = matches[0]["max"]
+                target = matches[0]
+                caps = self.game.classes_by_id[target]["max"]
+                if pc.join_class == "CLASS_RECRUIT":
+                    mid = next(cid for cid in self.game.promo_branches[pc.join_class]
+                               if generate_wiki.esc_md(generate_wiki.fmt_class(self.game, cid, locale))
+                               == cells[1].split(" → ")[0])
+                    expected = generate_wiki.compute_expected_stats(self.game, pc, mid, 9, 19)
+                    gains = self.game.classes_by_id[target].get("promotionGain", {})
+                    expected = {
+                        stat: min(30 if stat == "lck" else caps[stat],
+                                  min(30 if stat == "lck" else caps[stat],
+                                      value + (0 if stat == "lck" else gains.get(stat, 0)))
+                                  + 19 * (pc.growths[stat] / 100))
+                        for stat, value in expected.items()
+                    }
+                else:
+                    promoted = "(20/20)" in cells[1]
+                    expected = generate_wiki.compute_expected_stats(
+                        self.game, pc, target if promoted else None,
+                        max(0, 20 - pc.join_level), 19 if promoted else 0,
+                    )
                 for stat, cell in zip(("hp", "pow", "skl", "spd", "lck", "def", "res"), cells[2:]):
                     cap = 30 if stat == "lck" else caps[stat]
                     match = re.fullmatch(r"\$\\color\{green\}\{([0-9]+\.[0-9])\}\$", cell)
+                    self.assertEqual(bool(match), expected[stat] >= cap)
+                    self.assertEqual(match[1] if match else cell, f"{expected[stat]:.1f}")
                     if match:
                         self.assertEqual(float(match[1]), cap)
                         capped += 1
                     else:
-                        self.assertLess(float(cell), cap)
+                        self.assertLess(expected[stat], cap)
                         uncapped += 1
             self.assertGreater(capped, 0)
             self.assertGreater(uncapped, 0)
