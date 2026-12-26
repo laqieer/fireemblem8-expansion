@@ -118,7 +118,9 @@ unsigned AdvanceGetLCGRNValue(void) {
     return gLCGRNValue;
 }
 
-#if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUG
+#if !defined(FE8_ARCHIVAL_BUILD) && ( \
+    (defined(FE8_EXPANSION_DEBUGTOOLS_ENABLED) && FE8_EXPANSION_DEBUGTOOLS_ENABLED) \
+    || (!defined(FE8_EXPANSION_DEBUGTOOLS_ENABLED) && defined(FE8_EXPANSION_DEBUG) && FE8_EXPANSION_DEBUG))
 unsigned GetLCGRNValue(void) {
     return gLCGRNValue;
 }
