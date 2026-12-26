@@ -1506,16 +1506,13 @@ def validate_grado_bindings(
         if is_battle_talk:
             for locale in SUPPORTED_LOCALES:
                 loads = per_locale_slot_loads[locale]
-                first_ally_pid: int | None = None
                 for slot, pid in loads:
                     if pid in banim_enemy_pids:
                         expected_slot = 1  # OpenMidLeft (EKR_POS_L)
                     elif ally_subjects:
                         expected_slot = 4 if pid in ally_subjects else 1
                     else:
-                        if first_ally_pid is None:
-                            first_ally_pid = pid
-                        expected_slot = 4 if pid == first_ally_pid else 1
+                        expected_slot = 4  # OpenMidRight (EKR_POS_R)
                     if slot != expected_slot:
                         expected_name = "OpenMidLeft" if expected_slot == 1 else "OpenMidRight"
                         raise GradoNarrativeError(

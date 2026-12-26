@@ -804,7 +804,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 1 physical FightEvent face slot"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # 4. Reversing enemy/player banim combatant sides fails closed even when [ClearFace] is present.
+            # 4. Reversing enemy/player banim combatant sides fails closed even when [ClearFace] is present,
+            #    including placing a second distinct ally on OpenMidLeft in a non-ally-defeat battle quote.
             d = _copy_text_dir(root_tmp / "reversed_banim_sides")
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
@@ -815,6 +816,24 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 )
                 p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 1 \(\[OpenMidLeft\]\) to match banim combatant side"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "second_ally_left_in_battle_quote")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "SCN-CH00-BATTLE-RAIDER.AMELIA":
+                    seg["speakers"] = ["BOSS-CH00-RAIDER", "CHAR-AMELIA", "CHAR-DUESSEL"]
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.AMELIA"] = (
+                    "[OpenMidRight][LoadFace][FID_Amelia]Ready![A][ClearFace]"
+                    "[OpenMidLeft][LoadFace][FID_Duessel]Steady![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 4 \(\[OpenMidRight\]\) to match banim combatant side, got slot 1"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # 5. [Move*] controls in battle/defeat dialogue fail closed directly (MoveTalkFace
@@ -861,13 +880,15 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 4 \(\[OpenMidRight\]\) to match banim combatant side, got slot 1"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # 7. Over-width (>144px) line in any battle/defeat segment fails closed across en/ja/zh-Hans.
+            # 7. Over-width (>144px) line in any battle/defeat segment fails closed across en/ja/zh-Hans,
+            #    including bare [A] without [NL]/[NL2] (CHFE_L_A only waits for input without resetting x).
             for loc, overlong in (
                 ("en", "[OpenMidLeft][LoadFace][FID_ONeill]Stand aside, daughter of Grado.[A][X]"),
+                ("en", "[OpenMidLeft][LoadFace][FID_ONeill]" + ("A" * 16) + "[A]" + ("A" * 16) + "[A][X]"),
                 ("ja", "[OpenMidLeft][LoadFace][FID_ONeill]この旗に触れる者は、すべて逆賊だ！[A][X]"),
                 ("zh-Hans", "[OpenMidLeft][LoadFace][FID_ONeill]陛下的旗……不能……倒……[A][X]"),
             ):
-                d = _copy_text_dir(root_tmp / f"overwidth_banim_{loc}")
+                d = _copy_text_dir(root_tmp / f"overwidth_banim_{loc}_{len(overlong)}")
                 p = d / f"catalog.{loc}.json"
                 cat = json.loads(p.read_text(encoding="utf-8"))
                 cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = overlong
