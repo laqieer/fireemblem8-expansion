@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -32,6 +33,94 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertEqual(len(self.pages), 112)
         errors = generate_wiki.validate_pages(self.pages, self.game)
         self.assertEqual(errors, [])
+
+    def test_expected_stats_cap_coloring_boundaries(self) -> None:
+        stats = {"hp": 60.0, "pow": 25.0, "skl": 24.96, "spd": 26.0,
+                 "lck": 30.0, "def": 20.0, "res": 0.0}
+        cls = {"max": {"hp": 60, "pow": 25, "skl": 25, "spd": 26,
+                       "lck": 99, "def": 21, "res": 0}}
+        self.assertEqual(
+            generate_wiki.fmt_expected_stats(stats, cls).split(" | "),
+            [r"$\color{green}{60.0}$", r"$\color{green}{25.0}$", "25.0",
+             r"$\color{green}{26.0}$", r"$\color{green}{30.0}$", "20.0",
+             r"$\color{green}{0.0}$"],
+        )
+        stats = dict.fromkeys(stats, 20.0)
+        self.assertEqual(generate_wiki.fmt_expected_stats(stats, {}).count(r"\color{green}"), 6)
+        self.assertNotIn(r"\color{green}", generate_wiki.fmt_expected_stats(stats, {}, 30))
+
+    def test_expected_stats_coloring_all_routes_and_locales(self) -> None:
+        from copy import deepcopy
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        stats = ("hp", "pow", "skl", "spd", "lck", "def", "res")
+        game = deepcopy(self.game)
+        game.playable = [
+            replace(pc, base_stats=dict.fromkeys(stats, 100), growths=dict.fromkeys(stats, 100))
+            for pc in game.playable
+        ]
+        for locale in ("en", "ja", "zh-Hans"):
+            for branches in (game.promo_branches, {}):
+                with self.subTest(locale=locale, promotions=bool(branches)):
+                    fixture = replace(game, promo_branches=branches)
+                    if not branches:
+                        fixture = replace(fixture, playable=[
+                            pc for pc in fixture.playable if pc.join_class != "CLASS_RECRUIT"
+                        ])
+                    colored = generate_wiki.render_characters_growths(fixture, locale)
+                    with patch.object(
+                        generate_wiki, "fmt_expected_stats",
+                        side_effect=lambda values, cls, default_cap=20:
+                            " | ".join(f"{values[s]:.1f}" for s in stats),
+                    ):
+                        plain = generate_wiki.render_characters_growths(fixture, locale)
+                    colored_rows = [line for line in colored.splitlines() if "(Lv.20)" in line
+                                    or "(20/20)" in line or "(10/20/20)" in line]
+                    plain_rows = [line for line in plain.splitlines() if "(Lv.20)" in line
+                                  or "(20/20)" in line or "(10/20/20)" in line]
+                    self.assertGreaterEqual(len(colored_rows), len(fixture.playable))
+                    self.assertEqual(len(colored_rows), len(plain_rows))
+                    for row, control in zip(colored_rows, plain_rows):
+                        cells = [cell.strip() for cell in row.split("|")[3:-1]]
+                        self.assertEqual(len(cells), 7)
+                        self.assertTrue(all(cell.startswith(r"$\color{green}{") for cell in cells))
+                        self.assertEqual(re.sub(r"\$\\color\{green\}\{([^}]+)\}\$", r"\1", row), control)
+
+    def test_expected_stats_live_final_class_caps(self) -> None:
+        for locale in ("en", "ja", "zh-Hans"):
+            page = generate_wiki.render_characters_growths(self.game, locale)
+            capped = uncapped = 0
+            for row in page.splitlines():
+                if "(Lv.20)" not in row and "(20/20)" not in row and "(10/20/20)" not in row:
+                    continue
+                cells = [cell.strip() for cell in row.split("|")[1:-1]]
+                pc = next(pc for pc in self.game.playable
+                          if cells[0] == f"**{generate_wiki.esc_md(pc.names[locale])}**")
+                if pc.join_class == "CLASS_RECRUIT":
+                    targets = [fin for mid in self.game.promo_branches[pc.join_class]
+                               for fin in self.game.promo_branches[mid]]
+                elif "CA_PROMOTED" in self.game.classes_by_id[pc.join_class].get("attributes", []):
+                    targets = [pc.join_class]
+                else:
+                    targets = self.game.promo_branches.get(pc.join_class) or [pc.join_class]
+                class_name = cells[1].split(" → ")[-1].split(" (")[0]
+                matches = [self.game.classes_by_id[cid] for cid in targets
+                           if generate_wiki.esc_md(generate_wiki.fmt_class(self.game, cid, locale))
+                           == class_name]
+                self.assertTrue(matches, class_name)
+                caps = matches[0]["max"]
+                for stat, cell in zip(("hp", "pow", "skl", "spd", "lck", "def", "res"), cells[2:]):
+                    cap = 30 if stat == "lck" else caps[stat]
+                    match = re.fullmatch(r"\$\\color\{green\}\{([0-9]+\.[0-9])\}\$", cell)
+                    if match:
+                        self.assertEqual(float(match[1]), cap)
+                        capped += 1
+                    else:
+                        self.assertLess(float(cell), cap)
+                        uncapped += 1
+            self.assertGreater(capped, 0)
+            self.assertGreater(uncapped, 0)
 
     def test_trilingual_framework_home_and_sidebar_parity(self) -> None:
         for fn in (
