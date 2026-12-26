@@ -8061,6 +8061,35 @@
       ]
     },
     {
+      "id": "TC-GRADO-CHAPTER-FEASIBILITY-001",
+      "title": "22-chapter mission feasibility, multi-turn village counterplay, and Turn-1 NPC survival",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/647"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-chapter-feasibility-001-22-chapter-mission-feasibility-multi-turn-village-counterplay-and-turn-1-npc-survival",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; Easy, Normal, Hard; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado chapters eliminate impossible multi-turn village pillage races (including CH-01 Village 2 / Reva recruitment), Turn-1 lethal Green NPC attacks across Easy/Normal/Hard, aggressive Turn-1 persuadable-squad traps, and unachievable timed/escort turn budgets.",
+      "prerequisites": "Repository root with Python 3, Pillow, host GCC, modern arm-none-eabi toolchain, and libmGBA.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v, Grado m1/m2/m4/m5/m6/m9 native slice checks, build Grado primary release ROM, and verify live headless libmGBA behavior in CH-01, CH-04, and CH-13.",
+      "expected_result": "Every AI_B_04/AI_B_05/AI_B_11 pillager across all 22 chapters allows the actual starting player squad (including CH-01 Amelia at 4 Mov for Village 2 / Reva) to reach or intercept every village before pillage; zero Green NPCs face lethal Turn-1 attacks on Easy/Normal/Hard (and Turn-1 unreachable NPCs in CH-04 take < HP combined Turn-1 damage); CH-13 Old-Guard Wyverns hold AI_A_03/AI_B_03; all timed objectives (CH-09/10/15/18/18X) and escort Rescue Con <= Aid constraints (CH-11/15/16) are feasible; and live libmGBA CH-01/CH-04/CH-13 checks pass.",
+      "negative_control": "FE8_PROJECT=default leaves vanilla FE8 chapters untouched; reverting CH-01 X1/X2, CH-04 Bael/Mercenary, CH-09 Brigand, CH-10 Assassins, CH-11 Brigand, CH-13 Wyverns/Gargoyle, CH-14 Cavalier/Myrmidon, CH-16 Gorgon, CH-18 Paladin/Hero, or CH-FINAL Draco Zombie/Gorgon/Paladin fails TC-GRADO-CHAPTER-FEASIBILITY-001 deterministically.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/src/ch*_events.c; dependencies and conflicts: none; preserves Grado schema v1 (EXPANSION_SAVE_COMPAT_EPOCH=256) and default vanilla FE8 builds.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save format or migration change.",
+      "cleanup": "Temporary build directories under build/ are ignored and cleaned automatically.",
+      "limitations": "Deterministic multi-turn movement/combat modeling complements live headless libmGBA execution.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        }
+      ]
+    },
+    {
       "id": "TC-START-INFO-SCREEN-001",
       "title": "Modern start-game 1st info screen for default framework and Restoration of Grado",
       "feature_id": "grado-title-opening-op",

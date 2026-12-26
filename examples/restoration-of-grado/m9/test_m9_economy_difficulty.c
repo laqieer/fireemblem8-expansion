@@ -10189,7 +10189,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x13A5);
+    InitRN(0x1341);
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -12419,7 +12419,7 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         InitRN(seed);
         GradoCh01_InitOpeningState();
         duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
-        foe1    = FindRedUnitAt(7, 4, CLASS_BRIGAND, 5);
+        foe1    = FindRedUnitAt(11, 2, CLASS_BRIGAND, 5);
         foe2    = FindRedUnitAt(14, 3, CLASS_MERCENARY, 5);
         EXPECT(duessel != NULL && foe1 != NULL && foe2 != NULL);
         RecordDuesselSteelSwordChip(5, duessel, foe1);

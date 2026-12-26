@@ -52,8 +52,8 @@ static const struct UnitDefinition sGradoCh10Witnesses[] = {
 };
 
 static const struct UnitDefinition sGradoCh10Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MYRMIDON, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 2,  .yPosition = 6, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SHAMAN,   .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 14, .yPosition = 6, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MYRMIDON, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 2,  .yPosition = 8, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SHAMAN,   .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 14, .yPosition = 8, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_WEISS,         .classIndex = CLASS_DRUID,    .allegiance = FACTION_ID_RED, .level = 5,  .xPosition = 8, .yPosition = 9, .items = { ITEM_DARK_FLUX, ITEM_STAFF_SLEEP }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };

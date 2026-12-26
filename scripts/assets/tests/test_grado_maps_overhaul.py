@@ -382,15 +382,22 @@ def parse_unit_arrays(ev_text: str) -> list[tuple[str, list[dict[str, object]]]]
                 # Sentinel terminator `{ 0 }`
                 continue
             cm = re.search(r"\.charIndex\s*=\s*([A-Za-z0-9_]+)", blk)
+            lm = re.search(r"\.level\s*=\s*(\d+)", blk)
+            alm = re.search(r"\.autolevel\s*=\s*TRUE", blk)
             aim = re.search(r"\.ai\s*=\s*\{([^}]*)\}", blk)
+            itm = re.search(r"\.items\s*=\s*\{([^}]*)\}", blk)
             ai_toks = [t.strip() for t in aim.group(1).split(",") if t.strip()] if aim else []
+            item_toks = [t.strip() for t in itm.group(1).split(",") if t.strip()] if itm else []
             units.append({
                 "char": cm.group(1) if cm else "0",
                 "class": clm.group(1),
                 "faction": fm.group(1),
+                "level": int(lm.group(1)) if lm else 1,
+                "autolevel": bool(alm),
                 "x": int(xm.group(1)),
                 "y": int(ym.group(1)),
                 "ai": ai_toks,
+                "items": item_toks,
             })
         arrays.append((arr_name, units))
     return arrays
@@ -1135,7 +1142,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             (
                 nm,
                 [
-                    {**u, "x": 11, "y": 8} if (nm == "sGradoCh01EnemiesNormal" and idx == 1) else dict(u)
+                    {**u, "x": 11, "y": 8, "ai": ["AI_A_00", "AI_B_04", "0", "0"]}
+                    if (nm == "sGradoCh01EnemiesNormal" and idx == 1)
+                    else dict(u)
                     for idx, u in enumerate(us)
                 ],
             )
@@ -1993,6 +2002,915 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_ch08_antiphase["CH08"][3][15] = 199
         ap_errs = _audit_maps_004(bad_ch08_antiphase)
         self.assertTrue(any("CH08 (15,1)->(15,2) green-to-sand cut 232->303" in e for e in ap_errs))
+
+    def test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival(self) -> None:
+        """TC-GRADO-CHAPTER-FEASIBILITY-001 (#647): verify zero impossible village races,
+        zero Turn-1 uncounterable lethal Green NPC traps, persuadable-squad safety, and
+        timed/escort turn-budget feasibility across all 22 Restoration of Grado chapters."""
+        movecost_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))
+        mov_by_sym: dict[str, dict[str, int]] = {
+            p["normal"]["symbol"]: p["normal"]["values"] for p in movecost_doc["profiles"]
+        }
+        classes_doc = json.loads((ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
+        class_by_id: dict[str, dict] = {c["class"]: c for c in classes_doc["classes"]}
+        items_doc = json.loads((ROOT / "src/data/items.json").read_text(encoding="utf-8"))
+        item_by_id: dict[str, dict] = {it["item"]: it for it in items_doc["items"]}
+        item_bonus_by_sym: dict[str, dict[str, int]] = {}
+        for bm in re.finditer(
+            r"struct\s+ItemStatBonuses\s+([A-Za-z0-9_]+)\s*=\s*\{([^}]+)\}",
+            (ROOT / "src/data_itembonus.c").read_text(encoding="utf-8"),
+            re.DOTALL,
+        ):
+            item_bonus_by_sym[bm.group(1)] = {
+                fm.group(1): int(fm.group(2), 0)
+                for fm in re.finditer(
+                    r"\.(hpBonus|powBonus|sklBonus|spdBonus|defBonus|resBonus)\s*=\s*(-?\d+)",
+                    bm.group(2),
+                )
+            }
+        item_eff_by_sym: dict[str, set[str]] = {}
+        for em in re.finditer(
+            r"CONST_DATA\s+u8\s+(ItemEffectiveness_[A-Za-z0-9_]+)\s*\[\s*\]\s*=\s*\{([^}]+)\}",
+            (ROOT / "src/data_itemuse.c").read_text(encoding="utf-8"),
+            re.DOTALL,
+        ):
+            item_eff_by_sym[em.group(1)] = {
+                tok
+                for tok in re.findall(r"\bCLASS_[A-Z0-9_]+\b", em.group(2))
+                if tok != "CLASS_NONE"
+            }
+        sacred_twin_2x_items = {
+            "ITEM_SWORD_AUDHULMA",
+            "ITEM_LANCE_VIDOFNIR",
+            "ITEM_AXE_GARM",
+            "ITEM_BOW_NIDHOGG",
+            "ITEM_ANIMA_EXCALIBUR",
+            "ITEM_LIGHT_IVALDI",
+            "ITEM_SWORD_SIEGLINDE",
+            "ITEM_LANCE_SIEGMUND",
+        }
+        char_ids = resolve_char_ids()
+        chars_doc = json.loads(CHARACTERS_JSON.read_text(encoding="utf-8"))
+        char_by_num: dict[int, dict] = {}
+        for c in chars_doc["characters"]:
+            if "characterId" in c:
+                char_by_num[int(c["characterId"])] = c
+            elif c.get("character") in char_ids:
+                char_by_num[char_ids[c["character"]]] = c
+
+        chdata_text = CHAPTERDATA_C.read_text(encoding="utf-8")
+        hard_bonus_by_ch: dict[str, int] = {}
+        end_turn_by_ch: dict[str, int] = {}
+        for m in re.finditer(
+            r"static\s+const\s+struct\s+ROMChapterData\s+sGradoCh([A-Za-z0-9]+)ChapterData\s*=\s*\{(.*?)\n\};",
+            chdata_text,
+            re.DOTALL,
+        ):
+            key = "CH" + m.group(1).upper()
+            body = m.group(2)
+            bm = re.search(r"\.difficultModeLevelBonus\s*=\s*(\d+)", body)
+            tm = re.search(r"\.goalWindowEndTurnNumber\s*=\s*(\d+)", body)
+            hard_bonus_by_ch[key] = int(bm.group(1)) if bm else 0
+            end_turn_by_ch[key] = int(tm.group(1)) if tm else 0
+
+        def _reachable_one_turn(
+            base_terrs: list[list[str]], cls_id: str, sx: int, sy: int
+        ) -> set[tuple[int, int]]:
+            cl = class_by_id[cls_id]
+            mov = int(cl["base"]["mov"])
+            costs = mov_by_sym[cl["movCostTable"][0]]
+            h, w = len(base_terrs), len(base_terrs[0])
+            best = {(sx, sy): 0}
+            pq = [(0, sx, sy)]
+            while pq:
+                d, x, y = heapq.heappop(pq)
+                if d > best[(x, y)]:
+                    continue
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h:
+                        c = costs.get(base_terrs[ny][nx], -1)
+                        if c > 0:
+                            nd = d + c
+                            if nd <= mov and nd < best.get((nx, ny), 10**9):
+                                best[(nx, ny)] = nd
+                                heapq.heappush(pq, (nd, nx, ny))
+            return set(best.keys())
+
+        def _min_turns(
+            base_terrs: list[list[str]], cls_id: str, sx: int, sy: int, tx: int, ty: int
+        ) -> int | None:
+            if (sx, sy) == (tx, ty):
+                return 0
+            visited = {(sx, sy)}
+            frontier = {(sx, sy)}
+            for turn in range(1, 20):
+                next_frontier: set[tuple[int, int]] = set()
+                for fx, fy in frontier:
+                    for nx, ny in _reachable_one_turn(base_terrs, cls_id, fx, fy):
+                        if (nx, ny) == (tx, ty):
+                            return turn
+                        if (nx, ny) not in visited:
+                            visited.add((nx, ny))
+                            next_frontier.add((nx, ny))
+                if not next_frontier:
+                    break
+                frontier = next_frontier
+            return None
+
+        def _stage_autolevel_gain(growth: int, level_count: int, bound: str) -> int:
+            # Exact bounds of src/bmbattle.c:GetAutoleveledStatIncrease(growth, levelCount):
+            #   total = growth * levelCount
+            #   eff   = total + NextRN_N(total / 4) - total / 8
+            #   GetStatIncrease(eff) adds 1 per full 100 (> 100) then +1 if Roll1RN(rem)
+            if growth <= 0 or level_count <= 0:
+                return 0
+            total = growth * level_count
+            if bound == "max":
+                var_max = max(0, (total // 4) - 1) - (total // 8)
+                eff_max = total + var_max
+                return (eff_max + 99) // 100 if eff_max > 0 else 0
+            eff_min = total - (total // 8)
+            return max(0, eff_min) // 100
+
+        def _unit_stats(
+            u: dict[str, object],
+            diff: str = "Normal",
+            bonus_lv: int = 0,
+            bound: str = "max",
+        ) -> dict[str, int]:
+            cl = class_by_id[str(u["class"])]
+            cid = char_ids.get(str(u["char"]), 0)
+            ch = char_by_num.get(cid, {})
+            cb = ch.get("base", {})
+            base = cl["base"]
+            growth = cl["growth"]
+            caps = cl.get("max", {})
+            attrs = set(cl.get("attributes") or []) | set(ch.get("attributes") or [])
+            lv = max(1, int(u["level"]))
+            autolv = bool(u.get("autolevel", False))
+            # Match src/bmunit.c:UnitAutolevel + UnitCheckStatCaps +
+            # ch00_events.c:Grado_ApplyChapterDifficultyBonus stage by stage:
+            #   1) Promoted autolevel bonus (+9 Easy/Normal, +19 Hard)
+            #   2) Base autolevel steps (level - 1) -> UnitCheckStatCaps
+            #   3) Hard chapter difficulty bonus (all red units with charId >= 0x3C) -> UnitCheckStatCaps
+            stats: dict[str, int] = {
+                k: int(base.get(k, 0)) + int(cb.get(k, 0))
+                for k in ("hp", "pow", "skl", "spd", "def", "res", "con", "lck")
+            }
+            if autolv:
+                promo_lv = (19 if diff == "Hard" else 9) if "CA_PROMOTED" in attrs else 0
+                base_lv = lv - 1
+                for k in ("hp", "pow", "skl", "spd", "def", "res", "lck"):
+                    g = int(growth.get(k, 0))
+                    stats[k] += _stage_autolevel_gain(g, promo_lv, bound)
+                    stats[k] += _stage_autolevel_gain(g, base_lv, bound)
+                    cap = int(caps[k]) if k in caps else (30 if k == "lck" else 999)
+                    stats[k] = min(stats[k], cap)
+            if diff == "Hard" and bonus_lv > 0 and u.get("faction") == "FACTION_ID_RED" and cid >= 0x3C:
+                for k in ("hp", "pow", "skl", "spd", "def", "res", "lck"):
+                    g = int(growth.get(k, 0))
+                    stats[k] += _stage_autolevel_gain(g, bonus_lv, bound)
+                    cap = int(caps[k]) if k in caps else (30 if k == "lck" else 999)
+                    stats[k] = min(stats[k], cap)
+            if "con" in caps:
+                stats["con"] = min(stats["con"], int(caps["con"]))
+            return stats
+
+        def _npc_min_hp(ch_key: str, u: dict[str, object], diff: str = "Normal") -> int:
+            # Respect worst-case campaign-state HP overrides in CH-11/13/16
+            cname = str(u["char"])
+            if ch_key == "CH11" and cname == "GRADO_CHAR_CH11_GRAIN_WAGON":
+                return 15
+            if ch_key == "CH13" and cname == "GRADO_CHAR_CH13_REFUGEE":
+                return 16
+            if ch_key == "CH16" and cname == "GRADO_CHAR_CH16_EVACUEE":
+                return 16
+            return _unit_stats(u, diff, 0, bound="min")["hp"]
+
+        def _attack_weapons(u: dict[str, object]) -> list[dict]:
+            out: list[dict] = []
+            for it_name in u.get("items", []):
+                it = item_by_id.get(str(it_name))
+                if it and "IA_WEAPON" in it.get("attributes", []):
+                    out.append(it)
+            return out
+
+        def _can_unlock_chest(u: dict[str, object]) -> bool:
+            # Exact src/cp_utility.c:AiGetChestUnlockItemSlot rule:
+            # inventory must have a free slot (< 5 items), and carry ITEM_CHESTKEY
+            # or ITEM_LOCKPICK on a CA_STEAL unit.
+            items = [str(x) for x in u.get("items", []) if str(x) and str(x) != "0"]
+            if len(items) >= 5:
+                return False
+            if "ITEM_CHESTKEY" in items:
+                return True
+            if "ITEM_LOCKPICK" in items:
+                cl = class_by_id[str(u["class"])]
+                cid = char_ids.get(str(u["char"]), 0)
+                ch = char_by_num.get(cid, {})
+                attrs = set(cl.get("attributes") or []) | set(ch.get("attributes") or [])
+                if "CA_STEAL" in attrs:
+                    return True
+            return False
+
+        def _unit_attrs(u: dict[str, object]) -> set[str]:
+            cl = class_by_id[str(u["class"])]
+            cid = char_ids.get(str(u["char"]), 0)
+            ch = char_by_num.get(cid, {})
+            return set(cl.get("attributes") or []) | set(ch.get("attributes") or [])
+
+        def _wta_dmg_bonus(atk_w: dict, def_w: dict | None) -> int:
+            if not def_w:
+                return 0
+            at = str(atk_w.get("weaponType") or "")
+            dt = str(def_w.get("weaponType") or "")
+            wins = {
+                ("ITYPE_SWORD", "ITYPE_AXE"),
+                ("ITYPE_AXE", "ITYPE_LANCE"),
+                ("ITYPE_LANCE", "ITYPE_SWORD"),
+                ("ITYPE_ANIMA", "ITYPE_LIGHT"),
+                ("ITYPE_LIGHT", "ITYPE_DARK"),
+                ("ITYPE_DARK", "ITYPE_ANIMA"),
+            }
+            if (at, dt) in wins:
+                base = 1
+            elif (dt, at) in wins:
+                base = -1
+            else:
+                return 0
+            a_rev = "IA_REVERTTRIANGLE" in set(atk_w.get("attributes") or [])
+            d_rev = "IA_REVERTTRIANGLE" in set(def_w.get("attributes") or [])
+            if a_rev != d_rev:
+                return -2 * base
+            return base
+
+        def _max_one_round_dmg(
+            ch_key: str,
+            attacker: dict[str, object],
+            defender: dict[str, object],
+            diff: str,
+            bonus_lv: int,
+            defender_hp: int,
+        ) -> tuple[int, str]:
+            # Complete FE8 src/bmbattle.c upper-bound combat model:
+            # per-stage autolevel bounds + caps, WTA/Reaver, weapon/Slayer effectiveness,
+            # Pierce/Silencer, IA_NEGATE_DEFENSE, IA_BRAVE, 3x critical hits & IA_NEGATE_CRIT,
+            # Eclipse (WPN_EFFECT_HPHALVE), and Stone (0 dmg / 0 crit).
+            ast = _unit_stats(attacker, diff, bonus_lv, bound="max")
+            dst = _unit_stats(defender, diff, 0, bound="min")
+            a_attrs = _unit_attrs(attacker)
+            d_attrs = _unit_attrs(defender)
+            d_cls = str(defender["class"])
+            d_items = [str(it) for it in defender.get("items", []) if str(it)]
+            d_weapons = _attack_weapons(defender)
+            d_w0 = d_weapons[0] if d_weapons else None
+            d_w0_wt = int(d_w0.get("weight") or 0) if d_w0 else 0
+            d_w0_bonus = item_bonus_by_sym.get(str(d_w0.get("statBonuses") or ""), {}) if d_w0 else {}
+            d_as = max(0, (dst["spd"] + d_w0_bonus.get("spdBonus", 0)) - max(0, d_w0_wt - dst["con"]))
+            negate_crit = any(
+                "IA_NEGATE_CRIT" in (item_by_id.get(it, {}).get("attributes") or [])
+                for it in d_items
+            )
+            negate_flying = any(
+                "IA_NEGATE_FLYING" in (item_by_id.get(it, {}).get("attributes") or [])
+                for it in d_items
+            )
+            best_dmg = 0
+            best_w = ""
+            for w in _attack_weapons(attacker):
+                w_id = str(w["item"])
+                if w_id == "ITEM_MONSTER_STONE":
+                    continue
+                attrs = set(w.get("attributes") or [])
+                weff = str(w.get("weaponEffect") or "")
+                if weff == "WPN_EFFECT_HPHALVE":
+                    # Exact src/bmbattle.c:726-736: rounded up, minimum 1, def=0, crit=0.
+                    tot = max(1, (defender_hp + 1) // 2)
+                    if tot > best_dmg:
+                        best_dmg = tot
+                        best_w = w_id
+                    continue
+                is_mag = bool(attrs & {"IA_MAGIC", "IA_MAGICDAMAGE"})
+                neg_def = ("IA_NEGATE_DEFENSE" in attrs) or (
+                    str(attacker["class"]) in ("CLASS_WYVERN_KNIGHT", "CLASS_WYVERN_KNIGHT_F")
+                )
+                mt = int(w.get("might") or 0) + _wta_dmg_bonus(w, d_w0)
+                eff_sym = str(w.get("effectiveness") or "")
+                if str(attacker["class"]) in ("CLASS_BISHOP", "CLASS_BISHOP_F") and "CA_MONSTER" in d_attrs:
+                    mt *= 3
+                if eff_sym and d_cls in item_eff_by_sym.get(eff_sym, set()):
+                    if not (negate_flying and "Flier" in eff_sym):
+                        mt *= 2 if w_id in sacred_twin_2x_items else 3
+                wt = int(w.get("weight") or 0)
+                icrit = int(w.get("crit") or 0)
+                bonus_tbl = item_bonus_by_sym.get(str(w.get("statBonuses") or ""), {})
+                pow_eff = ast["pow"] + bonus_tbl.get("powBonus", 0)
+                spd_eff = ast["spd"] + bonus_tbl.get("spdBonus", 0)
+                skl_eff = ast["skl"] + bonus_tbl.get("sklBonus", 0)
+                def_val = 0 if neg_def else (dst["res"] if is_mag else dst["def"])
+                per_hit = max(0, pow_eff + mt - def_val)
+                a_as = max(0, spd_eff - max(0, wt - ast["con"]))
+                hits = 2 if (a_as - d_as) >= 4 else 1
+                if "IA_BRAVE" in attrs:
+                    hits *= 2
+                eff_crit = icrit + (skl_eff // 2) + (15 if "CA_CRITBONUS" in a_attrs else 0) - dst["lck"]
+                if negate_crit or eff_crit < 0:
+                    eff_crit = 0
+                if eff_crit > 0:
+                    if "CA_ASSASSIN" in a_attrs and "CA_BOSS" not in d_attrs:
+                        per_hit_max = 127
+                    else:
+                        per_hit_max = min(127, per_hit * 3)
+                else:
+                    per_hit_max = min(127, per_hit)
+                tot = per_hit_max * hits
+                if tot > best_dmg:
+                    best_dmg = tot
+                    best_w = w_id
+            return best_dmg, best_w
+
+        def _can_reach_attack_turn1(
+            base_terrs: list[list[str]], attacker: dict[str, object], tx: int, ty: int
+        ) -> bool:
+            ai = list(attacker["ai"])
+            if len(ai) >= 1 and ai[0] == "AI_A_06":
+                return False
+            weapons = _attack_weapons(attacker)
+            if not weapons:
+                return False
+            ranges = [
+                (int(w.get("range", {}).get("min", 1)), int(w.get("range", {}).get("max", 1)))
+                for w in weapons
+            ]
+            ai0 = ai[0] if len(ai) >= 1 else ""
+            ai3 = int(ai[3], 0) if len(ai) >= 4 else 0
+            # Match src/cp_data.c / src/cp_script.c / src/cp_battle.c / include/cp_common.h:
+            # only AI_A_03..05 (AiScriptCmd_07_DoStandardActionNoMove) or AI_UNIT_CONFIG_FLAG_STAY
+            # (0x20 in ai[3]) restrict AI1 attack movement to the starting tile. AI_B_03 alone
+            # never suppresses AI1 movement when AI_A_00 finds a target in Mov + weapon range.
+            if ai0 in ("AI_A_03", "AI_A_04", "AI_A_05") or (ai3 & 0x20) != 0:
+                move_tiles = {(int(attacker["x"]), int(attacker["y"]))}
+            else:
+                move_tiles = _reachable_one_turn(
+                    base_terrs, str(attacker["class"]), int(attacker["x"]), int(attacker["y"])
+                )
+            for mx, my in move_tiles:
+                dist = abs(mx - tx) + abs(my - ty)
+                if any(rmin <= dist <= rmax for rmin, rmax in ranges):
+                    return True
+            return False
+
+        def _chapter_opening_variants(
+            ch_key: str, unit_arrays: list[tuple[str, list[dict[str, object]]]]
+        ) -> list[tuple[str, list[tuple[str, list[dict[str, object]]]]]]:
+            # Apply supported opening-event faction/AI/withdrawal transitions that run before Turn 1.
+            # Verified repo-wide: CH-02 is the sole chapter with an opening-event FACTION_GREEN conversion
+            # (GradoCh02_ApplyLegitimacyChoice + GradoCh02_WithdrawRoderichAndGuards in ch02_events.c).
+            if ch_key != "CH02":
+                return [("default", unit_arrays)]
+            variants: list[tuple[str, list[tuple[str, list[dict[str, object]]]]]] = []
+            for label, wav_faction, wav_ai in (
+                ("CENTRAL", "FACTION_ID_GREEN", ["AI_A_03", "AI_B_03", "0", "0"]),
+                ("COUNCIL", "FACTION_ID_RED", ["AI_A_03", "AI_B_03", "0", "0"]),
+                ("LOCAL", "FACTION_ID_RED", ["AI_A_00", "AI_B_00", "0", "0"]),
+            ):
+                vuas = []
+                for nm, us in unit_arrays:
+                    if nm == "sGradoCh02RoderichGroup":
+                        continue  # withdraws before Turn 1
+                    if nm == "sGradoCh02WaveringUnits":
+                        vuas.append((nm, [{**u, "faction": wav_faction, "ai": list(wav_ai)} for u in us]))
+                    else:
+                        vuas.append((nm, [dict(u) for u in us]))
+                variants.append((label, vuas))
+            return variants
+
+        def _audit_chapter_feasibility(
+            ch_key: str,
+            base_terrs: list[list[str]],
+            unit_arrays: list[tuple[str, list[dict[str, object]]]],
+            loc_events: dict[tuple[int, int], set[str]],
+            ev_text: str,
+        ) -> list[str]:
+            errs: list[str] = []
+            villages = [xy for xy, kinds in loc_events.items() if "VILLAGE" in kinds]
+            chests = [xy for xy, kinds in loc_events.items() if "CHEST" in kinds]
+            hard_bonus = hard_bonus_by_ch.get(ch_key, 0)
+            char_targets = set(
+                re.findall(r"\bCHAR\s*\([^,]+,[^,]+,[^,]+,\s*(GRADO_CHAR_[A-Z0-9_]+)\s*\)", ev_text)
+            )
+
+            for variant_label, v_unit_arrays in _chapter_opening_variants(ch_key, unit_arrays):
+                vtag = "" if variant_label == "default" else f"/{variant_label}"
+                # Actual initial player squad (CH-01 starts with Amelia/Duessel/Natasha only, not unrecruited deploy slots)
+                if ch_key == "CH01":
+                    player_arrs = [us for nm, us in v_unit_arrays if nm == "sGradoCh01InitialPlayerUnits"]
+                else:
+                    player_arrs = [
+                        us
+                        for nm, us in v_unit_arrays
+                        if nm.endswith("DeploySlots") or nm == "sGradoCh00PlayerUnits"
+                    ]
+                init_players = [
+                    u for us in player_arrs for u in us if u["faction"] == "FACTION_ID_BLUE"
+                ]
+                green_npcs = [
+                    (nm, u)
+                    for nm, us in v_unit_arrays
+                    for u in us
+                    if u["faction"] == "FACTION_ID_GREEN"
+                ]
+                turn1_reds = [
+                    (nm, u)
+                    for nm, us in v_unit_arrays
+                    for u in us
+                    if u["faction"] == "FACTION_ID_RED"
+                    and not any(k in nm for k in ("R1", "R2", "Reinforce", "Summon", "Surge"))
+                ]
+
+                # 1. Multi-turn village & eligible chest pillage counterplay (AI_B_04 / AI_B_05 / AI_B_11)
+                for arr_name, u in turn1_reds:
+                    ai = list(u["ai"])
+                    if len(ai) < 2 or ai[1] not in ("AI_B_04", "AI_B_05", "AI_B_11"):
+                        continue
+                    delay = 1 if ai[1] == "AI_B_11" else 0
+                    targets: list[tuple[str, tuple[int, int]]] = [("village", xy) for xy in villages]
+                    if _can_unlock_chest(u):
+                        targets.extend(("chest", xy) for xy in chests)
+                    for kind_label, (vx, vy) in targets:
+                        et = _min_turns(base_terrs, str(u["class"]), int(u["x"]), int(u["y"]), vx, vy)
+                        if et is None:
+                            continue
+                        enemy_turn = et + delay
+                        player_turns = [
+                            _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)
+                            for p in init_players
+                        ]
+                        valid_pt = [t for t in player_turns if t is not None]
+                        if not valid_pt or min(valid_pt) > enemy_turn:
+                            errs.append(
+                                f"{ch_key}{vtag} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                                f"loots {kind_label} ({vx},{vy}) on Turn {enemy_turn} before any player "
+                                f"(min={min(valid_pt) if valid_pt else None})"
+                            )
+                        if enemy_turn < 2:
+                            errs.append(
+                                f"{ch_key}{vtag} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                                f"loots {kind_label} ({vx},{vy}) on Turn 1 Enemy Phase"
+                            )
+                        # CH-01 Village 2 (11,7) requires Amelia specifically to recruit Reva & close the village
+                        if ch_key == "CH01" and kind_label == "village" and (vx, vy) == (11, 7):
+                            amelia_u = next(p for p in init_players if p["char"] == "GRADO_CHAR_AMELIA")
+                            am_t = _min_turns(
+                                base_terrs, str(amelia_u["class"]), int(amelia_u["x"]), int(amelia_u["y"]), vx, vy
+                            )
+                            if am_t is None or am_t > enemy_turn:
+                                errs.append(
+                                    f"{ch_key}{vtag} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                                    f"destroys Reva village (11,7) on Turn {enemy_turn} before Amelia ({am_t}T)"
+                                )
+
+                # 2. Zero Turn-1 lethal attacks against ANY Green NPC (Easy/Normal/Hard) + combined check for unreachable NPCs
+                for _gnm, g in green_npcs:
+                    gx, gy = int(g["x"]), int(g["y"])
+                    any_p_adj_t1 = any(
+                        any(
+                            abs(px - gx) + abs(py - gy) == 1
+                            for px, py in _reachable_one_turn(
+                                base_terrs, str(p["class"]), int(p["x"]), int(p["y"])
+                            )
+                        )
+                        for p in init_players
+                    )
+                    # Build exact Easy / Normal / Hard Turn-1 enemy cohorts:
+                    # shared arrays (lacking Easy/Normal/Hard tags) belong to ALL three difficulties;
+                    # chapters with a dedicated *Easy formation swap *Normal out for *Easy while
+                    # keeping shared arrays; *Hard* extra spawns belong exclusively to Hard.
+                    has_easy_formation = any("Easy" in nm for nm, _ in turn1_reds)
+                    easy_cohort = [
+                        (nm, r)
+                        for nm, r in turn1_reds
+                        if "Hard" not in nm and (not has_easy_formation or "Normal" not in nm)
+                    ]
+                    normal_cohort = [
+                        (nm, r)
+                        for nm, r in turn1_reds
+                        if "Easy" not in nm and "Hard" not in nm
+                    ]
+                    hard_cohort = [
+                        (nm, r)
+                        for nm, r in turn1_reds
+                        if "Easy" not in nm
+                    ]
+                    for cohort_name, cohort, bonus in (
+                        ("Easy", easy_cohort, 0),
+                        ("Normal", normal_cohort, 0),
+                        ("Hard", hard_cohort, hard_bonus),
+                    ):
+                        if not cohort:
+                            continue
+                        g_hp = _npc_min_hp(ch_key, g, cohort_name)
+                        combined = 0
+                        for rnm, r in cohort:
+                            if _can_reach_attack_turn1(base_terrs, r, gx, gy):
+                                dmg, wname = _max_one_round_dmg(ch_key, r, g, cohort_name, bonus, g_hp)
+                                combined += dmg
+                                if dmg >= g_hp:
+                                    errs.append(
+                                        f"{ch_key}{vtag} [{cohort_name}] {rnm} {r['char']}({r['class']}@{r['x']},{r['y']}) "
+                                        f"one-shots Green {g['char']}@({gx},{gy}) on Turn 1 ({dmg} >= {g_hp} HP w/ {wname})"
+                                    )
+                        if not any_p_adj_t1 and combined >= g_hp:
+                            errs.append(
+                                f"{ch_key}{vtag} [{cohort_name}] Turn-1 unreachable Green {g['char']}@({gx},{gy}) "
+                                f"faces combined lethal Turn-1 damage ({combined} >= {g_hp} HP)"
+                            )
+
+                # 3. Red CHAR talk targets on maps with Green NPCs must not attack Green NPCs on Turn 1
+                for rnm, r in turn1_reds:
+                    if str(r["char"]) in char_targets and green_npcs:
+                        for _gnm, g in green_npcs:
+                            if _can_reach_attack_turn1(base_terrs, r, int(g["x"]), int(g["y"])):
+                                errs.append(
+                                    f"{ch_key}{vtag} persuadable {rnm} {r['char']}@({r['x']},{r['y']}) "
+                                    f"attacks Green {g['char']}@({g['x']},{g['y']}) on Turn 1"
+                                )
+
+            return errs
+
+        all_ch_data: dict[str, tuple[list[list[str]], list[tuple[str, list[dict[str, object]]]], dict[tuple[int, int], set[str]], str]] = {}
+        for ch_key, tup in EXPECTED_TILESETS.items():
+            tc_num = TILE_CONFIG_ID_TO_NUM[tup[3]]
+            terrains = self.tile_configs[tc_num]
+            grid = load_map_metatiles(ch_key)
+            w, h = CHAPTER_DIMS[ch_key]
+            base_terrs = [[terrains[grid[y][x]] for x in range(w)] for y in range(h)]
+            ev_text = (GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8")
+            unit_arrays = parse_unit_arrays(ev_text)
+            loc_events = parse_location_events(ch_key)
+            all_ch_data[ch_key] = (base_terrs, unit_arrays, loc_events, ev_text)
+            with self.subTest(chapter=ch_key):
+                self.assertEqual(
+                    _audit_chapter_feasibility(ch_key, base_terrs, unit_arrays, loc_events, ev_text),
+                    [],
+                )
+
+        # 4. Timed objective turn budgets & Rescue Aid >= Con checks
+        def _unit_con_aid(cname: str, cls_id: str) -> tuple[int, int]:
+            cl = class_by_id[cls_id]
+            ch = char_by_num.get(char_ids[cname], {})
+            con = int(cl["base"]["con"]) + int(ch.get("base", {}).get("con", 0))
+            attrs = set(cl.get("attributes", [])) | set(ch.get("attributes", []))
+            if "CA_MOUNTEDAID" in attrs:
+                aid = (20 if "CA_FEMALE" in attrs else 25) - con
+            else:
+                aid = con - 1
+            return con, aid
+
+        def _find_unit(ch_key: str, char_name: str, faction: str | None = None) -> dict[str, object]:
+            matches = [
+                u
+                for nm, us in all_ch_data[ch_key][1]
+                for u in us
+                if u["char"] == char_name
+                and (faction is None or u["faction"] == faction)
+                and (faction != "FACTION_ID_BLUE" or nm.endswith("DeploySlots") or nm == "sGradoCh00PlayerUnits")
+            ]
+            self.assertTrue(matches, f"{ch_key} missing unit {char_name} ({faction})")
+            return matches[0]
+
+        def _check_timed_route(
+            ch_key: str,
+            cls_id: str,
+            src_xy: tuple[int, int],
+            dst_xy: tuple[int, int],
+            end_turn: int,
+        ) -> list[str]:
+            # TURN(..., Ending, N, 0, FACTION_BLUE) runs at the start of Turn N Blue Phase
+            # before player actions (src/bm.c:94-118), so playable player turns = N - 1.
+            playable_turns = end_turn - 1
+            t_req = _min_turns(all_ch_data[ch_key][0], cls_id, src_xy[0], src_xy[1], dst_xy[0], dst_xy[1])
+            if t_req is None:
+                return [f"{ch_key} timed objective {src_xy}->{dst_xy} unreachable"]
+            if t_req > playable_turns:
+                return [
+                    f"{ch_key} timed objective {src_xy}->{dst_xy} takes {t_req}T > "
+                    f"{playable_turns} playable turns (ends start of Turn {end_turn} Blue Phase)"
+                ]
+            return []
+
+        def _check_escort_pickup_and_delivery(
+            ch_key: str,
+            carrier_cls: str,
+            carrier_xy: tuple[int, int],
+            envoy_xy: tuple[int, int],
+            zone_tiles: list[tuple[int, int]],
+            end_turn: int,
+        ) -> tuple[list[str], int | None, int | None]:
+            # Model two-leg escort conservatively (without Canto):
+            # Leg 1: move adjacent to the stationary envoy and perform Rescue (consumes at least 1 turn).
+            # Leg 2: move from that adjacent tile into any passable delivery-zone tile.
+            bt = all_ch_data[ch_key][0]
+            h, w = len(bt), len(bt[0])
+            playable_turns = end_turn - 1
+            ex, ey = envoy_xy
+            best_total: int | None = None
+            best_deliver_only: int | None = None
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ax, ay = ex + dx, ey + dy
+                if not (0 <= ax < w and 0 <= ay < h):
+                    continue
+                t_reach_adj = _min_turns(bt, carrier_cls, carrier_xy[0], carrier_xy[1], ax, ay)
+                if t_reach_adj is None:
+                    continue
+                # Rescue consumes the carrier's action on the arrival turn (min 1 turn if already adjacent).
+                t_pickup = max(1, t_reach_adj)
+                for zx, zy in zone_tiles:
+                    t_deliv = _min_turns(bt, carrier_cls, ax, ay, zx, zy)
+                    if t_deliv is None:
+                        continue
+                    if best_deliver_only is None or t_deliv < best_deliver_only:
+                        best_deliver_only = t_deliv
+                    tot = t_pickup + t_deliv
+                    if best_total is None or tot < best_total:
+                        best_total = tot
+            if best_total is None:
+                return (
+                    [f"{ch_key} escort route {carrier_xy}->pickup@{envoy_xy}->zone unreachable"],
+                    None,
+                    best_deliver_only,
+                )
+            if best_total > playable_turns:
+                return (
+                    [
+                        f"{ch_key} escort route {carrier_xy}->pickup@{envoy_xy}->zone takes "
+                        f"{best_total}T > {playable_turns} playable turns (ends start of Turn {end_turn})"
+                    ],
+                    best_total,
+                    best_deliver_only,
+                )
+            return [], best_total, best_deliver_only
+
+        timed_checks = [
+            ("CH09", "GRADO_CHAR_AMELIA", (8, 2)),
+            ("CH09", "GRADO_CHAR_DUESSEL", (2, 3)),
+            ("CH10", "GRADO_CHAR_AMELIA", (2, 1)),
+            ("CH10", "GRADO_CHAR_AMELIA", (14, 1)),
+            ("CH18", "GRADO_CHAR_CORMAG", (16, 10)),
+            ("CH18X", "GRADO_CHAR_AMELIA", (9, 2)),
+            ("CH18X", "GRADO_CHAR_AMELIA", (9, 10)),
+        ]
+        for ch_key, char_name, dst_xy in timed_checks:
+            u = _find_unit(ch_key, char_name, "FACTION_ID_BLUE")
+            self.assertEqual(
+                _check_timed_route(
+                    ch_key, str(u["class"]), (int(u["x"]), int(u["y"])), dst_xy, end_turn_by_ch[ch_key]
+                ),
+                [],
+            )
+
+        # CH-15: derive Tana & Envoy positions from parsed units and model full pickup + temple delivery before Turn 9.
+        ch15_tana = _find_unit("CH15", "GRADO_CHAR_TANA", "FACTION_ID_BLUE")
+        ch15_envoy = _find_unit("CH15", "GRADO_CHAR_CH15_ENVOY", "FACTION_ID_GREEN")
+        ch15_zone_m = re.search(
+            r"\bAREA\s*\([^,]+,\s*EventScr_GradoCh15_TempleArrival\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)",
+            all_ch_data["CH15"][3],
+        )
+        self.assertIsNotNone(ch15_zone_m, "CH15 missing EventScr_GradoCh15_TempleArrival AREA coordinates")
+        zx1, zy1, zx2, zy2 = (int(ch15_zone_m.group(i)) for i in range(1, 5))
+        ch15_zone_tiles = [(zx, zy) for zy in range(zy1, zy2 + 1) for zx in range(zx1, zx2 + 1)]
+        ch15_escort_errs, ch15_total_t, ch15_deliver_only_t = _check_escort_pickup_and_delivery(
+            "CH15",
+            str(ch15_tana["class"]),
+            (int(ch15_tana["x"]), int(ch15_tana["y"])),
+            (int(ch15_envoy["x"]), int(ch15_envoy["y"])),
+            ch15_zone_tiles,
+            end_turn_by_ch["CH15"],
+        )
+        self.assertEqual(ch15_escort_errs, [])
+        self.assertIsNotNone(ch15_total_t)
+        self.assertIsNotNone(ch15_deliver_only_t)
+        # Negative control: arriving on the Blue-Phase ending turn (t_req == end_turn > end_turn - 1) fails closed.
+        ch09_amelia = _find_unit("CH09", "GRADO_CHAR_AMELIA", "FACTION_ID_BLUE")
+        ch09_t = _min_turns(
+            all_ch_data["CH09"][0], str(ch09_amelia["class"]), int(ch09_amelia["x"]), int(ch09_amelia["y"]), 8, 2
+        )
+        self.assertIsNotNone(ch09_t)
+        self.assertTrue(
+            _check_timed_route(
+                "CH09", str(ch09_amelia["class"]), (int(ch09_amelia["x"]), int(ch09_amelia["y"])), (8, 2), int(ch09_t)
+            )
+        )
+        # Negative control: CH-15 deadline that fits only the carrying leg (end_turn = deliver_only + 1)
+        # fails closed once pickup travel + Rescue is modeled.
+        self.assertGreater(int(ch15_total_t), int(ch15_deliver_only_t))
+        over_budget_errs, _, _ = _check_escort_pickup_and_delivery(
+            "CH15",
+            str(ch15_tana["class"]),
+            (int(ch15_tana["x"]), int(ch15_tana["y"])),
+            (int(ch15_envoy["x"]), int(ch15_envoy["y"])),
+            ch15_zone_tiles,
+            int(ch15_deliver_only_t) + 1,
+        )
+        self.assertTrue(over_budget_errs)
+
+        # Escort units must be rescuable by deployed mounted/flying allies (Con <= Aid)
+        for esc_char, esc_cls, carrier_char, carrier_cls in (
+            ("GRADO_CHAR_CH11_GRAIN_WAGON", "CLASS_CIVILIAN_M1", "GRADO_CHAR_CORMAG", "CLASS_WYVERN_RIDER"),
+            ("GRADO_CHAR_CH15_ENVOY", "CLASS_BISHOP", "GRADO_CHAR_TANA", "CLASS_FALCON_KNIGHT"),
+            ("GRADO_CHAR_CH16_EVACUEE", "CLASS_CIVILIAN_M1", "GRADO_CHAR_CORMAG", "CLASS_WYVERN_RIDER"),
+        ):
+            con, _ = _unit_con_aid(esc_char, esc_cls)
+            _, aid = _unit_con_aid(carrier_char, carrier_cls)
+            self.assertLessEqual(con, aid, f"{esc_char} Con {con} exceeds {carrier_char} Aid {aid}")
+
+        # 5. Pre-fix negative controls proving every fixed chapter-design bug fails closed
+        def _mutate_unit(
+            ch_key: str, arr_name: str, idx: int, patch: dict[str, object]
+        ) -> list[str]:
+            bt, uas, le, txt = all_ch_data[ch_key]
+            matched = 0
+            mut = []
+            for nm, us in uas:
+                new_us = []
+                for i, u in enumerate(us):
+                    if nm == arr_name and i == idx:
+                        matched += 1
+                        new_us.append({**u, **patch})
+                    else:
+                        new_us.append(dict(u))
+                mut.append((nm, new_us))
+            self.assertEqual(matched, 1, f"_mutate_unit did not match {ch_key}.{arr_name}[{idx}]")
+            return _audit_chapter_feasibility(ch_key, bt, mut, le, txt)
+
+        # CH-01 reported bug: X2 at (15,7) AI_B_04 destroys Village 2 on Turn 2 before player/Amelia; X1 at (7,4) AI_B_04 destroys V1 Turn 1 & V2 Turn 2
+        e_ch01_x2 = _mutate_unit("CH01", "sGradoCh01EnemiesNormal", 1, {"x": 15, "y": 7, "ai": ["AI_A_00", "AI_B_04", "0", "0"]})
+        self.assertTrue(any("(11,7)" in e and "Turn 2" in e for e in e_ch01_x2), e_ch01_x2)
+        e_ch01_x1 = _mutate_unit("CH01", "sGradoCh01EnemiesNormal", 0, {"x": 7, "y": 4, "ai": ["AI_A_00", "AI_B_04", "0", "0"]})
+        self.assertTrue(any("(5,4)" in e and "Turn 1" in e for e in e_ch01_x1), e_ch01_x1)
+
+        # CH-04: Bael at (16,8) & Mercenary at (10,2) AI_A_00 (even with AI_B_03!) one-shot unreachable CIV-02/CIV-03/Rein on Turn 1
+        e_ch04_bael = _mutate_unit("CH04", "sGradoCh04EnemiesNormal", 5, {"x": 16, "y": 8})
+        self.assertTrue(any("GRADO_CHAR_CH04_CIV_03" in e or "GRADO_CHAR_REIN" in e for e in e_ch04_bael), e_ch04_bael)
+        e_ch04_merc = _mutate_unit("CH04", "sGradoCh04EnemiesNormal", 1, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+        self.assertTrue(any("GRADO_CHAR_CH04_CIV_02" in e for e in e_ch04_merc), e_ch04_merc)
+        e_ch04_merc_a0_b3 = _mutate_unit("CH04", "sGradoCh04EnemiesNormal", 1, {"ai": ["AI_A_00", "AI_B_03", "0", "0"]})
+        self.assertTrue(any("GRADO_CHAR_CH04_CIV_02" in e for e in e_ch04_merc_a0_b3), e_ch04_merc_a0_b3)
+
+        # CH-09, CH-10, CH-11, CH-13, CH-14, CH-16, CH-18, CH-FINAL pre-fix regressions
+        self.assertTrue(_mutate_unit("CH09", "sGradoCh09Enemies", 0, {"x": 4, "y": 3}))
+        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 0, {"x": 2, "y": 6}))
+        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 1, {"x": 14, "y": 6}))
+        self.assertTrue(_mutate_unit("CH11", "sGradoCh11Enemies", 0, {"x": 8, "y": 4}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 0, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 0, {"ai": ["AI_A_00", "AI_B_03", "0", "0"]}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 2, {"x": 12, "y": 4}))
+        self.assertTrue(_mutate_unit("CH14", "sGradoCh14Enemies", 0, {"x": 11, "y": 5}))
+        self.assertTrue(_mutate_unit("CH14", "sGradoCh14HostileExtra", 0, {"x": 14, "y": 7}))
+        self.assertTrue(_mutate_unit("CH16", "sGradoCh16RetainedDataExtra", 0, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]}))
+        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 0, {"x": 6, "y": 10}))
+        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 1, {"x": 13, "y": 10}))
+        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5}))
+        e_chfinal_gorgon = _mutate_unit("CHFINAL", "sGradoChFinalWitnessWave", 0, {"x": 5, "y": 5, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+        self.assertTrue(any("[Normal]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_gorgon), e_chfinal_gorgon)
+        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalMartyrWave", 0, {"x": 14, "y": 9}))
+
+        # Per-stage autolevel variance/rounding lethal-threshold negative control:
+        # A level-6 autoleveled Fighter (base Pow 5, growth 55, Iron Axe Mt 8) has floored combined
+        # growth int(55*5/100)=2 -> Pow 7 -> 7+8-0=15 < 16 HP, whereas GetAutoleveledStatIncrease's
+        # max roll (tot=275, var_max=68-34=34 -> eff=309 -> ceil=4) yields Pow 9 -> 9+8=17 >= 16 HP.
+        e_autolv_roll = _mutate_unit(
+            "CH04",
+            "sGradoCh04EnemiesNormal",
+            0,
+            {"class": "CLASS_FIGHTER", "level": 6, "autolevel": True, "x": 4, "y": 2, "items": ["ITEM_AXE_IRON"], "ai": ["AI_A_00", "AI_B_00", "0", "0"]},
+        )
+        self.assertTrue(any("[Normal]" in e and "GRADO_CHAR_CH04_CIV_01" in e for e in e_autolv_roll), e_autolv_roll)
+
+        # Chest-theft race & AiGetChestUnlockItemSlot negative controls (CH-05 Lyon Box chest at (8,2)):
+        # 1) Lockpick + CA_STEAL Thief or Chest Key unit with <5 items next to (8,2) fails closed.
+        e_chest_thief = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_THIEF", "x": 8, "y": 3, "items": ["ITEM_SWORD_IRON", "ITEM_LOCKPICK"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertTrue(any("chest (8,2)" in e for e in e_chest_thief), e_chest_thief)
+        e_chest_key = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_BRIGAND", "x": 8, "y": 3, "items": ["ITEM_AXE_IRON", "ITEM_CHESTKEY"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertTrue(any("chest (8,2)" in e for e in e_chest_key), e_chest_key)
+        # 2) Non-steal class with only Lockpick, or Thief with full 5-item inventory, cannot loot chests.
+        e_chest_no_steal = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_BRIGAND", "x": 8, "y": 3, "items": ["ITEM_AXE_IRON", "ITEM_LOCKPICK"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertEqual(e_chest_no_steal, [])
+        e_chest_full_inv = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_THIEF", "x": 8, "y": 3, "items": ["ITEM_SWORD_IRON", "ITEM_LOCKPICK", "ITEM_VULNERARY", "ITEM_VULNERARY", "ITEM_VULNERARY"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertEqual(e_chest_full_inv, [])
+
+        # CH-02 CENTRAL opening-event Green conversion negative controls:
+        # Reverting OATHSWORN Fighter to (10,3)/AI_A_00 or INGRID_THIEF to (10,6) fails closed under CENTRAL.
+        e_ch02_fighter = _mutate_unit(
+            "CH02",
+            "sGradoCh02EnemyUnitsNormal",
+            0,
+            {"x": 10, "y": 3, "ai": ["AI_A_00", "AI_B_00", "0", "0"]},
+        )
+        self.assertTrue(any("CH02/CENTRAL" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_fighter), e_ch02_fighter)
+        e_ch02_thief = _mutate_unit(
+            "CH02",
+            "sGradoCh02EnemyUnitsNormal",
+            2,
+            {"x": 10, "y": 6},
+        )
+        self.assertTrue(any("CH02/CENTRAL" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_thief), e_ch02_thief)
+
+        # IA_BRAVE lethal-boundary negative control:
+        # Non-autoleveled Lv1 Thief (Pow 3, Spd 9, Con 6) with ITEM_SWORD_BRAVE (Mt 9, Wt 12 -> AS 3)
+        # against CH-04 CIV-01 (16 HP, Def 0, Spd 0, Hoplon Shield negating crit):
+        # 1 strike = 12 < 16 HP (non-doubling: AS 3 - 0 < 4), while IA_BRAVE doubles hits to 24 >= 16 HP.
+        self.assertIn("ITEM_HOPLON_SHIELD", item_by_id)
+        ch04_bt, ch04_uas, ch04_le, ch04_txt = all_ch_data["CH04"]
+        brave_uas = []
+        brave_hits = 0
+        for nm, us in ch04_uas:
+            new_us = []
+            for i, u in enumerate(us):
+                u2 = dict(u)
+                if nm == "sGradoCh04NpcUnits" and i == 0:
+                    u2["items"] = ["ITEM_HOPLON_SHIELD"]
+                    brave_hits += 1
+                if nm == "sGradoCh04EnemiesNormal" and i == 0:
+                    u2.update({"class": "CLASS_THIEF", "level": 1, "autolevel": False, "x": 6, "y": 4, "items": ["ITEM_SWORD_BRAVE"], "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+                    brave_hits += 1
+                new_us.append(u2)
+            brave_uas.append((nm, new_us))
+        self.assertEqual(brave_hits, 2)
+        e_brave = _audit_chapter_feasibility("CH04", ch04_bt, brave_uas, ch04_le, ch04_txt)
+        self.assertTrue(any("ITEM_SWORD_BRAVE" in e and "GRADO_CHAR_CH04_CIV_01" in e for e in e_brave), e_brave)
+
+        # Crit-only lethal-boundary negative control (plus IA_NEGATE_CRIT verification):
+        # Non-autoleveled Lv1 Soldier (Pow 3, Skl 0, Spd 1, Con 6) with ITEM_LANCE_KILLER (Mt 10, Wt 9, Crit 30 -> AS 0)
+        # vs CH-04 CIV-01 (16 HP, Def 0, Lck 0, Spd 0): non-crit = 13 < 16 HP (1 hit), crit = 39 >= 16 HP -> FAILS.
+        # Adding ITEM_HOPLON_SHIELD (IA_NEGATE_CRIT) to CIV-01 drops effective crit to 0 -> < 16 HP -> PASSES.
+        e_crit_only = _mutate_unit(
+            "CH04",
+            "sGradoCh04EnemiesNormal",
+            0,
+            {"class": "CLASS_SOLDIER", "level": 1, "autolevel": False, "x": 6, "y": 4, "items": ["ITEM_LANCE_KILLER"], "ai": ["AI_A_00", "AI_B_00", "0", "0"]},
+        )
+        self.assertTrue(any("ITEM_LANCE_KILLER" in e and "GRADO_CHAR_CH04_CIV_01" in e for e in e_crit_only), e_crit_only)
+        hoplon_uas = []
+        hoplon_hits = 0
+        for nm, us in ch04_uas:
+            new_us = []
+            for i, u in enumerate(us):
+                u2 = dict(u)
+                if nm == "sGradoCh04NpcUnits" and i == 0:
+                    u2["items"] = ["ITEM_HOPLON_SHIELD"]
+                    hoplon_hits += 1
+                if nm == "sGradoCh04EnemiesNormal" and i == 0:
+                    u2.update({"class": "CLASS_SOLDIER", "level": 1, "autolevel": False, "x": 6, "y": 4, "items": ["ITEM_LANCE_KILLER"], "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+                    hoplon_hits += 1
+                new_us.append(u2)
+            hoplon_uas.append((nm, new_us))
+        self.assertEqual(hoplon_hits, 2)
+        self.assertEqual(_audit_chapter_feasibility("CH04", ch04_bt, hoplon_uas, ch04_le, ch04_txt), [])
+
+        # Eclipse (WPN_EFFECT_HPHALVE) odd-HP (7 -> 4) & 1-HP (1 -> 1 lethal) boundary controls:
+        eclipse_atk = {
+            "char": "GRADO_CHAR_CH04_GUARD_TROOP",
+            "class": "CLASS_DRUID",
+            "faction": "FACTION_ID_RED",
+            "level": 1,
+            "autolevel": False,
+            "x": 6,
+            "y": 4,
+            "items": ["ITEM_DARK_ECLIPSE"],
+            "ai": ["AI_A_00", "AI_B_00", "0", "0"],
+        }
+        civ01 = next(u for nm, us in ch04_uas if nm == "sGradoCh04NpcUnits" for u in us)
+        self.assertEqual(_max_one_round_dmg("CH04", eclipse_atk, civ01, "Normal", 0, 7), (4, "ITEM_DARK_ECLIPSE"))
+        self.assertEqual(_max_one_round_dmg("CH04", eclipse_atk, civ01, "Normal", 0, 1), (1, "ITEM_DARK_ECLIPSE"))
+
+        # Easy shared-array cohort negative controls:
+        # Shared enemy arrays (CH-FINAL Draco Zombie & CH-02 Easy Thief under CENTRAL) must fail under [Easy].
+        e_chfinal_easy = _mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5})
+        self.assertTrue(any("[Easy]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_easy), e_chfinal_easy)
+        e_ch02_easy_thief = _mutate_unit("CH02", "sGradoCh02EnemyUnitsEasy", 1, {"x": 10, "y": 6})
+        self.assertTrue(any("CH02/CENTRAL" in e and "[Easy]" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_easy_thief), e_ch02_easy_thief)
 
 
 if __name__ == "__main__":

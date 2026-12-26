@@ -606,6 +606,16 @@ static int read_perm_flag(struct mCore * core, int flag_num)
     return (byte >> (idx % 8)) & 1;
 }
 
+/* Exact FE8 src/eventinfo.c:CheckChapterFlag bit layout. */
+static int read_chapter_flag(struct mCore * core, int flag_num)
+{
+    if (flag_num <= 0)
+        return 0;
+    int idx = flag_num - 1;
+    uint8_t byte = rd8(core, gSym.gChapterFlagBits + (uint32_t)(idx / 8));
+    return (byte >> (idx % 8)) & 1;
+}
+
 static uint8_t bm_map_unit_get(struct mCore * core, int x, int y)
 {
     uint32_t row_tbl = rd32(core, gSym.gBmMapUnit);
@@ -3056,6 +3066,25 @@ static bool combat_survives_intervening_counter(
         out_ohko, out_orko, out_counter, out_post_foe_hp, out_eff_dmg, NULL, NULL);
 }
 
+/* Exact FE8 src/bmbattle.c:ComputeBattleUnitAttack effectiveness multiplier:
+ * Sacred Twins use 2x weapon might against monsters; all other effective weapons use 3x. */
+static int effective_weapon_mult(uint8_t item_id)
+{
+    switch (item_id) {
+    case 0x3Eu: /* ITEM_ANIMA_EXCALIBUR */
+    case 0x85u: /* ITEM_SWORD_SIEGLINDE */
+    case 0x87u: /* ITEM_LIGHT_IVALDI */
+    case 0x8Eu: /* ITEM_LANCE_VIDOFNIR */
+    case 0x91u: /* ITEM_SWORD_AUDHULMA */
+    case 0x92u: /* ITEM_LANCE_SIEGMUND */
+    case 0x93u: /* ITEM_AXE_GARM */
+    case 0x94u: /* ITEM_BOW_NIDHOGG */
+        return 2;
+    default:
+        return 3;
+    }
+}
+
 /* Shared medicine self-heal scorer used by BOTH legal_act_one_unit and
  * ally_finisher_action_admissible so finisher lookahead never credits a wounded
  * medicine-holding ally whose self-heal action can preempt or outscore its attack. */
@@ -3065,7 +3094,7 @@ static int compute_unit_medicine_heal_score(
     int my_hp, int my_max_hp, int terr_bonus, int ep_dmg, int ep_cnt,
     int * out_use_slot)
 {
-    int heal_thresh = is_amelia ? 75 : ((ch_idx >= 18) ? 68 : ((my_max_hp >= 38) ? 55 : 65));
+    int heal_thresh = is_amelia ? 75 : ((ch_idx >= 18) ? 72 : ((my_max_hp >= 38) ? 55 : 65));
     if (!wi->has_heal_item || my_hp > (my_max_hp * heal_thresh) / 100)
         return -2000000000;
     if (out_use_slot)
@@ -3200,7 +3229,7 @@ static bool eval_unit_attack_option(
     }
     int mt = ws->might + wta;
     if (ws->eff_ptr && jid_in_rom_list(core, ws->eff_ptr, ejid))
-        mt *= 3;
+        mt *= effective_weapon_mult(ws->id);
     int hit_dmg = my_pow + ws->pow_bonus + mt - (ws->negate_def ? 0 : (ws->is_magic ? eres : edef));
     if (hit_dmg < 0)
         hit_dmg = 0;
@@ -3225,7 +3254,7 @@ static bool eval_unit_attack_option(
         const struct WeaponSlot * ew0 = &ewi.weapons[0];
         int emt = ew0->might;
         if (ew0->eff_ptr && jid_in_rom_list(core, ew0->eff_ptr, my_jid))
-            emt *= 3;
+            emt *= effective_weapon_mult(ew0->id);
         int def_st = ew0->negate_def ? 0 : (ew0->is_magic ? my_res : my_def);
         if (terr == 0x0Au || terr == 0x1Fu) def_st += 2;
         else if (terr == 0x0Cu || terr == 0x1Du) def_st += 1;
@@ -3304,6 +3333,8 @@ static bool eval_unit_attack_option(
         return false;
     if (ch_idx >= 18 && (is_full || ch_idx > 18 || ch17_phantoms_left > 1)
         && (my_pid == PID_DUESSEL || my_pid == PID_CORMAG || my_max_hp < 36) && risk >= my_hp - 4)
+        return false;
+    if (ch_idx == 11 && !is_full && my_pid == PID_CORMAG && my_hp <= 32)
         return false;
     if (ch_idx == 21 && !is_boss && ejid == 0x65u && !orko && !ally_finish) {
         if (abs(x - obj->tx) + abs(y - obj->ty) <= 2)
@@ -3725,8 +3756,39 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             }
         }
         if (already_carrying_escort) {
-            gx = (ch_idx == 12) ? 17 : 14;
-            gy = (ch_idx == 12) ? 6  : 5;
+            /* Release escort-delivery pinning only after the ROM's own delivery event has
+             * latched EVFLAG_TMP(22) / GRADO_FLAG_CH11_GRAIN_SAFE (ch11) or
+             * GRADO_FLAG_CH15_ENVOY_SAFE (ch15 perm flag 294; CH-15 shares EVFLAG_TMP(22)
+             * with MidNegotiation, so chapter flag 22 must not be checked on ch15). */
+            bool delivered = (ch_idx == 12 && (read_chapter_flag(core, 22) != 0 || read_chapter_flag(core, 10) != 0))
+                          || (ch_idx == 16 && read_perm_flag(core, 294) != 0);
+            if (delivered) {
+                already_carrying_escort = false;
+            } else {
+                int zx1 = (ch_idx == 12) ? 17 : 14;
+                int zx2 = (ch_idx == 12) ? 19 : 16;
+                int zy1 = (ch_idx == 12) ? 5  : 4;
+                int zy2 = (ch_idx == 12) ? 7  : 6;
+                int best_zd = 9999;
+                gx = (ch_idx == 12) ? 17 : 14;
+                gy = (ch_idx == 12) ? 6  : 5;
+                for (int zy = zy1; zy <= zy2; ++zy) {
+                    for (int zx = zx1; zx <= zx2; ++zx) {
+                        if (obj->kind == 2 && zx == obj->tx && zy == obj->ty)
+                            continue;
+                        if (get_unit_terrain_mov_cost(core, unit, bm_map_terrain_get(core, zx, zy)) <= 0)
+                            continue;
+                        if (bm_map_unit_get(core, zx, zy) == 0 || (zx == ux && zy == uy)) {
+                            int zd = abs(zx - ux) + abs(zy - uy);
+                            if (zd < best_zd) {
+                                best_zd = zd;
+                                gx = zx;
+                                gy = zy;
+                            }
+                        }
+                    }
+                }
+            }
             escort_npc = 0;
         } else if (someone_carrying) {
             escort_npc = 0;
@@ -3787,7 +3849,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     if (ch_idx == 18 && carrying_amelia) {
         gx = 4;
         gy = 13;
-    } else if (ch_idx == 21 && my_pid == PID_DUESSEL && my_hp < 35) {
+    } else if (((ch_idx == 18 && is_full) || ch_idx == 21) && my_pid == PID_DUESSEL && my_hp < 35) {
         int best_hd = 9999;
         for (int hi = 0; hi < 62; ++hi) {
             uint32_t hu = gSym.gUnitArrayBlue + (uint32_t)hi * UNIT_STRIDE;
@@ -3882,7 +3944,8 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     memset(&best_plan, 0, sizeof(best_plan));
     uint64_t cur_res_mask = io_reserved_finisher_mask ? *io_reserved_finisher_mask : 0ULL;
 
-    bool is_fragile_support = (!wi.has_weapon || (my_max_hp < 24 && my_def < 8));
+    bool is_fragile_support = (!wi.has_weapon || (my_max_hp < 24 && my_def < 8)
+                               || (ch_idx == 18 && is_full && wi.has_heal_staff && my_max_hp < 34));
     bool enforce_bound_finish = (forced_finish && forced_finish->valid && forced_finish->foe_unit != 0
                                  && rd32(core, forced_finish->foe_unit) != 0
                                  && !(rd32(core, forced_finish->foe_unit + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN))
@@ -4193,7 +4256,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                     /* Allow sturdy 5-Mov foot fighters to step through Krahl's 3-range Longbow zone. */
                     ep_w = 80;
                     gd_w = 2200;
-                } else if (ch_idx == 18 && my_pid == PID_DUESSEL && ep_dmg < my_hp - 10) {
+                } else if (ch_idx == 18 && !is_full && my_pid == PID_DUESSEL && ep_dmg < my_hp - 10) {
                     /* Ensure Duessel engages isolated west Caellach on Turn 1 instead of pulling him east. */
                     gd_w = 1400;
                 }

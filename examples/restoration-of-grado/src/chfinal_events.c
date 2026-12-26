@@ -49,7 +49,7 @@ static const struct UnitDefinition sGradoChFinalMedNpc[] = {
 };
 
 static const struct UnitDefinition sGradoChFinalEnemies[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_DRACO_ZOMBIE, .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 6,  .yPosition = 5, .items = { ITEM_MONSTER_WRETCHAIR }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_DRACO_ZOMBIE, .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 4,  .yPosition = 4, .items = { ITEM_MONSTER_WRETCHAIR }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_CYCLOPS,      .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 13, .yPosition = 5, .items = { ITEM_AXE_SILVER },        .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_BOSS_DREAM,       .classIndex = CLASS_NECROMANCER,  .allegiance = FACTION_ID_RED, .level = 20, .xPosition = 10, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_DARK_NAGLFAR, ITEM_DARK_NOSFERATU }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
@@ -57,7 +57,7 @@ static const struct UnitDefinition sGradoChFinalEnemies[] = {
 
 /* Individual named-flag consequence waves (FEAT-DREAM-READ, NOT an aggregate score!): */
 static const struct UnitDefinition sGradoChFinalWitnessWave[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_GORGON,  .allegiance = FACTION_ID_RED, .level = 13, .autolevel = TRUE, .xPosition = 5,  .yPosition = 5, .items = { ITEM_MONSTER_SHADOWSHT }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_GORGON,  .allegiance = FACTION_ID_RED, .level = 13, .autolevel = TRUE, .xPosition = 4,  .yPosition = 2, .items = { ITEM_MONSTER_SHADOWSHT }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 static const struct UnitDefinition sGradoChFinalAbandonWave[] = {
@@ -69,7 +69,7 @@ static const struct UnitDefinition sGradoChFinalDataNode[] = {
     { 0 },
 };
 static const struct UnitDefinition sGradoChFinalMartyrWave[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_PALADIN, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 14, .yPosition = 9, .items = { ITEM_LANCE_SPEAR },       .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_PALADIN, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 15, .yPosition = 5, .items = { ITEM_LANCE_SPEAR },       .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { 0 },
 };
 

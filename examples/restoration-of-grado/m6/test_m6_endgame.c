@@ -1459,10 +1459,10 @@ static void RunTestChFinalDreamAndEndings(void)
     EXPECT(dream != NULL && dream->maxHP == 72 && dream->pow == 24 && dream->skl == 20 && dream->spd == 18 && dream->lck == 0 && dream->def == 22 && dream->res == 22);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC) == NULL); /* MED == REFUSE cancels med NPCs! */
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 6); /* 2 base + 4 flag waves! */
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,  5,  5) == 1);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,  4,  2) == 1);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,   14, 5) == 1);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,  10, 4) == 1);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_PALADIN, 14, 9) == 1);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_PALADIN, 15, 5) == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_WITNESS, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ABANDON, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_DATA, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -1488,10 +1488,10 @@ static void RunTestChFinalDreamAndEndings(void)
         EXPECT(sTestCharData[GRADO_CHAR_CHFINAL_ECHO_FOE].nameTextId < 3414);
     }
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 2); /* base only */
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,  5,  5) == 0);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,  4,  2) == 0);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,   14, 5) == 0);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,  10, 4) == 0);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_PALADIN, 14, 9) == 0);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_PALADIN, 15, 5) == 0);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_WITNESS, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 0);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ABANDON, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 0);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_DATA,    GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 0);
@@ -1528,10 +1528,10 @@ static void RunTestChFinalDreamAndEndings(void)
         EXPECT(fMedRef == (cIdx == 3 ? 1 : 0));
         EXPECT(fMar    == (cIdx == 4 ? 1 : 0));
 
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,  5,  5) == (cIdx == 0 ? 1 : 0));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,  4,  2) == (cIdx == 0 ? 1 : 0));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,   14, 5) == (cIdx == 1 ? 1 : 0));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,  10, 4) == (cIdx == 2 ? 1 : 0));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_PALADIN, 14, 9) == (cIdx == 4 ? 1 : 0));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_PALADIN, 15, 5) == (cIdx == 4 ? 1 : 0));
         EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == (cIdx == 3 ? 2 : 3));
 
         medNpc = GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC);

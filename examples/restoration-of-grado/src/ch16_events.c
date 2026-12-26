@@ -57,7 +57,7 @@ static const struct UnitDefinition sGradoCh16Enemies[] = {
 };
 
 static const struct UnitDefinition sGradoCh16RetainedDataExtra[] = {
-    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_GORGON, .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHADOWSHT }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_GORGON, .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHADOWSHT }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 
