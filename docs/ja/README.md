@@ -17,6 +17,7 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 
 | やりたいこと | 参照先 |
 | --- | --- |
+| この GitHub テンプレートから独自プロジェクトを始める | [`quickstart.md`](quickstart.md#テンプレートから独自プロジェクトを開始する), [`../project_selection.md`](../project_selection.md), [`../config_identity.md`](../config_identity.md) |
 | 初めてプロジェクトをビルドする | [`quickstart.md`](quickstart.md) |
 | 実際にサポートされている範囲（ホスト・ツールチェイン・ターゲット）を確認する | [`framework-support.md`](framework-support.md) |
 | ソースコードを読む前に全体アーキテクチャを把握する | [`architecture.md`](architecture.md) |
@@ -53,6 +54,13 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | 将来のバージョン間移行ガイドを作成する | [`../release-migration-template.md`](../release-migration-template.md) |
 
 ## 学習パス
+
+**テンプレートから独自のゲーム／改造 ROM を始める（下流プロジェクト作者）:**
+1. [`quickstart.md`](quickstart.md#テンプレートから独自プロジェクトを開始する) — **Use this template**（`gh repo create --template`）でリポジトリを作成し、ベースラインの起動検証を行う。
+2. [`../config_identity.md`](../config_identity.md) と [`../save_format.md`](../save_format.md) — 独自の `EXPANSION_ROM_TITLE`、ゲームコード、バージョン、および `EXPANSION_SAVE_COMPAT_EPOCH` を設定する。
+3. [`../project_selection.md`](../project_selection.md) — リポジトリ直接編集か、`examples/<name>/project.mk` を使う分離 `FE8_PROJECT` プロファイルかを選ぶ。
+4. [`generated_data_tutorial.md`](generated_data_tutorial.md)、[`../asset_manifest.md`](../asset_manifest.md)、[`starter_features.md`](starter_features.md)、および [`localization.md`](localization.md) — ゲームデータ・アセット・メカニクス・対応言語を作成する。
+5. [`debugtools.md`](debugtools.md) と [`gba-playtest.md`](gba-playtest.md) — 決定論的シナリオを用いてデバッグ・検証をクリーンに行う。
 
 **新規コントリビューター（モダンフレームワーク、大半のケース）:**
 1. [`quickstart.md`](quickstart.md) — 導入してビルドと起動検証を行う。

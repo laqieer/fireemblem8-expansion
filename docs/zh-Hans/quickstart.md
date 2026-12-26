@@ -21,6 +21,60 @@
   脚本仅针对这些包管理器自动安装依赖；其他环境仍可手动安装后运行。
 - 约 2.5 GB 可用磁盘空间，首次完整构建最长约需 15 分钟。
 
+## 使用本模板仓库创建自己的项目
+
+`laqieer/fireemblem8-expansion` 已设置为 **GitHub 模板仓库**。如果你希望构建自己的
+《火焰之纹章：圣魔之光石》改版、原创战役或机制作品，请从模板创建独立仓库，
+而无需 Fork（仅在向 `fireemblem8-expansion` 反馈贡献代码时才需要 Fork — 参见
+[`CONTRIBUTING.md`](CONTRIBUTING.md)）：
+
+1. **创建你的项目仓库：**
+   - **GitHub 网页端：** 打开
+     **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+     （或在 GitHub 仓库页点击 **Use this template → Create a new repository**），
+     选择归属账号和仓库名，然后连同子模块一起克隆：
+     ```bash
+     git clone --recurse-submodules <your-repo-url>
+     cd <your-repo-dir>
+     ```
+   - **GitHub CLI (`gh`)：** 一条命令创建并克隆，随后初始化子模块（如需私有仓库，
+     可将 `--public` 替换为 `--private`）：
+     ```bash
+     gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone
+     cd my-fe8-project
+     git submodule update --init --recursive
+     ```
+2. **验证基线构建：** 运行下文“一键安装与构建”中的 `./scripts/quickstart.sh`，
+   自动安装现代工具链与 libmGBA，确认初始 ROM 能正常编译并通过启动验证。
+3. **设置项目身份与存档兼容性：** 编辑 `config.mk`，修改 `EXPANSION_ROM_TITLE`、
+   `EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE`、`EXPANSION_ROM_REVISION`
+   及 `EXPANSION_VERSION_*`。如果项目调整了存档结构体布局或标志位/数据块语义，
+   请递增 `EXPANSION_SAVE_COMPAT_EPOCH`，确保来自其他构建的存档被安全识别而非误读
+   （参见 [`../config_identity.md`](../config_identity.md) 与
+   [`../save_format.md`](../save_format.md)）。可选功能开关、道具 ID 上限、
+   ROM 容量（启用除英语外的真实语言时需使用 `32M`）与语言选项可通过 `./configure` 持久化。
+4. **选择项目源码组织方式：**
+   - *直接修改仓库源码：* 直接在模板生成的仓库中编辑 `src/data/*.json`、`texts/`、
+     `texts/expansion/`、`assets/` 与 `src/`。
+   - *使用隔离的 `FE8_PROJECT` 配置：* 保持框架核心文件不变，将你替换的数据表、
+     C 提供方、文本目录、字体与资源放置在 `examples/<name>/` 下并编写
+     `examples/<name>/project.mk`，通过 `make FE8_PROJECT=<name>` 或
+     `./configure --with-project=<name>` 构建
+     （参见 [`../project_selection.md`](../project_selection.md) 及内置示例
+     [`../../examples/restoration-of-grado/README.md`](../../examples/restoration-of-grado/README.md)）。
+5. **保持干净的仓库历史并按需同步框架更新：**
+   - 切勿提交受版权保护的 ROM、ELF、SRAM 存档、即时存档、补丁或生成的
+     `.lz`/`.4bpp`/`.8bpp`/`.gbapal` 产物 — 可通过
+     `python3 scripts/artifact_guard.py --revision HEAD` 校验。
+   - 由于模板仓库以全新的单提交历史起步，若日后希望拉取框架上游改进，可添加远程分支并
+     按需 cherry-pick 或合并：
+     ```bash
+     git remote add framework https://github.com/laqieer/fireemblem8-expansion.git
+     git fetch framework
+     ```
+   - 项目成型后，欢迎将其添加到
+     **[基于 Fire Emblem 8 Expansion 构建的项目列表](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-ZH)**。
+
 ## 一键安装与构建
 
 在仓库根目录执行：
