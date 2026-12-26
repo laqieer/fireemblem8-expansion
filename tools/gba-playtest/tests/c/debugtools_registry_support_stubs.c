@@ -75,7 +75,7 @@ enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)
     return DEBUGTOOLS_OK;
 }
 
-void DebugToolsDiagnostics_EndSession(int forced)
+void __attribute__((weak)) DebugToolsDiagnostics_EndSession(int forced)
 {
     (void)forced;
 }

@@ -209,6 +209,23 @@ def _build_scenario_data(config: str, include_enabled_probes: bool) -> dict[str,
         ]
     )
 
+    if config == "debug":
+        # Open DebugTools hub via SELECT+R on Map Player Phase, switch to Page 2 (R),
+        # move down 3 rows to Built-in Action #11 (Unit Stat Editor), select with A,
+        # confirm clean teardown + editor open, exit with B, and verify map cursor moves.
+        frames.extend(
+            [
+                {"start": 4020, "end": 4024, "keys": ["SELECT", "R"]},
+                {"start": 4060, "end": 4064, "keys": ["R"]},
+                {"start": 4095, "end": 4099, "keys": ["DOWN"]},
+                {"start": 4115, "end": 4119, "keys": ["DOWN"]},
+                {"start": 4135, "end": 4139, "keys": ["DOWN"]},
+                {"start": 4160, "end": 4164, "keys": ["A"]},
+                {"start": 4240, "end": 4244, "keys": ["B"]},
+                {"start": 4300, "end": 4306, "keys": ["LEFT"]},
+            ]
+        )
+
     # Struct Unit size is 0x48; field offsets (include/bmunit.h):
     #   0x08 level (s8), 0x12 maxHP (s8), 0x13 curHP (s8), 0x14 pow (s8).
     # In Prologue Turn 1, Eirika is slot 0x02 (gUnitArrayBlue[1] at +0x48)
@@ -251,15 +268,24 @@ def _build_scenario_data(config: str, include_enabled_probes: bool) -> dict[str,
                 {"address": "gDebugToolsProbe+0x00", "size": 4},  # hubOpenCount
             ]
         )
+        if config == "debug":
+            common_probes.append({"address": "sRegistryState+0x00", "size": 4})  # sHubActive
 
-    checkpoint_specs = (
+    checkpoint_specs = [
         ("before-open", 3520),
         ("after-reentrant-open", 3618),
         ("after-blue-edits", 3768),
         ("after-red-edits", 3895),
         ("after-close", 3940),
         ("after-post-close-cursor", 3995),
-    )
+    ]
+    if config == "debug":
+        checkpoint_specs.extend(
+            [
+                ("after-hub-handoff-open", 4215),
+                ("after-hub-handoff-close", 4340),
+            ]
+        )
 
     return {
         "schema_version": 1,
@@ -457,6 +483,33 @@ def _verify_runtime(
             "enabled post-close map cursor did not respond to RIGHT: "
             f"close_x={en_close['gBmSt+0x14']} after_x={en_cursor['gBmSt+0x14']}"
         )
+
+    if config == "debug":
+        en_hub_open = _probe_map(en["after-hub-handoff-open"])
+        en_hub_close = _probe_map(en["after-hub-handoff-close"])
+        if (
+            en_hub_open["gDebugToolsProbe+0x00"] != 2
+            or en_hub_open["sRegistryState+0x00"] != 0
+            or en_hub_open["gExpansionUnitStatDebugMenuProbe+0x00"] != 2
+            or en_hub_open["gExpansionUnitStatDebugMenuProbe+0x20"] != 1
+        ):
+            raise UnitStatDebugMenuCheckError(
+                f"debug hub -> Unit Stat Editor handoff open unexpected: {en_hub_open}"
+            )
+        if (
+            en_hub_close["gExpansionUnitStatDebugMenuProbe+0x04"] != 2
+            or en_hub_close["gExpansionUnitStatDebugMenuProbe+0x20"] != 0
+            or en_hub_close["sRegistryState+0x00"] != 0
+            or en_hub_close["gBmSt+0x14"] != en_cursor["gBmSt+0x14"] - 1
+        ):
+            raise UnitStatDebugMenuCheckError(
+                f"debug hub -> Unit Stat Editor close/map restore unexpected: {en_hub_close}"
+            )
+        if en["before-open"]["sram_hash"] != en["after-hub-handoff-close"]["sram_hash"]:
+            raise UnitStatDebugMenuCheckError(
+                "debug hub -> Unit Stat Editor handoff mutated SRAM: "
+                f"{en['before-open']['sram_hash']} != {en['after-hub-handoff-close']['sram_hash']}"
+            )
 
     # Disabled negative control: identical input leaves Blue & Red RAM stats completely unchanged!
     dis_before = _probe_map(dis["before-open"])

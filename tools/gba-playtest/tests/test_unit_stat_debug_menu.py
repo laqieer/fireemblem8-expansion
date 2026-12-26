@@ -387,6 +387,37 @@ class UnitStatDebugMenuHostExecutionTests(unittest.TestCase):
             )
             self.assertIn("UNIT_STAT_DEBUG_MENU_HOST_TEST: PASS", run_res.stdout)
 
+    def test_hub_to_unit_stat_editor_handoff_and_context_gating(self) -> None:
+        c_dir = ROOT / "tools" / "gba-playtest" / "tests" / "c"
+        handoff_driver = c_dir / "unit_stat_debug_menu_hub_handoff_driver.c"
+        for feature_flag, expected_banner in (
+            ("1", "UNIT_STAT_HUB_HANDOFF_HOST_TEST (ENABLED): PASS"),
+            ("0", "UNIT_STAT_HUB_HANDOFF_HOST_TEST (DISABLED): PASS"),
+        ):
+            with self.subTest(feature_flag=feature_flag):
+                with tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp)
+                    defines = [
+                        "FE8_EXPANSION_MODERN_BUILD=1",
+                        "FE8_EXPANSION_DEBUG=1",
+                        "FE8_EXPANSION_DEBUGTOOLS_ENABLED=1",
+                        f"FE8_EXPANSION_UNIT_STAT_DEBUG_MENU={feature_flag}",
+                    ]
+                    objs = [
+                        self._compile(work, ROOT / "src" / "debugtools_registry.c", "registry.o", defines),
+                        self._compile(work, ROOT / "src" / "debugtools_tools.c", "tools.o", defines),
+                        self._compile(work, ROOT / "src" / "debugtools_diag.c", "diag.o", defines),
+                        self._compile(work, c_dir / "debugtools_tools_host_stubs.c", "tools_stubs.o", defines),
+                        self._compile(work, c_dir / "debugtools_registry_support_stubs.c", "support_stubs.o", defines),
+                        self._compile(work, handoff_driver, "handoff_driver.o", defines),
+                    ]
+                    exe = work / f"unit_stat_hub_handoff_{feature_flag}"
+                    link_res = _run([HOST_CC, "-no-pie", *[str(o) for o in objs], "-o", str(exe)])
+                    self.assertEqual(link_res.returncode, 0, link_res.stdout + link_res.stderr)
+                    run_res = _run([str(exe)])
+                    self.assertEqual(run_res.returncode, 0, run_res.stdout + run_res.stderr)
+                    self.assertIn(expected_banner, run_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

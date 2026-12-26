@@ -4314,11 +4314,15 @@ static u8 DebugToolsActions_UnitStatEditorSelected(
     (void)menu;
     (void)item;
 
+#if !FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    return MENU_ACT_SND6B;
+#else
     if (DebugToolsDiagnostics_GetSessionContext() != DEBUGTOOLS_DIAG_CONTEXT_MAP)
         return MENU_ACT_SND6B;
 
     DebugTools_QueueUnitStatEditorOpen();
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
+#endif
 }
 
 CONST_DATA static struct DebugToolsAction sUnitStatEditorAction = {
