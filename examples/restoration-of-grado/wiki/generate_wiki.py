@@ -773,6 +773,17 @@ def render_characters_stats(g: data_loader.GradoGameData, locale: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def fmt_expected_stats(stats: dict[str, float], cls: dict, default_cap: int = 20) -> str:
+    cells = []
+    for stat in ("hp", "pow", "skl", "spd", "lck", "def", "res"):
+        cap = 30 if stat == "lck" else int(cls.get("max", {}).get(stat, default_cap))
+        value = f"{stats[stat]:.1f}"
+        if stats[stat] >= cap:
+            value = rf"$\color{{green}}{{{value}}}$"
+        cells.append(value)
+    return " | ".join(cells)
+
+
 def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
     u = i18n.UI[locale]
     sec1 = {"zh-Hans": "1. 全 26 名角色成长率一览（%）", "en": "1. Character Growth Rates (%)", "ja": "1. 全26キャラ成長率一覧（%）"}[locale]
@@ -799,6 +810,10 @@ def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
         "",
         f"## {sec2}",
         "",
+        {"zh-Hans": "绿色数值表示已达到最终职业的能力上限（幸运上限为30）。",
+         "en": "Green values have reached the final class's stat cap (Luck caps at 30).",
+         "ja": "緑色の数値は最終クラスの能力上限に達しています（幸運の上限は30）。"}[locale],
+        "",
         f"| {u['tbl_char']} | {u['tbl_class']} | {u['tbl_hp']} | {u['tbl_pow']} | {u['tbl_skl']} | {u['tbl_spd']} | {u['tbl_lck']} | {u['tbl_def']} | {u['tbl_res']} |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
@@ -811,7 +826,7 @@ def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
             lbl = f"{fmt_class(g, pc.join_class, locale)} (Lv.20)"
             lines.append(
                 f"| **{esc_md(pc.names[locale])}** | {esc_md(lbl)} | "
-                f"{exp['hp']:.1f} | {exp['pow']:.1f} | {exp['skl']:.1f} | {exp['spd']:.1f} | {exp['lck']:.1f} | {exp['def']:.1f} | {exp['res']:.1f} |"
+                f"{fmt_expected_stats(exp, cls_obj)} |"
             )
         elif pc.join_class == "CLASS_RECRUIT":
             # Amelia: derive all 2-step Trainee -> Tier 1 -> Tier 2 routes dynamically from gPromoJidLut
@@ -830,7 +845,7 @@ def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
                     lbl = f"{fmt_class(g, mid, locale)} → {fmt_class(g, fin, locale)} (10/20/20)"
                     lines.append(
                         f"| **{esc_md(pc.names[locale])}** | {esc_md(lbl)} | "
-                        f"{fexp['hp']:.1f} | {fexp['pow']:.1f} | {fexp['skl']:.1f} | {fexp['spd']:.1f} | {fexp['lck']:.1f} | {fexp['def']:.1f} | {fexp['res']:.1f} |"
+                        f"{fmt_expected_stats(fexp, fin_cls, 30)} |"
                     )
         else:
             lv_pre = max(0, 20 - pc.join_level)
@@ -839,7 +854,7 @@ def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
                 exp = compute_expected_stats(g, pc, None, lv_pre, 0)
                 lines.append(
                     f"| **{esc_md(pc.names[locale])}** | {esc_md(fmt_class(g, pc.join_class, locale))} (Lv.20) | "
-                    f"{exp['hp']:.1f} | {exp['pow']:.1f} | {exp['skl']:.1f} | {exp['spd']:.1f} | {exp['lck']:.1f} | {exp['def']:.1f} | {exp['res']:.1f} |"
+                    f"{fmt_expected_stats(exp, cls_obj)} |"
                 )
             else:
                 for tgt in branches:
@@ -850,7 +865,7 @@ def render_characters_growths(g: data_loader.GradoGameData, locale: str) -> str:
                     lbl = f"{t_label} (20/20)"
                     lines.append(
                         f"| **{esc_md(pc.names[locale])}** | {esc_md(lbl)} | "
-                        f"{exp['hp']:.1f} | {exp['pow']:.1f} | {exp['skl']:.1f} | {exp['spd']:.1f} | {exp['lck']:.1f} | {exp['def']:.1f} | {exp['res']:.1f} |"
+                        f"{fmt_expected_stats(exp, g.classes_by_id[tgt], 30)} |"
                     )
     lines.extend(["", "---", f"*{u['footer_note']}*"])
     return "\n".join(lines) + "\n"
