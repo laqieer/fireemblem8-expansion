@@ -105,7 +105,8 @@ static void RunScript(struct Proc *p);
 
 static void ResetProcPool(void)
 {
-    memset(sPool, 0, sizeof(sPool));
+    /* Poison non-header payload bytes with 0xA5 so uninitialized proc reuse fails loudly. */
+    memset(sPool, 0xA5, sizeof(sPool));
     memset(sPoolUsed, 0, sizeof(sPoolUsed));
     memset(gProcTreeRootArray, 0, sizeof(gProcTreeRootArray));
     memset(gFaces, 0, sizeof(gFaces));
@@ -127,9 +128,19 @@ static struct Proc *AllocProcHost(const struct ProcCmd *scr, ProcPtr parent)
         if (!sPoolUsed[i])
         {
             sPoolUsed[i] = 1;
-            memset(&sPool[i], 0, sizeof(sPool[i]));
+            /* Match src/proc.c:Proc_Start: initialize ONLY PROC_HEADER fields, not payload! */
             sPool[i].base.proc_script = scr;
             sPool[i].base.proc_scrCur = scr;
+            sPool[i].base.proc_endCb = NULL;
+            sPool[i].base.proc_idleCb = NULL;
+            sPool[i].base.proc_name = NULL;
+            sPool[i].base.proc_parent = NULL;
+            sPool[i].base.proc_child = NULL;
+            sPool[i].base.proc_next = NULL;
+            sPool[i].base.proc_prev = NULL;
+            sPool[i].base.proc_sleepTime = 0;
+            sPool[i].base.proc_mark = 0;
+            sPool[i].base.proc_lockCnt = 0;
             sPool[i].base.proc_flags = HOST_PROC_STARTING;
             /* Match InsertRootProcess / InsertChildProcess in src/proc.c:157-182. */
             if ((uintptr_t)parent < 8)
@@ -1007,6 +1018,23 @@ static void TestStartTalkExtPreservesInheritedFacesForTextShow2(void)
     for (f = 0; f < 20; f++)
         StepFrame(0);
     CHECK(CountActiveFaces() == 0);
+    EndTalk();
+
+    /*
+     * Process-reuse regression (r5059902921): StartFaceAuto reuses a freed sPool[0]
+     * slot whose payload still holds stale/poisoned banimFaceIds without InitTalk;
+     * StartFace must zero banimFaceIds so StartTalkExt does not copy stale IDs!
+     */
+    SetupFaceGfxDataInBanim();
+    StartFaceAuto(2, 208, 80, 0);
+    CHECK(CountActiveFaces() == 1);
+    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 2);
+    StartTalk(1, 1, postRemaMsg);
+    for (f = 0; f < 20; f++)
+        StepFrame(0);
+    CHECK(CountActiveFaces() == 1);
+    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 2);
+    EndTalk();
 }
 
 static void TestOrphanedGFacesFromInitTalkAreEvictedCleanly(void)

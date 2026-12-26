@@ -400,6 +400,15 @@ struct FaceProc* StartFace(int slot, int fid, int x, int y, int disp) {
 
     proc->xPos = x;
     proc->yPos = y;
+#ifndef FE8_ARCHIVAL_BUILD
+    {
+        int i;
+
+        for (i = 0; i < 8; i++) {
+            proc->banimFaceIds[i] = 0;
+        }
+    }
+#endif
 
     if (disp & FACE_DISP_BIT_12) {
         proc->unk_44 = NULL;
