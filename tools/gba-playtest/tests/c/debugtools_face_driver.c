@@ -529,20 +529,25 @@ int main(void)
           "closing viewer must restore prior dispcnt obj_on and obj1dMap");
     CHECK(sFakeLcgRn == 0xCAFEBABEu,
           "closing viewer must restore shared gLCGRNValue so Summon Phantom RNG is untouched");
+    CHECK(sFont.chr_counter == 10,
+          "closing viewer must restore gActiveFont->chr_counter before returning to hub");
 
     /* 4. Map context forced teardown must refresh unit sprites and be idempotent. */
     sDiagContext = DEBUGTOOLS_DIAG_CONTEXT_MAP;
     sQueuedBuilder();
     CHECK(sViewerProcActive == 1 && gDebugToolsFaceViewerProbe.openCount == 2,
           "reopening viewer in Map context must succeed");
+    CHECK(sFont.chr_counter == 10 + 8 * 12,
+          "reopening viewer after clean close must reuse the same textBase without drift");
     DebugTools_CleanupFaceViewer();
     DebugTools_CleanupFaceViewer();
     CHECK(sViewerProcActive == 0
           && gDebugToolsFaceViewerProbe.active == 0
           && gDebugToolsFaceViewerProbe.closeCount == 2
+          && sFont.chr_counter == 10
           && sRefreshUnitSpritesCalls == 1
           && sPrepRestoreObjGfxCalls == 0,
-          "forced cleanup must be idempotent and refresh unit sprites on Map");
+          "forced cleanup must restore chr_counter, be idempotent, and refresh unit sprites on Map");
 
     /* 4b. Prep context teardown must reload overwritten Prep OBJ VRAM. */
     sDiagContext = DEBUGTOOLS_DIAG_CONTEXT_PREP;

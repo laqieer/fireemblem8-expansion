@@ -6,7 +6,7 @@
       "router_absent": {
         "source": "build/expansion-modern-autoplay-strategy-budget/absent-debug.json",
         "elf": "build/expansion-modern-autoplay-strategy-budget/absent-debug-build/debug/aapcs/fireemblem8.elf",
-        "floating_end": 146000676,
+        "floating_end": 146000692,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": false,
           "gExpansionAutoplayStrategies": false,
@@ -16,7 +16,7 @@
       "profiles_disabled": {
         "source": "reports/linker-budget/modern-debug.json",
         "elf": "build/expansion-modern/debug/aapcs/fireemblem8.elf",
-        "floating_end": 146002236,
+        "floating_end": 146002252,
         "shared_router_delta_bytes": 1560,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": true,
@@ -27,7 +27,7 @@
       "references_enabled": {
         "source": "build/expansion-modern-autoplay-strategy-budget/enabled-debug.json",
         "elf": "build/expansion-modern-autoplay-strategy-budget/enabled-debug-build/debug/aapcs/fireemblem8.elf",
-        "floating_end": 146003092,
+        "floating_end": 146003108,
         "reference_incremental_delta_bytes": 856,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": true,

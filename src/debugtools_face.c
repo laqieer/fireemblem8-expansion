@@ -524,6 +524,8 @@ static void DebugToolsFace_CleanupProc(struct DebugToolsFaceViewerProc* proc)
     gLCDControlBuffer.dispcnt.obj_on = proc->savedObjOn;
     gLCDControlBuffer.dispcnt.obj1dMap = proc->savedObj1dMap;
     SetLCGRNValue((s32)proc->savedLcgRn);
+    if (gActiveFont != NULL)
+        gActiveFont->chr_counter = proc->textBase;
 
     ClearBg0Bg1();
     BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
