@@ -913,6 +913,7 @@ MODERN_ALL_SOURCE_GOALS := \
 	expansion-modern-debugtools-timer-check \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
+	expansion-modern-debugtools-face-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -1797,6 +1798,7 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-debugtools-timer-check \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
+	expansion-modern-debugtools-face-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -3325,6 +3327,8 @@ expansion-modern-debugtools-music-check: expansion-modern-debugtools-map-check \
 # horizontal flip, portrait stepping/wraparound, byte-for-byte PAL_OBJ(8)
 # restoration, and zero SRAM mutation in debug builds, while remaining
 # physically omitted from release builds.
+MODERN_DEBUGTOOLS_FACE_EXPECTED_PORTRAIT_COUNT ?= 115
+
 expansion-modern-debugtools-face-check: expansion-modern-boot-preflight expansion-modern-rom
 	@mkdir -p "$(MODERN_OUTPUT_DIR)/debugtools-face-check"
 	"$(PYTHON)" tools/gba-playtest/run_debugtools_face_checks.py \
@@ -3332,7 +3336,7 @@ expansion-modern-debugtools-face-check: expansion-modern-boot-preflight expansio
 		--elf "$(MODERN_ELF)" \
 		--nm "$(MODERN_NM)" \
 		--config "$(MODERN_CONFIG)" \
-		--expected-portrait-count 115 \
+		--expected-portrait-count "$(MODERN_DEBUGTOOLS_FACE_EXPECTED_PORTRAIT_COUNT)" \
 		--out-dir "$(MODERN_OUTPUT_DIR)/debugtools-face-check"
 	@printf 'Modern ROM debugtools-face-check passed: %s (config=%s abi=%s)\n' \
 		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'

@@ -649,6 +649,145 @@ def _verify_prep_atmenu_restore(
     }
 
 
+def _verify_map_player_phase_restore(
+    rom_path: Path,
+    elf_path: Path,
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Prove Face Viewer on live Map Player Phase animates, restores sprites/lock/RNG, and resumes map input."""
+    map_base_path = PLAYTEST_DIR / "scenarios" / "debugtools-map-hub-modern-debug.json"
+    map_base = json.loads(map_base_path.read_text(encoding="utf-8"))
+    frames = [f for f in map_base["frames"] if f["start"] < 10896]
+    frames.extend(
+        [
+            {"start": 10920, "end": 10926, "keys": ["SELECT", "R"]},
+            {"start": 10960, "end": 10964, "keys": ["R"]},
+            {"start": 10990, "end": 10993, "keys": ["DOWN"]},
+            {"start": 11010, "end": 11013, "keys": ["DOWN"]},
+            {"start": 11030, "end": 11033, "keys": ["DOWN"]},
+            {"start": 11050, "end": 11053, "keys": ["DOWN"]},
+            {"start": 11070, "end": 11074, "keys": ["A"]},
+            # Sample live talking mouth across frames 11095..11130, then exit B -> B.
+            {"start": 11145, "end": 11149, "keys": ["B"]},
+            {"start": 11190, "end": 11194, "keys": ["B"]},
+            # Move map cursor RIGHT to prove live player interaction restored.
+            {"start": 11245, "end": 11251, "keys": ["RIGHT"]},
+        ]
+    )
+    probes: list[dict[str, Any]] = [
+        {"address": "gDebugToolsFaceViewerProbe+0x00", "size": 4},
+        {"address": "gDebugToolsFaceViewerProbe+0x04", "size": 4},
+        {"address": "gDebugToolsFaceViewerProbe+0x08", "size": 4},
+        {"address": "sRegistryState+0x00", "size": 4},
+        {"address": "gBmSt+0x01", "size": 1},   # gBmSt.lock
+        {"address": "gBmSt+0x14", "size": 2},   # gBmSt.playerCursor.x
+        {"address": "gLCGRNValue", "size": 4},
+    ]
+    for vram_addr in (0x060163A0, 0x060163B0, 0x060163C0, 0x060167A0, 0x060167B0, 0x060167C0):
+        probes.append({"address": f"0x{vram_addr:08x}", "size": 4})
+    for pal_off in range(0x300, 0x320, 4):
+        probes.append({"address": f"gPaletteBuffer+0x{pal_off:03x}", "size": 4})
+
+    checkpoints: list[dict[str, Any]] = [
+        {"name": "map-before", "frame": 10896, "framebuffer": False, "sram_hash": True, "probes": probes},
+    ]
+    for idx in range(8):
+        checkpoints.append(
+            {
+                "name": f"map-talk-{idx}",
+                "frame": 11095 + idx * 5,
+                "framebuffer": False,
+                "sram_hash": False,
+                "probes": probes,
+            }
+        )
+    checkpoints.extend(
+        [
+            {"name": "map-viewer-closed", "frame": 11170, "framebuffer": False, "sram_hash": True, "probes": probes},
+            {"name": "map-after-close", "frame": 11230, "framebuffer": False, "sram_hash": True, "probes": probes},
+            {"name": "map-after-cursor", "frame": 11270, "framebuffer": False, "sram_hash": True, "probes": probes},
+        ]
+    )
+
+    scenario_data = {
+        "schema_version": 1,
+        "name": "debugtools-face-viewer-map-player-phase-restore",
+        "description": "Issue #635 live Map Player Phase Face Viewer animation and restoration check.",
+        "frames": frames,
+        "checkpoints": checkpoints,
+    }
+    backend = out_dir / "gba-playtest-backend"
+    gba_playtest.build_backend(backend)
+    scenario = gba_playtest.parse_scenario_data(
+        scenario_data,
+        source=f"debugtools-face-viewer-map:{rom_path.name}",
+        symbol_resolver=ElfSymbolResolver(elf_path),
+    )
+    capture = gba_playtest.capture(
+        rom_path,
+        scenario,
+        backend_path=backend,
+        work_dir=out_dir,
+    )
+    cps = {cp["name"]: cp for cp in capture["checkpoints"]}
+    p = {name: _probe_map(cp) for name, cp in cps.items()}
+
+    if p["map-talk-0"]["gDebugToolsFaceViewerProbe+0x08"] != 1:
+        raise FaceViewerCheckError("Face Viewer did not open on Map Player Phase")
+    map_talk_vrams = {_vram_mouth_tuple(p[f"map-talk-{i}"]) for i in range(8)}
+    nonzero_map_talk = {v for v in map_talk_vrams if any(w != 0 for w in v)}
+    if len(nonzero_map_talk) < 2:
+        raise FaceViewerCheckError(
+            f"Map Player Phase Face Viewer did not animate >= 2 distinct Talk mouth VRAM frames: {len(nonzero_map_talk)}"
+        )
+
+    before = p["map-before"]
+    viewer_closed = p["map-viewer-closed"]
+    after_close = p["map-after-close"]
+    after_cursor = p["map-after-cursor"]
+    if (
+        viewer_closed["gDebugToolsFaceViewerProbe+0x08"] != 0
+        or viewer_closed["gDebugToolsFaceViewerProbe+0x04"] != 1
+        or viewer_closed["sRegistryState+0x00"] != 1
+    ):
+        raise FaceViewerCheckError(f"Map Player Phase Face Viewer close->hub state unexpected: {viewer_closed}")
+    if _pal_obj8_tuple(before) != _pal_obj8_tuple(viewer_closed):
+        raise FaceViewerCheckError("Map Player Phase PAL_OBJ(8) not restored byte-for-byte on Face Viewer exit")
+    if (
+        after_close["gDebugToolsFaceViewerProbe+0x08"] != 0
+        or after_close["gDebugToolsFaceViewerProbe+0x04"] != 1
+        or after_close["sRegistryState+0x00"] != 0
+    ):
+        raise FaceViewerCheckError(f"Map Player Phase Hub close state unexpected: {after_close}")
+    if after_close["gBmSt+0x01"] != before["gBmSt+0x01"]:
+        raise FaceViewerCheckError(
+            f"Map Player Phase gBmSt.lock not restored: before={before['gBmSt+0x01']} after={after_close['gBmSt+0x01']}"
+        )
+    if before["gLCGRNValue"] != viewer_closed["gLCGRNValue"]:
+        raise FaceViewerCheckError(
+            f"Map Player Phase gLCGRNValue not restored: before=0x{before['gLCGRNValue']:08x} after=0x{viewer_closed['gLCGRNValue']:08x}"
+        )
+    if after_cursor["gBmSt+0x14"] != after_close["gBmSt+0x14"] + 1:
+        raise FaceViewerCheckError(
+            f"Map Player Phase cursor did not respond to RIGHT after Face Viewer exit: "
+            f"close_x={after_close['gBmSt+0x14']} after_x={after_cursor['gBmSt+0x14']}"
+        )
+    if (
+        cps["map-before"]["sram_hash"] != cps["map-after-close"]["sram_hash"]
+        or cps["map-before"]["sram_hash"] != cps["map-after-cursor"]["sram_hash"]
+    ):
+        raise FaceViewerCheckError("Map Player Phase Face Viewer mutated SRAM")
+
+    return {
+        "map_distinct_talk_mouth_vram_frames": len(nonzero_map_talk),
+        "map_lock_restored": after_close["gBmSt+0x01"],
+        "map_cursor_moved_right": [after_close["gBmSt+0x14"], after_cursor["gBmSt+0x14"]],
+        "map_pal_obj8_restored_exact": True,
+        "map_lcg_rn_restored_exact": True,
+        "map_sram_unchanged": cps["map-after-cursor"]["sram_hash"],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", required=True, type=Path)
@@ -674,6 +813,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             if args.title_open_frame == 600:
                 summary["prep_atmenu_restore"] = _verify_prep_atmenu_restore(
+                    args.rom,
+                    args.elf,
+                    args.out_dir,
+                )
+                summary["map_player_phase_restore"] = _verify_map_player_phase_restore(
                     args.rom,
                     args.elf,
                     args.out_dir,
