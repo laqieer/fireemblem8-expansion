@@ -146,9 +146,9 @@ int main(void)
     struct MenuProc saveStateMenu;
     u8 rc;
 
-    /* --- Registration: five actions, ids 5-9, deterministic order. ---- */
+    /* --- Registration: six actions, ids 5-9 and 11, deterministic order. ---- */
     DebugTools_RegisterExtendedToolActions();
-    CHECK(DebugTools_GetRegisteredCount() == 5, "expected exactly 5 extended tool actions registered");
+    CHECK(DebugTools_GetRegisteredCount() == 6, "expected exactly 6 extended tool actions registered");
     CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "opening the tools-focused hub must succeed");
     CHECK(gDebugToolsToolsHostStub_LastMenuDef == &gDebugToolsHubMenuDef,
           "the initial menu must be the real debug hub");
@@ -163,10 +163,12 @@ int main(void)
     CHECK(action != NULL && action->id == 8 && strcmp(action->label, "RNG Inspect") == 0, "action 3 must be RNG Inspect (id 8)");
     action = DebugTools_GetRegisteredAction(4);
     CHECK(action != NULL && action->id == 9 && strcmp(action->label, "Save State") == 0, "action 4 must be Save State (id 9)");
+    action = DebugTools_GetRegisteredAction(5);
+    CHECK(action != NULL && action->id == 11 && strcmp(action->label, "Unit Stat Editor") == 0, "action 5 must be Unit Stat Editor (id 11)");
 
     /* Idempotent: a repeat call must not grow the registry. */
     DebugTools_RegisterExtendedToolActions();
-    CHECK(DebugTools_GetRegisteredCount() == 5, "a repeat DebugTools_RegisterExtendedToolActions call must not grow the registry");
+    CHECK(DebugTools_GetRegisteredCount() == 6, "a repeat DebugTools_RegisterExtendedToolActions call must not grow the registry");
 
     /* ================= 1. Cursor-selected unit editor =============== */
 

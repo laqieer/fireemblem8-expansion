@@ -8,11 +8,15 @@ documented in [`docs/unit_stat_debug_menu.md`](../unit_stat_debug_menu.md).
 ## TC-UNITSTAT-001: Tweak Blue, Red, Green, and 4P unit stats in RAM on the live map
 
 - **Feature / originating issue:** `map-unit-stat-debug-menu` /
-  [#578](https://github.com/laqieer/fireemblem8-expansion/issues/578).
-- **Supported configuration or artifact:** modern AAPCS `debug` and `release`
-  source builds configured with `--enable-unit-stat-debug-menu` /
-  `EXPANSION_UNIT_STAT_DEBUG_MENU=1`, compared against matching
-  `EXPANSION_UNIT_STAT_DEBUG_MENU=0` negative controls.
+  [#578](https://github.com/laqieer/fireemblem8-expansion/issues/578) and
+  [#634](https://github.com/laqieer/fireemblem8-expansion/issues/634).
+- **Supported configuration or artifact:** unified modern AAPCS `debug`
+  source builds (`MODERN_CONFIG=debug`, `-debug.bps`, where
+  `EXPANSION_UNIT_STAT_DEBUG_MENU` defaults to `1` alongside the Debug Tools
+  hub) and modern AAPCS `release` source builds configured with
+  `--enable-unit-stat-debug-menu` / `EXPANSION_UNIT_STAT_DEBUG_MENU=1`,
+  compared against matching `EXPANSION_UNIT_STAT_DEBUG_MENU=0` negative
+  controls.
 - **Prerequisites and clean starting state:** repository root with the modern
   ARM toolchain, host C compiler, and libmGBA backend. Use a clean temporary
   SRAM fixture when testing manually; do not overwrite personal saves.

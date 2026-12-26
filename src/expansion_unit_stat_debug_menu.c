@@ -89,6 +89,15 @@ struct ExpansionUnitStatDebugMenuState
     struct ExpansionUnitStatSnapshot snapshot;
 };
 
+struct ExpansionUnitStatDebugMenuProc
+{
+    PROC_HEADER;
+    struct ExpansionUnitStatDebugMenuState state;
+};
+
+typedef char ExpansionUnitStatDebugMenuProcFitsProcSlot[
+    sizeof(struct ExpansionUnitStatDebugMenuProc) <= sizeof(struct Proc) ? 1 : -1];
+
 struct ExpansionUnitStatFactionRange
 {
     u8 firstSlot;
@@ -102,10 +111,8 @@ static const struct ExpansionUnitStatFactionRange sFactionRanges[4] = {
     { UNIT_SLOT_PURPLE_FIRST, UNIT_SLOT_PURPLE_LAST }
 };
 
-EWRAM_DATA struct ExpansionUnitStatDebugMenuProbe
+SECTION("debugtools_contributor_data") struct ExpansionUnitStatDebugMenuProbe
     gExpansionUnitStatDebugMenuProbe = { 0 };
-EWRAM_DATA static struct ExpansionUnitStatDebugMenuState
-    sUnitStatMenuState = { 0 };
 
 static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc);
 static void ExpansionUnitStatDebugMenu_OnEnd(ProcPtr proc);
@@ -117,6 +124,13 @@ static struct ProcCmd CONST_DATA sProcScr_ExpansionUnitStatDebugMenu[] = {
     PROC_REPEAT(ExpansionUnitStatDebugMenu_OnLoop),
     PROC_END
 };
+
+static struct ExpansionUnitStatDebugMenuProc*
+ExpansionUnitStatDebugMenu_FindProc(void)
+{
+    return (struct ExpansionUnitStatDebugMenuProc*)Proc_Find(
+        sProcScr_ExpansionUnitStatDebugMenu);
+}
 
 static int ExpansionUnitStatDebugMenu_IsValidSlotNumber(int slot)
 {
@@ -302,41 +316,46 @@ static struct Unit* ExpansionUnitStatDebugMenu_ResolveInitialTarget(void)
     return NULL;
 }
 
-static struct Unit* ExpansionUnitStatDebugMenu_RevalidateActiveUnit(void)
+static struct Unit* ExpansionUnitStatDebugMenu_RevalidateActiveUnit(
+    const struct ExpansionUnitStatDebugMenuState* state)
 {
     struct Unit* unit;
 
-    if (!sUnitStatMenuState.active)
+    if (state == NULL || !state->active)
         return NULL;
 
-    unit = GetUnit(sUnitStatMenuState.activeSlot);
-    if (!ExpansionUnitStatDebugMenu_IsUnitEligible(unit, sUnitStatMenuState.activeSlot))
+    unit = GetUnit(state->activeSlot);
+    if (!ExpansionUnitStatDebugMenu_IsUnitEligible(unit, state->activeSlot))
         return NULL;
 
-    if (UNIT_CHAR_ID(unit) != sUnitStatMenuState.activeCharId
-        || UNIT_CLASS_ID(unit) != sUnitStatMenuState.activeClassId)
+    if (UNIT_CHAR_ID(unit) != state->activeCharId
+        || UNIT_CLASS_ID(unit) != state->activeClassId)
         return NULL;
 
     return unit;
 }
 
-static void ExpansionUnitStatDebugMenu_CaptureSnapshot(const struct Unit* unit)
+static void ExpansionUnitStatDebugMenu_CaptureSnapshot(
+    struct ExpansionUnitStatDebugMenuState* state,
+    const struct Unit* unit)
 {
-    sUnitStatMenuState.snapshot.level = unit->level;
-    sUnitStatMenuState.snapshot.exp = unit->exp;
-    sUnitStatMenuState.snapshot.curHP = unit->curHP;
-    sUnitStatMenuState.snapshot.maxHP = unit->maxHP;
-    sUnitStatMenuState.snapshot.pow = unit->pow;
-    sUnitStatMenuState.snapshot.skl = unit->skl;
-    sUnitStatMenuState.snapshot.spd = unit->spd;
-    sUnitStatMenuState.snapshot.lck = unit->lck;
-    sUnitStatMenuState.snapshot.def = unit->def;
-    sUnitStatMenuState.snapshot.res = unit->res;
-    sUnitStatMenuState.snapshot.conBonus = unit->conBonus;
-    sUnitStatMenuState.snapshot.movBonus = unit->movBonus;
+    state->snapshot.level = unit->level;
+    state->snapshot.exp = unit->exp;
+    state->snapshot.curHP = unit->curHP;
+    state->snapshot.maxHP = unit->maxHP;
+    state->snapshot.pow = unit->pow;
+    state->snapshot.skl = unit->skl;
+    state->snapshot.spd = unit->spd;
+    state->snapshot.lck = unit->lck;
+    state->snapshot.def = unit->def;
+    state->snapshot.res = unit->res;
+    state->snapshot.conBonus = unit->conBonus;
+    state->snapshot.movBonus = unit->movBonus;
 }
 
-static void ExpansionUnitStatDebugMenu_SyncProbeTarget(const struct Unit* unit)
+static void ExpansionUnitStatDebugMenu_SyncProbeTarget(
+    const struct ExpansionUnitStatDebugMenuState* state,
+    const struct Unit* unit)
 {
     if (unit == NULL)
     {
@@ -351,16 +370,18 @@ static void ExpansionUnitStatDebugMenu_SyncProbeTarget(const struct Unit* unit)
     gExpansionUnitStatDebugMenuProbe.activeFaction = (u32)UNIT_FACTION(unit);
     gExpansionUnitStatDebugMenuProbe.activeCharId = UNIT_CHAR_ID(unit);
     gExpansionUnitStatDebugMenuProbe.activeClassId = UNIT_CLASS_ID(unit);
-    gExpansionUnitStatDebugMenuProbe.selectedField = sUnitStatMenuState.selectedField;
+    gExpansionUnitStatDebugMenuProbe.selectedField = state->selectedField;
 }
 
-static void ExpansionUnitStatDebugMenu_BindUnit(struct Unit* unit)
+static void ExpansionUnitStatDebugMenu_BindUnit(
+    struct ExpansionUnitStatDebugMenuState* state,
+    struct Unit* unit)
 {
-    sUnitStatMenuState.activeSlot = (u8)unit->index;
-    sUnitStatMenuState.activeCharId = UNIT_CHAR_ID(unit);
-    sUnitStatMenuState.activeClassId = UNIT_CLASS_ID(unit);
-    ExpansionUnitStatDebugMenu_CaptureSnapshot(unit);
-    ExpansionUnitStatDebugMenu_SyncProbeTarget(unit);
+    state->activeSlot = (u8)unit->index;
+    state->activeCharId = UNIT_CHAR_ID(unit);
+    state->activeClassId = UNIT_CLASS_ID(unit);
+    ExpansionUnitStatDebugMenu_CaptureSnapshot(state, unit);
+    ExpansionUnitStatDebugMenu_SyncProbeTarget(state, unit);
 }
 
 int ExpansionUnitStatDebugMenu_GetFieldBounds(
@@ -764,7 +785,9 @@ static void ExpansionUnitStatDebugMenu_FindRosterIndex(
     *totalOut = total;
 }
 
-static void ExpansionUnitStatDebugMenu_Redraw(struct Unit* unit)
+static void ExpansionUnitStatDebugMenu_Redraw(
+    const struct ExpansionUnitStatDebugMenuState* state,
+    struct Unit* unit)
 {
     static const char* const sFieldLabels[EXPANSION_UNIT_STAT_FIELD_COUNT] = {
         "LV ",
@@ -787,7 +810,7 @@ static void ExpansionUnitStatDebugMenu_Redraw(struct Unit* unit)
     int field;
 
     ExpansionUnitStatDebugMenu_FindRosterIndex(
-        sUnitStatMenuState.activeSlot, &unitPos, &unitTotal);
+        state->activeSlot, &unitPos, &unitTotal);
 
     ExpansionUnitStatDebugMenu_PrintRow(
         UNIT_STAT_MENU_TITLE_Y, "UNIT STAT DEBUG (RAM)");
@@ -820,7 +843,7 @@ static void ExpansionUnitStatDebugMenu_Redraw(struct Unit* unit)
 
     for (field = 0; field < EXPANSION_UNIT_STAT_FIELD_COUNT; ++field)
     {
-        char marker = (field == sUnitStatMenuState.selectedField) ? '>' : ' ';
+        char marker = (field == state->selectedField) ? '>' : ' ';
         int minVal = 0;
         int maxVal = 0;
         int curVal = ExpansionUnitStatDebugMenu_ReadField(
@@ -875,7 +898,9 @@ static void ExpansionUnitStatDebugMenu_Redraw(struct Unit* unit)
         UNIT_STAT_MENU_HELP_Y, "<>:1 A:+5 ST:HL SL:RS B:X");
 }
 
-static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
+static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(
+    struct ExpansionUnitStatDebugMenuState* state,
+    int direction)
 {
     u8 slots[EXPANSION_UNIT_STAT_MAX_MAP_UNITS];
     int count = ExpansionUnitStatDebugMenu_CollectLiveUnitSlots(
@@ -890,7 +915,7 @@ static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
 
     for (i = 0; i < count; ++i)
     {
-        if (slots[i] == sUnitStatMenuState.activeSlot)
+        if (slots[i] == state->activeSlot)
         {
             curIdx = i;
             break;
@@ -902,14 +927,14 @@ static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
     else
         nextIdx = (curIdx + direction + count) % count;
 
-    if (slots[nextIdx] == sUnitStatMenuState.activeSlot)
+    if (slots[nextIdx] == state->activeSlot)
         return NULL;
 
     nextUnit = GetUnit(slots[nextIdx]);
     if (!ExpansionUnitStatDebugMenu_IsUnitEligible(nextUnit, slots[nextIdx]))
         return NULL;
 
-    ExpansionUnitStatDebugMenu_BindUnit(nextUnit);
+    ExpansionUnitStatDebugMenu_BindUnit(state, nextUnit);
     SetCursorMapPosition(nextUnit->xPos, nextUnit->yPos);
     gBmSt.camera.x = GetCameraCenteredX(nextUnit->xPos * 16);
     gBmSt.camera.y = GetCameraCenteredY(nextUnit->yPos * 16);
@@ -922,21 +947,23 @@ static struct Unit* ExpansionUnitStatDebugMenu_SwitchUnit(int direction)
     return nextUnit;
 }
 
-static void ExpansionUnitStatDebugMenu_RestoreSnapshot(struct Unit* unit)
+static void ExpansionUnitStatDebugMenu_RestoreSnapshot(
+    const struct ExpansionUnitStatDebugMenuState* state,
+    struct Unit* unit)
 {
-    unit->level = sUnitStatMenuState.snapshot.level;
-    unit->exp = sUnitStatMenuState.snapshot.exp;
-    unit->maxHP = sUnitStatMenuState.snapshot.maxHP;
-    unit->pow = sUnitStatMenuState.snapshot.pow;
-    unit->skl = sUnitStatMenuState.snapshot.skl;
-    unit->spd = sUnitStatMenuState.snapshot.spd;
-    unit->lck = sUnitStatMenuState.snapshot.lck;
-    unit->def = sUnitStatMenuState.snapshot.def;
-    unit->res = sUnitStatMenuState.snapshot.res;
-    unit->conBonus = sUnitStatMenuState.snapshot.conBonus;
-    unit->movBonus = sUnitStatMenuState.snapshot.movBonus;
+    unit->level = state->snapshot.level;
+    unit->exp = state->snapshot.exp;
+    unit->maxHP = state->snapshot.maxHP;
+    unit->pow = state->snapshot.pow;
+    unit->skl = state->snapshot.skl;
+    unit->spd = state->snapshot.spd;
+    unit->lck = state->snapshot.lck;
+    unit->def = state->snapshot.def;
+    unit->res = state->snapshot.res;
+    unit->conBonus = state->snapshot.conBonus;
+    unit->movBonus = state->snapshot.movBonus;
     UnitCheckStatCaps(unit);
-    SetUnitHp(unit, sUnitStatMenuState.snapshot.curHP);
+    SetUnitHp(unit, state->snapshot.curHP);
 
     gExpansionUnitStatDebugMenuProbe.resetCount++;
     gExpansionUnitStatDebugMenuProbe.lastOutcome =
@@ -944,16 +971,17 @@ static void ExpansionUnitStatDebugMenu_RestoreSnapshot(struct Unit* unit)
 }
 
 static void ExpansionUnitStatDebugMenu_CleanupDisplay(
+    struct ExpansionUnitStatDebugMenuState* state,
     enum ExpansionUnitStatDebugOutcome closeOutcome,
     int countClose)
 {
     int displayOwnedByOther;
 
-    if (!sUnitStatMenuState.active)
+    if (state == NULL || !state->active)
         return;
 
-    sUnitStatMenuState.active = 0;
-    sUnitStatMenuState.entryComboHeld = 0;
+    state->active = 0;
+    state->entryComboHeld = 0;
     gExpansionUnitStatDebugMenuProbe.active = 0;
 
     /* SetupDebugFontForBG(0, 0) uploads into VRAM 0x5800-0x5FFF, overlapping
@@ -970,17 +998,17 @@ static void ExpansionUnitStatDebugMenu_CleanupDisplay(
 
     if (!displayOwnedByOther)
     {
-        gPaletteBuffer[PAL_BACKDROP_OFFSET] = sUnitStatMenuState.savedBackdropColor;
-        gPaletteBuffer[2] = sUnitStatMenuState.savedFontColor;
+        gPaletteBuffer[PAL_BACKDROP_OFFSET] = state->savedBackdropColor;
+        gPaletteBuffer[2] = state->savedFontColor;
         EnablePaletteSync();
 
-        gLCDControlBuffer.bg0cnt = sUnitStatMenuState.savedBg0Cnt;
-        gLCDControlBuffer.dispcnt.bg0_on = sUnitStatMenuState.savedBg0On;
-        gLCDControlBuffer.dispcnt.bg1_on = sUnitStatMenuState.savedBg1On;
+        gLCDControlBuffer.bg0cnt = state->savedBg0Cnt;
+        gLCDControlBuffer.dispcnt.bg0_on = state->savedBg0On;
+        gLCDControlBuffer.dispcnt.bg1_on = state->savedBg1On;
         BG_SetPosition(
-            0, sUnitStatMenuState.savedBg0Offset.x, sUnitStatMenuState.savedBg0Offset.y);
+            0, state->savedBg0Offset.x, state->savedBg0Offset.y);
         BG_SetPosition(
-            1, sUnitStatMenuState.savedBg1Offset.x, sUnitStatMenuState.savedBg1Offset.y);
+            1, state->savedBg1Offset.x, state->savedBg1Offset.y);
 
         ClearBg0Bg1();
 
@@ -1004,15 +1032,17 @@ static void ExpansionUnitStatDebugMenu_CleanupDisplay(
 
 static void ExpansionUnitStatDebugMenu_OnEnd(ProcPtr proc)
 {
-    (void)proc;
+    struct ExpansionUnitStatDebugMenuProc* menuProc = proc;
 
-    if (sUnitStatMenuState.active)
+    if (menuProc != NULL && menuProc->state.active)
         ExpansionUnitStatDebugMenu_CleanupDisplay(
-            EXPANSION_UNIT_STAT_OUTCOME_CLOSED, 1);
+            &menuProc->state, EXPANSION_UNIT_STAT_OUTCOME_CLOSED, 1);
 }
 
 static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
 {
+    struct ExpansionUnitStatDebugMenuProc* menuProc = proc;
+    struct ExpansionUnitStatDebugMenuState* state = &menuProc->state;
     struct Unit* unit;
     u16 newKeys = gKeyStatusPtr->newKeys;
     u16 repeatedKeys = gKeyStatusPtr->repeatedKeys;
@@ -1023,34 +1053,34 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
     {
         gExpansionUnitStatDebugMenuProbe.rejectCount++;
         ExpansionUnitStatDebugMenu_CleanupDisplay(
-            EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT, 1);
+            state, EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT, 1);
         Proc_Break(proc);
         return;
     }
 
-    unit = ExpansionUnitStatDebugMenu_RevalidateActiveUnit();
+    unit = ExpansionUnitStatDebugMenu_RevalidateActiveUnit(state);
     if (unit == NULL)
     {
         gExpansionUnitStatDebugMenuProbe.rejectCount++;
         ExpansionUnitStatDebugMenu_CleanupDisplay(
-            EXPANSION_UNIT_STAT_OUTCOME_REJECTED_STALE, 1);
+            state, EXPANSION_UNIT_STAT_OUTCOME_REJECTED_STALE, 1);
         Proc_Break(proc);
         return;
     }
 
     /* Latch out the entry chord until released so SELECT+A on open cannot
      * trigger A (+5) or SELECT (reset) on the immediately following frame. */
-    if (sUnitStatMenuState.entryComboHeld)
+    if (state->entryComboHeld)
     {
         if ((heldKeys & entryMask) == 0)
-            sUnitStatMenuState.entryComboHeld = 0;
+            state->entryComboHeld = 0;
         return;
     }
 
     /* Repeated entry chord while already open is a reentrant no-op, never A (+5). */
     if ((heldKeys & entryMask) == entryMask && (newKeys & entryMask) != 0)
     {
-        sUnitStatMenuState.entryComboHeld = 1;
+        state->entryComboHeld = 1;
         ExpansionUnitStatDebugMenu_Open();
         return;
     }
@@ -1066,54 +1096,52 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
     {
         PlaySoundEffect(SONG_SE_SYS_WINDOW_CANSEL1);
         ExpansionUnitStatDebugMenu_CleanupDisplay(
-            EXPANSION_UNIT_STAT_OUTCOME_CLOSED, 1);
+            state, EXPANSION_UNIT_STAT_OUTCOME_CLOSED, 1);
         Proc_Break(proc);
         return;
     }
 
     if (newKeys & L_BUTTON)
     {
-        unit = ExpansionUnitStatDebugMenu_SwitchUnit(-1);
+        unit = ExpansionUnitStatDebugMenu_SwitchUnit(state, -1);
         if (unit != NULL)
         {
             PlaySoundEffect(SONG_SE_SYS_CURSOR_LR1);
-            ExpansionUnitStatDebugMenu_Redraw(unit);
+            ExpansionUnitStatDebugMenu_Redraw(state, unit);
         }
         return;
     }
 
     if (newKeys & R_BUTTON)
     {
-        unit = ExpansionUnitStatDebugMenu_SwitchUnit(1);
+        unit = ExpansionUnitStatDebugMenu_SwitchUnit(state, 1);
         if (unit != NULL)
         {
             PlaySoundEffect(SONG_SE_SYS_CURSOR_LR1);
-            ExpansionUnitStatDebugMenu_Redraw(unit);
+            ExpansionUnitStatDebugMenu_Redraw(state, unit);
         }
         return;
     }
 
     if (repeatedKeys & DPAD_UP)
     {
-        sUnitStatMenuState.selectedField =
-            (u8)((sUnitStatMenuState.selectedField + EXPANSION_UNIT_STAT_FIELD_COUNT - 1)
+        state->selectedField =
+            (u8)((state->selectedField + EXPANSION_UNIT_STAT_FIELD_COUNT - 1)
                  % EXPANSION_UNIT_STAT_FIELD_COUNT);
-        gExpansionUnitStatDebugMenuProbe.selectedField =
-            sUnitStatMenuState.selectedField;
+        gExpansionUnitStatDebugMenuProbe.selectedField = state->selectedField;
         PlaySoundEffect(SONG_SE_SYS_CURSOR_UD1);
-        ExpansionUnitStatDebugMenu_Redraw(unit);
+        ExpansionUnitStatDebugMenu_Redraw(state, unit);
         return;
     }
 
     if (repeatedKeys & DPAD_DOWN)
     {
-        sUnitStatMenuState.selectedField =
-            (u8)((sUnitStatMenuState.selectedField + 1)
+        state->selectedField =
+            (u8)((state->selectedField + 1)
                  % EXPANSION_UNIT_STAT_FIELD_COUNT);
-        gExpansionUnitStatDebugMenuProbe.selectedField =
-            sUnitStatMenuState.selectedField;
+        gExpansionUnitStatDebugMenuProbe.selectedField = state->selectedField;
         PlaySoundEffect(SONG_SE_SYS_CURSOR_UD1);
-        ExpansionUnitStatDebugMenu_Redraw(unit);
+        ExpansionUnitStatDebugMenu_Redraw(state, unit);
         return;
     }
 
@@ -1121,11 +1149,11 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
     {
         if (ExpansionUnitStatDebugMenu_ApplyFieldDelta(
                 unit,
-                (enum ExpansionUnitStatDebugField)sUnitStatMenuState.selectedField,
+                (enum ExpansionUnitStatDebugField)state->selectedField,
                 -1) == EXPANSION_UNIT_STAT_OUTCOME_APPLIED)
         {
             PlaySoundEffect(SONG_SE_SYS_CURSOR_LR1);
-            ExpansionUnitStatDebugMenu_Redraw(unit);
+            ExpansionUnitStatDebugMenu_Redraw(state, unit);
         }
         return;
     }
@@ -1134,11 +1162,11 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
     {
         if (ExpansionUnitStatDebugMenu_ApplyFieldDelta(
                 unit,
-                (enum ExpansionUnitStatDebugField)sUnitStatMenuState.selectedField,
+                (enum ExpansionUnitStatDebugField)state->selectedField,
                 1) == EXPANSION_UNIT_STAT_OUTCOME_APPLIED)
         {
             PlaySoundEffect(SONG_SE_SYS_CURSOR_LR1);
-            ExpansionUnitStatDebugMenu_Redraw(unit);
+            ExpansionUnitStatDebugMenu_Redraw(state, unit);
         }
         return;
     }
@@ -1147,11 +1175,11 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
     {
         if (ExpansionUnitStatDebugMenu_ApplyFieldDelta(
                 unit,
-                (enum ExpansionUnitStatDebugField)sUnitStatMenuState.selectedField,
+                (enum ExpansionUnitStatDebugField)state->selectedField,
                 EXPANSION_UNIT_STAT_FAST_STEP) == EXPANSION_UNIT_STAT_OUTCOME_APPLIED)
         {
             PlaySoundEffect(SONG_SE_SYS_WINDOW_SELECT1);
-            ExpansionUnitStatDebugMenu_Redraw(unit);
+            ExpansionUnitStatDebugMenu_Redraw(state, unit);
         }
         return;
     }
@@ -1172,25 +1200,26 @@ static void ExpansionUnitStatDebugMenu_OnLoop(ProcPtr proc)
         gExpansionUnitStatDebugMenuProbe.editedFactionMask |=
             ExpansionUnitStatDebugMenu_FactionBit(UNIT_FACTION(unit));
         PlaySoundEffect(SONG_SE_SYS_WINDOW_SELECT1);
-        ExpansionUnitStatDebugMenu_Redraw(unit);
+        ExpansionUnitStatDebugMenu_Redraw(state, unit);
         return;
     }
 
     if (newKeys & SELECT_BUTTON)
     {
-        ExpansionUnitStatDebugMenu_RestoreSnapshot(unit);
+        ExpansionUnitStatDebugMenu_RestoreSnapshot(state, unit);
         PlaySoundEffect(SONG_SE_SYS_WINDOW_CANSEL1);
-        ExpansionUnitStatDebugMenu_Redraw(unit);
+        ExpansionUnitStatDebugMenu_Redraw(state, unit);
         return;
     }
 }
 
 enum ExpansionUnitStatDebugOutcome ExpansionUnitStatDebugMenu_Open(void)
 {
+    struct ExpansionUnitStatDebugMenuProc* menuProc;
+    struct ExpansionUnitStatDebugMenuState* state;
     struct Unit* unit;
 
-    if (sUnitStatMenuState.active
-        || Proc_Find(sProcScr_ExpansionUnitStatDebugMenu) != NULL)
+    if (ExpansionUnitStatDebugMenu_FindProc() != NULL)
     {
         gExpansionUnitStatDebugMenuProbe.rejectCount++;
         gExpansionUnitStatDebugMenuProbe.lastOutcome =
@@ -1216,19 +1245,29 @@ enum ExpansionUnitStatDebugOutcome ExpansionUnitStatDebugMenu_Open(void)
         return EXPANSION_UNIT_STAT_OUTCOME_REJECTED_EMPTY;
     }
 
-    memset(&sUnitStatMenuState, 0, sizeof(sUnitStatMenuState));
-    sUnitStatMenuState.active = 1;
-    sUnitStatMenuState.entryComboHeld = 1;
-    sUnitStatMenuState.selectedField = EXPANSION_UNIT_STAT_FIELD_LEVEL;
-    sUnitStatMenuState.savedBackdropColor = gPaletteBuffer[PAL_BACKDROP_OFFSET];
-    sUnitStatMenuState.savedFontColor = gPaletteBuffer[2];
-    sUnitStatMenuState.savedBg0On = gLCDControlBuffer.dispcnt.bg0_on;
-    sUnitStatMenuState.savedBg1On = gLCDControlBuffer.dispcnt.bg1_on;
-    sUnitStatMenuState.savedBg0Cnt = gLCDControlBuffer.bg0cnt;
-    sUnitStatMenuState.savedBg0Offset = gLCDControlBuffer.bgoffset[0];
-    sUnitStatMenuState.savedBg1Offset = gLCDControlBuffer.bgoffset[1];
+    menuProc = Proc_Start(sProcScr_ExpansionUnitStatDebugMenu, PROC_TREE_3);
+    if (menuProc == NULL)
+    {
+        gExpansionUnitStatDebugMenuProbe.rejectCount++;
+        gExpansionUnitStatDebugMenuProbe.lastOutcome =
+            EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT;
+        return EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT;
+    }
 
-    ExpansionUnitStatDebugMenu_BindUnit(unit);
+    state = &menuProc->state;
+    memset(state, 0, sizeof(*state));
+    state->active = 1;
+    state->entryComboHeld = 1;
+    state->selectedField = EXPANSION_UNIT_STAT_FIELD_LEVEL;
+    state->savedBackdropColor = gPaletteBuffer[PAL_BACKDROP_OFFSET];
+    state->savedFontColor = gPaletteBuffer[2];
+    state->savedBg0On = gLCDControlBuffer.dispcnt.bg0_on;
+    state->savedBg1On = gLCDControlBuffer.dispcnt.bg1_on;
+    state->savedBg0Cnt = gLCDControlBuffer.bg0cnt;
+    state->savedBg0Offset = gLCDControlBuffer.bgoffset[0];
+    state->savedBg1Offset = gLCDControlBuffer.bgoffset[1];
+
+    ExpansionUnitStatDebugMenu_BindUnit(state, unit);
 
     EndAllMus();
     EndPlayerPhaseSideWindows();
@@ -1245,14 +1284,7 @@ enum ExpansionUnitStatDebugOutcome ExpansionUnitStatDebugMenu_Open(void)
     gLCDControlBuffer.dispcnt.bg0_on = 1;
     gLCDControlBuffer.dispcnt.bg1_on = 1;
 
-    ExpansionUnitStatDebugMenu_Redraw(unit);
-    if (Proc_Start(sProcScr_ExpansionUnitStatDebugMenu, PROC_TREE_3) == NULL)
-    {
-        gExpansionUnitStatDebugMenuProbe.rejectCount++;
-        ExpansionUnitStatDebugMenu_CleanupDisplay(
-            EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT, 0);
-        return EXPANSION_UNIT_STAT_OUTCOME_REJECTED_CONFLICT;
-    }
+    ExpansionUnitStatDebugMenu_Redraw(state, unit);
 
     gKeyStatusPtr->newKeys = 0;
     gKeyStatusPtr->repeatedKeys = 0;
@@ -1267,15 +1299,11 @@ enum ExpansionUnitStatDebugOutcome ExpansionUnitStatDebugMenu_Open(void)
 void ExpansionUnitStatDebugMenu_ForceClose(void)
 {
     Proc_EndEach(sProcScr_ExpansionUnitStatDebugMenu);
-    if (sUnitStatMenuState.active)
-        ExpansionUnitStatDebugMenu_CleanupDisplay(
-            EXPANSION_UNIT_STAT_OUTCOME_CLOSED, 1);
 }
 
 int ExpansionUnitStatDebugMenu_IsActive(void)
 {
-    return sUnitStatMenuState.active != 0
-        || Proc_Find(sProcScr_ExpansionUnitStatDebugMenu) != NULL;
+    return ExpansionUnitStatDebugMenu_FindProc() != NULL;
 }
 
 void ExpansionUnitStatDebugMenu_MapHotkeyCheck(void)

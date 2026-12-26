@@ -529,9 +529,9 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0, f"host registry test failed:\n{out}")
             self.assertIn("DEBUGTOOLS_HOST_TEST: PASS", out)
-            self.assertIn("DEBUGTOOLS_BUILTIN_ACTION_MAX=10", out)
+            self.assertIn("DEBUGTOOLS_BUILTIN_ACTION_MAX=11", out)
             self.assertIn("DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX=9", out)
-            self.assertIn("DEBUGTOOLS_ACTION_MAX=19", out)
+            self.assertIn("DEBUGTOOLS_ACTION_MAX=20", out)
             self.assertIn("DEBUGTOOLS_HUB_MENU_SLOTS=11", out)
 
     def test_registry_id_and_label_validation(self):
@@ -730,7 +730,7 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
                     builtin_sources,
                 )
             ),
-            10,
+            11,
         )
 
     def test_contributor_storage_is_appended_after_stable_ewram_layout(self):
@@ -752,7 +752,7 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
         )
         self.assertLess(
             modern.index("*(debugtools_contributor_data)"),
-            modern.index("PROVIDE(gLoadUnitBuffer"),
+            modern.index("PROVIDE(end = .)"),
         )
         self.assertLess(
             legacy.index("src/bmshop.o(ewram_data)"),

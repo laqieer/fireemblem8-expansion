@@ -173,6 +173,7 @@
     "debug.unit.class": "Classe",
     "debug.help.rng": "Voir la graine RNG actuelle ;\nconfirmer pour réinitialiser.",
     "debug.help.save_state": "Voir l'état SRAM ;\ncharger sur l'écran titre.",
-    "debug.help.music": "Gauche/Droite : piste.\nA : écouter / B : restaurer."
+    "debug.help.music": "Gauche/Droite : piste.\nA : écouter / B : restaurer.",
+    "debug.action.unit_stat_editor": "Editeur stats"
   }
 }

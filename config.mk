@@ -218,14 +218,16 @@ EXPANSION_DISABLE_AUTOSAVE      ?= 0
 EXPANSION_FLASHCART_SAFE_HEADER ?= 0
 EXPANSION_EZFLASH_OMEGA         ?= 0
 
-# --- Map unit stat balance debug menu (issue #578) --------------------------
-# EXPANSION_UNIT_STAT_DEBUG_MENU -- permanent, default-off modern map-phase
-#   debug menu (`SELECT+A` during live PlayerPhase) for tweaking unit stats in
-#   RAM across all four factions (Blue, Red, Green, and 4P/Purple) for game
-#   balance adjustment. Works in both modern debug and modern release builds,
-#   changes config identity when enabled without touching save layout or
-#   EXPANSION_SAVE_COMPAT_EPOCH, compiles out completely when 0, and is
-#   rejected by the archival agbcc lane.
+# --- Map unit stat balance debug menu (issue #578 / unified debug #634) -----
+# EXPANSION_UNIT_STAT_DEBUG_MENU -- modern map-phase debug menu (`SELECT+A`
+#   during live PlayerPhase, and reachable from the Debug Tools Hub) for
+#   tweaking unit stats in RAM across all four factions (Blue, Red, Green,
+#   and 4P/Purple). Defaults to 1 in MODERN_CONFIG=debug (part of the single
+#   unified debug build) and 0 in MODERN_CONFIG=release; explicit 0/1
+#   overrides (CLI, env, or ./configure --enable/--disable-unit-stat-debug-menu)
+#   are honored in either preset. Changes config identity without touching
+#   save layout or EXPANSION_SAVE_COMPAT_EPOCH, compiles out completely at 0,
+#   and is rejected by the archival agbcc lane.
 EXPANSION_UNIT_STAT_DEBUG_MENU  ?= 0
 
 # Scenario/build contract namespace used by the planner START provenance.

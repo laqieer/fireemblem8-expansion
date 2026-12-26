@@ -1007,6 +1007,7 @@ def load_identity(
     explicit_rom_game_code=None,
     explicit_disable_autosave=None,
     explicit_flashcart_safe_header=None,
+    explicit_unit_stat_debug_menu=None,
 ) -> ExpansionIdentity:
     """Parse, validate, and resolve a complete ExpansionIdentity.
 
@@ -1050,18 +1051,36 @@ def load_identity(
         version_minor if version_minor not in (None, "") else cfg["EXPANSION_VERSION_MINOR"],
         version_patch if version_patch not in (None, "") else cfg["EXPANSION_VERSION_PATCH"],
     )
+    resolved_preset = validate_preset(config_preset)
     resolved_ezflash_omega = validate_feature_flag(
         "EXPANSION_EZFLASH_OMEGA",
         ezflash_omega
         if ezflash_omega not in (None, "")
         else cfg.get("EXPANSION_EZFLASH_OMEGA", "0"),
     )
-    resolved_unit_stat_debug_menu = validate_feature_flag(
+    cfg_unit_stat_debug_menu = validate_feature_flag(
         "EXPANSION_UNIT_STAT_DEBUG_MENU",
-        unit_stat_debug_menu
-        if unit_stat_debug_menu not in (None, "")
-        else cfg.get("EXPANSION_UNIT_STAT_DEBUG_MENU", "0"),
+        cfg.get("EXPANSION_UNIT_STAT_DEBUG_MENU", "0"),
     )
+    is_explicit_unit_stat = (
+        (unit_stat_debug_menu not in (None, ""))
+        if explicit_unit_stat_debug_menu is None
+        else bool(int(explicit_unit_stat_debug_menu))
+    )
+    if unit_stat_debug_menu not in (None, ""):
+        parsed_unit_stat_debug_menu = validate_feature_flag(
+            "EXPANSION_UNIT_STAT_DEBUG_MENU", unit_stat_debug_menu
+        )
+        if is_explicit_unit_stat:
+            resolved_unit_stat_debug_menu = parsed_unit_stat_debug_menu
+        elif resolved_preset == "debug":
+            resolved_unit_stat_debug_menu = 1
+        else:
+            resolved_unit_stat_debug_menu = parsed_unit_stat_debug_menu
+    elif resolved_preset == "debug":
+        resolved_unit_stat_debug_menu = 1
+    else:
+        resolved_unit_stat_debug_menu = cfg_unit_stat_debug_menu
     cfg_disable_autosave = validate_feature_flag(
         "EXPANSION_DISABLE_AUTOSAVE",
         cfg.get("EXPANSION_DISABLE_AUTOSAVE", "0"),
@@ -1282,7 +1301,6 @@ def load_identity(
     )
     resolved_rom_size = validate_rom_size(rom_size)
     validate_locale_rom_size(resolved_enabled_locales, resolved_rom_size)
-    resolved_preset = validate_preset(config_preset)
     if resolved_autoplay_planner and resolved_preset != "debug":
         raise ConfigError(
             "EXPANSION_AUTOPLAY_PLANNER is modern-debug-only and requires MODERN_CONFIG=debug: "
@@ -1575,6 +1593,12 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         help="whether EXPANSION_FLASHCART_SAFE_HEADER came from an explicit CLI/env/configure override",
     )
     parser.add_argument(
+        "--explicit-unit-stat-debug-menu",
+        default=None,
+        choices=("0", "1"),
+        help="whether EXPANSION_UNIT_STAT_DEBUG_MENU came from an explicit CLI/env/configure override",
+    )
+    parser.add_argument(
         "--bgm-continuation-policy",
         default=None,
         help="override EXPANSION_BGM_CONTINUATION_POLICY (preserve, resume, or restart)",
@@ -1682,6 +1706,7 @@ def main(argv=None) -> int:
             explicit_rom_game_code=args.explicit_rom_game_code,
             explicit_disable_autosave=args.explicit_disable_autosave,
             explicit_flashcart_safe_header=args.explicit_flashcart_safe_header,
+            explicit_unit_stat_debug_menu=args.explicit_unit_stat_debug_menu,
             bgm_continuation_policy=args.bgm_continuation_policy,
             project=args.project,
             project_profile=args.project_profile,

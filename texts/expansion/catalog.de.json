@@ -173,6 +173,7 @@
     "debug.unit.class": "Klasse",
     "debug.help.rng": "RNG-Startwert anzeigen;\nbestätigen für neuen Wert.",
     "debug.help.save_state": "SRAM-Status prüfen;\nFixtures am Titel laden.",
-    "debug.help.music": "Links/Rechts: Titel wählen.\nA: abspielen / B: zurück."
+    "debug.help.music": "Links/Rechts: Titel wählen.\nA: abspielen / B: zurück.",
+    "debug.action.unit_stat_editor": "Werte-Editor"
   }
 }

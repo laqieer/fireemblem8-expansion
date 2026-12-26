@@ -46,11 +46,11 @@ int main(void)
     printf("DEBUGTOOLS_ACTION_MAX=%d\n", (int)DEBUGTOOLS_ACTION_MAX);
     printf("DEBUGTOOLS_HUB_MENU_SLOTS=%d\n", (int)DEBUGTOOLS_HUB_MENU_SLOTS);
 
-    CHECK(DEBUGTOOLS_BUILTIN_ACTION_MAX == 10,
-          "DEBUGTOOLS_BUILTIN_ACTION_MAX must be 10");
+    CHECK(DEBUGTOOLS_BUILTIN_ACTION_MAX == 11,
+          "DEBUGTOOLS_BUILTIN_ACTION_MAX must be 11");
     CHECK(DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX == 9,
           "DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX must preserve nine public registrations");
-    CHECK(DEBUGTOOLS_ACTION_MAX == 19,
+    CHECK(DEBUGTOOLS_ACTION_MAX == 20,
           "DEBUGTOOLS_ACTION_MAX must cover all built-ins and contributors");
     CHECK(DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 7,
           "each hub page must render at most seven actions");

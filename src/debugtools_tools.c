@@ -4307,11 +4307,33 @@ CONST_DATA static struct DebugToolsAction sSaveStateInspectAction = {
     9, "Save State", DebugToolsActions_SaveStateInspectSelected
 };
 
+static u8 DebugToolsActions_UnitStatEditorSelected(
+    struct MenuProc* menu,
+    struct MenuItemProc* item)
+{
+    (void)menu;
+    (void)item;
+
+#if !FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    return MENU_ACT_SND6B;
+#else
+    if (DebugToolsDiagnostics_GetSessionContext() != DEBUGTOOLS_DIAG_CONTEXT_MAP)
+        return MENU_ACT_SND6B;
+
+    DebugTools_QueueUnitStatEditorOpen();
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A;
+#endif
+}
+
+CONST_DATA static struct DebugToolsAction sUnitStatEditorAction = {
+    11, "Unit Stat Editor", DebugToolsActions_UnitStatEditorSelected
+};
+
 /* --- Registration -------------------------------------------------------- */
 
 void DebugTools_RegisterExtendedToolActions(void)
 {
-    /* Internal built-in registration keeps ids 5-9 unavailable to the
+    /* Internal built-in registration keeps ids 5-9 and 11 unavailable to the
      * contributor API and marks these rows as localized built-ins.
      * Exact repeats are successful no-ops. */
     DebugTools_RegisterBuiltinAction(&sUnitInspectAction);
@@ -4319,6 +4341,7 @@ void DebugTools_RegisterExtendedToolActions(void)
     DebugTools_RegisterBuiltinAction(&sFlagInspectAction);
     DebugTools_RegisterBuiltinAction(&sRngInspectAction);
     DebugTools_RegisterBuiltinAction(&sSaveStateInspectAction);
+    DebugTools_RegisterBuiltinAction(&sUnitStatEditorAction);
 }
 
 #else /* !FE8_EXPANSION_DEBUGTOOLS_ENABLED */

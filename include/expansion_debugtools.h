@@ -148,9 +148,9 @@
  * gDebugToolsProbe address stay unchanged. */
 enum
 {
-    DEBUGTOOLS_BUILTIN_ACTION_MAX = 10,
+    DEBUGTOOLS_BUILTIN_ACTION_MAX = 11,
     DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX = 9,
-    DEBUGTOOLS_ACTION_MAX = 19,
+    DEBUGTOOLS_ACTION_MAX = 20,
     DEBUGTOOLS_HUB_PAGE_ACTION_MAX = 7,
     DEBUGTOOLS_HUB_PAGE_MAX = 3,
     DEBUGTOOLS_DIAGNOSTICS_PAGE_COUNT = 2,
@@ -162,8 +162,8 @@ enum
     DEBUGTOOLS_FLAG_STATUS_CJK_WIDTH_TILES = 24,
     DEBUGTOOLS_FLAG_STATUS_NON_CJK_WIDTH_TILES = 29,
     DEBUGTOOLS_BUILTIN_ID_MIN = 1,
-    DEBUGTOOLS_BUILTIN_ID_MAX = 10,
-    DEBUGTOOLS_CONTRIBUTOR_ID_MIN = 11,
+    DEBUGTOOLS_BUILTIN_ID_MAX = 11,
+    DEBUGTOOLS_CONTRIBUTOR_ID_MIN = 12,
     DEBUGTOOLS_CONTRIBUTOR_ID_MAX = 0xFFFF,
 
     /* The default BG text font starts at tile 0x80 and Text uses two
@@ -207,18 +207,18 @@ enum DebugToolsResult
      * renumbered). */
     DEBUGTOOLS_ERR_ID_INVALID,      /* action->id == 0 (reserved/uninitialized-looking sentinel) */
     DEBUGTOOLS_ERR_LABEL_INVALID,   /* label is empty, or longer than DEBUGTOOLS_LABEL_MAX_LENGTH */
-    DEBUGTOOLS_ERR_ID_RESERVED,     /* contributor attempted to claim built-in id 1-10 */
+    DEBUGTOOLS_ERR_ID_RESERVED,     /* contributor attempted to claim built-in id 1-11 */
     DEBUGTOOLS_ERR_TEXT_CAPACITY,   /* active font cannot fit one maximum hub allocation */
     DEBUGTOOLS_ERR_INVALID_ARGUMENT,
     DEBUGTOOLS_ERR_CONTEXT_UNAVAILABLE
 };
 
 /* A single contributor-registered debug action. label remains a raw C string
- * for ABI compatibility and third-party actions. IDs 1-10 are reserved for
+ * for ABI compatibility and third-party actions. IDs 1-11 are reserved for
  * immutable built-in identities; contributors must choose an ID in
- * [DEBUGTOOLS_CONTRIBUTOR_ID_MIN, DEBUGTOOLS_CONTRIBUTOR_ID_MAX]. Built-ins
- * have render-time expansion-message adapters; contributor IDs keep the
- * original MenuItemDef::name/Text_DrawString raw path. onSelected has the
+ * [DEBUGTOOLS_CONTRIBUTOR_ID_MIN, DEBUGTOOLS_CONTRIBUTOR_ID_MAX] (12-65535).
+ * Built-ins have render-time expansion-message adapters; contributor IDs keep
+ * the original MenuItemDef::name/Text_DrawString raw path. onSelected has the
  * exact MenuItemDef onSelected signature, so a registered action can drive
  * the hub menu (e.g. return MENU_ACT_END | MENU_ACT_CLEAR | ... ) exactly
  * like any other MenuItemDef handler. */
@@ -229,16 +229,16 @@ struct DebugToolsAction
     u8 (*onSelected)(struct MenuProc* menu, struct MenuItemProc* item);
 };
 
-/* Registers a new contributor debug action. IDs 1-10 are rejected with
+/* Registers a new contributor debug action. IDs 1-11 are rejected with
  * DEBUGTOOLS_ERR_ID_RESERVED; ID 0 remains DEBUGTOOLS_ERR_ID_INVALID.
- * Valid contributor IDs are 11-65535. Exactly
- * DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX contributor registrations can coexist
- * with all DEBUGTOOLS_BUILTIN_ACTION_MAX built-ins. Before accepting one,
- * the shipped built-ins are initialized once in deterministic ID/menu order
- * so an early contributor call can never displace a built-in. Returns
- * DEBUGTOOLS_OK on success, or an explicit DebugToolsResult error code
- * otherwise. Never silently drops a registration. Registration order is
- * preserved (deterministic ordering), and no heap allocation is used
+ * Valid contributor IDs are 12-65535. Exactly
+ * DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX (9) contributor registrations can coexist
+ * with all DEBUGTOOLS_BUILTIN_ACTION_MAX (11) built-ins (combined capacity 20).
+ * Before accepting one, the shipped built-ins are initialized once in
+ * deterministic ID/menu order so an early contributor call can never displace
+ * a built-in. Returns DEBUGTOOLS_OK on success, or an explicit DebugToolsResult
+ * error code otherwise. Never silently drops a registration. Registration order
+ * is preserved (deterministic ordering), and no heap allocation is used
  * anywhere in this subsystem. */
 int DebugTools_RegisterAction(const struct DebugToolsAction* action);
 

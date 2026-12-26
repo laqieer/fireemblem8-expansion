@@ -861,6 +861,11 @@
         "ja": "左右: BGMを選択\nA: 再生 / B: 元に戻す",
         "key": "debug.help.music",
         "zh-Hans": "左右键切换背景音乐\nA键试听，B键恢复原曲"
+      },
+      {
+        "ja": "能力エディタ",
+        "key": "debug.action.unit_stat_editor",
+        "zh-Hans": "能力编辑器"
       }
     ],
     "reason": "Expansion registry keys have no original FE8J/FE8CN indexed source."

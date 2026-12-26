@@ -26,9 +26,12 @@ view during manual playtesting.
 
 ### 1. Building a debug ROM vs. release ROM
 
-Debug Tools are **enabled automatically in modern debug builds** and
-**completely compiled out of modern release builds** (`0` byte release
-impact).
+All interactive debug features — the Debug Tools hub, Diagnostics views,
+Save Fixtures, and the 4-faction Map Unit Stat Debug Menu
+(`EXPANSION_UNIT_STAT_DEBUG_MENU`, issue #578 / unified in #634) — are
+**enabled automatically in a single unified modern debug build**
+(`MODERN_CONFIG=debug`, packaged as `-debug.bps`) and **completely compiled
+out of modern release builds** (`0` byte release impact).
 
 ```bash
 # Default English modern debug ROM (Debug Tools enabled)
@@ -80,6 +83,7 @@ The hub always keeps built-in action positions stable and grays out
 | 8. `RNG Inspect` / `RNG查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
 | 9. `Save State` / `保存状态` | `2/2` | Enabled (volatile RAM fixture loader, or `Save Blocked` if active) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Unavailable (hub does not open) |
 | 10. `Music Preview` / `BGM查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 11. `Unit Stat Editor` / `能力编辑器` | `2/2` | Disabled (gray) | Disabled (gray) | Disabled (gray) | Enabled (or press `SELECT + A` directly on Map) | Unavailable (hub does not open) |
 | `State` / `状态` & `Engine` / `系统` | `L` / `R` | Enabled (common + RNG fields; map/unit show `<Field> N/A`) | Enabled (map fields; unit shows `<Field> N/A` on empty tile) | Enabled (full map + cursor unit) | Enabled (full map + cursor unit) | Unavailable (hub does not open) |
 
 ### 4. Built-in tool reference
@@ -281,6 +285,16 @@ The hub always keeps built-in action positions stable and grays out
   - **`B`** / **`Back`**: stops preview, restores the previous track, and
     returns to the hub.
 
+#### 11. `Unit Stat Editor` (`能力编辑器` / `能力エディタ`)
+- **What it does:** Closes the hub cleanly and opens the unified 4-faction
+  (Blue / Red / Green / 4P) full-screen in-RAM unit stat editor
+  ([`docs/unit_stat_debug_menu.md`](unit_stat_debug_menu.md)), which can also
+  be opened directly on the map with **`SELECT + A`**.
+- **Availability:** Map Player Phase only when `EXPANSION_UNIT_STAT_DEBUG_MENU=1`
+  (enabled by default in every `MODERN_CONFIG=debug` build; grayed out on Title
+  Screen, Prep Screen, or when explicitly disabled with
+  `EXPANSION_UNIT_STAT_DEBUG_MENU=0`).
+
 ### 5. Diagnostics views: `State` (`状态`) and `Engine` (`系统`)
 
 Press **`L`** or **`R`** inside the Debug Hub root menu to switch to the
@@ -435,28 +449,28 @@ Fits the existing `MenuProc`/`MenuItemDef` engine (`include/uimenu.h`,
   every time the hub opens. Built-in actions, Back/Confirm rows,
   transfer progress, and status diagnostics resolve stable expansion message
   IDs for `en`/`ja`/`zh-Hans`; CJK diagnostics use the UTF-8-aware system text
-  renderer. IDs 1-10 are reserved built-in identities and can only enter
+  renderer. IDs 1-11 are reserved built-in identities and can only enter
   through the private built-in registration path, so localized label lookup
   cannot be selected by a contributor-controlled ID. Contributor IDs are
-  explicitly limited to 11-65535 and keep the original raw-string
+  explicitly limited to 12-65535 and keep the original raw-string
   ABI/rendering path.
 - The array is fully zeroed before every rebuild, so the first unused slot
   (and everything after it) reads as an all-zero `MenuItemsEnd` -- exactly
   what stops `StartMenuCore`'s scan loop. The reserved Back entry is always
   written immediately after the last action visible on that page; the
   terminator is the slot after Back.
-- Storage is two fixed-size EWRAM arrays: ten immutable-identity built-in
+- Storage is two fixed-size EWRAM arrays: eleven immutable-identity built-in
   slots (`DEBUGTOOLS_BUILTIN_ACTION_MAX`) and nine public contributor slots
   (`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`). `DEBUGTOOLS_ACTION_MAX` is their
-  combined introspection capacity (19). The added contributor/page state is
+  combined introspection capacity (20). The added contributor/page state is
   linked at the end of the existing EWRAM layout so public probes and later
   runtime state keep their established addresses. There is no heap allocation.
 - Built-in storage is ID-indexed: ID `N` always occupies slot `N-1`.
   Introspection scans sparse slots in ascending ID order, so built-ins stay in
-  ID/menu order 1-10 even when any public built-in initializer
+  ID/menu order 1-11 even when any public built-in initializer
   (`DebugTools_RegisterBuiltinActions`, `DebugTools_RegisterWeatherFogActions`,
-  `DebugTools_RegisterChapter4PrepAction`, or
-  `DebugTools_RegisterExtendedToolActions`) is called first. Weather and Fog
+  `DebugTools_RegisterChapter4PrepAction`, `DebugTools_RegisterExtendedToolActions`,
+  or `DebugTools_RegisterMusicPreviewAction`) is called first. Weather and Fog
   therefore remain hub row indices 1 and 2. Repeating any initializer is a
   successful no-op that preserves the current count, result, labels, and
   callbacks. Contributors follow in append-only registration order on their
@@ -475,9 +489,9 @@ a registration failure is never silently dropped:
 | `DEBUGTOOLS_ERR_DUPLICATE` | `id` or `label` already registered |
 | `DEBUGTOOLS_ERR_CAPACITY_FULL` | The nine-slot contributor storage (or private built-in storage) is already full |
 | `DEBUGTOOLS_ERR_ALREADY_ACTIVE` | `DebugTools_OpenHub()` called while the hub is already open |
-| `DEBUGTOOLS_ERR_ID_INVALID` (closure) | `action->id == 0` (reserved/uninitialized-looking sentinel; every shipped action uses ids 1-10) |
+| `DEBUGTOOLS_ERR_ID_INVALID` (closure) | `action->id == 0` (reserved/uninitialized-looking sentinel; every shipped action uses ids 1-11) |
 | `DEBUGTOOLS_ERR_LABEL_INVALID` (closure) | `label` is empty (`""`) or longer than `DEBUGTOOLS_LABEL_MAX_LENGTH` (24) |
-| `DEBUGTOOLS_ERR_ID_RESERVED` | Public contributor attempted to claim built-in ID 1-10; valid contributor IDs are 11-65535 |
+| `DEBUGTOOLS_ERR_ID_RESERVED` | Public contributor attempted to claim built-in ID 1-11; valid contributor IDs are 12-65535 |
 | `DEBUGTOOLS_ERR_TEXT_CAPACITY` | The active font cannot fit one maximum hub/status allocation |
 
 All added closure codes are appended at the **end** of `enum DebugToolsResult` so
@@ -500,12 +514,12 @@ accepted, one character over is rejected).
 `gDebugToolsProbe.lastRegisterResult` mirrors the same value for playtest
 probes.
 
-Built-ins are initialized exactly once, in menu/ID order 1-10, before a
+Built-ins are initialized exactly once, in menu/ID order 1-11, before a
 valid public contributor registration is admitted. A contributor call made
 before the first hub open therefore cannot occupy a built-in slot and later
 acquire that built-in's localized label while retaining a different
-callback. The first valid contributor ID (11 or greater) succeeds, all nine
-documented contributor slots can coexist with all ten built-ins, and only
+callback. The first valid contributor ID (12 or greater) succeeds, all nine
+documented contributor slots can coexist with all eleven built-ins, and only
 the tenth contributor receives `DEBUGTOOLS_ERR_CAPACITY_FULL`.
 
 ## Text allocator lifecycle
@@ -1929,7 +1943,7 @@ part of the shipped feature.
 ## Safety boundaries / extension rules
 
 - Contributors add debug actions **exclusively** through
-  `DebugTools_RegisterAction()` using IDs 11-65535; IDs 1-10 are reserved
+  `DebugTools_RegisterAction()` using IDs 12-65535; IDs 1-11 are reserved
   built-ins and return `DEBUGTOOLS_ERR_ID_RESERVED`. Never edit
   `gDebugToolsHubMenuDef` or
   `sHubMenuItemDefs` directly, and never add a second title-screen (or any
