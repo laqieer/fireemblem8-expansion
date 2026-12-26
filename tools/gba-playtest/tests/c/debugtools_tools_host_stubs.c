@@ -727,6 +727,14 @@ void DebugTools_CleanupMusicPreview(void)
 {
 }
 
+void DebugTools_RegisterFaceViewerAction(void)
+{
+}
+
+void DebugTools_CleanupFaceViewer(void)
+{
+}
+
 /* --- gPlaySt: DebugTools_PrepHotkeyCheck (src/debugtools_registry.c) and
  * this driver's own Flag-tool inspect assertions read
  * gPlaySt.chapterStateBits/chapterIndex. --------------------------------- */

@@ -1185,3 +1185,96 @@ No manual-only visual, audio, or UX criterion remains unresolved.
 
 Close the hub with `B` and discard temporary fixtures under `build/`. Dormant
 `src/bmdebug.c` remains unmodified per repository policy.
+
+## TC-DEBUGTOOLS-FACE-VIEWER-001: Browse full 96x80 portraits with live eye blink and talking mouth animation
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #635](https://github.com/laqieer/fireemblem8-expansion/issues/635).
+- **Supported configuration or artifact:** source-built modern AAPCS debug ROM
+  (`MODERN_CONFIG=debug MODERN_ABI=aapcs`, including Restoration of Grado
+  `primary` unified debug) for positive routes; matching modern AAPCS release
+  ROM (`MODERN_CONFIG=release MODERN_ABI=aapcs`) as the compiled-out negative
+  control.
+- **Prerequisites and clean starting state:** clean checkout with the modern
+  `arm-none-eabi` toolchain, host C compiler, and libmGBA available. Start from
+  blank SRAM and reset between runs.
+
+### Actions
+
+1. Boot the modern debug ROM to the **Title Screen** (or enter **Prep Screen**
+   or **Map Player Phase**), press `SELECT+R` to open the Debug-Tools hub,
+   press `R` to switch to Page 2, highlight **Face Viewer** (Built-in Action
+   #12), and press `A`.
+2. Observe the 96×80 portrait open with **Mouth: Talk** and **Eyes: Auto**
+   animating live through the engine's real `StartFace` / `FaceMouth` /
+   `FaceBlink` procs.
+3. Press **`START`** to trigger an immediate blink cycle (`half -> closed ->
+   half -> open`), then press **`DOWN`** repeatedly to cycle all five eye
+   modes (`Open`, `Half`, `Closed`, `Wink`, `Auto`) and confirm each renders
+   the matching eye overlay.
+4. Press **`A`** repeatedly to cycle all four mouth modes (`Smile+T`,
+   `Closed`, `Smile`, `Talk`), verifying talking stops in `Closed` and resumes
+   in `Talk`.
+5. Press **`SELECT`** twice to toggle horizontal flip (`Flipped` / `Normal`),
+   press **`RIGHT`** (`+1`), **`R`** (`+10`), **`LEFT`** (`-1`), **`L`**
+   (`-10`), and wrap backward past the first portrait to confirm only valid
+   full portraits are listed (class cards skipped).
+6. Press **`B`** to exit Face Viewer back to Hub Page 2, then press **`B`**
+   again to close the hub and confirm clean screen restoration and zero SRAM
+   writes.
+7. Run the matching `MODERN_CONFIG=release` check to confirm all Face Viewer
+   helpers and `gDebugToolsFaceViewerProbe` are omitted.
+
+### Expected result
+
+- `Face Viewer` opens cleanly with all 115 valid full portraits discoverable
+  from `portrait_data[]` (`gPortraitDataCount`), defaulting to Portrait ID 2
+  (`FID_EIRIKA`).
+- `Talk` updates GBA OBJ VRAM mouth tiles (`0x060163A0` / `0x060167A0`) live
+  across frames; `Closed` freezes mouth VRAM completely.
+- `Open`, `Half`, `Closed`, and `Wink` produce four distinct rendered 96×80
+  portrait regions; `START` triggers a live blink cycle; `SELECT` flips the
+  rendered portrait horizontally; `LEFT`/`RIGHT` and `L`/`R` switch portraits
+  with modulo wraparound.
+- Closing with `B` destroys `FaceProc`, restores `PAL_OBJ(8)` byte-for-byte
+  and `dispcnt.obj_on`/`obj1dMap`, reopens Hub Page 2 cleanly, and leaves
+  SRAM 100% unchanged.
+
+### Negative control
+
+- Class cards (`img == NULL`) and incomplete portrait rows (`pal == NULL` or
+  `imgMouth == NULL`) are excluded from enumeration; an empty portrait table
+  fails closed with `MENU_ACT_SND6B`.
+- `MODERN_CONFIG=release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`) physically
+  omits `gDebugToolsFaceViewerProbe` and all `DebugToolsFace_*` helpers;
+  `FE8_ARCHIVAL_BUILD` emits zero symbols from `src/debugtools_face.c`.
+
+### Interactions and save compatibility
+
+Depends on `src/debugtools_registry.c`, `src/portrait_data.c`
+(`gPortraitDataCount`), `src/face.c` (`StartFace`/`FaceMouth`/`FaceBlink`),
+and `#634`'s unified debug EWRAM reclamation. Modal state fits inside
+`struct DebugToolsFaceViewerProc` (`<= sizeof(struct Proc)`), keeping
+Restoration of Grado `primary` unified debug within EWRAM (+284 B free).
+Conflicts: none. Zero save-format, compatibility-epoch, or SRAM impact.
+
+### Automation
+
+- `python3 -m unittest tools/gba-playtest/tests/test_debugtools_face.py -v` —
+  host C execution of real `src/debugtools_face.c` (filtering, stepping,
+  display bits, modal controls, `PAL_OBJ(8)`/`dispcnt` restore, forced cleanup,
+  empty-table fail-closed, release/archival omission).
+- `make expansion-modern-debugtools-face-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  — live headless libmGBA target-ROM proof of OBJ VRAM mouth animation,
+  distinct eye-mode regions, `START` blink, flip, stepping, `PAL_OBJ(8)`
+  restore, and unchanged SRAM.
+- `make expansion-modern-debugtools-face-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — compiled-out release negative control.
+
+No manual-only visual, audio, or UX criterion remains unresolved.
+
+### Cleanup and limitations
+
+Close Face Viewer and the Debug-Tools hub with `B`; discard temporary check
+artifacts under `build/`. Class cards without full 96×80 portrait sheets are
+intentionally skipped.

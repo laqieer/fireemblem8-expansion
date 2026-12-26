@@ -782,7 +782,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/583",
         "https://github.com/laqieer/fireemblem8-expansion/issues/584",
         "https://github.com/laqieer/fireemblem8-expansion/issues/599",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/610"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/610",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/635"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -794,7 +795,8 @@
         "TC-DEBUGTOOLS-HOTKEY-001",
         "TC-DEBUGTOOLS-UI-CLEAN-001",
         "TC-DEBUGTOOLS-USABILITY-001",
-        "TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001"
+        "TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001",
+        "TC-DEBUGTOOLS-FACE-VIEWER-001"
       ]
     },
     {
@@ -5784,6 +5786,43 @@
         {
           "command": "make expansion-modern-debugtools-music-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/scenarios/debugtools-music-title-modern-release.json"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-FACE-VIEWER-001",
+      "title": "Browse full 96x80 portraits with live eye blink and talking mouth animation",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/635"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-face-viewer-001-browse-full-96x80-portraits-with-live-eye-blink-and-talking-mouth-animation",
+      "profiles": [
+        "Modern AAPCS debug source build (default and Restoration of Grado primary unified debug)",
+        "Modern AAPCS release source build (compiled-out negative control)"
+      ],
+      "purpose": "Prove Built-in Action #12 renders valid 96x80 portraits via real StartFace/FaceMouth/FaceBlink procs with live eye blink and talking mouth controls, clean PAL_OBJ(8)/dispcnt restore, zero SRAM mutation, and release omission.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host C compiler, and libmGBA; start from blank SRAM.",
+      "actions": "Open Debug Tools Hub (SELECT+R) on Title Screen, Prep Screen, or Map Player Phase, page to Page 2 (R), select Face Viewer (row 5), observe live talking mouth and auto eye blink, press START to trigger blink, DOWN/UP for Open/Half/Closed/Wink/Auto eyes, A for Talk/Smile+T/Closed/Smile mouths, SELECT to flip, LEFT/RIGHT and L/R to browse portraits, and B to return to the hub.",
+      "expected_result": "Only valid full portraits (img/pal/imgMouth non-NULL) are browsable; Talk updates OBJ VRAM mouth tiles live and Closed freezes them; Open/Half/Closed/Wink/START visibly change eye rendering; SELECT flips; B closes cleanly restoring PAL_OBJ(8) and dispcnt with zero SRAM writes.",
+      "negative_control": "Class cards and incomplete portrait slots are skipped; empty portrait tables reject cleanly with MENU_ACT_SND6B; release builds physically omit gDebugToolsFaceViewerProbe and all DebugToolsFace_* helpers; archival builds emit zero symbols.",
+      "interactions": "Depends on src/debugtools_registry.c, src/portrait_data.c (gPortraitDataCount), src/face.c (StartFace/FaceMouth/FaceBlink), and #634 unified debug EWRAM reclamation; compatible with Title/Prep/Map DebugTools overlays and Grado primary 3-locale unified debug.",
+      "save_compatibility": "Zero save-format, compatibility-epoch, preference, configuration-fingerprint, or SRAM impact.",
+      "cleanup": "Press B to exit Face Viewer and B to exit the hub; discard temporary artifacts under build/.",
+      "limitations": "Only full 96x80 portraits with non-NULL img, pal, and imgMouth are listed; class cards are intentionally skipped.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tools/gba-playtest/tests/test_debugtools_face.py -v",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_face.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-face-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_face_checks.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-face-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_face_checks.py"
         }
       ]
     },

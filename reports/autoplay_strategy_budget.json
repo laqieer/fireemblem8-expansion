@@ -6,7 +6,7 @@
       "router_absent": {
         "source": "build/expansion-modern-autoplay-strategy-budget/absent-debug.json",
         "elf": "build/expansion-modern-autoplay-strategy-budget/absent-debug-build/debug/aapcs/fireemblem8.elf",
-        "floating_end": 145997476,
+        "floating_end": 146000340,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": false,
           "gExpansionAutoplayStrategies": false,
@@ -16,7 +16,7 @@
       "profiles_disabled": {
         "source": "reports/linker-budget/modern-debug.json",
         "elf": "build/expansion-modern/debug/aapcs/fireemblem8.elf",
-        "floating_end": 145999036,
+        "floating_end": 146001900,
         "shared_router_delta_bytes": 1560,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": true,
@@ -27,7 +27,7 @@
       "references_enabled": {
         "source": "build/expansion-modern-autoplay-strategy-budget/enabled-debug.json",
         "elf": "build/expansion-modern-autoplay-strategy-budget/enabled-debug-build/debug/aapcs/fireemblem8.elf",
-        "floating_end": 145999892,
+        "floating_end": 146002756,
         "reference_incremental_delta_bytes": 856,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": true,
@@ -50,8 +50,8 @@
       "profiles_disabled": {
         "source": "reports/linker-budget/modern-release.json",
         "elf": "build/expansion-modern/release/aapcs/fireemblem8.elf",
-        "floating_end": 145975388,
-        "shared_router_delta_bytes": 1912,
+        "floating_end": 145975404,
+        "shared_router_delta_bytes": 1928,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": true,
           "gExpansionAutoplayStrategies": true,
@@ -62,7 +62,7 @@
         "source": "build/expansion-modern-autoplay-strategy-budget/enabled-release.json",
         "elf": "build/expansion-modern-autoplay-strategy-budget/enabled-release-build/release/aapcs/fireemblem8.elf",
         "floating_end": 145976068,
-        "reference_incremental_delta_bytes": 680,
+        "reference_incremental_delta_bytes": 664,
         "symbols": {
           "ExpansionAutoplayStrategies_TryDecide": true,
           "gExpansionAutoplayStrategies": true,

@@ -20,6 +20,7 @@ MODERN_GOALS := \
 	expansion-modern-debugtools-timer-check \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
+	expansion-modern-debugtools-face-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -376,7 +377,8 @@ MODERN_COHORT_SOURCES ?= \
 	src/debugtools_diag.c \
 	src/debugtools_diagnostics.c \
 	src/debugtools_tools.c \
-	src/debugtools_music.c
+	src/debugtools_music.c \
+	src/debugtools_face.c
 
 # Handwritten assembly that must not be decompiled (see CONTRIBUTING.md).
 # libagbsyscall.s is a self-contained set of BIOS SWI trampolines; arm.s and
@@ -3317,6 +3319,24 @@ expansion-modern-debugtools-music-check: expansion-modern-debugtools-map-check \
 	@printf 'Modern ROM debugtools-music-check passed: %s (config=%s abi=%s)\n' \
 		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
 
+# Issue #635: proves Built-in Action #12 ("Face Viewer") renders live 96x80
+# portraits through StartFace / FaceMouth / FaceBlink with real OBJ VRAM
+# talking-mouth updates, distinct Open/Half/Closed/Wink eye rendering,
+# horizontal flip, portrait stepping/wraparound, byte-for-byte PAL_OBJ(8)
+# restoration, and zero SRAM mutation in debug builds, while remaining
+# physically omitted from release builds.
+expansion-modern-debugtools-face-check: expansion-modern-boot-preflight expansion-modern-rom
+	@mkdir -p "$(MODERN_OUTPUT_DIR)/debugtools-face-check"
+	"$(PYTHON)" tools/gba-playtest/run_debugtools_face_checks.py \
+		--rom "$(MODERN_ROM)" \
+		--elf "$(MODERN_ELF)" \
+		--nm "$(MODERN_NM)" \
+		--config "$(MODERN_CONFIG)" \
+		--expected-portrait-count 115 \
+		--out-dir "$(MODERN_OUTPUT_DIR)/debugtools-face-check"
+	@printf 'Modern ROM debugtools-face-check passed: %s (config=%s abi=%s)\n' \
+		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
+
 # Issues #11/#125: proves all five shipped bounded tools (Unit Inspect/Edit,
 # Convoy Inspect/Edit, Flag/Chapter, RNG Inspect/Control, Save Compatibility/
 # State Inspect) are driven LIVE from the real Chapter 2 map debug hub in a
@@ -5412,6 +5432,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-debugtools-timer-check \
 		expansion-modern-debugtools-map-check \
 		expansion-modern-debugtools-music-check \
+		expansion-modern-debugtools-face-check \
 		expansion-modern-debugtools-tools-check \
 		expansion-modern-debug-save-fixture-check \
 		expansion-modern-debugtools-phase-control-check \
@@ -5474,6 +5495,7 @@ endif
 	expansion-modern-debugtools-timer-check \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
+	expansion-modern-debugtools-face-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \

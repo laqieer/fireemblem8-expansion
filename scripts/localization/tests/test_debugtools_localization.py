@@ -136,6 +136,7 @@ class DebugToolsLocalizationTests(unittest.TestCase):
         "Save State": "debug.action.save_state",
         "Music Preview": "debug.action.music_preview",
         "Unit Stat Editor": "debug.action.unit_stat_editor",
+        "Face Viewer": "debug.action.face_viewer",
     }
     DIRECT_MENU_LABELS = Counter(
         {
@@ -249,6 +250,7 @@ class DebugToolsLocalizationTests(unittest.TestCase):
                 "debugtools_selector.c",
                 "debugtools_tools.c",
                 "debugtools_music.c",
+                "debugtools_face.c",
             )
         }
         cls.registry = json.loads(
@@ -437,6 +439,7 @@ class DebugToolsLocalizationTests(unittest.TestCase):
             "debugtools_selector.c",
             "debugtools_tools.c",
             "debugtools_music.c",
+            "debugtools_face.c",
         ):
             action_labels.extend(
                 re.findall(
@@ -693,7 +696,7 @@ class DebugToolsLocalizationTests(unittest.TestCase):
         )
 
         expected_budget = (page_action_max + 1) * (menu_width - 1) + status_width
-        self.assertEqual(action_max, 20)
+        self.assertEqual(action_max, 21)
         self.assertEqual(contributor_max, 9)
         self.assertEqual(page_action_max, 7)
         self.assertEqual(page_max, 3)

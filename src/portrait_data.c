@@ -5,3 +5,7 @@
  */
 #include "global.h"
 #include "portrait_data.inc"
+
+#ifndef FE8_ARCHIVAL_BUILD
+const u16 gPortraitDataCount = ARRAY_COUNT(portrait_data);
+#endif

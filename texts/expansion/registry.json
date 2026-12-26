@@ -1512,6 +1512,16 @@
       "max_width": 24,
       "max_decoded_bytes": 40,
       "pseudo_policy": "compact"
+    },
+    {
+      "id": 174,
+      "key": "debug.action.face_viewer",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 24,
+      "max_decoded_bytes": 40,
+      "pseudo_policy": "compact"
     }
   ]
 }

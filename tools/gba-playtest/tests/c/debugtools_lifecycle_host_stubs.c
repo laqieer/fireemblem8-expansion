@@ -534,6 +534,13 @@ u8 DebugToolsLifecycle_Builtin11Selected(struct MenuProc* menu, struct MenuItemP
     return 11;
 }
 
+u8 DebugToolsLifecycle_Builtin12Selected(struct MenuProc* menu, struct MenuItemProc* item)
+{
+    (void)menu;
+    (void)item;
+    return 12;
+}
+
 static const struct DebugToolsAction sBuiltinActions[] =
 {
     {1, "Fast Boot: Chapter 2", DebugToolsLifecycle_Builtin1Selected},
@@ -547,6 +554,7 @@ static const struct DebugToolsAction sBuiltinActions[] =
     {9, "Save State", DebugToolsLifecycle_Builtin9Selected},
     {10, "Music Preview", DebugToolsLifecycle_Builtin10Selected},
     {11, "Unit Stat Editor", DebugToolsLifecycle_Builtin11Selected},
+    {12, "Face Viewer", DebugToolsLifecycle_Builtin12Selected},
 };
 
 void DebugTools_RegisterBuiltinActions(void)
@@ -702,3 +710,12 @@ void DebugToolsPhaseControl_Reset(void)
 {
 }
 #endif
+
+void DebugTools_RegisterFaceViewerAction(void)
+{
+    DebugTools_RegisterBuiltinAction(&sBuiltinActions[11]);
+}
+
+void DebugTools_CleanupFaceViewer(void)
+{
+}

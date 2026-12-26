@@ -152,7 +152,7 @@
         {
           "address": "gDebugToolsProbe+0x04",
           "size": 4,
-          "expected": "0x0000000b"
+          "expected": "0x0000000c"
         },
         {
           "address": "gDebugToolsMusicProbe+0x10",

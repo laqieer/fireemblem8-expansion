@@ -155,6 +155,9 @@ void ApplyFacePalette(int pal, int fid);
 void PutFaceOnBackGround(u16* a, u16 b, s8 c);
 
 extern const struct FaceData portrait_data[];
+#ifndef FE8_ARCHIVAL_BUILD
+extern const u16 gPortraitDataCount;
+#endif
 extern struct FaceProc* gFaces[];
 
 // generic minimug images
