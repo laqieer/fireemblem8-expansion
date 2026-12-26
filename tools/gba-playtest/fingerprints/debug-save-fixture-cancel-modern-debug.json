@@ -20,7 +20,7 @@
     },
     {
       "frame": 1420,
-      "framebuffer_hash": "fnv1a64-rgb24:ccbfaf9d7a4e7f52",
+      "framebuffer_hash": "fnv1a64-rgb24:d4a79028ecacd4fe",
       "name": "cancel-zeroized",
       "probes": [
         {
