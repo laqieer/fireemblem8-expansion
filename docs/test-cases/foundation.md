@@ -193,7 +193,8 @@ complete current-feature catalog coverage.
 
 - **Feature / originating issue:** `multilingual-documentation-sync` /
   [issue #627](https://github.com/laqieer/fireemblem8-expansion/issues/627),
-  [issue #630](https://github.com/laqieer/fireemblem8-expansion/issues/630).
+  [issue #630](https://github.com/laqieer/fireemblem8-expansion/issues/630),
+  [issue #637](https://github.com/laqieer/fireemblem8-expansion/issues/637).
 - **Reference doc:** [`docs/multilingual_docs.md`](../multilingual_docs.md).
 - **Supported configuration or artifact:** clean source checkout with Python
   3; no ROM, emulator, artifact, optional feature profile, or save state.
@@ -231,7 +232,8 @@ findings.
 `scripts/docs_check_tests/test_docs_i18n.py` injects concrete mutations on
 temporary Git repositories and asserts each fails closed: missing/orphan
 translations under `docs/ja/` or root `README.<loc>.md`, untranslated docs
-referenced by `docs/i18n/wiki_portal.json`, broken/asymmetric language
+referenced by `docs/i18n/wiki_portal.json` (including `template_doc`),
+missing `template_*` portal keys, broken/asymmetric language
 switchers, heading level/count drift, altered fenced code commands, altered
 inline technical tokens, table row/column mismatches, unescaped pipe
 characters in rendered showcase table cells, links falling back to English

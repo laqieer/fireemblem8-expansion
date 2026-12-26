@@ -78,6 +78,7 @@ static int sTestMuActive = 0;
 static int sLastMnc2Chapter = -1;
 static u16 sDisplayedMsgs[32];
 static int sDisplayedMsgCount = 0;
+static u16 sLastMsgBeforeGiveItem = 0;
 static int sPopupItemGotCount = 0;
 static u16 sLastPopupItem = 0;
 static int sOverflowConvoyCount = 0;
@@ -285,6 +286,7 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     sTestMuActive = 0;
     sLastMnc2Chapter = -1;
     sDisplayedMsgCount = 0;
+    sLastMsgBeforeGiveItem = 0;
     sPopupItemGotCount = 0;
     sLastPopupItem = 0;
     sOverflowConvoyCount = 0;
@@ -709,6 +711,9 @@ static void RunCompiledEventScr(const EventScr * scr)
         else if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTO)
         {
             struct Unit * target = NULL;
+            sLastMsgBeforeGiveItem = (sDisplayedMsgCount > 0)
+                ? sDisplayedMsgs[sDisplayedMsgCount - 1]
+                : 0;
             if ((s16)arg0 == CHAR_EVT_ACTIVE_UNIT)
                 target = gActiveUnit;
             else if (arg0 == CHAR_EVT_PLAYER_LEADER)
@@ -3780,6 +3785,10 @@ static void RunTestCh01HouseJavelinAndCh04EvacRewards(void)
 
             if (evacCount == 0)
             {
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_ZERO));
+                EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH));
+                EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_REWARD_MID));
+                EXPECT(sLastMsgBeforeGiveItem == 0);
                 EXPECT(sPopupItemGotCount == 0);
                 EXPECT(sOverflowConvoyCount == 0);
                 EXPECT(CountUnitItemId(amelia, ITEM_VULNERARY) == 0);
@@ -3789,6 +3798,10 @@ static void RunTestCh01HouseJavelinAndCh04EvacRewards(void)
             }
             else if (evacCount == 1 || evacCount == 2)
             {
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_MID));
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_REWARD_MID));
+                EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH));
+                EXPECT(sLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH04_END_01_REWARD_MID);
                 EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_VULNERARY);
                 if (!fullInv)
                 {
@@ -3809,6 +3822,10 @@ static void RunTestCh01HouseJavelinAndCh04EvacRewards(void)
             }
             else
             {
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_HIGH));
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH));
+                EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_REWARD_MID));
+                EXPECT(sLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH);
                 EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_ELIXIR);
                 if (!fullInv)
                 {

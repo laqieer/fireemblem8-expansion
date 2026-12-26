@@ -27,7 +27,12 @@ or approval.
 ## 1. Preparation
 
 1. Register an account on [GitHub](https://github.com/) if you don't have one.
-2. Fork and clone the repository, then fetch submodules:
+2. Fork and clone the repository to contribute changes back to
+   `fireemblem8-expansion`, then fetch submodules (if you want to start your own
+   independent game or ROM-hack project instead, create a repository via
+   **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+   as described in
+   [`docs/quickstart.md`](docs/quickstart.md#starting-your-own-project-from-the-template)):
    ```bash
    git submodule update --init --recursive
    ```

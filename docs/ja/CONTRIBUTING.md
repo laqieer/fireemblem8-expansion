@@ -23,7 +23,11 @@
 ## 1. 準備
 
 1. [GitHub](https://github.com/) のアカウントをお持ちでない場合は登録します。
-2. リポジトリをフォークしてクローンし、サブモジュールを取得します。
+2. `fireemblem8-expansion` 本体へ変更を貢献する場合はリポジトリをフォークしてクローンし、
+   サブモジュールを取得します（独自のゲームや改造 ROM プロジェクトを始める場合は、フォークではなく
+   **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+   からリポジトリを作成してください —
+   [`docs/ja/quickstart.md`](quickstart.md#テンプレートから独自プロジェクトを開始する) 参照）。
    ```bash
    git submodule update --init --recursive
    ```

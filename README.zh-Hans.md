@@ -5,7 +5,9 @@
 [![Build CI](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml/badge.svg)](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml)
 
 基于现代 `arm-none-eabi` GCC/AAPCS 工具链构建与发布的
-**《火焰之纹章：圣魔之光石》(GBA) 扩展开发框架**。
+**《火焰之纹章：圣魔之光石》(GBA) 扩展开发框架**。本仓库已配置为
+**GitHub 模板仓库（Template Repository）**，便于你直接以干净的提交历史
+开启自己的改版或原创扩展项目。
 扩展 ROM 完全由源码编译生成，**不要求**与原版游戏字节完全一致。
 原有基于 agbcc 的反编译构建仍作为显式、独立的**归档（archival）**支线完整保留，
 仅用于字节一致反编译匹配工作 — 参见 [`docs/zh-Hans/archival-decomp.md`](docs/zh-Hans/archival-decomp.md)。
@@ -30,9 +32,47 @@
 [English](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-EN) ·
 [日本語](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-JA)）。
 
+## 创建你自己的项目
+
+由于 `fireemblem8-expansion` 是 **GitHub 模板仓库**，开发自己的游戏或改版时
+无需 Fork（仅当计划向本框架贡献代码或文档时才需要 Fork — 参见
+[`docs/zh-Hans/CONTRIBUTING.md`](docs/zh-Hans/CONTRIBUTING.md)）：
+
+1. **基于模板创建新仓库：** 在 GitHub 页面点击
+   **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+   （或 **Use this template → Create a new repository**），或者通过
+   GitHub CLI (`gh`) 创建并初始化子模块：
+
+   ```bash
+   gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone
+   cd my-fe8-project
+   git submodule update --init --recursive
+   ./scripts/quickstart.sh
+   ```
+
+   如需私有仓库，请将 `--public` 替换为 `--private`；后续克隆可使用
+   `git clone --recurse-submodules <your-repo-url>`。
+2. **设置你的项目身份：** 在 `config.mk` 中修改 `EXPANSION_ROM_TITLE`、
+   `EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE`、`EXPANSION_VERSION_*`，
+   并在存档布局或语义与框架默认不同时更新 `EXPANSION_SAVE_COMPAT_EPOCH`
+   （参见 [`docs/config_identity.md`](docs/config_identity.md) 与
+   [`docs/save_format.md`](docs/save_format.md)），同时使用 `./configure`
+   持久化可选特性与多语言设置。
+3. **编写项目内容：** 可直接在仓库中修改 `src/data/*.json`、`texts/`、
+   `texts/expansion/`、`assets/` 与 `src/`，或参考
+   [`docs/project_selection.md`](docs/project_selection.md) 与内置示例战役
+   [`examples/restoration-of-grado`](examples/restoration-of-grado/README.md)，
+   将项目文件独立组织在 `examples/<name>/project.mk`（`FE8_PROJECT=<name>`）下。
+4. **规范验证与分享：** 请勿将受版权保护的 ROM、存档、即时存档或补丁提交到 Git
+   （可用 `python3 scripts/artifact_guard.py --revision HEAD` 检查），使用
+   `make` 与 `make expansion-modern-linker-check` 完成验证。完整模板指南与
+   框架更新同步提示见
+   [`docs/zh-Hans/quickstart.md`](docs/zh-Hans/quickstart.md#使用本模板仓库创建自己的项目)。
+
 ## 快速开始
 
-在 Ubuntu/WSL、Arch Linux 或 macOS/Homebrew 环境下，于仓库根目录运行：
+在基于模板创建的新仓库（或框架检出目录）根目录，于 Ubuntu/WSL、Arch Linux 或
+macOS/Homebrew 环境下运行：
 
 ```bash
 ./scripts/quickstart.sh [--rom /path/to/baserom.gba] [--legacy] [--refresh-agbcc]
@@ -94,6 +134,7 @@ make expansion-modern-boot-check MODERN_CONFIG=release MODERN_ABI=aapcs -j$(npro
 
 | 我想要…… | 前往文档 |
 | --- | --- |
+| 使用本模板创建自己的游戏或改版项目 | [`docs/zh-Hans/quickstart.md`](docs/zh-Hans/quickstart.md#使用本模板仓库创建自己的项目), [`docs/project_selection.md`](docs/project_selection.md) |
 | 编写游戏数据（角色、职业、道具、章节） | [`docs/zh-Hans/generated_data_tutorial.md`](docs/zh-Hans/generated_data_tutorial.md) |
 | 启用或扩展带类型的入门内容与机制示例 | [`docs/zh-Hans/starter_features.md`](docs/zh-Hans/starter_features.md) |
 | 编写扩展 UI 文本或语言目录 | [`docs/zh-Hans/localization.md`](docs/zh-Hans/localization.md) |

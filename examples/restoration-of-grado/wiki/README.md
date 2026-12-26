@@ -113,3 +113,33 @@ No built ROM, emulator, save file, or network access is required.
 
 **Expected result:** Every unit test and `--validate` exits `0` with zero
 errors; negative controls detect injected defects deterministically.
+
+## TC-GRADO-WIKI-CAPS-001
+
+**Scope:** [#645](https://github.com/laqieer/fireemblem8-expansion/issues/645).
+Expected Average Stats use green inline math for all seven stats at the final
+class cap, including HP and the universal Luck cap of 30. Uncapped values stay
+plain, even when their displayed one-decimal value rounds to the cap.
+Calculations and growth-rate tables are unchanged across all three languages.
+
+**Dependencies / conflicts:** Existing class data and generator; no known
+conflicts. No ROM, RAM, save, configuration, or archival-lane changes.
+
+**Prerequisites / cleanup:** Same Python dependencies as TC-GRADO-WIKI-001;
+no ROM or save required. Generate into a temporary directory and remove only
+that directory after inspection.
+
+**Procedure:**
+
+1. Run `python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_generate_wiki.py' -k expected_stats -v`.
+2. Run the generator with `--out-dir /path/to/temporary/wiki --skip-maps --skip-portraits --validate`.
+3. Inspect Expected Average Stats on each `Restoration-of-Grado-{EN,JA,ZH}-Characters-Growths.md`
+   page: capped values are green, uncapped values are plain, and all numeric
+   values retain one decimal. Check prepromoted/dancer, normal promotion,
+   unpromotable, and both steps of trainee routes against the final class caps.
+
+**Automation / negative control:** The focused tests exercise every rendering
+route in all locales and verify numeric parity against uncolored output.
+Boundary inputs cover every stat, zero caps, Luck, and below-cap rounding.
+The pre-change generator renders capped cells plain and fails the route test.
+GitHub renders the emitted `$\color{green}{value}$` math; HTML styles are not used.

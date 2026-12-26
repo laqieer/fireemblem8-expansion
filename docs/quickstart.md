@@ -25,6 +25,66 @@ auto-installed vs. CI-verified.
 - Ubuntu/WSL (apt), Arch Linux/pacman, or macOS/Homebrew with sudo/admin access. The script only auto-installs dependencies for these package managers; other environments can still run manually.
 - ~2.5 GB of free disk space and up to 15 minutes for the first full build.
 
+## Starting your own project from the template
+
+`laqieer/fireemblem8-expansion` is a **GitHub template repository**. If you
+want to build your own Fire Emblem 8 ROM hack, campaign, or mechanics project,
+create an independent repository from the template instead of forking (fork
+only when contributing changes back to `fireemblem8-expansion` — see
+[`../CONTRIBUTING.md`](../CONTRIBUTING.md)):
+
+1. **Create your project repository:**
+   - **GitHub Web UI:** open
+     **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+     (or click **Use this template → Create a new repository** on GitHub), pick
+     an owner and repository name, and clone your new repository with submodules:
+     ```bash
+     git clone --recurse-submodules <your-repo-url>
+     cd <your-repo-dir>
+     ```
+   - **GitHub CLI (`gh`):** create and clone in one step, then initialize
+     submodules (`--private` works instead of `--public`):
+     ```bash
+     gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone
+     cd my-fe8-project
+     git submodule update --init --recursive
+     ```
+2. **Verify the baseline build:** run `./scripts/quickstart.sh` (detailed in
+   "One-command setup" below) to install the modern toolchain/libmGBA and
+   confirm the initial ROM compiles and passes boot checks.
+3. **Set your project identity and save compatibility:** edit `config.mk` to
+   customize `EXPANSION_ROM_TITLE`, `EXPANSION_ROM_GAME_CODE`,
+   `EXPANSION_ROM_MAKER_CODE`, `EXPANSION_ROM_REVISION`, and `EXPANSION_VERSION_*`.
+   If your project changes save struct layout or flag/block semantics, bump
+   `EXPANSION_SAVE_COMPAT_EPOCH` so saves from other builds are safely
+   classified rather than misread — see [`config_identity.md`](config_identity.md)
+   and [`save_format.md`](save_format.md). Persist optional feature flags,
+   item ID caps, ROM size (`32M` for real non-English locales), and locales
+   with `./configure`.
+4. **Choose how to organize your project source:**
+   - *Direct repository customization:* edit `src/data/*.json`, `texts/`,
+     `texts/expansion/`, `assets/`, and `src/` directly in your template
+     repository.
+   - *Isolated `FE8_PROJECT` profile:* keep framework files untouched and
+     store your project's replaced tables, C providers, text catalogs, fonts,
+     and assets under `examples/<name>/` with `examples/<name>/project.mk`,
+     built via `make FE8_PROJECT=<name>` or `./configure --with-project=<name>`
+     (see [`project_selection.md`](project_selection.md) and the bundled
+     [`../examples/restoration-of-grado/README.md`](../examples/restoration-of-grado/README.md)).
+5. **Keep clean repository provenance & optionally sync framework updates:**
+   - Never commit copyrighted ROMs, ELFs, SRAM saves, savestates, patches, or
+     generated `.lz`/`.4bpp`/`.8bpp`/`.gbapal` outputs — validate with
+     `python3 scripts/artifact_guard.py --revision HEAD`.
+   - Because template repositories start with a fresh single-commit history,
+     if you want to pull later framework improvements you can add an upstream
+     remote and cherry-pick or merge:
+     ```bash
+     git remote add framework https://github.com/laqieer/fireemblem8-expansion.git
+     git fetch framework
+     ```
+   - When your project is ready to share, consider adding it to
+     **[Projects Built on Fire Emblem 8 Expansion](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion)**.
+
 ## One-command setup
 
 From the repo root, run:

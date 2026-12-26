@@ -83,6 +83,9 @@ REQUIRED_HOME_COPY_KEYS = (
     "grado_heading",
     "grado_intro",
     "grado_table_headers",
+    "template_heading",
+    "template_intro",
+    "template_body",
     "quickstart_heading",
     "quickstart_intro",
     "quickstart_body",
@@ -398,7 +401,7 @@ def load_wiki_portal(root: str):
             WIKI_PORTAL_PATH, 0,
             f"wiki portal schema_version must be {SCHEMA_VERSION}",
         ))
-    for field in ("repo_url", "branch", "quickstart_command"):
+    for field in ("repo_url", "branch", "template_doc", "template_command", "quickstart_command"):
         val = data.get(field)
         if not isinstance(val, str) or not val.strip():
             findings.append(Finding(
@@ -1678,12 +1681,14 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
     projects_pages = portal["projects_pages"]
     en_suffix = portal.get("english_only_suffix", {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"})
     issues_url = f"{repo_url}/issues/new/choose"
+    template_url = f"{repo_url}/generate"
 
     pages: dict[str, str] = {}
 
     for loc in SUPPORTED_LOCALES:
         c = portal["home_copy"][loc]
         docs_index_url, _ = _wiki_doc_url("docs/README.md", loc, canonical_to_locales, repo_url, branch)
+        template_doc_url, _ = _wiki_doc_url(portal["template_doc"], loc, canonical_to_locales, repo_url, branch)
         switcher = _render_wiki_home_switcher(loc, home_pages, locale_labels)
 
         lines: list[str] = [
@@ -1691,7 +1696,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "",
             switcher,
             "",
-            c["welcome"].format(repo_url=repo_url),
+            c["welcome"].format(repo_url=repo_url, template_url=template_url),
             "",
             f"> {c['policy']}",
             "",
@@ -1709,6 +1714,21 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             )
 
         lines.extend([
+            "",
+            f"## {c['template_heading']}",
+            "",
+            c["template_intro"].format(repo_url=repo_url, template_url=template_url),
+            "",
+            "```bash",
+            *portal["template_command"].splitlines(),
+            "```",
+            "",
+            c["template_body"].format(
+                repo_url=repo_url,
+                template_url=template_url,
+                template_doc_url=template_doc_url,
+                projects_page_slug=projects_pages[loc],
+            ),
             "",
             f"## {c['quickstart_heading']}",
             "",
@@ -1824,6 +1844,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
         f"- [Home (English)]({home_pages['en']})",
         f"- [日本語ホーム]({home_pages['ja']})",
         f"- [简体中文首页]({home_pages['zh-Hans']})",
+        f"- [Use this template]({template_url})",
         f"- [Projects built on this framework]({projects_pages['en']}) ([日本語]({projects_pages['ja']}) · [简体中文]({projects_pages['zh-Hans']}))",
         "",
         "**Restoration of Grado Wiki**",
@@ -1974,6 +1995,8 @@ def _check_wiki_portal(
     #    `sidebar_docs`) MUST be registered in docs/i18n/manifest.json so no untranslated
     #    English-only document can appear in the trilingual Wiki Home or _Sidebar.
     referenced_portal_docs: set[str] = set()
+    if isinstance(portal.get("template_doc"), str):
+        referenced_portal_docs.add(portal["template_doc"])
     for list_field in ("quickstart_links", "governance_links", "sidebar_docs"):
         for item in portal.get(list_field, []):
             if isinstance(item, dict) and isinstance(item.get("doc"), str):
