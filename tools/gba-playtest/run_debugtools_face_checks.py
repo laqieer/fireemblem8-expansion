@@ -621,10 +621,11 @@ def _verify_prep_atmenu_restore(
         {"address": "gDebugToolsFaceViewerProbe+0x08", "size": 4},
         {"address": "sRegistryState+0x00", "size": 4},
     ]
-    # Sample Prep Start/B button OBJ VRAM at 0x06016000..0x0601601F and banner/help-buttons at 0x06017000..0x0601701F.
+    # Sample Prep Start/B button OBJ VRAM at 0x06016000..0x06016014, active portrait face/hair tiles at 0x06016100/0x060163A0, and banner/help-buttons at 0x06017000..0x0601700F + 0x06017160 (OAM2_CHR(0x38B)).
     for addr in (
         0x06016000, 0x06016004, 0x06016008, 0x0601600C, 0x06016010, 0x06016014,
-        0x06017000, 0x06017004, 0x06017008, 0x0601700C,
+        0x06016100, 0x060163A0,
+        0x06017000, 0x06017004, 0x06017008, 0x0601700C, 0x06017160,
     ):
         probes.append({"address": f"0x{addr:08x}", "size": 4})
     for pal_off in range(0x300, 0x320, 4):
@@ -660,7 +661,8 @@ def _verify_prep_atmenu_restore(
     cps = {cp["name"]: cp for cp in capture["checkpoints"]}
     p = {name: _probe_map(cp) for name, cp in cps.items()}
     atmenu_addrs = [f"0x{a:08x}" for a in (0x06016000, 0x06016004, 0x06016008, 0x0601600C, 0x06016010, 0x06016014, 0x06017000, 0x06017004)]
-    mapmenu_help_addrs = [f"0x{a:08x}" for a in (0x06017000, 0x06017004, 0x06017008, 0x0601700C)]
+    face_slot_addrs = [f"0x{a:08x}" for a in (0x06016100, 0x060163A0)]
+    mapmenu_help_addrs = [f"0x{a:08x}" for a in (0x06017000, 0x06017004, 0x06017008, 0x0601700C, 0x06017160)]
 
     before_vram = tuple(p["prep-before"][a] for a in atmenu_addrs)
     open_vram = tuple(p["prep-viewer-open"][a] for a in atmenu_addrs)
@@ -684,11 +686,22 @@ def _verify_prep_atmenu_restore(
     if _pal_obj8_tuple(p["prep-before"]) != _pal_obj8_tuple(p["prep-after-close"]):
         raise FaceViewerCheckError("Prep AtMenu PAL_OBJ(8) not restored after Face Viewer exit")
 
-    # Standalone PrepMapMenu check: 0x06017000 help-button graphics must match before == after!
+    # Standalone PrepMapMenu check: Face Viewer renders its 0x1000-byte sheet
+    # into 0x06016000..0x06016FFF while 0x06017000.. (Img_PrepHelpButtonSprites)
+    # stays non-zero, distinct from AtMenu's banner, and byte-identical on exit!
     mm_before = tuple(p["mapmenu-before"][a] for a in mapmenu_help_addrs)
     mm_after = tuple(p["mapmenu-after-close"][a] for a in mapmenu_help_addrs)
+    mm_face_open = tuple(p["mapmenu-viewer-open"][a] for a in face_slot_addrs)
+    atmenu_banner = tuple(p["prep-before"][a] for a in mapmenu_help_addrs)
     if p["mapmenu-viewer-open"]["gDebugToolsFaceViewerProbe+0x08"] != 1:
         raise FaceViewerCheckError("Face Viewer did not open on standalone PrepMapMenu")
+    if mm_face_open == (0,) * len(face_slot_addrs):
+        raise FaceViewerCheckError("Face Viewer did not render portrait tiles at 0x06016000 on PrepMapMenu")
+    if mm_before == (0,) * len(mapmenu_help_addrs) or mm_before == atmenu_banner:
+        raise FaceViewerCheckError(
+            f"Standalone PrepMapMenu 0x06017000 did not hold distinct non-zero help-button tiles: "
+            f"mapmenu={mm_before} atmenu_banner={atmenu_banner}"
+        )
     if (
         p["mapmenu-after-close"]["gDebugToolsFaceViewerProbe+0x08"] != 0
         or p["mapmenu-after-close"]["gDebugToolsFaceViewerProbe+0x04"] != 2

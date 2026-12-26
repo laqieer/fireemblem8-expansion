@@ -351,16 +351,8 @@ static void DebugToolsFace_ApplyEyeMode(struct DebugToolsFaceViewerProc* proc)
 
     case DEBUGTOOLS_FACE_EYE_WINK:
         blink->unk_32 = 4;
-        if (proc->faceProc->pFaceInfo->blinkKind == 6)
-        {
-            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
-            proc->blinkPulseRemaining = 10;
-        }
-        else
-        {
-            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
-            proc->blinkPulseRemaining = 0;
-        }
+        proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
+        proc->blinkPulseRemaining = 10;
         Proc_Goto(blink, 4);
         break;
 
@@ -381,16 +373,8 @@ static void DebugToolsFace_TriggerBlinkNow(struct DebugToolsFaceViewerProc* proc
 
     if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
     {
-        if (proc->faceProc->pFaceInfo->blinkKind == 6)
-        {
-            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
-            proc->blinkPulseRemaining = 10;
-        }
-        else
-        {
-            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
-            proc->blinkPulseRemaining = 0;
-        }
+        proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
+        proc->blinkPulseRemaining = 10;
         blink->unk_32 = 4;
         blink->unk_34 = 0;
         Proc_Goto(blink, 4);
@@ -443,12 +427,12 @@ static void DebugToolsFace_MaintainEyeMode(struct DebugToolsFaceViewerProc* proc
         proc->blinkPulseRemaining--;
         if (proc->blinkPulseRemaining == 0)
         {
-            if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK
-                && proc->faceProc->pFaceInfo->blinkKind == 6)
+            if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
             {
-                /* Park FACE_BLINK_CLOSED portraits open at LABEL 1 tick 9
-                 * between wink pulses so FaceBlink_WinkLoop's LABEL 0 return
-                 * never sends them back to LABEL 97 (both eyes closed). */
+                /* Park every portrait open at LABEL 1 tick 9 between wink
+                 * pulses so FaceBlink_WinkLoop's LABEL 0 return neither sends
+                 * FACE_BLINK_CLOSED portraits to LABEL 97 nor lets ordinary
+                 * portraits insert random double-eye blinks between winks. */
                 blink->unk_32 = 0;
                 blink->unk_34 = 9;
                 blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
@@ -496,27 +480,17 @@ static void DebugToolsFace_MaintainEyeMode(struct DebugToolsFaceViewerProc* proc
     }
     else if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
     {
-        if (proc->faceProc->pFaceInfo->blinkKind == 6)
-        {
-            blink->unk_32 = 0;
-            blink->unk_34 = 9;
-            blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
-        }
+        blink->unk_32 = 0;
+        blink->unk_34 = 9;
+        blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
         if (proc->winkTimer > 0)
         {
             proc->winkTimer--;
         }
         else
         {
-            if (proc->faceProc->pFaceInfo->blinkKind == 6)
-            {
-                proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
-                proc->blinkPulseRemaining = 10;
-            }
-            else
-            {
-                proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
-            }
+            proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL - 10;
+            proc->blinkPulseRemaining = 10;
             blink->unk_32 = 4;
             blink->unk_34 = 0;
             Proc_Goto(blink, 4);
