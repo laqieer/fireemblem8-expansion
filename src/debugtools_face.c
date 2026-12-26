@@ -664,20 +664,34 @@ static struct ProcCmd CONST_DATA sProcScr_DebugToolsFaceViewer[] =
     PROC_END,
 };
 
+static int DebugToolsFace_HasActiveFace(void)
+{
+    int i;
+
+    for (i = 0; i < FACE_SLOT_COUNT; ++i)
+    {
+        if (gFaces[i] != NULL)
+            return 1;
+    }
+
+    return 0;
+}
+
 static void DebugToolsFace_StartSession(void)
 {
     struct DebugToolsFaceViewerProc* proc;
     int firstFid;
     int totalCount;
-    int slot;
 
     if (Proc_Find(sProcScr_DebugToolsFaceViewer) != NULL)
         return;
 
+    /* SetupFaceGfxData() updates shared sFaceConfig[0..3]; refuse to open
+     * concurrently with any pre-existing FaceProc so another face's VRAM or
+     * palette mapping can never be altered. */
     totalCount = DebugToolsFace_CountValidPortraits();
     firstFid = DebugToolsFace_FindInitialPortrait();
-    slot = FindFreeFaceSlot();
-    if (totalCount <= 0 || firstFid <= 0 || slot < 0)
+    if (totalCount <= 0 || firstFid <= 0 || DebugToolsFace_HasActiveFace())
     {
         DebugTools_ReturnToHubAfterMenuEnd(NULL);
         return;
@@ -699,7 +713,7 @@ static void DebugToolsFace_StartSession(void)
     proc->ordinal = (u16)DebugToolsFace_OrdinalOfPortrait(firstFid);
     proc->totalCount = (u16)totalCount;
     proc->textBase = gActiveFont == NULL ? 0 : gActiveFont->chr_counter;
-    proc->faceSlot = (u8)slot;
+    proc->faceSlot = 0;
     proc->mouthMode = DEBUGTOOLS_FACE_MOUTH_TALK;
     proc->eyeMode = DEBUGTOOLS_FACE_EYE_AUTO;
     proc->flipped = 0;
@@ -732,7 +746,8 @@ static u8 DebugToolsFace_ActionSelected(
 {
     (void)item;
 
-    if (DebugToolsFace_CountValidPortraits() <= 0)
+    if (DebugToolsFace_CountValidPortraits() <= 0
+        || DebugToolsFace_HasActiveFace())
         return MENU_ACT_SND6B;
 
     DebugTools_QueueSubmenuTransitionWithBuilder(

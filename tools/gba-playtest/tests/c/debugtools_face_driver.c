@@ -555,7 +555,25 @@ int main(void)
           && sPrepRestoreObjGfxCalls == 1,
           "Prep teardown must restore overwritten Prep AtMenu OBJ VRAM");
 
-    /* 5. Empty portrait table must fail closed cleanly. */
+    /* 5. Concurrent FaceProc guard: reject opening without touching SetupFaceGfxData. */
+    {
+        int setupBefore = sSetupFaceCustomCalls;
+        int returnBefore = sReturnToHubCalls;
+
+        gFaces[1] = &sFakeFaceProc;
+        rc = sRegisteredBuiltin.onSelected(NULL, NULL);
+        CHECK(rc == MENU_ACT_SND6B,
+              "selecting Face Viewer while another FaceProc is active must reject cleanly");
+        sQueuedBuilder();
+        CHECK(sViewerProcActive == 0
+              && sSetupFaceCustomCalls == setupBefore
+              && sReturnToHubCalls == returnBefore + 1
+              && gFaces[1] == &sFakeFaceProc,
+              "StartSession must fail closed and return to hub without altering shared face config");
+        gFaces[1] = NULL;
+    }
+
+    /* 6. Empty portrait table must fail closed cleanly. */
     sSimulateEmptyTable = 1;
     CHECK(DebugToolsFace_CountValidPortraits() == 0, "empty table count must be 0");
     CHECK(DebugToolsFace_StepPortrait(2, 1) == 0, "empty table step must return 0");
