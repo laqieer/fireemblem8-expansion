@@ -140,7 +140,7 @@ ProcPtr Proc_Start(const struct ProcCmd* script, ProcPtr parent)
 
     for (i = 0; script[i].opcode != 0; ++i)
     {
-        if (script[i].opcode == 0x05) /* PROC_SET_END_CB */
+        if (script[i].opcode == 0x04) /* PROC_SET_END_CB */
             sActiveMenuEnd = (void (*)(ProcPtr))script[i].dataPtr;
         else if (script[i].opcode == 0x03) /* PROC_REPEAT */
             sActiveMenuLoop = (void (*)(ProcPtr))script[i].dataPtr;
@@ -694,14 +694,23 @@ int main(void)
     }
 
     /* 12. Forced teardown via ForceClose cleans up cleanly and idempotently. */
-    CHECK(ExpansionUnitStatDebugMenu_Open() == EXPANSION_UNIT_STAT_OUTCOME_OPENED,
-          "re-opening before ForceClose must succeed");
-    ExpansionUnitStatDebugMenu_ForceClose();
-    CHECK(!ExpansionUnitStatDebugMenu_IsActive(),
-          "ForceClose must end proc and clear active state");
-    ExpansionUnitStatDebugMenu_ForceClose();
-    CHECK(!ExpansionUnitStatDebugMenu_IsActive(),
-          "repeated ForceClose must be an idempotent no-op");
+    {
+        u32 closesBefore = gExpansionUnitStatDebugMenuProbe.closeCount;
+
+        CHECK(ExpansionUnitStatDebugMenu_Open() == EXPANSION_UNIT_STAT_OUTCOME_OPENED,
+              "re-opening before ForceClose must succeed");
+        CHECK(gExpansionUnitStatDebugMenuProbe.active == 1,
+              "re-opened menu must set probe active=1");
+        ExpansionUnitStatDebugMenu_ForceClose();
+        CHECK(!ExpansionUnitStatDebugMenu_IsActive()
+              && gExpansionUnitStatDebugMenuProbe.active == 0
+              && gExpansionUnitStatDebugMenuProbe.closeCount == closesBefore + 1,
+              "ForceClose must invoke OnEnd cleanup, clear probe active, and increment closeCount once");
+        ExpansionUnitStatDebugMenu_ForceClose();
+        CHECK(!ExpansionUnitStatDebugMenu_IsActive()
+              && gExpansionUnitStatDebugMenuProbe.closeCount == closesBefore + 1,
+              "repeated ForceClose must be an idempotent no-op");
+    }
 
     puts("UNIT_STAT_DEBUG_MENU_HOST_TEST: PASS");
     return 0;
