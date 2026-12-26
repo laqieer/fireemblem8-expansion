@@ -47,7 +47,7 @@ const struct FaceData portrait_data[17] =
     { NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0 },
     { sDummyImgA, NULL, sDummyPal, sDummyMouth, NULL, 3, 2, 3, 5, 1 },
     { NULL, NULL, sDummyPal, NULL, sDummyImgB, 0, 0, 0, 0, 0 },
-    { sDummyImgB, NULL, sDummyPal, sDummyMouth, NULL, 3, 2, 3, 5, 1 },
+    { sDummyImgB, NULL, sDummyPal, sDummyMouth, NULL, 3, 2, 3, 5, 6 },
     { sDummyImgC, NULL, sDummyPal, NULL, NULL, 3, 2, 3, 5, 1 },
     { sDummyImgA, NULL, sDummyPal, sDummyMouth, NULL, 3, 2, 3, 5, 1 },
     { sDummyImgB, NULL, sDummyPal, sDummyMouth, NULL, 3, 2, 3, 5, 1 },
@@ -105,6 +105,17 @@ static int sEnablePaletteSyncCalls = 0;
 static int sRefreshUnitSpritesCalls = 0;
 static int sPrepRestoreObjGfxCalls = 0;
 static int sReturnToHubCalls = 0;
+static u32 sFakeLcgRn = 0x13572468u;
+
+unsigned GetLCGRNValue(void)
+{
+    return sFakeLcgRn;
+}
+
+void SetLCGRNValue(s32 seed)
+{
+    sFakeLcgRn = (u32)seed;
+}
 static int sQueuedBuilderCalls = 0;
 static void (*sQueuedBuilder)(void) = NULL;
 static struct DebugToolsAction sRegisteredBuiltin = {0};
@@ -352,6 +363,7 @@ int main(void)
     gLCDControlBuffer.dispcnt.obj_on = 0;
     gLCDControlBuffer.dispcnt.obj1dMap = 1;
     sFont.chr_counter = 10;
+    sFakeLcgRn = 0xCAFEBABEu;
 
     rc = sRegisteredBuiltin.onSelected(NULL, NULL);
     CHECK((rc & MENU_ACT_END) != 0 && sQueuedBuilderCalls == 1 && sQueuedBuilder != NULL,
@@ -359,6 +371,8 @@ int main(void)
 
     /* Invoke the deferred builder to start the live viewer session. */
     sQueuedBuilder();
+    /* Simulate FaceMouth_Loop / FaceBlink advancing LCG RN while active. */
+    sFakeLcgRn = 0xDEADBEEFu;
     CHECK(sViewerProcActive == 1, "viewer proc must be active after start");
     CHECK(gDebugToolsFaceViewerProbe.openCount == 1
           && gDebugToolsFaceViewerProbe.active == 1
@@ -424,10 +438,20 @@ int main(void)
           "A #4 must wrap back to Talk");
 
     /* Cycle eye modes with DOWN: Auto -> Open -> Half -> Closed -> Wink -> Auto. */
+    /* Current fid is 4 (blinkKind == 6, FACE_BLINK_CLOSED): verify Open holds
+     * unk_34 == 9 across ticks and never reaches tick 10 (FaceBlink_Init). */
     TickViewer(0, DPAD_DOWN);
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_OPEN
-          && sLastBlinkControl == 5,
-          "DOWN #1 must select Open eye mode");
+          && sLastBlinkControl == 5
+          && sFakeBlinkProc.unk_34 == 9,
+          "DOWN #1 must select Open eye mode pinned at tick 9");
+    for (i = 0; i < 15; ++i)
+    {
+        sFakeBlinkProc.unk_34 = 10; /* simulate FaceBlink_AnimLoop incrementing 9->10 */
+        TickViewer(0, 0);
+        CHECK(sFakeBlinkProc.unk_34 == 9 && sFakeBlinkProc.unk_32 == 0,
+              "Open mode must re-pin tick 9 on FACE_BLINK_CLOSED portraits every frame");
+    }
     TickViewer(0, DPAD_DOWN);
     CHECK(gDebugToolsFaceViewerProbe.eyeMode == DEBUGTOOLS_FACE_EYE_HALF
           && sLastBlinkGotoLabel == 3 && sFakeBlinkProc.unk_32 == 3,
@@ -503,6 +527,8 @@ int main(void)
     CHECK(gLCDControlBuffer.dispcnt.obj_on == 0
           && gLCDControlBuffer.dispcnt.obj1dMap == 1,
           "closing viewer must restore prior dispcnt obj_on and obj1dMap");
+    CHECK(sFakeLcgRn == 0xCAFEBABEu,
+          "closing viewer must restore shared gLCGRNValue so Summon Phantom RNG is untouched");
 
     /* 4. Map context forced teardown must refresh unit sprites and be idempotent. */
     sDiagContext = DEBUGTOOLS_DIAG_CONTEXT_MAP;

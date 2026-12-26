@@ -17,6 +17,7 @@
 #include "soundwrapper.h"
 #include "constants/songs.h"
 #include "bmudisp.h"
+#include "rng.h"
 #include "proc.h"
 #include "uimenu.h"
 #include "debugtools_internal.h"
@@ -55,6 +56,7 @@ struct DebugToolsFaceViewerProc
     /* 61 */ u8 winkTimer;
     /* 62 */ u8 frameDrawn;
     /* 63 */ u8 blinkPulseRemaining;
+    /* 64 */ u32 savedLcgRn;
 };
 
 typedef char DebugToolsFaceViewerProcSizeCheck[
@@ -311,10 +313,22 @@ static void DebugToolsFace_ApplyEyeMode(struct DebugToolsFaceViewerProc* proc)
     {
     case DEBUGTOOLS_FACE_EYE_AUTO:
         blink->unk_32 = 0;
-        SetFaceBlinkControl(proc->faceProc, 2);
-        blink->unk_38 = 18;
-        blink->unk_34 = 9;
-        Proc_Goto(blink, 1);
+        if (proc->faceProc->pFaceInfo->blinkKind == 6)
+        {
+            /* Native FACE_BLINK_CLOSED portraits jump to LABEL 97 inside
+             * FaceBlink_Init(); hold open at LABEL 1 tick 9 and schedule
+             * periodic blink pulses through winkTimer instead. */
+            proc->winkTimer = 18;
+            blink->unk_34 = 9;
+            Proc_Goto(blink, 1);
+        }
+        else
+        {
+            SetFaceBlinkControl(proc->faceProc, 2);
+            blink->unk_38 = 18;
+            blink->unk_34 = 9;
+            Proc_Goto(blink, 1);
+        }
         break;
 
     case DEBUGTOOLS_FACE_EYE_OPEN:
@@ -373,6 +387,14 @@ static void DebugToolsFace_TriggerBlinkNow(struct DebugToolsFaceViewerProc* proc
          * which resets unk_32 to 0; schedule reapplication after the pulse. */
         proc->blinkPulseRemaining = 11;
     }
+    else if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_OPEN
+        || (proc->eyeMode == DEBUGTOOLS_FACE_EYE_AUTO
+            && proc->faceProc->pFaceInfo->blinkKind == 6))
+    {
+        /* Hold open at tick 9 once the 10-frame blink finishes so natively
+         * FACE_BLINK_CLOSED portraits never re-enter FaceBlink_Init (LABEL 97). */
+        proc->blinkPulseRemaining = 10;
+    }
     else
     {
         proc->blinkPulseRemaining = 0;
@@ -410,14 +432,34 @@ static void DebugToolsFace_MaintainEyeMode(struct DebugToolsFaceViewerProc* proc
     if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_AUTO)
     {
         blink->unk_32 = 0;
-        if (blink->unk_38 > DEBUGTOOLS_FACE_AUTO_BLINK_CAP)
+        if (proc->faceProc->pFaceInfo->blinkKind == 6)
+        {
+            blink->unk_34 = 9;
+            if (proc->winkTimer > 0)
+            {
+                proc->winkTimer--;
+            }
+            else
+            {
+                proc->winkTimer = DEBUGTOOLS_FACE_AUTO_BLINK_CAP;
+                proc->blinkPulseRemaining = 10;
+                blink->unk_34 = 0;
+                Proc_Goto(blink, 1);
+            }
+        }
+        else if (blink->unk_38 > DEBUGTOOLS_FACE_AUTO_BLINK_CAP)
+        {
             blink->unk_38 = DEBUGTOOLS_FACE_AUTO_BLINK_CAP;
+        }
     }
     else if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_OPEN)
     {
+        /* Keep FaceBlink_AnimLoop pinned at open tick 9 before PROC_TREE_5
+         * runs so it never reaches tick 10 (FaceBlink_Init), preventing
+         * FACE_BLINK_CLOSED portraits from looping back to LABEL 97. */
         blink->unk_32 = 0;
-        if (blink->unk_38 < DEBUGTOOLS_FACE_OPEN_WAIT / 2)
-            blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
+        blink->unk_34 = 9;
+        blink->unk_38 = DEBUGTOOLS_FACE_OPEN_WAIT;
     }
     else if (proc->eyeMode == DEBUGTOOLS_FACE_EYE_WINK)
     {
@@ -481,6 +523,7 @@ static void DebugToolsFace_CleanupProc(struct DebugToolsFaceViewerProc* proc)
 
     gLCDControlBuffer.dispcnt.obj_on = proc->savedObjOn;
     gLCDControlBuffer.dispcnt.obj1dMap = proc->savedObj1dMap;
+    SetLCGRNValue((s32)proc->savedLcgRn);
 
     ClearBg0Bg1();
     BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
@@ -668,6 +711,7 @@ static void DebugToolsFace_StartSession(void)
     proc->winkTimer = DEBUGTOOLS_FACE_WINK_INTERVAL;
     proc->frameDrawn = 0;
     proc->blinkPulseRemaining = 0;
+    proc->savedLcgRn = GetLCGRNValue();
 
     gLCDControlBuffer.dispcnt.obj_on = 1;
     gLCDControlBuffer.dispcnt.obj1dMap = 0;

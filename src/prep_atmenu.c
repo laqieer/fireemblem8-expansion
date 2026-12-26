@@ -603,10 +603,14 @@ PROC_LABEL(0x6),
 #if !defined(FE8_ARCHIVAL_BUILD) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
 void DebugToolsPrep_RestoreFaceViewerObjGfx(void)
 {
-    if (Proc_Find(ProcScr_AtMenu) != NULL || Proc_Find(ProcScr_PrepMenu) != NULL)
+    if (Proc_Find(ProcScr_AtMenu) != NULL)
     {
         Decompress(gImg_PrepMenuStartButtonSprites, (void*)0x6016000);
         LoadPrepBannerGfx(0x7000, 0x6);
+    }
+    else if (Proc_Find(gProcScr_PrepHelpPrompt) != NULL)
+    {
+        Decompress(Img_PrepHelpButtonSprites, OBJ_CHR_ADDR(0x380));
     }
 }
 #endif
