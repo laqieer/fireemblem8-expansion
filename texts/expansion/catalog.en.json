@@ -173,6 +173,7 @@
     "debug.unit.class": "Class",
     "debug.help.rng": "Inspect current RNG seed;\nconfirm to reseed RNG now.",
     "debug.help.save_state": "Inspect SRAM compat state;\nload fixtures on Title Screen.",
-    "debug.help.music": "Left/Right: choose track.\nA: preview / B: restore BGM."
+    "debug.help.music": "Left/Right: choose track.\nA: preview / B: restore BGM.",
+    "debug.action.unit_stat_editor": "Unit Stat Editor"
   }
 }

@@ -5643,6 +5643,36 @@ class UnitStatDebugMenuFlagTests(unittest.TestCase):
             implicit_default.save_compat_epoch, enabled.save_compat_epoch
         )
 
+    def test_unified_debug_preset_enables_unit_stat_debug_menu_by_default(self):
+        debug_default = self._identity(config_preset="debug")
+        debug_implicit_zero = self._identity(
+            config_preset="debug",
+            unit_stat_debug_menu="0",
+            explicit_unit_stat_debug_menu="0",
+        )
+        debug_explicit_off = self._identity(
+            config_preset="debug",
+            unit_stat_debug_menu="0",
+            explicit_unit_stat_debug_menu="1",
+        )
+        self.assertEqual(debug_default.unit_stat_debug_menu, 1)
+        self.assertEqual(debug_implicit_zero.unit_stat_debug_menu, 1)
+        self.assertEqual(debug_explicit_off.unit_stat_debug_menu, 0)
+        self.assertEqual(
+            debug_default.config_fingerprint,
+            debug_implicit_zero.config_fingerprint,
+        )
+        self.assertNotEqual(
+            debug_default.config_fingerprint,
+            debug_explicit_off.config_fingerprint,
+        )
+        self.assertIn(
+            "unit_stat_debug_menu", debug_default.fingerprint_fields()["features"]
+        )
+        self.assertNotIn(
+            "unit_stat_debug_menu", debug_explicit_off.fingerprint_fields()["features"]
+        )
+
 
 class ProjectBootFingerprintSelectionTests(unittest.TestCase):
     """Issue #624 optional FE8_PROJECT_{BOOT,TITLE}_FINGERPRINT project-selection contract."""

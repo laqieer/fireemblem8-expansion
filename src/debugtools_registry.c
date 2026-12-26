@@ -74,6 +74,9 @@ SECTION("debugtools_contributor_data") static struct DebugToolsAction
 SECTION("debugtools_contributor_data") static int sContributorActionCount = 0;
 SECTION("debugtools_contributor_data") static int sHubPage = 0;
 SECTION("debugtools_contributor_data") static u32 sDebugMenuState = 0;
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+SECTION("debugtools_contributor_data") static u8 sPendingUnitStatEditorOpen = 0;
+#endif
 
 struct DebugToolsMenuTextScope
 {
@@ -352,6 +355,7 @@ static const ExpansionMsgId sBuiltinActionLabelMsgIds[DEBUGTOOLS_BUILTIN_ACTION_
     EXP_MSG_DEBUG_ACTION_RNG_INSPECT,       /* id 8 */
     EXP_MSG_DEBUG_ACTION_SAVE_STATE,        /* id 9 */
     EXP_MSG_DEBUG_ACTION_MUSIC_PREVIEW,     /* id 10 */
+    EXP_MSG_DEBUG_ACTION_UNIT_STAT_EDITOR,  /* id 11 */
 };
 
 /* Returns EXPANSION_MSG_ID_INVALID for any id outside the builtin
@@ -791,6 +795,15 @@ static int DebugToolsHub_IsActionAvailableForContext(u16 actionId)
 {
     enum DebugToolsDiagnosticsContext context =
         DebugToolsDiagnostics_GetSessionContext();
+
+    if (actionId == 11) /* Unit Stat Editor (4-faction map editor) */
+    {
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+        return context == DEBUGTOOLS_DIAG_CONTEXT_MAP;
+#else
+        return 0;
+#endif
+    }
 
     if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
     {
@@ -1357,11 +1370,21 @@ s8 DebugTools_ClearMenuTransitionSurface(ProcPtr proc)
     return TRUE;
 }
 
+void DebugTools_QueueUnitStatEditorOpen(void)
+{
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    sPendingUnitStatEditorOpen = 1;
+#endif
+}
+
 void DebugTools_RunMenuTransition(ProcPtr proc)
 {
     struct DebugToolsMenuTransitionProc* transition = proc;
     const struct MenuDef* submenuDef = transition->menuDef;
     int target = transition->target;
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    int openUnitStatEditor = 0;
+#endif
 
     if (!transition->surfaceCleared)
         DebugTools_ClearMenuTransitionSurface(proc);
@@ -1395,12 +1418,20 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
     }
 
     sHubPage = 0;
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    openUnitStatEditor = sPendingUnitStatEditorOpen;
+    sPendingUnitStatEditorOpen = 0;
+#endif
 #ifndef FE8_ARCHIVAL_BUILD
     DebugTools_CleanupMusicPreview();
 #endif
     sDebugMenuState &= ~(DEBUGTOOLS_STATE_SESSION_ACTIVE | DEBUGTOOLS_STATE_HUB_ACTIVE);
     DebugToolsDiagnostics_EndSession(0);
     DebugToolsDiagnostics_ClearSessionContext();
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    if (openUnitStatEditor)
+        ExpansionUnitStatDebugMenu_Open();
+#endif
 }
 
 struct ProcCmd CONST_DATA gProcScr_DebugToolsMenuTransition[] =
@@ -1507,6 +1538,9 @@ void DebugToolsDiagnostics_OnSessionRestored(void)
 #ifndef FE8_ARCHIVAL_BUILD
     DebugTools_CleanupMusicPreview();
 #endif
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    sPendingUnitStatEditorOpen = 0;
+#endif
     sHubPage = 0;
     sHubActive = 0;
     sDebugMenuState &=
@@ -1566,6 +1600,9 @@ void DebugTools_ForceSessionCleanup(void)
 
     DebugToolsDiagnostics_ForceCloseSession();
     gLCDControlBuffer.dispcnt.bg2_on = 0;
+#if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
+    sPendingUnitStatEditorOpen = 0;
+#endif
     sHubActive = 0;
     sHubPage = 0;
     sDebugMenuState &= DEBUGTOOLS_STATE_BUILTINS_INITIALIZED;

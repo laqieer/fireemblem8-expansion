@@ -17,7 +17,7 @@
         {
           "address": "gDebugToolsProbe+0x04",
           "size": 4,
-          "value": "0x0000000a"
+          "value": "0x0000000b"
         },
         {
           "address": "gSoundSt+0x04",

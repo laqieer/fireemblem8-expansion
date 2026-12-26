@@ -173,6 +173,7 @@
     "debug.unit.class": "兵種",
     "debug.help.rng": "現在の乱数シードを確認\nAで乱数を再初期化",
     "debug.help.save_state": "セーブ互換状態を確認\nタイトル画面でロード可能",
-    "debug.help.music": "左右: BGMを選択\nA: 再生 / B: 元に戻す"
+    "debug.help.music": "左右: BGMを選択\nA: 再生 / B: 元に戻す",
+    "debug.action.unit_stat_editor": "能力エディタ"
   }
 }

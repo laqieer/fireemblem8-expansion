@@ -1,4 +1,4 @@
-struct Glyph gFontgrp_16 =
+CONST_DATA struct Glyph gFontgrp_16 =
 {
     .sjisNext = NULL,
     .sjisByte1 = 0,

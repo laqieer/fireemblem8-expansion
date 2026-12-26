@@ -527,6 +527,13 @@ u8 DebugToolsLifecycle_Builtin10Selected(struct MenuProc* menu, struct MenuItemP
     return 10;
 }
 
+u8 DebugToolsLifecycle_Builtin11Selected(struct MenuProc* menu, struct MenuItemProc* item)
+{
+    (void)menu;
+    (void)item;
+    return 11;
+}
+
 static const struct DebugToolsAction sBuiltinActions[] =
 {
     {1, "Fast Boot: Chapter 2", DebugToolsLifecycle_Builtin1Selected},
@@ -539,6 +546,7 @@ static const struct DebugToolsAction sBuiltinActions[] =
     {8, "RNG Inspect", DebugToolsLifecycle_Builtin8Selected},
     {9, "Save State", DebugToolsLifecycle_Builtin9Selected},
     {10, "Music Preview", DebugToolsLifecycle_Builtin10Selected},
+    {11, "Unit Stat Editor", DebugToolsLifecycle_Builtin11Selected},
 };
 
 void DebugTools_RegisterBuiltinActions(void)
@@ -563,6 +571,7 @@ void DebugTools_RegisterExtendedToolActions(void)
 
     for (i = 4; i < 9; ++i)
         DebugTools_RegisterBuiltinAction(&sBuiltinActions[i]);
+    DebugTools_RegisterBuiltinAction(&sBuiltinActions[10]);
 }
 
 enum DebugToolsResult DebugToolsDiagnostics_BeginSession(void)

@@ -26,9 +26,12 @@ view during manual playtesting.
 
 ### 1. Building a debug ROM vs. release ROM
 
-Debug Tools are **enabled automatically in modern debug builds** and
-**completely compiled out of modern release builds** (`0` byte release
-impact).
+All interactive debug features — the Debug Tools hub, Diagnostics views,
+Save Fixtures, and the 4-faction Map Unit Stat Debug Menu
+(`EXPANSION_UNIT_STAT_DEBUG_MENU`, issue #578 / unified in #634) — are
+**enabled automatically in a single unified modern debug build**
+(`MODERN_CONFIG=debug`, packaged as `-debug.bps`) and **completely compiled
+out of modern release builds** (`0` byte release impact).
 
 ```bash
 # Default English modern debug ROM (Debug Tools enabled)
@@ -80,6 +83,7 @@ The hub always keeps built-in action positions stable and grays out
 | 8. `RNG Inspect` / `RNG查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
 | 9. `Save State` / `保存状态` | `2/2` | Enabled (volatile RAM fixture loader, or `Save Blocked` if active) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Enabled (read-only state / `Save Blocked` banner) | Unavailable (hub does not open) |
 | 10. `Music Preview` / `BGM查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 11. `Unit Stat Editor` / `能力编辑器` | `2/2` | Disabled (gray) | Disabled (gray) | Disabled (gray) | Enabled (or press `SELECT + A` directly on Map) | Unavailable (hub does not open) |
 | `State` / `状态` & `Engine` / `系统` | `L` / `R` | Enabled (common + RNG fields; map/unit show `<Field> N/A`) | Enabled (map fields; unit shows `<Field> N/A` on empty tile) | Enabled (full map + cursor unit) | Enabled (full map + cursor unit) | Unavailable (hub does not open) |
 
 ### 4. Built-in tool reference
@@ -280,6 +284,16 @@ The hub always keeps built-in action positions stable and grays out
   - **`R`**: opens the Help Box.
   - **`B`** / **`Back`**: stops preview, restores the previous track, and
     returns to the hub.
+
+#### 11. `Unit Stat Editor` (`能力编辑器` / `能力エディタ`)
+- **What it does:** Closes the hub cleanly and opens the unified 4-faction
+  (Blue / Red / Green / 4P) full-screen in-RAM unit stat editor
+  ([`docs/unit_stat_debug_menu.md`](unit_stat_debug_menu.md)), which can also
+  be opened directly on the map with **`SELECT + A`**.
+- **Availability:** Map Player Phase only when `EXPANSION_UNIT_STAT_DEBUG_MENU=1`
+  (enabled by default in every `MODERN_CONFIG=debug` build; grayed out on Title
+  Screen, Prep Screen, or when explicitly disabled with
+  `EXPANSION_UNIT_STAT_DEBUG_MENU=0`).
 
 ### 5. Diagnostics views: `State` (`状态`) and `Engine` (`系统`)
 

@@ -515,9 +515,12 @@
 /* --- Map unit stat balance debug menu (issue #578) ---------------------- */
 
 /*
- * Permanent, default-off modern map-phase unit stat debug menu for tweaking
- * live unit stats in RAM across all four factions (Blue, Red, Green, and
- * 4P/Purple) during game balance testing. Compiles out completely at 0.
+ * Map-phase unit stat debug menu for tweaking live unit stats in RAM across
+ * all four factions (Blue, Red, Green, and 4P/Purple). The modern build
+ * (scripts/modernize/expansion_config.py + modern.mk) supplies 1 by default
+ * for MODERN_CONFIG=debug (the unified debug build) and 0 for release unless
+ * explicitly overridden; this standalone fallback matches config.mk (0) so
+ * archival and isolated non-configured compiles omit the feature cleanly.
  */
 #ifndef FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
 #define FE8_EXPANSION_UNIT_STAT_DEBUG_MENU 0

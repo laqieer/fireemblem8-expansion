@@ -1228,9 +1228,10 @@
     },
     {
       "id": "map-unit-stat-debug-menu",
-      "title": "Feature-gated map unit stat debug menu for Blue/Red/Green/4P units in RAM",
+      "title": "Unified debug map unit stat debug menu for Blue/Red/Green/4P units in RAM",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/578"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/578",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/634"
       ],
       "reference": "docs/unit_stat_debug_menu.md",
       "status": "current",
@@ -7151,7 +7152,8 @@
       "title": "Tweak Blue, Red, Green, and 4P unit stats in RAM on the live map",
       "feature_id": "map-unit-stat-debug-menu",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/578"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/578",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/634"
       ],
       "document": "docs/test-cases/unit-stat-debug-menu.md",
       "anchor": "tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map",

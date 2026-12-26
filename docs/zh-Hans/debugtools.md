@@ -12,7 +12,7 @@
 
 ### 1. 构建调试 ROM 与发布 ROM
 
-调试工具在**现代 debug 构建中默认自动启用**，并在**现代 release 构建中完全编译剔除**（对发布 ROM 影响为 `0` 字节）。
+所有交互式调试功能——调试工具中心、诊断视图、存档夹具以及四阵营地图单位数值调试菜单（`EXPANSION_UNIT_STAT_DEBUG_MENU`，Issue #578 / #634 统一整合）——均在**单一统一的现代 debug 构建中默认自动启用**（`MODERN_CONFIG=debug`，补丁统一命名为 `-debug.bps`），并在**现代 release 构建中完全编译剔除**（对发布 ROM 影响为 `0` 字节）。
 
 ```bash
 # Default English modern debug ROM (Debug Tools enabled)
@@ -57,6 +57,7 @@ make MODERN_CONFIG=release
 | 8. `RNG Inspect` / `RNG查看` | `2/2` | 可用 | 可用 | 可用 | 可用 | 不可用（中心不打开） |
 | 9. `Save State` / `保存状态` | `2/2` | 可用（易失 RAM 存档夹具加载器，若已激活则显示 `Save Blocked`） | 可用（只读状态 / `Save Blocked` 横幅） | 可用（只读状态 / `Save Blocked` 横幅） | 可用（只读状态 / `Save Blocked` 横幅） | 不可用（中心不打开） |
 | 10. `Music Preview` / `BGM查看` | `2/2` | 可用 | 可用 | 可用 | 可用 | 不可用（中心不打开） |
+| 11. `Unit Stat Editor` / `能力编辑器` | `2/2` | 禁用（灰色） | 禁用（灰色） | 禁用（灰色） | 可用（地图中也可直接按 `SELECT + A`） | 不可用（中心不打开） |
 | `State` / `状态` 与 `Engine` / `系统` | `L` / `R` | 可用（仅公共 + RNG 字段；地图/单位显示 `<Field> N/A`） | 可用（含地图字段；空地格上单位显示 `<Field> N/A`） | 可用（完整地图 + 光标处单位） | 可用（完整地图 + 光标处单位） | 不可用（中心不打开） |
 
 ### 4. 内置工具参考
@@ -160,6 +161,10 @@ make MODERN_CONFIG=release
   - **`A`**：在不关闭菜单的情况下开始试听当前显示的曲目。
   - **`R`**：打开帮助框。
   - **`B`** / **`Back`**：停止试听、恢复先前曲目并返回调试中心。
+
+#### 11. `Unit Stat Editor` (`能力编辑器` / `能力エディタ`)
+- **功能：** 干净关闭调试中心并打开统一的四阵营（蓝/红/绿/4P）全屏 RAM 单位能力编辑器（[`docs/unit_stat_debug_menu.md`](../unit_stat_debug_menu.md)）；在地图玩家回合中也可直接按 **`SELECT + A`** 快捷打开。
+- **可用范围：** 仅限启用 `EXPANSION_UNIT_STAT_DEBUG_MENU=1` 时的地图玩家回合（所有 `MODERN_CONFIG=debug` 统一调试构建默认开启；在标题画面、出击准备界面或显式指定 `EXPANSION_UNIT_STAT_DEBUG_MENU=0` 时置灰禁用）。
 
 ### 5. 诊断视图：`State` (`状态`) 与 `Engine` (`系统`)
 

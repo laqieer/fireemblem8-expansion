@@ -32,6 +32,7 @@ extern u8 DebugToolsLifecycle_Builtin7Selected(struct MenuProc*, struct MenuItem
 extern u8 DebugToolsLifecycle_Builtin8Selected(struct MenuProc*, struct MenuItemProc*);
 extern u8 DebugToolsLifecycle_Builtin9Selected(struct MenuProc*, struct MenuItemProc*);
 extern u8 DebugToolsLifecycle_Builtin10Selected(struct MenuProc*, struct MenuItemProc*);
+extern u8 DebugToolsLifecycle_Builtin11Selected(struct MenuProc*, struct MenuItemProc*);
 
 static u8 ContributorSelected(struct MenuProc* menu, struct MenuItemProc* item)
 {
@@ -68,8 +69,8 @@ static void CallInitializer(int group)
 
 int main(void)
 {
-    static const u16 expectedIds[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-    static const char* const expectedLabels[10] =
+    static const u16 expectedIds[11] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    static const char* const expectedLabels[11] =
     {
         "Fast Boot: Chapter 2",
         "Weather",
@@ -80,9 +81,10 @@ int main(void)
         "Flag/Chapter",
         "RNG Inspect",
         "Save State",
-        "Music Preview"
+        "Music Preview",
+        "Unit Stat Editor"
     };
-    static u8 (*const expectedCallbacks[10])(struct MenuProc*, struct MenuItemProc*) =
+    static u8 (*const expectedCallbacks[11])(struct MenuProc*, struct MenuItemProc*) =
     {
         DebugToolsLifecycle_Builtin1Selected,
         DebugToolsLifecycle_Builtin2Selected,
@@ -93,17 +95,18 @@ int main(void)
         DebugToolsLifecycle_Builtin7Selected,
         DebugToolsLifecycle_Builtin8Selected,
         DebugToolsLifecycle_Builtin9Selected,
-        DebugToolsLifecycle_Builtin10Selected
+        DebugToolsLifecycle_Builtin10Selected,
+        DebugToolsLifecycle_Builtin11Selected
     };
-    static const u16 firstGroupIds[5][5] =
+    static const u16 firstGroupIds[5][6] =
     {
-        {1, 0, 0, 0, 0},
-        {2, 3, 0, 0, 0},
-        {4, 0, 0, 0, 0},
-        {5, 6, 7, 8, 9},
-        {10, 0, 0, 0, 0}
+        {1, 0, 0, 0, 0, 0},
+        {2, 3, 0, 0, 0, 0},
+        {4, 0, 0, 0, 0, 0},
+        {5, 6, 7, 8, 9, 11},
+        {10, 0, 0, 0, 0, 0}
     };
-    static const int firstGroupCounts[5] = {1, 2, 1, 5, 1};
+    static const int firstGroupCounts[5] = {1, 2, 1, 6, 1};
     struct DebugToolsAction contributor;
     const struct DebugToolsAction* action;
     int first = DEBUGTOOLS_INITIALIZER_FIRST;

@@ -135,6 +135,7 @@ class DebugToolsLocalizationTests(unittest.TestCase):
         "RNG Inspect": "debug.action.rng_inspect",
         "Save State": "debug.action.save_state",
         "Music Preview": "debug.action.music_preview",
+        "Unit Stat Editor": "debug.action.unit_stat_editor",
     }
     DIRECT_MENU_LABELS = Counter(
         {
@@ -692,7 +693,7 @@ class DebugToolsLocalizationTests(unittest.TestCase):
         )
 
         expected_budget = (page_action_max + 1) * (menu_width - 1) + status_width
-        self.assertEqual(action_max, 19)
+        self.assertEqual(action_max, 20)
         self.assertEqual(contributor_max, 9)
         self.assertEqual(page_action_max, 7)
         self.assertEqual(page_max, 3)

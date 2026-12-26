@@ -1,17 +1,19 @@
-# Map unit stat debug menu (issue #578)
+# Map unit stat debug menu (issue #578 / unified debug build #634)
 
-`EXPANSION_UNIT_STAT_DEBUG_MENU` is a permanent, default-off modern build gate
-that adds a live game-map debug menu for tweaking unit stats directly in RAM
-across **all four factions** (**Blue** / 1P, **Red** / 2P, **Green** / 3P, and
-**4P / Purple**) during game balance testing.
+`EXPANSION_UNIT_STAT_DEBUG_MENU` adds a live game-map debug menu for tweaking
+unit stats directly in RAM across **all four factions** (**Blue** / 1P,
+**Red** / 2P, **Green** / 3P, and **4P / Purple**) during game balance
+testing.
 
-Unlike issue #125's `Unit Inspect` tool in [`debugtools.md`](debugtools.md)
-(which is tied to `MODERN_CONFIG=debug`, rejects `FACTION_PURPLE`, omits
-`level`/`exp`/`conBonus`/`movBonus`, and exits after each edit), this menu is
-controlled by its own opt-in feature gate, works in both modern `debug` and
-modern `release` builds, covers all four faction unit pools, and allows rapid
-multi-stat and multi-unit balance adjustments on the live map without touching
-SRAM.
+Starting with issue #634, it is **enabled by default in the single unified
+`MODERN_CONFIG=debug` build** (alongside the Debug Tools hub, Diagnostics
+views, Save Fixtures, and packaged as `-debug.bps` instead of a separate
+`-unitstat.bps`) and **default-off (`0`) in `MODERN_CONFIG=release`**. Both
+explicit `EXPANSION_UNIT_STAT_DEBUG_MENU=0` (debug negative control) and
+explicit `EXPANSION_UNIT_STAT_DEBUG_MENU=1` (opt-in release balance build)
+remain strictly validated and supported. On a live map in unified debug builds,
+it can be opened either directly via **`SELECT + A`** or through the Debug
+Tools hub (`SELECT + R` → Page 2 → **`Unit Stat Editor`**).
 
 The indexed tester procedure is
 [`TC-UNITSTAT-001`](test-cases/unit-stat-debug-menu.md#tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map).
@@ -20,7 +22,7 @@ The indexed tester procedure is
 
 | Autoconf option | Make setting | C macro (`include/expansion_config.h`) | Default | Effect |
 | --- | --- | --- | --- | --- |
-| `--enable-unit-stat-debug-menu` | `EXPANSION_UNIT_STAT_DEBUG_MENU` | `FE8_EXPANSION_UNIT_STAT_DEBUG_MENU` | `0` | Link and enable the map-phase in-RAM unit stat debug menu for Blue, Red, Green, and 4P/Purple units. |
+| `--enable-unit-stat-debug-menu` | `EXPANSION_UNIT_STAT_DEBUG_MENU` | `FE8_EXPANSION_UNIT_STAT_DEBUG_MENU` | `1` in `MODERN_CONFIG=debug`, `0` in `MODERN_CONFIG=release` | Link and enable the map-phase in-RAM unit stat debug menu for Blue, Red, Green, and 4P/Purple units (automatically part of the unified `-debug.bps` build). |
 
 Persist via GNU Autoconf or pass as a one-off Make override:
 

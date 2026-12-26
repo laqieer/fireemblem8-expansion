@@ -74,10 +74,37 @@ def _preprocess_header(header: str, *defines: str) -> subprocess.CompletedProces
 
 class UnitStatDebugMenuConfigTests(unittest.TestCase):
     def test_defaults_and_fingerprint_participation_across_debug_and_release(self) -> None:
+        # Unified debug build (#634) enables unit_stat_debug_menu by default in
+        # MODERN_CONFIG=debug while keeping MODERN_CONFIG=release default-off (0).
+        debug_default = ec.load_identity(
+            ROOT / "config.mk", "debug", "aapcs", "16M", repo_root=ROOT
+        )
+        debug_implicit_zero = ec.load_identity(
+            ROOT / "config.mk",
+            "debug",
+            "aapcs",
+            "16M",
+            repo_root=ROOT,
+            unit_stat_debug_menu="0",
+            explicit_unit_stat_debug_menu="0",
+        )
+        release_default = ec.load_identity(
+            ROOT / "config.mk", "release", "aapcs", "16M", repo_root=ROOT
+        )
+        self.assertEqual(debug_default.unit_stat_debug_menu, 1)
+        self.assertEqual(debug_implicit_zero.unit_stat_debug_menu, 1)
+        self.assertEqual(release_default.unit_stat_debug_menu, 0)
+
         for preset in ("debug", "release"):
             with self.subTest(preset=preset):
                 disabled = ec.load_identity(
-                    ROOT / "config.mk", preset, "aapcs", "16M", repo_root=ROOT
+                    ROOT / "config.mk",
+                    preset,
+                    "aapcs",
+                    "16M",
+                    repo_root=ROOT,
+                    unit_stat_debug_menu=0,
+                    explicit_unit_stat_debug_menu=1,
                 )
                 enabled = ec.load_identity(
                     ROOT / "config.mk",
@@ -86,6 +113,7 @@ class UnitStatDebugMenuConfigTests(unittest.TestCase):
                     "16M",
                     repo_root=ROOT,
                     unit_stat_debug_menu=1,
+                    explicit_unit_stat_debug_menu=1,
                 )
                 self.assertEqual(disabled.unit_stat_debug_menu, 0)
                 self.assertEqual(enabled.unit_stat_debug_menu, 1)
@@ -120,11 +148,13 @@ class UnitStatDebugMenuConfigTests(unittest.TestCase):
             self.assertEqual(enabled.returncode, 0, enabled.stdout + enabled.stderr)
             cfg_text = (work / "config.autotools.mk").read_text(encoding="utf-8")
             self.assertIn("EXPANSION_UNIT_STAT_DEBUG_MENU := 1", cfg_text)
+            self.assertIn("FE8_AUTOTOOLS_UNIT_STAT_DEBUG_MENU_EXPLICIT := 1", cfg_text)
 
             disabled = _run([str(ROOT / "configure"), "--disable-unit-stat-debug-menu"], cwd=work)
             self.assertEqual(disabled.returncode, 0, disabled.stdout + disabled.stderr)
             cfg_text = (work / "config.autotools.mk").read_text(encoding="utf-8")
             self.assertIn("EXPANSION_UNIT_STAT_DEBUG_MENU := 0", cfg_text)
+            self.assertIn("FE8_AUTOTOOLS_UNIT_STAT_DEBUG_MENU_EXPLICIT := 1", cfg_text)
 
             invalid = _run([str(ROOT / "configure"), "--enable-unit-stat-debug-menu=maybe"], cwd=work)
             self.assertNotEqual(invalid.returncode, 0)

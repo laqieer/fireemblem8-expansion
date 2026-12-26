@@ -32,10 +32,10 @@
   "regions_headroom": {
     "ewram": {
       "capacity_bytes": 262144,
-      "free_bytes": 3056,
-      "occupied_bytes": 259088,
+      "free_bytes": 3488,
+      "occupied_bytes": 258656,
       "overflow": false,
-      "physical_free_bytes": 3056
+      "physical_free_bytes": 3488
     },
     "iwram": {
       "capacity_bytes": 32768,
@@ -118,7 +118,7 @@
       "it",
       "qps-ploc"
     ],
-    "omitted_active_message_count": 36,
+    "omitted_active_message_count": 37,
     "pseudo_policy_counts": {
       "compact": 39,
       "preserve": 6,
@@ -127,7 +127,7 @@
     "scratch_budget_bytes": 96,
     "scratch_headroom_bytes": 38,
     "scratch_slot_bytes_used_max": 58,
-    "stable_active_message_count": 172,
+    "stable_active_message_count": 173,
     "tombstone_count": 1
   }
 }

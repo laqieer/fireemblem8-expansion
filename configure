@@ -2437,7 +2437,8 @@ else $as_nop
 fi
 if test -n "$fe8_unit_stat_debug_menu"
 then :
-  FE8_CFG_UNIT_STAT_DEBUG_MENU="EXPANSION_UNIT_STAT_DEBUG_MENU := $fe8_unit_stat_debug_menu"
+  FE8_CFG_UNIT_STAT_DEBUG_MENU="EXPANSION_UNIT_STAT_DEBUG_MENU := $fe8_unit_stat_debug_menu
+FE8_AUTOTOOLS_UNIT_STAT_DEBUG_MENU_EXPLICIT := 1"
 else $as_nop
   FE8_CFG_UNIT_STAT_DEBUG_MENU=
 fi
