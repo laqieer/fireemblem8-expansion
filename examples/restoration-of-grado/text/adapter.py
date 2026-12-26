@@ -666,14 +666,93 @@ def _measure_talk_tokens_layout_px(
     ascii_metrics: Mapping[int, tuple[int, int]],
     cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]],
 ) -> tuple[int, int]:
-    """Return (max_advance_px, max_ink_end_px) across talk-bubble lines using FE8 Talk bitmaps."""
+    """Return (max_advance_px, max_ink_end_px) across talk-bubble lines using FE8 Talk bitmaps.
+
+    Models src/scene.c StartTalkExt / TalkInterpret / TalkPrepNextChar /
+    TalkHasCorrectBubble / GetStrTalkLen / ClearTalkBubble so conditional
+    bubble-width controls ([NormalPrint], [FastPrint], [CloseSpeechFast], and
+    [ClearFace]) reset the line cursor only when ClearTalkBubble() actually
+    executes at runtime.
+    """
     max_advance_px = 0
     max_ink_end_px = 0
     cur_advance_px = 0
     cur_ink_right_px = 0
-    active_slot: int | None = None
-    bubble_slot: int | None = None
     loc_cjk = cjk_metrics.get(locale, {})
+
+    def _scalar_metrics(scalar: int) -> tuple[int, int]:
+        if scalar == LEGACY_SJIS_SPACE_SCALAR:
+            return (6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH), 0
+        if scalar < 0x80:
+            metric = ascii_metrics.get(scalar)
+            if metric is None:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
+                )
+            return metric
+        if scalar == 0x3000 and locale != "en":
+            return 16, 0
+        if locale == "en":
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
+            )
+        metric = loc_cjk.get(scalar)
+        if metric is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
+            )
+        return metric
+
+    def _get_str_talk_len(
+        start_idx: int,
+        *,
+        is_bubble_open: bool,
+        speak_face: int,
+        active_face: int,
+    ) -> int:
+        cur_len = 0
+        max_len = 24
+        for tok in tokens[start_idx:]:
+            if tok.kind == "control" and tok.control is not None:
+                ctrl = tok.control
+                if ctrl in (0x00, 0x15):  # [X], [CloseSpeechSlow]
+                    return max(max_len, cur_len)
+                if ctrl in (0x01, 0x02):  # [NL], [NL2]
+                    if cur_len > max_len:
+                        max_len = cur_len
+                    cur_len = 0
+                elif ctrl == 0x03:  # [A]
+                    cur_len += 12
+                elif 0x08 <= ctrl <= 0x0F:  # [Open*]
+                    active_face = ctrl - 0x08
+                elif ctrl == 0x11:  # [ClearFace]
+                    if active_face == speak_face:
+                        return max(max_len, cur_len)
+                elif ctrl in (0x12, 0x13, 0x14):  # [NormalPrint], [FastPrint], [CloseSpeechFast]
+                    if not is_bubble_open:
+                        return max(max_len, cur_len)
+                elif 0x18 <= ctrl <= 0x1B:  # [Yes], [No], [BuySell], [ShopContinue]
+                    cur_len += 0x80
+                continue
+            if tok.kind == "extended" and tok.scalar is not None:
+                ext = tok.scalar
+                if ext == 0x05:  # [G]
+                    cur_len += 60
+                elif ext == 0x20:  # [Tact]
+                    cur_len += 64
+                elif ext in _FACE_MOVE_EXTENDED_CONTROLS:
+                    active_face = ext - 0x0A
+                continue
+            if tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
+                if active_face != speak_face and active_face != 0xFF:
+                    if not is_bubble_open:
+                        is_bubble_open = True
+                        speak_face = active_face
+                    else:
+                        return max(max_len, cur_len)
+                w, _ = _scalar_metrics(tok.scalar)
+                cur_len += w
+        return max(max_len, cur_len)
 
     def _finish_line() -> None:
         nonlocal max_advance_px, max_ink_end_px, cur_advance_px, cur_ink_right_px
@@ -684,55 +763,89 @@ def _measure_talk_tokens_layout_px(
         cur_advance_px = 0
         cur_ink_right_px = 0
 
-    for token in tokens:
+    active_face_slot = 0xFF
+    speaking_face_slot = -1
+    speaking_width = 0
+    active_width = 2 + (_get_str_talk_len(0, is_bubble_open=False, speak_face=-1, active_face=0xFF) + 7) // 8
+
+    def _has_correct_bubble() -> bool:
+        return (
+            speaking_face_slot != -1
+            and speaking_face_slot == active_face_slot
+            and speaking_width == active_width
+        )
+
+    def _clear_talk_bubble() -> None:
+        nonlocal speaking_face_slot
+        _finish_line()
+        speaking_face_slot = -1
+
+    def _prep_next_char(idx: int, *, in_backup: bool = False) -> None:
+        nonlocal active_width, speaking_face_slot, speaking_width
+        if not _has_correct_bubble() and active_face_slot != 0xFF:
+            active_width = 2 + (
+                _get_str_talk_len(
+                    idx,
+                    is_bubble_open=False,
+                    speak_face=speaking_face_slot,
+                    active_face=active_face_slot,
+                )
+                + 7
+            ) // 8
+            if in_backup:
+                # TalkPrepNextChar uses strBackup when expanding [G]/[Tact].
+                pass
+            _clear_talk_bubble()
+            speaking_face_slot = active_face_slot
+            speaking_width = active_width
+
+    for idx, token in enumerate(tokens):
         if token.kind == "control" and token.control is not None:
             ctrl = token.control
-            if ctrl in (0x01, 0x02):  # [NL], [NL2]
+            if ctrl in (0x12, 0x13, 0x14):  # [NormalPrint], [FastPrint], [CloseSpeechFast]
+                active_width = 2 + (
+                    _get_str_talk_len(
+                        idx + 1,
+                        is_bubble_open=_has_correct_bubble(),
+                        speak_face=speaking_face_slot,
+                        active_face=active_face_slot,
+                    )
+                    + 7
+                ) // 8
+            elif ctrl in (0x01, 0x02):  # [NL], [NL2]
                 _finish_line()
-            elif ctrl in (0x11, 0x14, 0x15):  # [ClearFace], [CloseSpeechFast], [CloseSpeechSlow]
-                _finish_line()
-                bubble_slot = None
+            elif ctrl == 0x15:  # [CloseSpeechSlow]
+                _clear_talk_bubble()
+            elif ctrl == 0x11:  # [ClearFace]
+                if _has_correct_bubble():
+                    _clear_talk_bubble()
             elif 0x08 <= ctrl <= 0x0F:  # [Open*]
-                active_slot = ctrl - 0x08
+                active_face_slot = ctrl - 0x08
+            elif ctrl == 0x10:  # [LoadFace]
+                if active_face_slot == 0xFF:
+                    active_face_slot = 1
+                if speaking_face_slot != -1 and speaking_face_slot != active_face_slot:
+                    # EvictOtherBanimTalkFaces clears the evicted speaker's open bubble.
+                    _clear_talk_bubble()
+            elif 0x18 <= ctrl <= 0x1B:  # [Yes], [No], [BuySell], [ShopContinue]
+                # StartTalkChoice lays out labels across text->tile_width * 8 (240px).
+                cur_advance_px += 0x80
+                cur_ink_right_px = max(cur_ink_right_px, 240)
             continue
-        if token.kind == "extended" and token.scalar in _FACE_MOVE_EXTENDED_CONTROLS:
-            active_slot = token.scalar - 0x0A
-            bubble_slot = active_slot
+        if token.kind == "extended" and token.scalar is not None:
+            ext = token.scalar
+            if ext in _FACE_MOVE_EXTENDED_CONTROLS:
+                active_face_slot = ext - 0x0A
+            elif ext in (0x05, 0x20):  # [G], [Tact]
+                _prep_next_char(idx, in_backup=True)
+                sub_w = 60 if ext == 0x05 else 64
+                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + sub_w)
+                cur_advance_px += sub_w
             continue
         if token.kind != "scalar" or token.scalar is None or token.scalar < 0x20:
             continue
-        if bubble_slot != active_slot:
-            # TalkPrepNextChar calls ClearTalkBubble() whenever the speaking face slot changes.
-            _finish_line()
-            bubble_slot = active_slot
-        scalar = token.scalar
-        if scalar == LEGACY_SJIS_SPACE_SCALAR:
-            cur_advance_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
-            continue
-        if scalar < 0x80:
-            metric = ascii_metrics.get(scalar)
-            if metric is None:
-                raise GradoNarrativeError(
-                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
-                )
-            w, ink_right = metric
-            if ink_right > 0:
-                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
-            cur_advance_px += w
-            continue
-        if scalar == 0x3000 and locale != "en":
-            cur_advance_px += 16
-            continue
-        if locale == "en":
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
-            )
-        metric = loc_cjk.get(scalar)
-        if metric is None:
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
-            )
-        w, ink_right = metric
+        _prep_next_char(idx)
+        w, ink_right = _scalar_metrics(token.scalar)
         if ink_right > 0:
             cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
         cur_advance_px += w

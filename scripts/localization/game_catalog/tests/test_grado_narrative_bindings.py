@@ -874,6 +874,58 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 144px inner speech-bubble Win0 limit"):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # 8. Conditional bubble-reset controls ([CloseSpeechFast] / [NormalPrint] / [FastPrint]):
+            #    when activeWidth matches speakingWidth, TalkHasCorrectBubble() stays true so ClearTalkBubble()
+            #    never runs and the segments concatenate past 144px (rejected); whereas [CloseSpeechSlow]
+            #    unconditionally calls ClearTalkBubble() and resets the line cursor (accepted).
+            for case_name, bad_en in (
+                (
+                    "csf_same_width_concat_192px",
+                    "[OpenMidLeft][LoadFace][FID_ONeill]Hi[A][CloseSpeechFast]"
+                    + ("A" * 16)
+                    + "[A][CloseSpeechFast]"
+                    + ("A" * 16)
+                    + "[A][X]",
+                ),
+                (
+                    "csf_multiline_same_width_150px",
+                    "[OpenMidLeft][LoadFace][FID_ONeill]"
+                    + ("B" * 12)
+                    + "[CloseSpeechFast]"
+                    + ("C" * 13)
+                    + "[NL]"
+                    + ("D" * 23)
+                    + "[A][X]",
+                ),
+                (
+                    "normalprint_same_width_concat_192px",
+                    "[OpenMidLeft][LoadFace][FID_ONeill]Hi[A][NormalPrint]"
+                    + ("A" * 16)
+                    + "[A][NormalPrint]"
+                    + ("A" * 16)
+                    + "[A][X]",
+                ),
+            ):
+                d = _copy_text_dir(root_tmp / case_name)
+                p = d / "catalog.en.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = bad_en
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 144px inner speech-bubble Win0 limit", msg=case_name):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "closespeechslow_positive_reset")
+            for loc, slow_ok in (
+                ("en", "[OpenMidLeft][LoadFace][FID_ONeill]" + ("A" * 16) + "[A][CloseSpeechSlow]" + ("A" * 16) + "[A][X]"),
+                ("ja", "[OpenMidLeft][LoadFace][FID_ONeill]この旗は渡さん！[A][CloseSpeechSlow]すべて逆賊だ！[A][X]"),
+                ("zh-Hans", "[OpenMidLeft][LoadFace][FID_ONeill]谁碰这面旗！[A][CloseSpeechSlow]谁就是叛徒！[A][X]"),
+            ):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = slow_ok
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),

@@ -30,6 +30,7 @@ static int sHonorTempLock = 1;
 static int sTextDisplaySpeed;
 static int sUseLocalizedFont;
 static int sLastWrapLimit;
+static int sLastDrawnTextX;
 
 static u8 sBossImg[32] = { 0x11 };
 static u8 sBossMouth[64 * 32];
@@ -581,6 +582,7 @@ const char *Text_DrawCharacter(struct Text *t, const char *str)
     const char *next = TextUtf8_Next(str, &tok);
 
     t->x = (u8)(t->x + 8);
+    sLastDrawnTextX = t->x;
     return next;
 }
 const char *GetCharTextLen(const char *str, u32 *w)
@@ -1033,6 +1035,43 @@ static void TestBanimAutoWrapUses144PxBubbleInnerWidth(void)
     sUseLocalizedFont = 0;
 }
 
+static void TestCloseSpeechFastSameWidthConcatenatesInRuntime(void)
+{
+    /*
+     * Proves the exact src/scene.c behavior modeled by adapter.py:
+     * after "Hi[A][CloseSpeechFast]" sets speakingFaceSlot == 1, the two equal-width
+     * 12-char ("A"*12 -> 96px + 12px [A] = 108px -> activeWidth=16) segments across
+     * [CloseSpeechFast] keep TalkHasCorrectBubble() == 1 and concatenate onto one
+     * 192px line without calling ClearTalkBubble().
+     */
+    static const char script[] =
+        "\x09\x10\x01\x01" "Hi\x03\x14"
+        "AAAAAAAAAAAA\x03\x14"
+        "AAAAAAAAAAAA\x03\x00";
+    int f;
+
+    ResetProcPool();
+    sBanimActive = 1;
+    sHonorTempLock = 1;
+    sUseLocalizedFont = 0;
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    StartTalk(1, 1, script);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
+    StepFrame(A_BUTTON);
+    for (f = 0; f < 45; f++)
+        StepFrame(0);
+    CHECK(sTalkState->activeWidth == 16);
+    CHECK(sTalkState->speakingWidth == 16);
+    StepFrame(A_BUTTON);
+    for (f = 0; f < 45; f++)
+        StepFrame(0);
+    CHECK(sTalkState->activeWidth == 16);
+    /* 24 'A's * 8px = 192px > 144px because ClearTalkBubble() was NOT called! */
+    CHECK(sLastDrawnTextX == 192);
+}
+
 static void TestMapModePreservesMultiFaceCoexistence(void)
 {
     static const char script[] =
@@ -1092,6 +1131,7 @@ int main(void)
     TestOrphanedGFacesFromInitTalkAreEvictedCleanly();
     TestPendingFaceEndAndNullControlsAreSafeInBanim();
     TestBanimAutoWrapUses144PxBubbleInnerWidth();
+    TestCloseSpeechFastSameWidthConcatenatesInRuntime();
     TestMapModePreservesMultiFaceCoexistence();
     TestFaceChangeResetsMouthCountdownImmediately();
 #endif
