@@ -1144,11 +1144,13 @@ vanilla FE8 builds.
 ### Automation
 
 - `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival -v`
-  verifies all 22 chapters' multi-turn pillage counterplay, Turn-1 Green NPC
-  survival across Easy/Normal/Hard (modeling FE8 promoted autolevel bonuses,
-  Hard non-autolevel enemy bonuses, stat caps, and `AI_A_03..05`/stay-flag
-  semantics), persuadable-squad safety, timed/escort budgets, and 20 pre-fix
-  failure-injection negative controls.
+  verifies all 22 chapters' multi-turn village and eligible chest pillage
+  counterplay (matching `AiGetChestUnlockItemSlot`), Turn-1 Green NPC survival
+  across Easy/Normal/Hard (modeling conservative per-stage
+  `GetAutoleveledStatIncrease` variance/rounding bounds, FE8 promoted autolevel
+  bonuses, Hard non-autolevel enemy bonuses, stat caps, and
+  `AI_A_03..05`/stay-flag semantics), persuadable-squad safety, timed/escort
+  budgets, and 23 pre-fix / boundary failure-injection negative controls.
 - Grado M1/M2/M4/M5/M6/M9/M10 native harnesses and live `libmGBA` scenarios
   (including M10's zero-cheat 22-chapter `legal_full` and 20-chapter
   `legal_main` campaigns) prove compiled event and runtime behavior on the

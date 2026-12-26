@@ -3758,9 +3758,10 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
         if (already_carrying_escort) {
             /* Release escort-delivery pinning only after the ROM's own delivery event has
              * latched EVFLAG_TMP(22) / GRADO_FLAG_CH11_GRAIN_SAFE (ch11) or
-             * EVFLAG_TMP(22) / GRADO_FLAG_CH15_ENVOY_SAFE (ch15), preventing oscillation. */
+             * GRADO_FLAG_CH15_ENVOY_SAFE (ch15 perm flag 294; CH-15 shares EVFLAG_TMP(22)
+             * with MidNegotiation, so chapter flag 22 must not be checked on ch15). */
             bool delivered = (ch_idx == 12 && (read_chapter_flag(core, 22) != 0 || read_chapter_flag(core, 10) != 0))
-                          || (ch_idx == 16 && (read_chapter_flag(core, 22) != 0 || read_perm_flag(core, 294) != 0));
+                          || (ch_idx == 16 && read_perm_flag(core, 294) != 0);
             if (delivered) {
                 already_carrying_escort = false;
             } else {

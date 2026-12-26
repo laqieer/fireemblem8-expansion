@@ -2094,8 +2094,26 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 frontier = next_frontier
             return None
 
+        def _stage_autolevel_gain(growth: int, level_count: int, bound: str) -> int:
+            # Exact bounds of src/bmbattle.c:GetAutoleveledStatIncrease(growth, levelCount):
+            #   total = growth * levelCount
+            #   eff   = total + NextRN_N(total / 4) - total / 8
+            #   GetStatIncrease(eff) adds 1 per full 100 (> 100) then +1 if Roll1RN(rem)
+            if growth <= 0 or level_count <= 0:
+                return 0
+            total = growth * level_count
+            if bound == "max":
+                var_max = max(0, (total // 4) - 1) - (total // 8)
+                eff_max = total + var_max
+                return (eff_max + 99) // 100 if eff_max > 0 else 0
+            eff_min = total - (total // 8)
+            return max(0, eff_min) // 100
+
         def _unit_stats(
-            u: dict[str, object], diff: str = "Normal", bonus_lv: int = 0
+            u: dict[str, object],
+            diff: str = "Normal",
+            bonus_lv: int = 0,
+            bound: str = "max",
         ) -> dict[str, int]:
             cl = class_by_id[str(u["class"])]
             cid = char_ids.get(str(u["char"]), 0)
@@ -2107,27 +2125,35 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             attrs = set(cl.get("attributes") or []) | set(ch.get("attributes") or [])
             lv = max(1, int(u["level"]))
             autolv = bool(u.get("autolevel", False))
-            # Match src/bmunit.c:UnitAutolevel (+9 Easy/Normal, +19 Hard for CA_PROMOTED)
-            # and ch00_events.c:Grado_ApplyChapterDifficultyBonus (Hard bonus_lv applies to
-            # all FACTION_ID_RED units with charId >= 0x3C regardless of def->autolevel).
-            eff_lv = 0
+            # Match src/bmunit.c:UnitAutolevel + UnitCheckStatCaps +
+            # ch00_events.c:Grado_ApplyChapterDifficultyBonus stage by stage:
+            #   1) Promoted autolevel bonus (+9 Easy/Normal, +19 Hard)
+            #   2) Base autolevel steps (level - 1) -> UnitCheckStatCaps
+            #   3) Hard chapter difficulty bonus (all red units with charId >= 0x3C) -> UnitCheckStatCaps
+            stats: dict[str, int] = {
+                k: int(base.get(k, 0)) + int(cb.get(k, 0))
+                for k in ("hp", "pow", "skl", "spd", "def", "res", "con")
+            }
             if autolv:
-                eff_lv += lv - 1
-                if "CA_PROMOTED" in attrs:
-                    eff_lv += 19 if diff == "Hard" else 9
+                promo_lv = (19 if diff == "Hard" else 9) if "CA_PROMOTED" in attrs else 0
+                base_lv = lv - 1
+                for k in ("hp", "pow", "skl", "spd", "def", "res"):
+                    g = int(growth.get(k, 0))
+                    stats[k] += _stage_autolevel_gain(g, promo_lv, bound)
+                    stats[k] += _stage_autolevel_gain(g, base_lv, bound)
+                    if k in caps:
+                        stats[k] = min(stats[k], int(caps[k]))
             if diff == "Hard" and bonus_lv > 0 and u.get("faction") == "FACTION_ID_RED" and cid >= 0x3C:
-                eff_lv += bonus_lv
-            stats: dict[str, int] = {}
-            for k in ("hp", "pow", "skl", "spd", "def", "res", "con"):
-                v = int(base.get(k, 0)) + int(cb.get(k, 0))
-                if eff_lv > 0 and k != "con":
-                    v += int(int(growth.get(k, 0)) * eff_lv / 100)
-                if k in caps:
-                    v = min(v, int(caps[k]))
-                stats[k] = v
+                for k in ("hp", "pow", "skl", "spd", "def", "res"):
+                    g = int(growth.get(k, 0))
+                    stats[k] += _stage_autolevel_gain(g, bonus_lv, bound)
+                    if k in caps:
+                        stats[k] = min(stats[k], int(caps[k]))
+            if "con" in caps:
+                stats["con"] = min(stats["con"], int(caps["con"]))
             return stats
 
-        def _npc_min_hp(ch_key: str, u: dict[str, object]) -> int:
+        def _npc_min_hp(ch_key: str, u: dict[str, object], diff: str = "Normal") -> int:
             # Respect worst-case campaign-state HP overrides in CH-11/13/16
             cname = str(u["char"])
             if ch_key == "CH11" and cname == "GRADO_CHAR_CH11_GRAIN_WAGON":
@@ -2136,7 +2162,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 return 16
             if ch_key == "CH16" and cname == "GRADO_CHAR_CH16_EVACUEE":
                 return 16
-            return _unit_stats(u)["hp"]
+            return _unit_stats(u, diff, 0, bound="min")["hp"]
 
         def _attack_weapons(u: dict[str, object]) -> list[dict]:
             out: list[dict] = []
@@ -2146,6 +2172,24 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     out.append(it)
             return out
 
+        def _can_unlock_chest(u: dict[str, object]) -> bool:
+            # Exact src/cp_utility.c:AiGetChestUnlockItemSlot rule:
+            # inventory must have a free slot (< 5 items), and carry ITEM_CHESTKEY
+            # or ITEM_LOCKPICK on a CA_STEAL unit.
+            items = [str(x) for x in u.get("items", []) if str(x) and str(x) != "0"]
+            if len(items) >= 5:
+                return False
+            if "ITEM_CHESTKEY" in items:
+                return True
+            if "ITEM_LOCKPICK" in items:
+                cl = class_by_id[str(u["class"])]
+                cid = char_ids.get(str(u["char"]), 0)
+                ch = char_by_num.get(cid, {})
+                attrs = set(cl.get("attributes") or []) | set(ch.get("attributes") or [])
+                if "CA_STEAL" in attrs:
+                    return True
+            return False
+
         def _max_one_round_dmg(
             ch_key: str,
             attacker: dict[str, object],
@@ -2153,8 +2197,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             diff: str,
             bonus_lv: int,
         ) -> tuple[int, str]:
-            ast = _unit_stats(attacker, diff, bonus_lv)
-            dst = _unit_stats(defender, diff, 0)
+            ast = _unit_stats(attacker, diff, bonus_lv, bound="max")
+            dst = _unit_stats(defender, diff, 0, bound="min")
             best_dmg = 0
             best_w = ""
             for w in _attack_weapons(attacker):
@@ -2217,6 +2261,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         ) -> list[str]:
             errs: list[str] = []
             villages = [xy for xy, kinds in loc_events.items() if "VILLAGE" in kinds]
+            chests = [xy for xy, kinds in loc_events.items() if "CHEST" in kinds]
 
             # Actual initial player squad (CH-01 starts with Amelia/Duessel/Natasha only, not unrecruited deploy slots)
             if ch_key == "CH01":
@@ -2244,13 +2289,16 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 and not any(k in nm for k in ("R1", "R2", "Reinforce", "Summon", "Surge"))
             ]
 
-            # 1. Multi-turn village pillage counterplay (AI_B_04 / AI_B_05 / AI_B_11)
+            # 1. Multi-turn village & eligible chest pillage counterplay (AI_B_04 / AI_B_05 / AI_B_11)
             for arr_name, u in turn1_reds:
                 ai = list(u["ai"])
                 if len(ai) < 2 or ai[1] not in ("AI_B_04", "AI_B_05", "AI_B_11"):
                     continue
                 delay = 1 if ai[1] == "AI_B_11" else 0
-                for vx, vy in villages:
+                targets: list[tuple[str, tuple[int, int]]] = [("village", xy) for xy in villages]
+                if _can_unlock_chest(u):
+                    targets.extend(("chest", xy) for xy in chests)
+                for kind_label, (vx, vy) in targets:
                     et = _min_turns(base_terrs, str(u["class"]), int(u["x"]), int(u["y"]), vx, vy)
                     if et is None:
                         continue
@@ -2263,16 +2311,16 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     if not valid_pt or min(valid_pt) > enemy_turn:
                         errs.append(
                             f"{ch_key} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
-                            f"destroys village ({vx},{vy}) on Turn {enemy_turn} before any player "
+                            f"loots {kind_label} ({vx},{vy}) on Turn {enemy_turn} before any player "
                             f"(min={min(valid_pt) if valid_pt else None})"
                         )
                     if enemy_turn < 2:
                         errs.append(
                             f"{ch_key} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
-                            f"destroys village ({vx},{vy}) on Turn 1 Enemy Phase"
+                            f"loots {kind_label} ({vx},{vy}) on Turn 1 Enemy Phase"
                         )
                     # CH-01 Village 2 (11,7) requires Amelia specifically to recruit Reva & close the village
-                    if ch_key == "CH01" and (vx, vy) == (11, 7):
+                    if ch_key == "CH01" and kind_label == "village" and (vx, vy) == (11, 7):
                         amelia_u = next(p for p in init_players if p["char"] == "GRADO_CHAR_AMELIA")
                         am_t = _min_turns(
                             base_terrs, str(amelia_u["class"]), int(amelia_u["x"]), int(amelia_u["y"]), vx, vy
@@ -2287,7 +2335,6 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             hard_bonus = hard_bonus_by_ch.get(ch_key, 0)
             for _gnm, g in green_npcs:
                 gx, gy = int(g["x"]), int(g["y"])
-                g_hp = _npc_min_hp(ch_key, g)
                 any_p_adj_t1 = any(
                     any(
                         abs(px - gx) + abs(py - gy) == 1
@@ -2307,6 +2354,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 ):
                     if not cohort:
                         continue
+                    g_hp = _npc_min_hp(ch_key, g, cohort_name)
                     combined = 0
                     for rnm, r in cohort:
                         if _can_reach_attack_turn1(base_terrs, r, gx, gy):
@@ -2397,10 +2445,18 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             ch_key: str, arr_name: str, idx: int, patch: dict[str, object]
         ) -> list[str]:
             bt, uas, le, txt = all_ch_data[ch_key]
-            mut = [
-                (nm, [{**u, **patch} if (nm == arr_name and i == idx) else dict(u) for i, u in enumerate(us)])
-                for nm, us in uas
-            ]
+            matched = 0
+            mut = []
+            for nm, us in uas:
+                new_us = []
+                for i, u in enumerate(us):
+                    if nm == arr_name and i == idx:
+                        matched += 1
+                        new_us.append({**u, **patch})
+                    else:
+                        new_us.append(dict(u))
+                mut.append((nm, new_us))
+            self.assertEqual(matched, 1, f"_mutate_unit did not match {ch_key}.{arr_name}[{idx}]")
             return _audit_chapter_feasibility(ch_key, bt, mut, le, txt)
 
         # CH-01 reported bug: X2 at (15,7) AI_B_04 destroys Village 2 on Turn 2 before player/Amelia; X1 at (7,4) AI_B_04 destroys V1 Turn 1 & V2 Turn 2
@@ -2434,6 +2490,50 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         e_chfinal_gorgon = _mutate_unit("CHFINAL", "sGradoChFinalWitnessWave", 0, {"x": 5, "y": 5, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
         self.assertTrue(any("[Normal]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_gorgon), e_chfinal_gorgon)
         self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalMartyrWave", 0, {"x": 14, "y": 9}))
+
+        # Per-stage autolevel variance/rounding lethal-threshold negative control:
+        # A level-6 autoleveled Fighter (base Pow 5, growth 55, Iron Axe Mt 8) has floored combined
+        # growth int(55*5/100)=2 -> Pow 7 -> 7+8-0=15 < 16 HP, whereas GetAutoleveledStatIncrease's
+        # max roll (tot=275, var_max=68-34=34 -> eff=309 -> ceil=4) yields Pow 9 -> 9+8=17 >= 16 HP.
+        e_autolv_roll = _mutate_unit(
+            "CH04",
+            "sGradoCh04EnemiesNormal",
+            0,
+            {"class": "CLASS_FIGHTER", "level": 6, "autolevel": True, "x": 4, "y": 2, "items": ["ITEM_AXE_IRON"], "ai": ["AI_A_00", "AI_B_00", "0", "0"]},
+        )
+        self.assertTrue(any("[Normal]" in e and "GRADO_CHAR_CH04_CIV_01" in e for e in e_autolv_roll), e_autolv_roll)
+
+        # Chest-theft race & AiGetChestUnlockItemSlot negative controls (CH-05 Lyon Box chest at (8,2)):
+        # 1) Lockpick + CA_STEAL Thief or Chest Key unit with <5 items next to (8,2) fails closed.
+        e_chest_thief = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_THIEF", "x": 8, "y": 3, "items": ["ITEM_SWORD_IRON", "ITEM_LOCKPICK"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertTrue(any("chest (8,2)" in e for e in e_chest_thief), e_chest_thief)
+        e_chest_key = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_BRIGAND", "x": 8, "y": 3, "items": ["ITEM_AXE_IRON", "ITEM_CHESTKEY"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertTrue(any("chest (8,2)" in e for e in e_chest_key), e_chest_key)
+        # 2) Non-steal class with only Lockpick, or Thief with full 5-item inventory, cannot loot chests.
+        e_chest_no_steal = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_BRIGAND", "x": 8, "y": 3, "items": ["ITEM_AXE_IRON", "ITEM_LOCKPICK"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertEqual(e_chest_no_steal, [])
+        e_chest_full_inv = _mutate_unit(
+            "CH05",
+            "sGradoCh05EnemiesNormal",
+            0,
+            {"class": "CLASS_THIEF", "x": 8, "y": 3, "items": ["ITEM_SWORD_IRON", "ITEM_LOCKPICK", "ITEM_VULNERARY", "ITEM_VULNERARY", "ITEM_VULNERARY"], "ai": ["AI_A_00", "AI_B_04", "0", "0"]},
+        )
+        self.assertEqual(e_chest_full_inv, [])
 
 
 if __name__ == "__main__":
