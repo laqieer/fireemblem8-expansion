@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1006)
-        self.assertEqual(info["segment_count"], 1005)
+        self.assertEqual(info["target_count"], 1010)
+        self.assertEqual(info["segment_count"], 1009)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1006
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1010
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1006
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1010
             )
-            self.assertEqual(len(ret_entries), 1006)
+            self.assertEqual(len(ret_entries), 1010)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x03EE", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x03F2", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1006)
+            self.assertEqual(len(parsed_msgs), 1010)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -791,9 +791,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1006)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 348)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 348)
+            self.assertEqual(en_report["target_count"], 1010)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 352)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 352)
             self.assertEqual(en_report["reference_admission"]["direct_call_count"], 468)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 48)
             goal_target_ids = {
@@ -857,10 +857,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1006)
+            self.assertEqual(build.target_count, 1010)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1006)
+                self.assertEqual(len(bundle.entries), 1010)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -876,7 +876,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1006)
+            self.assertEqual(rep_json["target_count"], 1010)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently
@@ -1094,6 +1094,74 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
                 with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
+
+    def test_npc_protect_reward_dialogues_all_chapters_and_trilingual_parity(self):
+        """TC-GRADO-NPC-REWARD-TALK-001 (#643): every NPC protection reward has trilingual
+        NPC thank-you and gift-handover dialogue using existing talk-font glyphs."""
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        segs_by_id = {seg["segment_id"]: seg for seg in info["bindings"]["segments"]}
+        catalogs = info["catalogs"]
+
+        ja_talk_chars = set(
+            (ROOT / "examples/restoration-of-grado/fonts/corpora/ja.talk.txt").read_text(encoding="utf-8")
+        )
+        zh_talk_chars = set(
+            (ROOT / "examples/restoration-of-grado/fonts/corpora/zh-Hans.talk.txt").read_text(encoding="utf-8")
+        )
+
+        expected_rewards = {
+            "SCN-CH00-END-01.CORTEGE_INTACT": {
+                "chapter": "CH-00",
+                "speakers": ["NPC-HERALD", "CHAR-AMELIA"],
+                "gift": {"en": "Elixir", "ja": "とっこうやく", "zh-Hans": "特效药"},
+            },
+            "SCN-CH00-END-01.CORTEGE_PARTIAL": {
+                "chapter": "CH-00",
+                "speakers": ["NPC-HERALD", "CHAR-AMELIA"],
+                "gift": {"en": "Vulnerary", "ja": "きずぐすり", "zh-Hans": "伤药"},
+            },
+            "SCN-CH04-END-01.REWARD_HIGH": {
+                "chapter": "CH-04",
+                "speakers": ["NPC-CH04-CIVILIAN", "CHAR-AMELIA"],
+                "gift": {"en": "Elixir", "ja": "とっこうやく", "zh-Hans": "特效药"},
+            },
+            "SCN-CH04-END-01.REWARD_MID": {
+                "chapter": "CH-04",
+                "speakers": ["NPC-CH04-CIVILIAN", "CHAR-AMELIA"],
+                "gift": {"en": "Vulnerary", "ja": "きずぐすり", "zh-Hans": "伤药"},
+            },
+        }
+
+        for seg_id, spec in expected_rewards.items():
+            self.assertIn(seg_id, segs_by_id)
+            seg = segs_by_id[seg_id]
+            self.assertEqual(seg["chapter"], spec["chapter"])
+            self.assertEqual(seg["renderer"], "talk_dialogue_240")
+            self.assertEqual(seg["speakers"], spec["speakers"])
+            for loc, gift_term in spec["gift"].items():
+                payload = catalogs[loc][seg_id]
+                self.assertIn(gift_term, payload, f"{loc}:{seg_id} must name gift {gift_term!r}")
+                visible = re.sub(r"\[[^\]]+\]", "", payload)
+                if loc == "en":
+                    self.assertTrue(all(ord(ch) < 128 for ch in visible), f"{loc}:{seg_id} non-ASCII")
+                elif loc == "ja":
+                    missing = sorted({ch for ch in visible if ord(ch) >= 128 and ch not in ja_talk_chars})
+                    self.assertEqual(missing, [], f"{loc}:{seg_id} introduced missing JA talk glyphs: {missing}")
+                else:
+                    missing = sorted({ch for ch in visible if ord(ch) >= 128 and ch not in zh_talk_chars})
+                    self.assertEqual(missing, [], f"{loc}:{seg_id} introduced missing ZH talk glyphs: {missing}")
+
+        # Negative control: removing the NPC portrait from a reward dialogue fails validation closed.
+        with tempfile.TemporaryDirectory(prefix="grado-npc-reward-neg-") as tmp:
+            bad_dir = _copy_text_dir(Path(tmp) / "no_npc_face")
+            en_path = bad_dir / "catalog.en.json"
+            en_doc = json.loads(en_path.read_text(encoding="utf-8"))
+            en_doc["strings"]["SCN-CH00-END-01.CORTEGE_INTACT"] = (
+                "[OpenMidLeft][LoadFace][FID_Amelia]Got an Elixir.[A][X]"
+            )
+            en_path.write_text(json.dumps(en_doc, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(self.adapter.GradoNarrativeError, "portrait sequence"):
+                self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"

@@ -1008,6 +1008,10 @@
     "SCN-ENDING-RETREAT-KNOLL": "往后少了他解读，[NL]辨清幻影更艰难。[A][X]",
     "SCN-ENDING-RETREAT-CORMAG": "他无法再亲自领飞，[NL]既定使命更难延续。[A][X]",
     "SCN-WM-PROLOGUE-OP": "玛基·维尔大陆。[A][NL2][NL]半年前，围绕圣石的大战[NL]撕裂了这片大地。[A][NL2][NL][BreakTalk]在暗影笼罩的王座驱使下，[NL]古拉德帝国进犯了昔日盟友鲁内斯。[A][NL2][NL]艾瑞珂与伊弗列姆两路反击，[NL]击溃了古拉德大军。[A][NL2][NL]两人悼念逝去的王子利昂，[NL]并再次将魔王封印。[A][NL2][NL][BreakTalk]各国重归安宁之际，[NL]唯有古拉德帝国支离破碎。[A][NL2][NL]帝都化为废墟，诸将非死即散，[A][NL2][NL]百姓在旧军残党与盗匪横行之地[NL]忍饥挨饿。[A][NL2][NL][BreakTalk]战后六个月——[NL]数道身影聚于帝国皇陵之前，[A][NL2][NL]只为送别先帝彼加尔德与王子利昂，[NL]令父子二人得以安息。[A][NL2][NL][BreakTalk]杜塞尔将军、修女娜塔莎，[NL]以及年轻的新兵阿米莉娅并肩而立，[A][NL2][NL]正欲迈出古拉德复兴的第一步……[A][X]",
-    "SCN-CH03-TALK-KAHN.AMELIA": "[OpenMidRight][LoadFace][FID_GradoKahn]古拉德的年轻士兵？[....][NL]你一个人来，是要我们解甲认输？[A][OpenMidLeft][LoadFace][FID_Amelia]不是认输。[....]我叫阿米莉娅。[NL]请别再为已亡的旧帝国白白送命。[A][NL2]古拉德还需要活着的骑士，[NL]去守护山下还在等家的百姓。[A][OpenMidRight]……小姑娘倒比老兵看得清。[....][NL]动摇的这一队，我带回去。[A][X]"
+    "SCN-CH03-TALK-KAHN.AMELIA": "[OpenMidRight][LoadFace][FID_GradoKahn]古拉德的年轻士兵？[....][NL]你一个人来，是要我们解甲认输？[A][OpenMidLeft][LoadFace][FID_Amelia]不是认输。[....]我叫阿米莉娅。[NL]请别再为已亡的旧帝国白白送命。[A][NL2]古拉德还需要活着的骑士，[NL]去守护山下还在等家的百姓。[A][OpenMidRight]……小姑娘倒比老兵看得清。[....][NL]动摇的这一队，我带回去。[A][X]",
+    "SCN-CH00-END-01.CORTEGE_INTACT": "[OpenMidRight][LoadFace][FID_VillagerOldMan]这位小姑娘，实在感激不尽。[NL]仪仗队全员平安，无一人折损。[A][NL2]托你们的福，先帝与王子殿下[NL]总算得以安然归陵。[A][NL2]这点谢礼请务必收下——[NL]这瓶特效药，愿护佑你们前行。[A][OpenMidLeft][LoadFace][FID_Amelia]谢谢您。为了活着的人，[NL]我们会好好用它的。[A][X]",
+    "SCN-CH00-END-01.CORTEGE_PARTIAL": "[OpenMidRight][LoadFace][FID_VillagerOldMan]虽有同伴遇难，但多亏你们相护，[NL]才保住了我们这些幸存者。[A][NL2]全赖诸位，这场追悼总算得以送完。[NL]略备薄礼，聊表谢意。[A][NL2]这瓶伤药请收下，[NL]往后路上或许用得着。[A][OpenMidLeft][LoadFace][FID_Amelia]谢谢您。没能把大家都护住，[NL]真的很抱歉……[A][X]",
+    "SCN-CH04-END-01.REWARD_HIGH": "[OpenMidRight][LoadFace][FID_VillagerWoman]姑娘请留步！多亏你们一路掩护，[NL]大家才平安闯出了西边山口！[A][NL2]起初我们还怕当兵的，[NL]没想到你们拼了命来救我们。[A][NL2]这瓶村里攒下的特效药，请收下，[NL]算是乡亲们的一点谢礼！[A][OpenMidLeft][LoadFace][FID_Amelia]谢谢大姐！大家平安就好，[NL]往后路上千万小心。[A][X]",
+    "SCN-CH04-END-01.REWARD_MID": "[OpenMidRight][LoadFace][FID_VillagerWoman]姑娘，别太自责了……若非你们[NL]拼死护送，我们谁都走不出来。[A][NL2]能活着越过西边山口，[NL]全靠你们相救，实在谢谢你们。[A][NL2]仓促间只带出这瓶伤药，[NL]请收下当作我们的一点谢意吧。[A][OpenMidLeft][LoadFace][FID_Amelia]谢谢……救下与没能救下的人，[NL]我都不会忘记。[A][X]"
   }
 }

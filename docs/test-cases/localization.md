@@ -942,5 +942,103 @@ exact boss/goal parity, live `zh-Hans` BG0 VRAM rendering, and regression
 blocking of audited drift terms; broader literary/stylistic editorial LQA
 remains outside automated consistency enforcement.
 
+## TC-GRADO-NPC-REWARD-TALK-001: Play NPC thank-you and gift-handover conversations before chapter-ending protection rewards
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#643](https://github.com/laqieer/fireemblem8-expansion/issues/643).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM scenario verification.
+
+### Actions
+
+1. Validate Restoration of Grado bindings, release providers, and trilingual
+   NPC protection reward dialogue coverage (`en`, `ja`, `zh-Hans`, zero new
+   CJK glyphs):
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v
+   ```
+
+2. Run the native M1 and M2 compiled `EventScr` verification suites covering
+   all CH-00 Funeral Cortege survivor counts (`0..3`, open/full inventory, and
+   Duessel retired) and all CH-04 civilian evacuation counts (`0..4`, open/full
+   inventory):
+
+   ```sh
+   python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native
+   python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native
+   ```
+
+3. Build the primary Restoration of Grado 32 MiB release ROM and replay the
+   CH-00 and CH-04 chapter-clearing scenarios under headless `libmGBA`, or
+   clear CH-00 (keeping 1–3 Cortege mourners alive) and CH-04 (evacuating 1–4
+   civilians) manually and read through the chapter ending scenes without
+   pressing `START`.
+
+### Expected result
+
+- In **CH-00**, clearing with all 3 Funeral Cortege NPCs alive plays
+  `GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT` (`FID_VillagerOldMan` +
+  `FID_Amelia`) thanking Amelia and presenting an `Elixir` (`とっこうやく` /
+  `特效药`) immediately before `GIVEITEMTO(GRADO_CHAR_AMELIA)` grants
+  `ITEM_ELIXIR` (including when Duessel is retired or Amelia's 5-slot
+  inventory overflows to the convoy). Clearing with 1–2 Cortege NPCs alive
+  plays `GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL` presenting a `Vulnerary`
+  (`きずぐすり` / `伤药`) immediately before `GIVEITEMTO` grants
+  `ITEM_VULNERARY`.
+- In **CH-04**, clearing with 3–4 civilians evacuated plays
+  `GRADO_MSG_SCN_CH04_END_01_HIGH` followed by
+  `GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH` (`FID_VillagerWoman` + `FID_Amelia`)
+  thanking Amelia and presenting an `Elixir` immediately before `GIVEITEMTO`
+  grants `ITEM_ELIXIR`. Clearing with 1–2 civilians evacuated plays
+  `GRADO_MSG_SCN_CH04_END_01_MID` followed by
+  `GRADO_MSG_SCN_CH04_END_01_REWARD_MID` presenting a `Vulnerary` immediately
+  before `GIVEITEMTO` grants `ITEM_VULNERARY`.
+- All 4 trilingual segments (`0x03EE`–`0x03F1`, total `1,009` segments /
+  `4,423` release message slots) pass portrait-sequence, semantic-control,
+  width, and existing-glyph checks across `en`, `ja`, and `zh-Hans` with zero
+  new CJK glyphs.
+
+### Negative control
+
+- In CH-00 with `0` surviving Cortege NPCs (both with and without
+  `GRADO_FLAG_CH00_CORTEGE_LOST` pre-set), neither `CORTEGE_INTACT` nor
+  `CORTEGE_PARTIAL` is displayed and zero items are granted.
+- In CH-04 with `0` evacuated civilians, only `GRADO_MSG_SCN_CH04_END_01_ZERO`
+  is displayed, neither `REWARD_HIGH` nor `REWARD_MID` is displayed, and zero
+  items are granted.
+- Stripping the NPC portrait from a reward dialogue fails `adapter.py validate`
+  closed on portrait-sequence parity.
+- `FE8_PROJECT=default` and archival `fireemblem8.gba` builds are unaffected.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` with zero new CJK glyphs,
+no compile-time flag, and no save-format, compatibility-epoch, default-profile,
+or archival-lane changes.
+
+### Automation
+
+- `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native`
+  — `examples/restoration-of-grado/m1/test_m1_vertical_slice.c` (`RunTestCh00CortegeRewardsAndCh02Chest`).
+- `python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native`
+  — `examples/restoration-of-grado/m2/test_m2_early_campaign.c` (`RunTestCh01HouseJavelinAndCh04EvacRewards`).
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+
+### Cleanup and limitations
+
+Transient unittest sandboxes are deleted on teardown. Automated checks verify
+compiled `EventScr` dialogue-before-`GIVEITEMTO` ordering, trilingual glyph/width
+contracts, 0-survivor negative controls, and live `libmGBA` CH-00/CH-04 ending
+transitions; subjective literary polish across human playthroughs remains
+separate from deterministic behavioral verification.
+
 
 
