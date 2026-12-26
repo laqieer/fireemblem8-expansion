@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Deterministic trilingual GitHub Wiki generator & validator for Restoration of Grado.
 
-Generates 112 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs, and
-26 playable character portrait PNGs modeled after fireemblem.net/fe/fe8/index.htm:
+Generates 112 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs,
+26 playable character portrait PNGs, and 8 animated 96x80 full-face GIFs
+(eye blink + 3-frame talking mouth) for the 8 new original Grado characters,
+modeled after fireemblem.net/fe/fe8/index.htm:
   - Emits trilingual framework navigation (`Home.md`, `Home-JA.md`, `Home-ZH.md`,
     `Projects-Built-on-FE8-Expansion.md`, `Projects-Built-on-FE8-Expansion-JA.md`,
     `Projects-Built-on-FE8-Expansion-ZH.md`, and `_Sidebar.md`) from the
@@ -685,14 +687,55 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
 
 def render_characters_recruitment(g: data_loader.GradoGameData, locale: str) -> str:
     u = i18n.UI[locale]
+    orig_heading = {
+        "zh-Hans": "新增 8 名古拉德原创角色全头像动画（96×80 · 眨眼与说话）",
+        "en": "8 New Original Grado Characters — Animated Full Portraits (96×80 · Eye & Mouth)",
+        "ja": "グラド新キャラ8名 フル顔グラフィックアニメ（96×80・まばたき＆口パク）",
+    }[locale]
+    orig_intro = {
+        "zh-Hans": "以下为《古拉德复兴录》新增的 8 名原创可操控角色 96×80 全身对话框头像动态预览（按 GBA 实机眨眼与 3 帧口型动画合成）：",
+        "en": "Animated 96×80 dialogue full portraits for all 8 newly added original Grado playable characters (rendered with GBA eye-blink and 3-frame talking mouth frames):",
+        "ja": "『グラド復興録』で新規追加されたオリジナル操作可能キャラ8名の 96×80 フル顔グラフィック（GBA実機仕様のまばたき＋3フレーム口パクアニメ）です。",
+    }[locale]
     lines = [
         f"# {u['page_recruit']}",
         "",
         f"{lang_switcher(locale, 'Characters-Recruitment')} · [{u['back_to_portal']}]({page_name(locale)})",
         "",
+        f"## {orig_heading}",
+        "",
+        orig_intro,
+        "",
+    ]
+    originals = [pc for pc in g.playable if pc.role == "original"]
+    # Render a clean 4-column x 2-row animated gallery table
+    for start in range(0, len(originals), 4):
+        chunk = originals[start : start + 4]
+        hdr = "| " + " | ".join(
+            f"**[{esc_md(pc.names[locale])}]({page_name(locale, 'Characters-Stats')})**" for pc in chunk
+        ) + " |"
+        sep = "| " + " | ".join(":---:" for _ in chunk) + " |"
+        imgs = "| " + " | ".join(
+            f"![{esc_md(pc.names[locale])}](images/portraits/{pc.slug.lower()}_full.gif)"
+            for pc in chunk
+        ) + " |"
+        meta_row = "| " + " | ".join(
+            f"[{g.chapters_by_key[pc.join_chapter].key}]({page_name(locale, g.chapters_by_key[pc.join_chapter].slug)}) · {esc_md(fmt_class(g, pc.join_class, locale))} Lv.{pc.join_level}"
+            for pc in chunk
+        ) + " |"
+        lines.extend([hdr, sep, imgs, meta_row, ""])
+
+    all_heading = {
+        "zh-Hans": "全 26 名可操控角色加入与定位一览",
+        "en": "All 26 Playable Characters — Recruitment & Profiles",
+        "ja": "全26名 味方加入条件・プロフィール一覧",
+    }[locale]
+    lines.extend([
+        f"## {all_heading}",
+        "",
         f"| {u['tbl_char']} | {u['tbl_portrait']} | {u['tbl_group']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {u['tbl_join_how']} | {u['tbl_defeat_rule']} | {u['tbl_desc']} |",
         "| --- | :---: | --- | --- | --- | ---: | --- | --- | --- |",
-    ]
+    ])
     for pc in g.playable:
         ch = g.chapters_by_key[pc.join_chapter]
         ch_link = f"[{ch.key}]({page_name(locale, ch.slug)})"
@@ -1401,8 +1444,8 @@ def render_differences(g: data_loader.GradoGameData, locale: str) -> str:
         "",
         f"## {sec3_title}",
         "",
-        f"| {u['tbl_char']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {hdr_slot} | {u['tbl_desc']} |",
-        "| --- | --- | --- | ---: | --- | --- |",
+        f"| {u['tbl_char']} | {u['tbl_portrait']} | {u['tbl_join_ch']} | {u['tbl_class']} | {u['tbl_lv']} | {hdr_slot} | {u['tbl_desc']} |",
+        "| --- | :---: | --- | --- | ---: | --- | --- |",
     ])
     for pc in g.playable:
         if pc.role != "original":
@@ -1410,8 +1453,9 @@ def render_differences(g: data_loader.GradoGameData, locale: str) -> str:
         vrow = g.vanilla_characters_raw.get(pc.fe8_char, {})
         vname = g.resolver.text_by_id(int(vrow.get("nameTextId", 0)), locale) if vrow else pc.fe8_char
         ch = g.chapters_by_key[pc.join_chapter]
+        gif_md = f"![{esc_md(pc.names[locale])}](images/portraits/{pc.slug.lower()}_full.gif)"
         lines.append(
-            f"| **[{esc_md(pc.names[locale])}]({page_name(locale, 'Characters-Stats')})** | [{ch.key}]({page_name(locale, ch.slug)}) | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | `{pc.fe8_char}` ({esc_md(vname)}) | {esc_md(pc.descs[locale])} |"
+            f"| **[{esc_md(pc.names[locale])}]({page_name(locale, 'Characters-Stats')})** | {gif_md} | [{ch.key}]({page_name(locale, ch.slug)}) | {esc_md(fmt_class(g, pc.join_class, locale))} | {pc.join_level} | `{pc.fe8_char}` ({esc_md(vname)}) | {esc_md(pc.descs[locale])} |"
         )
 
     lines.extend([
@@ -1528,7 +1572,12 @@ def validate_pages(
     wikilink_pat = re.compile(r"\[\[([^\]]+)\]\]")
     expected_map_imgs = {f"images/maps/{ch.key}.png" for ch in g.chapters}
     expected_portrait_imgs = {f"images/portraits/{pc.slug.lower()}.png" for pc in g.playable}
-    expected_imgs = expected_map_imgs | expected_portrait_imgs
+    expected_full_gif_imgs = {
+        f"images/portraits/{pc.slug.lower()}_full.gif"
+        for pc in g.playable
+        if pc.role == "original"
+    }
+    expected_imgs = expected_map_imgs | expected_portrait_imgs | expected_full_gif_imgs
     for fn, content in sorted(pages.items()):
         if not content.strip():
             errors.append(f"{fn}: empty page")
@@ -1624,6 +1673,18 @@ def validate_pages(
                     img_rel = f"images/portraits/{pc.slug.lower()}.png"
                     if f"]({img_rel})" not in body:
                         errors.append(f"{fn}: missing portrait image {img_rel} for {pc.slug}")
+                    if pc.role == "original":
+                        gif_rel = f"images/portraits/{pc.slug.lower()}_full.gif"
+                        if f"]({gif_rel})" not in body:
+                            errors.append(f"{fn}: missing animated full-face GIF {gif_rel} for {pc.slug}")
+        diff_fn = f"{page_name(loc, 'Differences')}.md"
+        diff_body = pages.get(diff_fn)
+        if diff_body is not None:
+            for pc in g.playable:
+                if pc.role == "original":
+                    gif_rel = f"images/portraits/{pc.slug.lower()}_full.gif"
+                    if f"]({gif_rel})" not in diff_body:
+                        errors.append(f"{diff_fn}: missing animated full-face GIF {gif_rel} for {pc.slug}")
         # All 44 support IDs present
         sup_fn = f"{page_name(loc, 'Supports')}.md"
         sup_body = pages.get(sup_fn)
@@ -1735,11 +1796,17 @@ def main(argv: list[str] | None = None) -> int:
             written_maps = renderer.render_all_chapters(args.out_dir / "images/maps")
             map_count = len(written_maps)
         portrait_count = 0
+        full_gif_count = 0
         if not args.skip_portraits:
             prenderer = render_portraits.CharacterPortraitRenderer(g)
             written_portraits = prenderer.render_all_playable(args.out_dir / "images/portraits")
             portrait_count = len(written_portraits)
-        print(f"OK: wrote {len(pages)} wiki pages, {map_count} map PNGs, and {portrait_count} portrait PNGs to {args.out_dir}")
+            written_gifs = prenderer.render_original_animated_full_portraits(args.out_dir / "images/portraits")
+            full_gif_count = len(written_gifs)
+        print(
+            f"OK: wrote {len(pages)} wiki pages, {map_count} map PNGs, "
+            f"{portrait_count} portrait PNGs, and {full_gif_count} animated full-face GIFs to {args.out_dir}"
+        )
     else:
         print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home/Projects trilingual + _Sidebar)")
     return 0

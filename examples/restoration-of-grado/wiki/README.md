@@ -22,7 +22,9 @@ wiki with a direct language-switcher bar on every page:
   repository's single source `docs/i18n/wiki_portal.json` +
   `docs/i18n/manifest.json` via `scripts/docs_i18n.py`) — **112 Markdown pages + 22 rendered Live Game Map PNGs
   (`images/maps/CH00.png`..`CHFINAL.png`) + 26 playable character portrait PNGs
-  (`images/portraits/<slug>.png`)**.
+  (`images/portraits/<slug>.png`) + 8 animated 96×80 full-face GIFs for the new
+  original Grado characters (`images/portraits/<slug>_full.gif`, eye blink &
+  3-frame talking mouth animation)**.
 
 ## Authoritative data sources
 
@@ -50,8 +52,9 @@ are extracted directly from the repository's live sources:
   `graphics/portraits/grado/<name>/`, `graphics/portrait/`,
   `graphics/misc/gBattleForecast_{0,1}.tsa.bin`, `src/face.c`, and `include/constants/faces.h`
 
-Rendered map and portrait PNGs are emitted only into `--out-dir/images/{maps,portraits}/`
-when publishing to the external wiki repository and are never committed to the main source tree.
+Rendered map PNGs, portrait PNGs, and animated full-face GIFs are emitted only
+into `--out-dir/images/{maps,portraits}/` when publishing to the external wiki
+repository and are never committed to the main source tree.
 
 ## Usage
 
@@ -89,9 +92,12 @@ No built ROM, emulator, save file, or network access is required.
    `Projects-Built-on-FE8-Expansion-ZH.md`, `_Sidebar.md`, and 35 symmetric
    pages per locale: portal, 22 chapter walkthroughs, and 12 detailed
    game-data/differences/story/play guides) plus
-   all 22 annotated Live Game Map PNGs (`images/maps/CH00.png`..`CHFINAL.png`)
-   and all 26 playable character 80×72 RGBA portrait PNGs
-   (`images/portraits/<slug>.png`).
+   all 22 annotated Live Game Map PNGs (`images/maps/CH00.png`..`CHFINAL.png`),
+   all 26 playable character 80×72 RGBA portrait PNGs
+   (`images/portraits/<slug>.png`), and all 8 animated 96×80 full-face GIFs
+   (`images/portraits/<slug>_full.gif` for `odo`, `reva`, `rein`, `elna`,
+   `falk`, `perrin`, `vera`, `halric` with eye-blink and 3-frame talking mouth
+   animation).
 4. Confirm positive parity against live game tables (26 playable characters
    with embedded portraits on Character Recruitment & Profiles, vanilla-vs-Grado
    diffs, 22 chapters with Live Game Map preceding Tactical Terrain Map,

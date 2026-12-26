@@ -183,6 +183,18 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 with Image.open(ppath) as pim:
                     self.assertEqual(pim.size, (render_portraits.PORTRAIT_W, render_portraits.PORTRAIT_H))
                     self.assertEqual(pim.mode, "RGBA")
+            # Verify all 8 rendered original character animated full-face GIFs exist and are 96x80 animated
+            full_gifs = sorted((out_dir / "images/portraits").glob("*_full.gif"))
+            originals = [pc for pc in self.game.playable if pc.role == "original"]
+            self.assertEqual(len(originals), 8)
+            self.assertEqual(len(full_gifs), 8)
+            for pc in originals:
+                gpath = out_dir / "images/portraits" / f"{pc.slug.lower()}_full.gif"
+                self.assertTrue(gpath.is_file(), f"Missing animated full portrait GIF {gpath}")
+                with Image.open(gpath) as gim:
+                    self.assertEqual(gim.size, (render_portraits.FULL_PORTRAIT_W, render_portraits.FULL_PORTRAIT_H))
+                    self.assertTrue(getattr(gim, "is_animated", False))
+                    self.assertEqual(gim.n_frames, len(render_portraits.FULL_PORTRAIT_ANIMATION_SCRIPT))
 
     def test_game_data_parity_across_all_three_locales(self) -> None:
         # Verify key playable stats, bosses, shops, gaiden unlocks, and 4 national endings across zh-Hans/en/ja
@@ -724,6 +736,121 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             am_sheet, am_pal, prenderer.tsa_standard, int(am_entry["xMouth"]), int(am_entry["yMouth"]), raised=False
         ))
         self.assertFalse(np.array_equal(rendered_arrays["AMELIA"], am_wrong_std))
+
+    def test_original_8_full_face_animated_gifs_pixel_accuracy_and_negative_controls(self) -> None:
+        import numpy as np
+        from PIL import Image
+
+        originals = [pc for pc in self.game.playable if pc.role == "original"]
+        self.assertEqual(
+            {pc.slug for pc in originals},
+            {"ODO", "REVA", "REIN", "ELNA", "FALK", "PERRIN", "VERA", "HALRIC"},
+        )
+
+        # 1. All 3 locales embed all 8 animated GIFs on both Characters-Recruitment and Differences
+        for slug in ("ZH", "EN", "JA"):
+            rec_md = self.pages[f"Restoration-of-Grado-{slug}-Characters-Recruitment.md"]
+            diff_md = self.pages[f"Restoration-of-Grado-{slug}-Differences.md"]
+            for pc in originals:
+                gif_rel = f"images/portraits/{pc.slug.lower()}_full.gif"
+                self.assertIn(f"]({gif_rel})", rec_md, f"Missing {gif_rel} on {slug} Characters-Recruitment")
+                self.assertIn(f"]({gif_rel})", diff_md, f"Missing {gif_rel} on {slug} Differences")
+
+        # 2. Pixel-accurate 96x80 eye-blink and 3-frame talking mouth verification for all 8 original characters
+        prenderer = render_portraits.CharacterPortraitRenderer(self.game)
+        script = render_portraits.FULL_PORTRAIT_ANIMATION_SCRIPT
+        idx_idle = script.index(("open", "closed", 550))
+        idx_eye_half = script.index(("half", "closed", 60))
+        idx_eye_closed = script.index(("closed", "closed", 80))
+        idx_mouth_half = script.index(("open", "half", 90))
+        idx_mouth_open = script.index(("open", "open", 110))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            written_first = prenderer.render_original_animated_full_portraits(tdir / "run1")
+            written_second = prenderer.render_original_animated_full_portraits(tdir / "run2")
+            self.assertEqual(set(written_first.keys()), {pc.slug for pc in originals})
+
+            for pc in originals:
+                p1 = written_first[pc.slug]
+                p2 = written_second[pc.slug]
+                # Byte-for-byte deterministic GIF output
+                self.assertEqual(p1.read_bytes(), p2.read_bytes(), f"Non-deterministic GIF for {pc.slug}")
+
+                spec = prenderer.custom_by_pid[pc.portrait_id]
+                ex0, ey0 = spec.eye_anchor[0] * 8, spec.eye_anchor[1] * 8
+                mx0, my0 = spec.mouth_anchor[0] * 8, spec.mouth_anchor[1] * 8
+
+                with Image.open(p1) as gim:
+                    self.assertEqual(gim.size, (96, 80))
+                    self.assertTrue(getattr(gim, "is_animated", False))
+                    self.assertEqual(gim.n_frames, len(script))
+                    frames_rgba: list[np.ndarray] = []
+                    for fi in range(gim.n_frames):
+                        gim.seek(fi)
+                        frames_rgba.append(np.asarray(gim.convert("RGBA")))
+
+                idle = frames_rgba[idx_idle]
+                eye_half = frames_rgba[idx_eye_half]
+                eye_closed = frames_rgba[idx_eye_closed]
+                mouth_half = frames_rgba[idx_mouth_half]
+                mouth_open = frames_rgba[idx_mouth_open]
+
+                # Upper shoulder corners (outside gSprite_Face96x96) must be transparent (alpha == 0)
+                self.assertTrue(np.all(idle[:48, :16, 3] == 0), f"{pc.slug} upper-left corner not transparent")
+                self.assertTrue(np.all(idle[:48, 80:, 3] == 0), f"{pc.slug} upper-right corner not transparent")
+                # Lower bust must have rich opaque pixels
+                opaque_rgb = idle[idle[:, :, 3] == 255][:, :3]
+                self.assertGreater(len(opaque_rgb), 2000, f"{pc.slug} full portrait appears empty")
+                self.assertGreater(len(np.unique(opaque_rgb, axis=0)), 8, f"{pc.slug} lacks palette richness")
+
+                # Eye-blink diffs must occur strictly inside the 32x16 eye anchor rectangle
+                eye_mask = np.zeros((80, 96), dtype=bool)
+                eye_mask[ey0 : ey0 + 16, ex0 : ex0 + 32] = True
+                diff_eh = np.any(idle != eye_half, axis=-1)
+                diff_ec = np.any(idle != eye_closed, axis=-1)
+                diff_eh_ec = np.any(eye_half != eye_closed, axis=-1)
+                self.assertGreater(int(diff_eh[eye_mask].sum()), 0, f"{pc.slug} half-blink missing eye change")
+                self.assertGreater(int(diff_ec[eye_mask].sum()), 0, f"{pc.slug} full-blink missing eye change")
+                self.assertGreater(int(diff_eh_ec[eye_mask].sum()), 0, f"{pc.slug} half vs full blink identical")
+                self.assertEqual(int(diff_eh[~eye_mask].sum()), 0, f"{pc.slug} half-blink leaked outside eye rect")
+                self.assertEqual(int(diff_ec[~eye_mask].sum()), 0, f"{pc.slug} full-blink leaked outside eye rect")
+
+                # Mouth-talking diffs must occur strictly inside the 32x16 mouth anchor rectangle
+                mouth_mask = np.zeros((80, 96), dtype=bool)
+                mouth_mask[my0 : my0 + 16, mx0 : mx0 + 32] = True
+                diff_mh = np.any(idle != mouth_half, axis=-1)
+                diff_mo = np.any(idle != mouth_open, axis=-1)
+                diff_mh_mo = np.any(mouth_half != mouth_open, axis=-1)
+                self.assertGreater(int(diff_mh[mouth_mask].sum()), 0, f"{pc.slug} half-mouth missing mouth change")
+                self.assertGreater(int(diff_mo[mouth_mask].sum()), 0, f"{pc.slug} open-mouth missing mouth change")
+                self.assertGreater(int(diff_mh_mo[mouth_mask].sum()), 0, f"{pc.slug} half vs open mouth identical")
+                self.assertEqual(int(diff_mh[~mouth_mask].sum()), 0, f"{pc.slug} half-mouth leaked outside mouth rect")
+                self.assertEqual(int(diff_mo[~mouth_mask].sum()), 0, f"{pc.slug} open-mouth leaked outside mouth rect")
+
+        # 3. Negative controls: missing GIF link or non-original GIF link fails validation
+        mut_drop_diff = dict(self.pages)
+        mut_drop_diff["Restoration-of-Grado-EN-Differences.md"] = mut_drop_diff[
+            "Restoration-of-Grado-EN-Differences.md"
+        ].replace("images/portraits/reva_full.gif", "")
+        errs = generate_wiki.validate_pages(mut_drop_diff, self.game)
+        self.assertTrue(any("missing animated full-face GIF images/portraits/reva_full.gif" in e for e in errs))
+
+        mut_drop_rec = dict(self.pages)
+        mut_drop_rec["Restoration-of-Grado-ZH-Characters-Recruitment.md"] = mut_drop_rec[
+            "Restoration-of-Grado-ZH-Characters-Recruitment.md"
+        ].replace("images/portraits/odo_full.gif", "")
+        errs = generate_wiki.validate_pages(mut_drop_rec, self.game)
+        self.assertTrue(any("missing animated full-face GIF images/portraits/odo_full.gif" in e for e in errs))
+
+        mut_bad_gif = dict(self.pages)
+        mut_bad_gif["Restoration-of-Grado-EN-Differences.md"] += "\n![Bad](images/portraits/amelia_full.gif)\n"
+        errs = generate_wiki.validate_pages(mut_bad_gif, self.game)
+        self.assertTrue(any("unexpected image link" in e for e in errs))
+
+        # Requesting an animated full-face GIF for a non-custom portrait ID raises cleanly
+        with self.assertRaises(RuntimeError):
+            prenderer.render_full_portrait_frames(self.game.playable_by_slug["AMELIA"].portrait_id)
 
     def test_all_generated_wiki_pages_free_of_drifted_terminology(self) -> None:
         """TC-GRADO-TEXT-CONSISTENCY-001: all 112 generated wiki pages stay aligned with adapter.py terminology (#623)."""
