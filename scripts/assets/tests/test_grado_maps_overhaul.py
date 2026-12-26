@@ -2415,20 +2415,152 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 aid = con - 1
             return con, aid
 
-        timed_checks = [
-            ("CH09", "CLASS_RECRUIT", (7, 8), (8, 2), end_turn_by_ch["CH09"]),
-            ("CH09", "CLASS_GREAT_KNIGHT", (6, 9), (2, 3), end_turn_by_ch["CH09"]),
-            ("CH10", "CLASS_RECRUIT", (8, 5), (2, 1), end_turn_by_ch["CH10"]),
-            ("CH10", "CLASS_RECRUIT", (8, 5), (14, 1), end_turn_by_ch["CH10"]),
-            ("CH15", "CLASS_FALCON_KNIGHT", (6, 5), (15, 6), end_turn_by_ch["CH15"] - 1),
-            ("CH18", "CLASS_WYVERN_RIDER", (8, 4), (16, 10), end_turn_by_ch["CH18"]),
-            ("CH18X", "CLASS_RECRUIT", (9, 6), (9, 2), end_turn_by_ch["CH18X"]),
-            ("CH18X", "CLASS_RECRUIT", (9, 6), (9, 10), end_turn_by_ch["CH18X"]),
-        ]
-        for ch_key, cls_id, src_xy, dst_xy, budget in timed_checks:
+        def _find_unit(ch_key: str, char_name: str, faction: str | None = None) -> dict[str, object]:
+            matches = [
+                u
+                for nm, us in all_ch_data[ch_key][1]
+                for u in us
+                if u["char"] == char_name
+                and (faction is None or u["faction"] == faction)
+                and (faction != "FACTION_ID_BLUE" or nm.endswith("DeploySlots") or nm == "sGradoCh00PlayerUnits")
+            ]
+            self.assertTrue(matches, f"{ch_key} missing unit {char_name} ({faction})")
+            return matches[0]
+
+        def _check_timed_route(
+            ch_key: str,
+            cls_id: str,
+            src_xy: tuple[int, int],
+            dst_xy: tuple[int, int],
+            end_turn: int,
+        ) -> list[str]:
+            # TURN(..., Ending, N, 0, FACTION_BLUE) runs at the start of Turn N Blue Phase
+            # before player actions (src/bm.c:94-118), so playable player turns = N - 1.
+            playable_turns = end_turn - 1
             t_req = _min_turns(all_ch_data[ch_key][0], cls_id, src_xy[0], src_xy[1], dst_xy[0], dst_xy[1])
-            self.assertIsNotNone(t_req, f"{ch_key} timed objective {src_xy}->{dst_xy} unreachable")
-            self.assertLessEqual(t_req, budget, f"{ch_key} timed objective {src_xy}->{dst_xy} takes {t_req}T > {budget}T")
+            if t_req is None:
+                return [f"{ch_key} timed objective {src_xy}->{dst_xy} unreachable"]
+            if t_req > playable_turns:
+                return [
+                    f"{ch_key} timed objective {src_xy}->{dst_xy} takes {t_req}T > "
+                    f"{playable_turns} playable turns (ends start of Turn {end_turn} Blue Phase)"
+                ]
+            return []
+
+        def _check_escort_pickup_and_delivery(
+            ch_key: str,
+            carrier_cls: str,
+            carrier_xy: tuple[int, int],
+            envoy_xy: tuple[int, int],
+            zone_tiles: list[tuple[int, int]],
+            end_turn: int,
+        ) -> tuple[list[str], int | None, int | None]:
+            # Model two-leg escort conservatively (without Canto):
+            # Leg 1: move adjacent to the stationary envoy and perform Rescue (consumes at least 1 turn).
+            # Leg 2: move from that adjacent tile into any passable delivery-zone tile.
+            bt = all_ch_data[ch_key][0]
+            h, w = len(bt), len(bt[0])
+            playable_turns = end_turn - 1
+            ex, ey = envoy_xy
+            best_total: int | None = None
+            best_deliver_only: int | None = None
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ax, ay = ex + dx, ey + dy
+                if not (0 <= ax < w and 0 <= ay < h):
+                    continue
+                t_reach_adj = _min_turns(bt, carrier_cls, carrier_xy[0], carrier_xy[1], ax, ay)
+                if t_reach_adj is None:
+                    continue
+                # Rescue consumes the carrier's action on the arrival turn (min 1 turn if already adjacent).
+                t_pickup = max(1, t_reach_adj)
+                for zx, zy in zone_tiles:
+                    t_deliv = _min_turns(bt, carrier_cls, ax, ay, zx, zy)
+                    if t_deliv is None:
+                        continue
+                    if best_deliver_only is None or t_deliv < best_deliver_only:
+                        best_deliver_only = t_deliv
+                    tot = t_pickup + t_deliv
+                    if best_total is None or tot < best_total:
+                        best_total = tot
+            if best_total is None:
+                return (
+                    [f"{ch_key} escort route {carrier_xy}->pickup@{envoy_xy}->zone unreachable"],
+                    None,
+                    best_deliver_only,
+                )
+            if best_total > playable_turns:
+                return (
+                    [
+                        f"{ch_key} escort route {carrier_xy}->pickup@{envoy_xy}->zone takes "
+                        f"{best_total}T > {playable_turns} playable turns (ends start of Turn {end_turn})"
+                    ],
+                    best_total,
+                    best_deliver_only,
+                )
+            return [], best_total, best_deliver_only
+
+        timed_checks = [
+            ("CH09", "GRADO_CHAR_AMELIA", (8, 2)),
+            ("CH09", "GRADO_CHAR_DUESSEL", (2, 3)),
+            ("CH10", "GRADO_CHAR_AMELIA", (2, 1)),
+            ("CH10", "GRADO_CHAR_AMELIA", (14, 1)),
+            ("CH18", "GRADO_CHAR_CORMAG", (16, 10)),
+            ("CH18X", "GRADO_CHAR_AMELIA", (9, 2)),
+            ("CH18X", "GRADO_CHAR_AMELIA", (9, 10)),
+        ]
+        for ch_key, char_name, dst_xy in timed_checks:
+            u = _find_unit(ch_key, char_name, "FACTION_ID_BLUE")
+            self.assertEqual(
+                _check_timed_route(
+                    ch_key, str(u["class"]), (int(u["x"]), int(u["y"])), dst_xy, end_turn_by_ch[ch_key]
+                ),
+                [],
+            )
+
+        # CH-15: derive Tana & Envoy positions from parsed units and model full pickup + temple delivery before Turn 9.
+        ch15_tana = _find_unit("CH15", "GRADO_CHAR_TANA", "FACTION_ID_BLUE")
+        ch15_envoy = _find_unit("CH15", "GRADO_CHAR_CH15_ENVOY", "FACTION_ID_GREEN")
+        ch15_zone_m = re.search(
+            r"\bAREA\s*\([^,]+,\s*EventScr_GradoCh15_TempleArrival\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)",
+            all_ch_data["CH15"][3],
+        )
+        self.assertIsNotNone(ch15_zone_m, "CH15 missing EventScr_GradoCh15_TempleArrival AREA coordinates")
+        zx1, zy1, zx2, zy2 = (int(ch15_zone_m.group(i)) for i in range(1, 5))
+        ch15_zone_tiles = [(zx, zy) for zy in range(zy1, zy2 + 1) for zx in range(zx1, zx2 + 1)]
+        ch15_escort_errs, ch15_total_t, ch15_deliver_only_t = _check_escort_pickup_and_delivery(
+            "CH15",
+            str(ch15_tana["class"]),
+            (int(ch15_tana["x"]), int(ch15_tana["y"])),
+            (int(ch15_envoy["x"]), int(ch15_envoy["y"])),
+            ch15_zone_tiles,
+            end_turn_by_ch["CH15"],
+        )
+        self.assertEqual(ch15_escort_errs, [])
+        self.assertIsNotNone(ch15_total_t)
+        self.assertIsNotNone(ch15_deliver_only_t)
+        # Negative control: arriving on the Blue-Phase ending turn (t_req == end_turn > end_turn - 1) fails closed.
+        ch09_amelia = _find_unit("CH09", "GRADO_CHAR_AMELIA", "FACTION_ID_BLUE")
+        ch09_t = _min_turns(
+            all_ch_data["CH09"][0], str(ch09_amelia["class"]), int(ch09_amelia["x"]), int(ch09_amelia["y"]), 8, 2
+        )
+        self.assertIsNotNone(ch09_t)
+        self.assertTrue(
+            _check_timed_route(
+                "CH09", str(ch09_amelia["class"]), (int(ch09_amelia["x"]), int(ch09_amelia["y"])), (8, 2), int(ch09_t)
+            )
+        )
+        # Negative control: CH-15 deadline that fits only the carrying leg (end_turn = deliver_only + 1)
+        # fails closed once pickup travel + Rescue is modeled.
+        self.assertGreater(int(ch15_total_t), int(ch15_deliver_only_t))
+        over_budget_errs, _, _ = _check_escort_pickup_and_delivery(
+            "CH15",
+            str(ch15_tana["class"]),
+            (int(ch15_tana["x"]), int(ch15_tana["y"])),
+            (int(ch15_envoy["x"]), int(ch15_envoy["y"])),
+            ch15_zone_tiles,
+            int(ch15_deliver_only_t) + 1,
+        )
+        self.assertTrue(over_budget_errs)
 
         # Escort units must be rescuable by deployed mounted/flying allies (Con <= Aid)
         for esc_char, esc_cls, carrier_char, carrier_cls in (

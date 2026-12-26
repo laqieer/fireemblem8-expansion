@@ -1150,7 +1150,7 @@ vanilla FE8 builds.
   `GetAutoleveledStatIncrease` variance/rounding bounds, FE8 promoted autolevel
   bonuses, Hard non-autolevel enemy bonuses, stat caps, and
   `AI_A_03..05`/stay-flag semantics), persuadable-squad safety, timed/escort
-  budgets, and 23 pre-fix / boundary failure-injection negative controls.
+  budgets, and 25 pre-fix / boundary failure-injection negative controls.
 - Grado M1/M2/M4/M5/M6/M9/M10 native harnesses and live `libmGBA` scenarios
   (including M10's zero-cheat 22-chapter `legal_full` and 20-chapter
   `legal_main` campaigns) prove compiled event and runtime behavior on the
