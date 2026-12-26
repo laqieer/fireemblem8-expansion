@@ -1040,5 +1040,112 @@ contracts, 0-survivor negative controls, and live `libmGBA` CH-00/CH-04 ending
 transitions; subjective literary polish across human playthroughs remains
 separate from deterministic behavioral verification.
 
+## TC-GRADO-BATTLE-FACE-001: Keep in-battle FightEvent conversations single-portrait with matching mouth frames and combatant sides
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#640](https://github.com/laqieer/fireemblem8-expansion/issues/640).
+- **Supported configuration or artifact:** modern host-native `src/scene.c` +
+  `src/face.c` consumer build (`-DMODERN=1`, with `-DFE8_ARCHIVAL_BUILD=1` and
+  map-mode `IsBattleDeamonActive() == 0` negative controls);
+  `FE8_PROJECT=restoration-of-grado` `FE8_PROJECT_PROFILE=primary` (`en`, `ja`,
+  `zh-Hans`; default `en`; 32 MiB; epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM verification.
+
+### Actions
+
+1. Run the host-native `src/scene.c` + `src/face.c` `banim` face-eviction,
+   evicted-speaker reload, pending-`EndFaceIn8Frames` race, `FaceChange_Finish`
+   mouth-counter reset, map-mode coexistence, and archival negative-control
+   suite:
+
+   ```sh
+   python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_banim_talk_single_face_eviction_and_reload -v
+   ```
+
+2. Validate Restoration of Grado bindings, release provider sync, and all 95
+   battle/defeat single-slot and combatant-side rules across `en`, `ja`, and
+   `zh-Hans`:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides -v
+   ```
+
+3. Build the primary Restoration of Grado 32 MiB release ROM and run the
+   headless `libmGBA` CH-00 `zh-Hans` boss battle (`SCN-CH00-BATTLE-RAIDER.AMELIA`)
+   and boss defeat (`SCN-CH00-END-01.PART1`) conversation verification:
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveBattleFaceTests -v
+   ```
+
+### Expected result
+
+When `IsBattleDeamonActive()` is true (`FaceConfig_FightEvent` sharing OBJ VRAM
+tile `0x40` and OBJ palette `3`), `src/scene.c` never keeps more than one
+`FaceProc` active simultaneously: `EvictOtherBanimTalkFaces` cancels pending
+`gProcScr_FaceEndIn8Frames` and evicts both `sTalkState->faces[]` and orphaned
+`gFaces[]` entries, `StartTalkExt` preserves inherited speaker IDs across
+`TEXTSHOW2`, `EnsureActiveBanimTalkFace` reloads evicted speakers before both
+printable text and `0x80` eye/blink/move controls, and CJK `TalkInterpret`
+clamps runtime auto-wrap to `banim`'s `144px` (`18`-tile) inner speech-bubble
+`Win0` width. All 95 Restoration of Grado `gBattleTalkList` and
+`gDefeatTalkList` segments (including transitive `EventScr_*` sub-scripts)
+clear faces between speakers (`[ClearFace]`), fit within `144px` per line across
+`en`/`ja`/`zh-Hans`, and place enemy/boss combatants and ally-defeat responders
+on `[OpenMidLeft]` (`xPos == 32`, `EKR_POS_L`) and player/ally combatants on
+`[OpenMidRight]` (`xPos == 208`, `EKR_POS_R`). On live headless `libmGBA` CH-00
+`zh-Hans`, `FID_ONeill` (`48`) speaks alone on the left (`xPos == 32`, flipped)
+with all 120 non-mouth head/eye tiles (`3,840` bytes) matching `FID_ONeill.img`,
+clears cleanly, and `FID_Amelia` (`25`) speaks alone on the right (`xPos == 208`,
+unflipped) with all 120 non-mouth head/eye tiles matching `FID_Amelia.img`, OBJ
+palette 3 matching `FID_Amelia.pal`, all 24 sampled talking frames matching
+`FID_Amelia.imgMouth` (`0` frames contaminated by `FID_ONeill.imgMouth`), a
+single `FaceBlinkProc` rendering half-closed (`0x58`) and closed (`0x98`) eye
+sprites at `y == 112` (`0` sprites at O'Neill's `y == 104`), and zero BG0 ink
+clipped past `Win0`'s `144px` speech bubble across both the battle quote and
+both pages of the boss defeat quote.
+
+### Negative control
+
+Map-mode (`IsBattleDeamonActive() == 0`) conversations continue keeping multiple
+concurrent portraits loaded in distinct `gDefaultFaceConfig` VRAM/palette slots
+and `240px` wrap limits; compiling with `-DFE8_ARCHIVAL_BUILD=1` under
+production `RunProcessRecursive` sibling traversal reproduces the pre-fix
+dual-`FaceProc`, boss-mouth DMA overwrite, and dual-`FaceBlinkProc` eye-height
+collision on un-cleared `banim` scripts; and omitting `[ClearFace]`,
+pre-loading two portraits, reversing combatant sides, using map-only
+bubble-resize/choice/`[Move*]` controls, or exceeding `144px` line width in any
+Grado battle or defeat segment causes `adapter.py validate` to fail closed.
+
+### Interactions and save compatibility
+
+Modern engine protection is guarded under `#ifndef FE8_ARCHIVAL_BUILD` and
+mirrors full-width `u16 banimFaceIds[8]` across `gProcScr_Talk`'s `TalkProc`
+and `FaceProc` inside `sProcArray`'s existing `0x6C`-byte `struct Proc` body
+(`0` bytes added to EWRAM, IWRAM, or any overlay). Grado catalog updates use
+zero new CJK glyphs and introduce no compile-time flag, save-format, or
+compatibility-epoch changes (Grado remains epoch 256; default remains epoch 2).
+
+### Automation
+
+- `python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_banim_talk_single_face_eviction_and_reload -v`
+  — `scripts/texttools/tests/banim_talk_face_host_test.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveBattleFaceTests -v`
+  — live headless `libmGBA` CH-00 `zh-Hans` boss battle & defeat OBJ VRAM/palette/`gFaces` proof.
+
+### Cleanup and limitations
+
+Temporary build and unittest directories are deleted on teardown. Automated
+checks verify exact `FaceProc` occupancy, `xPos`/flip flags, OBJ palette 3, and
+2D OBJ VRAM mouth tile bytes across live ARM7TDMI emulation.
+
+
 
 

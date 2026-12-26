@@ -124,6 +124,26 @@ _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS: Mapping[str, frozenset[int]] = {
 }
 # Physical face-slot capacity in FE8 (include/face.h:4: FACE_SLOT_COUNT = 4).
 _MAX_PHYSICAL_FACE_SLOTS = 4
+# In-battle FightEvent face-slot capacity (src/scene.c:61: FaceConfig_FightEvent maps all
+# 4 FaceProc slots onto tileOffset = 0x20 * 0x40, paletteId = 3; >1 concurrent face corrupts
+# portrait VRAM/palette and FaceMouth_Loop DMA at oam2 + 28).
+_MAX_BANIM_PHYSICAL_FACE_SLOTS = 1
+# In-battle speech bubble inner Win0 text width (src/scene.c:PutTalkBubble sets width = 20
+# tiles when IsBattleDeamonActive() is non-zero; InitTalkTextWin clips BG0 text to
+# (width - 2) * 8 = 18 * 8 = 144px). Map-only bubble-resize/close controls (0x12..0x15),
+# 240px choice menus (0x18..0x1B), and [Move*] (0x80 0x0A..0x11) are disallowed in banim.
+_BANIM_TALK_BUBBLE_MAX_WIDTH_PX = 144
+_BANIM_DISALLOWED_SINGLE_BYTE_CONTROLS: frozenset[int] = frozenset((
+    0x12, 0x13, 0x14, 0x15,  # [NormalPrint], [FastPrint], [CloseSpeechFast], [CloseSpeechSlow]
+    0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
+))
+_BANIM_ENEMY_SPEAKER_IDS: frozenset[str] = frozenset((
+    "CHAR-BALDRIC",
+    "CHAR-KRAHL",
+    "CHAR-WEISS",
+    "CHAR-RODERICH",
+    "CHAR-LUND",
+))
 # Extended controls that produce runtime rendered text via substitution.
 _SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
 # Renderer-specific supported substitution opcodes (src/msg.c:GetStringFromIndex runs StrInsertTact only;
@@ -560,6 +580,253 @@ def _measure_system_tokens_layout_px(
     return max_advance_px, max_ink_end_px
 
 
+_TALK_GLYPH_TABLE_RE = re.compile(
+    r"struct\s+Glyph\s*\*\s*(?:const\s+)?TextGlyphs_Talk\[\]\s*=\s*\{(.*?)\n\};",
+    re.DOTALL,
+)
+
+
+def _load_grado_talk_font_metrics(
+    repo_root: Path,
+) -> tuple[dict[int, tuple[int, int]], dict[str, dict[int, tuple[int, int]]]]:
+    """Load exact GBA Talk font (advance_px, ink_right_px) for EN and Grado JA/ZH-Hans."""
+    expected_ascii_widths = _ascii_widths(repo_root, style="talk")
+    glyphs_h_path = repo_root / "src/data/fonts/glyphs_2.h"
+    try:
+        glyphs_src = glyphs_h_path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise GradoNarrativeError(f"missing ASCII talk font table {glyphs_h_path}: {error}") from error
+
+    glyph_defs: dict[str, tuple[int, int]] = {}
+    for match in _GLYPH_STRUCT_RE.finditer(glyphs_src):
+        name, body = match.group(1), match.group(2)
+        w_match = _GLYPH_WIDTH_RE.search(body)
+        bm_match = _GLYPH_BITMAP_RE.search(body)
+        if w_match is None or bm_match is None:
+            raise GradoNarrativeError(f"{glyphs_h_path}: malformed struct Glyph {name!r}")
+        rows = [int(tok, 0) for tok in re.findall(r"0x[0-9A-Fa-f]+|\d+", bm_match.group(1))]
+        if len(rows) != 16:
+            raise GradoNarrativeError(
+                f"{glyphs_h_path}: struct Glyph {name!r} has {len(rows)} bitmap rows (expected 16)"
+            )
+        glyph_defs[name] = (int(w_match.group(1)), _glyph_2bpp_ink_right_px(rows))
+
+    table_match = _TALK_GLYPH_TABLE_RE.search(glyphs_src)
+    if table_match is None:
+        raise GradoNarrativeError(f"{glyphs_h_path}: TextGlyphs_Talk table not found")
+    ascii_metrics: dict[int, tuple[int, int]] = {}
+    table_entries = [tok.strip() for tok in table_match.group(1).split(",") if tok.strip()]
+    for idx, tok in enumerate(table_entries):
+        if tok == "NULL":
+            continue
+        if not tok.startswith("&") or tok[1:] not in glyph_defs:
+            raise GradoNarrativeError(
+                f"{glyphs_h_path}: unknown TextGlyphs_Talk[{idx}] glyph reference {tok!r}"
+            )
+        ascii_metrics[idx] = glyph_defs[tok[1:]]
+
+    for codepoint, expected_w in expected_ascii_widths.items():
+        got = ascii_metrics.get(codepoint)
+        if got is None or got[0] != expected_w:
+            raise GradoNarrativeError(
+                f"{glyphs_h_path}: ASCII U+{codepoint:04X} talk width mismatch ({got!r} != {expected_w})"
+            )
+
+    grado_font_dir = repo_root / "graphics/fonts/grado"
+    cjk_metrics: dict[str, dict[int, tuple[int, int]]] = {}
+    for locale in ("ja", "zh-Hans"):
+        cp_path = grado_font_dir / f"{locale}.talk.codepoints.u32le"
+        w_path = grado_font_dir / f"{locale}.talk.widths.u8"
+        tile_path = grado_font_dir / f"{locale}.talk.glyphs.2bpp"
+        try:
+            cp_raw = cp_path.read_bytes()
+            w_raw = w_path.read_bytes()
+            tile_raw = tile_path.read_bytes()
+        except OSError as error:
+            raise GradoNarrativeError(
+                f"missing Grado talk font metrics for {locale}: {error}"
+            ) from error
+        if len(cp_raw) != len(w_raw) * 4:
+            raise GradoNarrativeError(
+                f"{cp_path}: codepoint/width count mismatch ({len(cp_raw)} bytes vs {len(w_raw)} widths)"
+            )
+        if len(tile_raw) != len(w_raw) * 64:
+            raise GradoNarrativeError(
+                f"{tile_path}: glyph tile count mismatch ({len(tile_raw)} bytes vs {len(w_raw)} * 64)"
+            )
+        cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
+        loc_map: dict[int, tuple[int, int]] = {}
+        for i, (cp, w) in enumerate(zip(cps, w_raw)):
+            rows = struct.unpack_from("<16I", tile_raw, i * 64)
+            loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
+        cjk_metrics[locale] = loc_map
+    return ascii_metrics, cjk_metrics
+
+
+def _measure_talk_tokens_layout_px(
+    tokens: Sequence[Any],
+    *,
+    locale: str,
+    seg_id: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    cjk_metrics: Mapping[str, Mapping[int, int]] | Mapping[str, Mapping[int, tuple[int, int]]],
+) -> tuple[int, int]:
+    """Return (max_advance_px, max_ink_end_px) across banim talk-bubble lines using FE8 Talk bitmaps.
+
+    Called after _check_payload_controls enforces the closed banim control subset
+    (_MAX_BANIM_PHYSICAL_FACE_SLOTS == 1, no 0x12..0x15 bubble-resize/close controls,
+    no 0x18..0x1B choices, and no [Move*] controls), so only [NL], [NL2], and
+    [ClearFace] on the active loaded speaker reset the line cursor.
+    """
+    max_advance_px = 0
+    max_ink_end_px = 0
+    cur_advance_px = 0
+    cur_ink_right_px = 0
+    loc_cjk = cjk_metrics.get(locale, {})
+
+    def _finish_line() -> None:
+        nonlocal max_advance_px, max_ink_end_px, cur_advance_px, cur_ink_right_px
+        if cur_advance_px > max_advance_px:
+            max_advance_px = cur_advance_px
+        if cur_ink_right_px > max_ink_end_px:
+            max_ink_end_px = cur_ink_right_px
+        cur_advance_px = 0
+        cur_ink_right_px = 0
+
+    for token in tokens:
+        if token.kind == "control" and token.control is not None:
+            if token.control in (0x01, 0x02, 0x11):  # [NL], [NL2], [ClearFace]
+                _finish_line()
+            continue
+        if token.kind == "extended" and token.scalar in (0x05, 0x20):  # [G], [Tact]
+            sub_w = 60 if token.scalar == 0x05 else 64
+            cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + sub_w)
+            cur_advance_px += sub_w
+            continue
+        if token.kind != "scalar" or token.scalar is None or token.scalar < 0x20:
+            continue
+        scalar = token.scalar
+        if scalar == LEGACY_SJIS_SPACE_SCALAR:
+            cur_advance_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
+            continue
+        if scalar < 0x80:
+            metric = ascii_metrics.get(scalar)
+            if metric is None:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
+                )
+            w, ink_right = metric
+            if ink_right > 0:
+                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
+            cur_advance_px += w
+            continue
+        if scalar == 0x3000 and locale != "en":
+            cur_advance_px += 16
+            continue
+        if locale == "en":
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
+            )
+        metric = loc_cjk.get(scalar)
+        if metric is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
+            )
+        w, ink_right = metric  # type: ignore[misc]
+        if ink_right > 0:
+            cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
+        cur_advance_px += w
+    _finish_line()
+    return max_advance_px, max_ink_end_px
+
+
+def _resolve_grado_char_portrait_id(
+    char_sym: str,
+    speakers: Mapping[str, Any],
+) -> int | None:
+    """Resolve GRADO_CHAR_* enum name to its speaker portrait_id in bindings.json."""
+    stem = char_sym.removeprefix("GRADO_CHAR_").replace("_", "-")
+    for candidate in (stem, f"CHAR-{stem}"):
+        sp = speakers.get(candidate)
+        if isinstance(sp, dict) and _is_strict_int(sp.get("portrait_id")):
+            return sp["portrait_id"]
+    suffix = f"-{stem}"
+    for sp_id, sp in speakers.items():
+        if sp_id.startswith("NPC-") and sp_id.endswith(suffix):
+            if isinstance(sp, dict) and _is_strict_int(sp.get("portrait_id")):
+                return sp["portrait_id"]
+    return None
+
+
+def _load_grado_battle_talk_macros(
+    repo_root: Path,
+    speakers: Mapping[str, Any] | None = None,
+    banim_enemy_pids: frozenset[int] = frozenset(),
+) -> tuple[frozenset[str], dict[str, frozenset[int]]]:
+    """Return (all_battle_defeat_macros, defeat_ally_subject_pids) with transitive EventScr_* BFS."""
+    bq_path = repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c"
+    src_dir = repo_root / "examples/restoration-of-grado/src"
+    if not bq_path.is_file() or not src_dir.is_dir():
+        raise GradoNarrativeError(f"missing Grado battlequotes provider {bq_path}")
+    bq_src = _strip_comments(bq_path.read_text(encoding="utf-8"), source_name=str(bq_path))
+    event_defs: dict[str, str] = {}
+    for p in sorted(src_dir.glob("*.c")):
+        c_src = _strip_comments(p.read_text(encoding="utf-8"), source_name=str(p))
+        for m in re.finditer(r"\bEventScr\s+(EventScr_[A-Za-z0-9_]+)\s*\[\]\s*=\s*\{(.*?)\};", c_src, re.S):
+            event_defs[m.group(1)] = m.group(2)
+
+    def _collect_event_macros(root_sym: str) -> set[str]:
+        visited: set[str] = set()
+        queue = [root_sym]
+        collected: set[str] = set()
+        while queue:
+            sym = queue.pop()
+            if sym in visited:
+                continue
+            visited.add(sym)
+            body = event_defs.get(sym)
+            if body is None:
+                raise GradoNarrativeError(
+                    f"{bq_path}: referenced battle/defeat EventScr {sym!r} not found under {src_dir}"
+                )
+            collected.update(re.findall(r"\bGRADO_MSG_[A-Z0-9_]+\b", body))
+            for sub_sym in re.findall(r"\bEventScr_[A-Za-z0-9_]+\b", body):
+                if sub_sym not in visited:
+                    queue.append(sub_sym)
+        return collected
+
+    macros: set[str] = set(re.findall(r"\bGRADO_MSG_[A-Z0-9_]+\b", bq_src))
+    for ev_sym in sorted(set(re.findall(r"\bEventScr_[A-Za-z0-9_]+\b", bq_src))):
+        macros.update(_collect_event_macros(ev_sym))
+
+    defeat_ally_subjects: dict[str, set[int]] = {}
+    if speakers is not None and "gDefeatTalkList[]" in bq_src:
+        defeat_section = bq_src.split("gDefeatTalkList[]", 1)[1]
+        for entry_match in re.finditer(r"\{([^{}]+)\}", defeat_section):
+            entry_body = entry_match.group(1)
+            pid_match = re.search(r"\.pid\s*=\s*(GRADO_CHAR_[A-Z0-9_]+|0x[0-9A-Fa-f]+)", entry_body)
+            if pid_match is None or pid_match.group(1).startswith("0x"):
+                continue
+            entry_macros: set[str] = set(re.findall(r"\bGRADO_MSG_[A-Z0-9_]+\b", entry_body))
+            for ev_sym in re.findall(r"\bEventScr_[A-Za-z0-9_]+\b", entry_body):
+                entry_macros.update(_collect_event_macros(ev_sym))
+            if not entry_macros:
+                continue
+            subj_pid = _resolve_grado_char_portrait_id(pid_match.group(1), speakers)
+            if subj_pid is None:
+                raise GradoNarrativeError(
+                    f"{bq_path}: cannot resolve DefeatTalkEnt character {pid_match.group(1)!r} to speaker portrait_id"
+                )
+            if subj_pid not in banim_enemy_pids:
+                for mac in entry_macros:
+                    defeat_ally_subjects.setdefault(mac, set()).add(subj_pid)
+
+    return (
+        frozenset(macros),
+        {mac: frozenset(pids) for mac, pids in defeat_ally_subjects.items()},
+    )
+
+
 def _check_payload_controls(
     text: str,
     *,
@@ -572,9 +839,12 @@ def _check_payload_controls(
     valid_fid_map: Mapping[str, int],
     valid_portrait_ids: frozenset[int],
     definitions: Mapping[str, tuple[int, ...]],
+    is_battle_talk: bool = False,
     max_width_px: int | None = None,
     system_ascii_metrics: Mapping[int, tuple[int, int]] | None = None,
     system_cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]] | None = None,
+    talk_ascii_metrics: Mapping[int, tuple[int, int]] | None = None,
+    talk_cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         raise GradoNarrativeError(f"{locale}:{seg_id}: payload must be a non-empty string")
@@ -687,7 +957,11 @@ def _check_payload_controls(
         raise GradoNarrativeError(f"{locale}:{seg_id}: {error}") from error
 
     face_operands: list[int] = []
+    face_slot_loads: list[tuple[int, int]] = []
     semantic_controls: list[tuple[str, int]] = []
+    max_face_slots = (
+        _MAX_BANIM_PHYSICAL_FACE_SLOTS if is_battle_talk else _MAX_PHYSICAL_FACE_SLOTS
+    )
     allowed_subs = _RENDERER_ALLOWED_SUBSTITUTIONS[renderer]
     active_slot: int | None = None
     loaded_slots: set[int] = set()
@@ -722,6 +996,11 @@ def _check_payload_controls(
                 raise GradoNarrativeError(
                     f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported by renderer {renderer!r}"
                 )
+            if is_battle_talk and ctrl in _BANIM_DISALLOWED_SINGLE_BYTE_CONTROLS:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported in battle/defeat dialogue "
+                    "(fixed 20x6 PutTalkBubble)"
+                )
             if 0x08 <= ctrl <= 0x0F:  # [OpenFarLeft]..[OpenFarFarRight]
                 if renderer != "talk_dialogue_240":
                     raise GradoNarrativeError(
@@ -748,13 +1027,21 @@ def _check_payload_controls(
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: portrait ID 0x{pid:04X} is not bound by segment speakers"
                     )
-                if active_slot not in loaded_slots and len(loaded_slots) >= _MAX_PHYSICAL_FACE_SLOTS:
+                if active_slot not in loaded_slots and len(loaded_slots) >= max_face_slots:
+                    if is_battle_talk:
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: [LoadFace] into slot {active_slot} exceeds "
+                            f"{_MAX_BANIM_PHYSICAL_FACE_SLOTS} physical FightEvent face slot in "
+                            "battle/defeat dialogue (src/scene.c:FaceConfig_FightEvent; use "
+                            "[ClearFace] before switching speakers)"
+                        )
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: [LoadFace] into slot {active_slot} exceeds "
                         f"{_MAX_PHYSICAL_FACE_SLOTS} physical face slots (include/face.h:4)"
                     )
                 loaded_slots.add(active_slot)
                 face_operands.append(pid)
+                face_slot_loads.append((active_slot, pid))
                 semantic_controls.append(("face", pid))
             elif ctrl == 0x11:  # [ClearFace]
                 if renderer != "talk_dialogue_240":
@@ -784,6 +1071,11 @@ def _check_payload_controls(
                 if renderer != "talk_dialogue_240":
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
+                    )
+                if is_battle_talk:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} is unsupported in battle/defeat dialogue "
+                        "(MoveTalkFace does not update banim combatant side/flip)"
                     )
                 if active_slot is None or active_slot not in loaded_slots:
                     raise GradoNarrativeError(
@@ -869,8 +1161,34 @@ def _check_payload_controls(
                 f"(extent {ink_end_px}px, advance {width_px}px), exceeding {max_width_px}px limit for {renderer!r}"
             )
 
+    if is_battle_talk:
+        if talk_ascii_metrics is None or talk_cjk_metrics is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: talk font metrics unavailable for {_BANIM_TALK_BUBBLE_MAX_WIDTH_PX}px banim bubble width check"
+            )
+        bt_width_px, bt_ink_end_px = _measure_talk_tokens_layout_px(
+            tokens,
+            locale=locale,
+            seg_id=seg_id,
+            ascii_metrics=talk_ascii_metrics,
+            cjk_metrics=talk_cjk_metrics,
+        )
+        if bt_width_px > _BANIM_TALK_BUBBLE_MAX_WIDTH_PX:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: rendered banim talk-font width {bt_width_px}px exceeds "
+                f"{_BANIM_TALK_BUBBLE_MAX_WIDTH_PX}px inner speech-bubble Win0 limit "
+                "(src/scene.c:PutTalkBubble width=20 -> 18*8=144px)"
+            )
+        if bt_ink_end_px > _BANIM_TALK_BUBBLE_MAX_WIDTH_PX:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: rendered banim talk-font glyph bitmap reaches x={bt_ink_end_px - 1} "
+                f"(extent {bt_ink_end_px}px, advance {bt_width_px}px), exceeding "
+                f"{_BANIM_TALK_BUBBLE_MAX_WIDTH_PX}px inner speech-bubble Win0 limit"
+            )
+
     return {
         "face_operands": tuple(face_operands),
+        "face_slot_loads": tuple(face_slot_loads),
         "semantic_controls": tuple(semantic_controls),
         "break_count": break_count,
         "page_breaks": page_breaks,
@@ -988,12 +1306,25 @@ def validate_grado_bindings(
                 )
     unit_ids = frozenset(sp for sp in speakers if sp not in META_SPEAKERS)
 
-    # 4. State contract symbols from grado_campaign_state.def + grado_state.h.
+    # 4. State contract symbols from grado_campaign_state.def + grado_state.h,
+    #    plus in-battle/defeat segment macros from providers/data_battlequotes.c.
     state_fields, state_field_chapters, state_aliases, state_recoveries = _load_grado_state_symbols(
         repo_root
     )
+    banim_enemy_pids = frozenset(
+        sp_meta["portrait_id"]
+        for sp_id, sp_meta in speakers.items()
+        if _is_strict_int(sp_meta.get("portrait_id"))
+        and (sp_id.startswith("BOSS-") or sp_id in _BANIM_ENEMY_SPEAKER_IDS)
+    )
+    battle_talk_macros, defeat_ally_subject_pids = _load_grado_battle_talk_macros(
+        repo_root,
+        speakers=speakers,
+        banim_enemy_pids=banim_enemy_pids,
+    )
     definitions = load_english_definitions(definitions_path)
     system_ascii_metrics, system_cjk_metrics = _load_grado_system_font_metrics(repo_root)
+    talk_ascii_metrics, talk_cjk_metrics = _load_grado_talk_font_metrics(repo_root)
 
     # 5. Load and validate headers of all 3 locale catalogs.
     catalogs: dict[str, dict[str, str]] = {}
@@ -1126,6 +1457,9 @@ def validate_grado_bindings(
         )
 
         # Validate every locale catalog entry and assert cross-locale portrait & semantic-control parity.
+        is_battle_talk = macro in battle_talk_macros
+        ally_subjects = defeat_ally_subject_pids.get(macro, frozenset())
+        per_locale_slot_loads: dict[str, tuple[tuple[int, int], ...]] = {}
         en_faces: tuple[int, ...] | None = None
         en_semantic: tuple[tuple[str, int], ...] | None = None
         surface_max_width_px = (
@@ -1147,11 +1481,15 @@ def validate_grado_bindings(
                 valid_fid_map=valid_fid_map,
                 valid_portrait_ids=valid_portrait_ids,
                 definitions=definitions,
+                is_battle_talk=is_battle_talk,
                 max_width_px=surface_max_width_px,
                 system_ascii_metrics=system_ascii_metrics,
                 system_cjk_metrics=system_cjk_metrics,
+                talk_ascii_metrics=talk_ascii_metrics,
+                talk_cjk_metrics=talk_cjk_metrics,
             )
             page_counts[locale][seg_id] = stats["page_breaks"]
+            per_locale_slot_loads[locale] = stats["face_slot_loads"]
             if locale == "en":
                 en_faces = stats["face_operands"]
                 en_semantic = stats["semantic_controls"]
@@ -1164,6 +1502,24 @@ def validate_grado_bindings(
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: semantic control sequence {stats['semantic_controls']} != en {en_semantic}"
                     )
+
+        if is_battle_talk:
+            for locale in SUPPORTED_LOCALES:
+                loads = per_locale_slot_loads[locale]
+                for slot, pid in loads:
+                    if pid in banim_enemy_pids:
+                        expected_slot = 1  # OpenMidLeft (EKR_POS_L)
+                    elif ally_subjects:
+                        expected_slot = 4 if pid in ally_subjects else 1
+                    else:
+                        expected_slot = 4  # OpenMidRight (EKR_POS_R)
+                    if slot != expected_slot:
+                        expected_name = "OpenMidLeft" if expected_slot == 1 else "OpenMidRight"
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: battle/defeat portrait 0x{pid:04X} must use "
+                            f"slot {expected_slot} ([{expected_name}]) to match banim combatant "
+                            f"side, got slot {slot}"
+                        )
 
         segments_by_id[seg_id] = seg
 
@@ -1233,6 +1589,7 @@ def validate_grado_bindings(
         "bindings": bindings,
         "catalogs": catalogs,
         "page_counts": page_counts,
+        "battle_talk_macros": battle_talk_macros,
     }
 
 

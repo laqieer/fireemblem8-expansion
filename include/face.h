@@ -56,6 +56,9 @@ struct FaceProc {
 
     /* 44 */ ProcPtr unk_44;
     /* 48 */ struct FaceBlinkProc* pBlinkProc;
+#ifndef FE8_ARCHIVAL_BUILD
+    /* 4C */ u16 banimFaceIds[8];
+#endif
 };
 
 struct FaceBlinkProc {
