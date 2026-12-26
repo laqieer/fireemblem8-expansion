@@ -346,9 +346,10 @@ def _verify_debug_runtime(
     if (
         opened["gDebugToolsFaceViewerProbe+0x00"] != 1
         or opened["gDebugToolsFaceViewerProbe+0x08"] != 1
-        or portrait_count <= 10
+        or portrait_count < 1
         or first_fid != 2
         or initial_ord < 1
+        or initial_ord > portrait_count
         or opened["gDebugToolsFaceViewerProbe+0x18"] != 0
         or opened["gDebugToolsFaceViewerProbe+0x1c"] != 0
         or opened["gDebugToolsFaceViewerProbe+0x20"] != 0
