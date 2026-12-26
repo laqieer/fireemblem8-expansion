@@ -356,6 +356,7 @@ static const ExpansionMsgId sBuiltinActionLabelMsgIds[DEBUGTOOLS_BUILTIN_ACTION_
     EXP_MSG_DEBUG_ACTION_SAVE_STATE,        /* id 9 */
     EXP_MSG_DEBUG_ACTION_MUSIC_PREVIEW,     /* id 10 */
     EXP_MSG_DEBUG_ACTION_UNIT_STAT_EDITOR,  /* id 11 */
+    EXP_MSG_DEBUG_ACTION_FACE_VIEWER,       /* id 12 */
 };
 
 /* Returns EXPANSION_MSG_ID_INVALID for any id outside the builtin
@@ -1149,6 +1150,7 @@ static void DebugTools_EnsureBuiltinActionsRegistered(void)
     DebugTools_RegisterExtendedToolActions();
 #ifndef FE8_ARCHIVAL_BUILD
     DebugTools_RegisterMusicPreviewAction();
+    DebugTools_RegisterFaceViewerAction();
 #endif
     sDebugMenuState |= DEBUGTOOLS_STATE_BUILTINS_INITIALIZED;
 }
@@ -1259,6 +1261,9 @@ static int DebugTools_StartMenuTransition(
 
 void DebugTools_QueueSubmenuTransition(struct MenuProc* menu, const struct MenuDef* menuDef)
 {
+    if (menuDef == NULL)
+        return;
+
     DebugTools_QueueSubmenuTransitionWithBuilder(menu, menuDef, NULL);
 }
 
@@ -1267,7 +1272,7 @@ void DebugTools_QueueSubmenuTransitionWithBuilder(
     const struct MenuDef* menuDef,
     void (*builder)(void))
 {
-    if (menuDef == NULL
+    if ((menuDef == NULL && builder == NULL)
         || !(sDebugMenuState & DEBUGTOOLS_STATE_SESSION_ACTIVE)
         || (sDebugMenuState & DEBUGTOOLS_STATE_TRANSITION_SCHEDULED))
         return;
@@ -1395,7 +1400,8 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
     gActiveFont = transition->restoreFont;
     sDebugMenuState &= ~DEBUGTOOLS_STATE_TRANSITION_SCHEDULED;
 
-    if (target == DEBUGTOOLS_TRANSITION_SUBMENU && submenuDef != NULL)
+    if (target == DEBUGTOOLS_TRANSITION_SUBMENU
+        && (submenuDef != NULL || sDeferredSubmenuBuilder != NULL))
     {
         if (sDeferredSubmenuBuilder != NULL)
         {
@@ -1405,7 +1411,8 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
             builder();
         }
 
-        DebugTools_StartOwnedMenu(submenuDef);
+        if (submenuDef != NULL)
+            DebugTools_StartOwnedMenu(submenuDef);
         return;
     }
 
@@ -1581,6 +1588,7 @@ void DebugTools_ForceSessionCleanup(void)
 {
 #ifndef FE8_ARCHIVAL_BUILD
     DebugTools_CleanupMusicPreview();
+    DebugTools_CleanupFaceViewer();
 #endif
 
 #if FE8_EXPANSION_DEBUGTOOLS_ENABLED

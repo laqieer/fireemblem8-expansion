@@ -207,6 +207,14 @@ void DebugTools_CleanupMusicPreview(void)
 {
 }
 
+void DebugTools_RegisterFaceViewerAction(void)
+{
+}
+
+void DebugTools_CleanupFaceViewer(void)
+{
+}
+
 void DebugTools_ForceSessionCleanup(void)
 {
     DebugToolsPhaseControl_Reset();

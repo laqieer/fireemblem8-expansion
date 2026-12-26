@@ -58,6 +58,7 @@ make MODERN_CONFIG=release
 | 9. `Save State` / `保存状态` | `2/2` | 有効（揮発性 RAM フィクスチャローダ、または有効時は `Save Blocked`） | 有効（読み取り専用状態 / `Save Blocked` バナー） | 有効（読み取り専用状態 / `Save Blocked` バナー） | 有効（読み取り専用状態 / `Save Blocked` バナー） | 利用不可（ハブが開かない） |
 | 10. `Music Preview` / `BGM查看` | `2/2` | 有効 | 有効 | 有効 | 有効 | 利用不可（ハブが開かない） |
 | 11. `Unit Stat Editor` / `能力编辑器` | `2/2` | 無効（グレー） | 無効（グレー） | 無効（グレー） | 有効（マップ上で `SELECT + A` 直接起動も可） | 利用不可（ハブが開かない） |
+| 12. `Face Viewer` / `头像查看` | `2/2` | 有効 | 有効 | 有効 | 有効 | 利用不可（ハブが開かない） |
 | `State` / `状态` & `Engine` / `系统` | `L` / `R` | 有効（共通＋RNG 項目のみ。マップ／ユニットは `<Field> N/A` 表示） | 有効（マップ項目あり。空きマスではユニットは `<Field> N/A` 表示） | 有効（全マップ＋カーソル下ユニット） | 有効（全マップ＋カーソル下ユニット） | 利用不可（ハブが開かない） |
 
 ### 4. 組み込みツールリファレンス
@@ -166,6 +167,18 @@ make MODERN_CONFIG=release
 - **機能:** ハブをきれいに閉じ、統合された全 4 陣営（青／赤／緑／4P）フルスクリーン RAM 能力エディタ（[`docs/unit_stat_debug_menu.md`](../unit_stat_debug_menu.md)）を開きます。マップ上で直接 **`SELECT + A`** を押して開くこともできます。
 - **利用可能画面:** `EXPANSION_UNIT_STAT_DEBUG_MENU=1` のマップ・プレイヤーフェイズのみ（すべての `MODERN_CONFIG=debug` ビルドでデフォルト有効。タイトル画面、出撃準備画面、または明示的に `EXPANSION_UNIT_STAT_DEBUG_MENU=0` を指定した場合はグレーアウト）。
 
+#### 12. `Face Viewer` (`顔グラ表示` / `头像查看`)
+- **機能:** 実際の `StartFace`、`FaceMouth`、`FaceBlink` エンジン Proc を用いて、すべての有効な 96×80 キャラクター顔グラフィック（クラスカードは自動除外）をライブのまばたき・口パクアニメーション付きで閲覧します。ゲーム状態や SRAM は一切変更しません（[`TC-DEBUGTOOLS-FACE-VIEWER-001`](../test-cases/debugtools.md#tc-debugtools-face-viewer-001-browse-full-96x80-portraits-with-live-eye-blink-and-talking-mouth-animation)）。
+- **操作:**
+  - **`LEFT` / `RIGHT`**: 有効な顔グラフィックを `-1` / `+1` ずつ循環移動。
+  - **`L` / `R`**: `-10` / `+10` ずつ移動。
+  - **`A`**: 口パクモードを切替（`Talk`、`Smile+T`、`Closed`、`Smile`）。
+  - **`UP` / `DOWN`**: 目モードを切替（`Auto`、`Open`、`Half`、`Closed`、`Wink`）。
+  - **`START`**: 即時まばたき（`Wink` モードではウインク）を再生。
+  - **`SELECT`**: 左右反転を切替（`Normal` / `Flipped`）。
+  - **`B`**: 顔グラフィック表示を閉じ、`PAL_OBJ(8)` および表示制御を復元してハブ 2 ページ目へ戻る。
+- **利用可能画面:** すべての `MODERN_CONFIG=debug` ビルドにおけるタイトル画面・出撃準備画面・マップのプレイヤーフェイズ（`MODERN_CONFIG=release` およびアーカイブビルドでは完全にコンパイル除外され、SRAM 影響ゼロ）。
+
 ### 5. 診断ビュー: `State` (`状态`) および `Engine` (`系统`)
 
 デバッグハブのルートメニュー内で **`L`** または **`R`** を押すと、2 つの読み取り専用ライブ診断ページへ切り替わります。カーソルは **`Refresh`**（`更新`）から開始するため、いつでも **`A`** で再取得でき、**`B`** / **`Back`**（`返回`）で終了できます。
@@ -252,10 +265,10 @@ make MODERN_CONFIG=release
 
 - `MENU_ITEM_MAX` は 11 であり、`StartMenuCore` は `MenuProc::menuItems` への追記時に**境界チェックを行いません** — 12 個目の有効項目を書き込むと隣接する `MenuProc` フィールドを破壊します。高さ 20 タイル（`160px`）の GBA 画面では、すべてのデバッグツールメニューウィンドウは行 `0..1` に配置された専用の不透明 2 タイルステータスバナー直下の `rect.y = 2` から開始するため（`header_bottom_tile = 1 <
   item0_top_tile = 3`）、各ハブページは最大でも `DEBUGTOOLS_HUB_PAGE_ACTION_MAX`（7）個のアクション＋ Back/Exit（8 有効行 -> 18 タイル、行 `2..19`）しか描画せず、ヘッダ重なりゼロ・縦方向オーバーフローゼロを保証しつつ 11 スロット中 3 スロットを安全マージンとして残します。組み込み 1–7 が 1 ページ目、組み込み 8–10（および存在すればコントリビューター項目）が 2・3 ページ目を占め、`R`（次へ）または `L`（前へ）でアクションページと簡潔な 6 行の State/Engine 診断ページを循環します。`ProcessMenuSelectInput()` は意図的に `onRPress` の戻り値を無視し、そのコールバック後も `Menu_OnIdle()` が現在の `MenuProc` を使い続けます。そのためハブは `onRPress`/`onIdle` 内で移動先ページを記録して遷移 Proc を予約し入力を凍結するだけにとどめ、現在のディスパッチャ呼び出しが返った後に Proc 先頭の yield で安全な地点へ到達してから旧メニューを終了し、所有する `18x20` の `BG0`/`BG1` 領域をクリアして次ページを開始します。`onRPress` から同期的に `EndMenu()` を呼ぶことは決してありません。
-- コントリビューターは `DebugTools_RegisterAction()` のみを通じて登録し、エンジン所有の `const MenuItemDef` テーブルを直接編集することはありません。ハブを開くたびに現在のレジストリページから RAM 常駐の `MenuItemDef` アダプタ（`sHubMenuItemDefs`、サイズ `DEBUGTOOLS_HUB_MENU_SLOTS = 11`）が再構築されます。組み込みアクション、Back/Confirm 行、転送進捗、およびステータス診断は `en`/`ja`/`zh-Hans` 向けの安定した拡張メッセージ ID を解決し、CJK 診断では UTF-8 対応のシステムテキストレンダラを使用します。ID 1–11 は予約済みの組み込み ID であり非公開の組み込み登録経路からのみ登録できるため、コントリビューター制御の ID によってローカライズ済みラベル参照が選択されることはありません。コントリビューター ID は明示的に 12–65535 に制限され、従来の生文字列 ABI／描画経路を維持します。
+- コントリビューターは `DebugTools_RegisterAction()` のみを通じて登録し、エンジン所有の `const MenuItemDef` テーブルを直接編集することはありません。ハブを開くたびに現在のレジストリページから RAM 常駐の `MenuItemDef` アダプタ（`sHubMenuItemDefs`、サイズ `DEBUGTOOLS_HUB_MENU_SLOTS = 11`）が再構築されます。組み込みアクション、Back/Confirm 行、転送進捗、およびステータス診断は `en`/`ja`/`zh-Hans` 向けの安定した拡張メッセージ ID を解決し、CJK 診断では UTF-8 対応のシステムテキストレンダラを使用します。ID 1–12 は予約済みの組み込み ID であり非公開の組み込み登録経路からのみ登録できるため、コントリビューター制御の ID によってローカライズ済みラベル参照が選択されることはありません。コントリビューター ID は明示的に 13–65535 に制限され、従来の生文字列 ABI／描画経路を維持します。
 - 配列は毎回の再構築前に完全にゼロクリアされるため、最初の未使用スロット（およびそれ以降すべて）が全ゼロの `MenuItemsEnd` として読み取られます — これはまさに `StartMenuCore` の走査ループを停止させる番兵です。予約済みの Back エントリは常にそのページに表示される最後のアクション直後に書き込まれ、終端番兵は Back の次のスロットに置かれます。
-- 記憶域は 2 つの固定サイズ EWRAM 配列です：不変 ID の組み込みスロット 11 個（`DEBUGTOOLS_BUILTIN_ACTION_MAX`）と公開コントリビュータースロット 9 個（`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`）です。`DEBUGTOOLS_ACTION_MAX` は両者を合わせたイントロスペクション容量（20）です。追加されたコントリビューター／ページ状態は既存の EWRAM レイアウト末尾にリンクされるため、公開プローブや後続ランタイム状態は既存のアドレスを維持します。ヒープ割り当てはありません。
-- 組み込み記憶域は ID インデックス方式で、ID `N` は常にスロット `N-1` を占めます。イントロスペクションは疎なスロットを ID 昇順に走査するため、どの公開組み込み初期化関数（`DebugTools_RegisterBuiltinActions`、`DebugTools_RegisterWeatherFogActions`、`DebugTools_RegisterChapter4PrepAction`、`DebugTools_RegisterExtendedToolActions`、または `DebugTools_RegisterMusicPreviewAction`）が最初に呼ばれても組み込み項目は ID／メニュー順 1–11 を保ちます。したがって Weather と Fog は常にハブ行インデックス 1 と 2 のままです。任意の初期化関数を再実行しても現在の件数・結果・ラベル・コールバックを保持する成功ノーオペレーションになります。コントリビューター項目は専用ページ上で追記登録順に続きます。
+- 記憶域は 2 つの固定サイズ EWRAM 配列です：不変 ID の組み込みスロット 12 個（`DEBUGTOOLS_BUILTIN_ACTION_MAX`）と公開コントリビュータースロット 9 個（`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`）です。`DEBUGTOOLS_ACTION_MAX` は両者を合わせたイントロスペクション容量（21）です。追加されたコントリビューター／ページ状態は既存の EWRAM レイアウト末尾にリンクされるため、公開プローブや後続ランタイム状態は既存のアドレスを維持します。ヒープ割り当てはありません。
+- 組み込み記憶域は ID インデックス方式で、ID `N` は常にスロット `N-1` を占めます。イントロスペクションは疎なスロットを ID 昇順に走査するため、どの公開組み込み初期化関数（`DebugTools_RegisterBuiltinActions`、`DebugTools_RegisterWeatherFogActions`、`DebugTools_RegisterChapter4PrepAction`、`DebugTools_RegisterExtendedToolActions`、`DebugTools_RegisterMusicPreviewAction`、または `DebugTools_RegisterFaceViewerAction`）が最初に呼ばれても組み込み項目は ID／メニュー順 1–12 を保ちます。したがって Weather と Fog は常にハブ行インデックス 1 と 2 のままです。任意の初期化関数を再実行しても現在の件数・結果・ラベル・コールバックを保持する成功ノーオペレーションになります。コントリビューター項目は専用ページ上で追記登録順に続きます。
 
 ### 結果コード
 
@@ -269,16 +282,16 @@ make MODERN_CONFIG=release
 | `DEBUGTOOLS_ERR_DUPLICATE` | `id` または `label` がすでに登録済み |
 | `DEBUGTOOLS_ERR_CAPACITY_FULL` | 9 スロットのコントリビューター記憶域（または非公開組み込み記憶域）が満杯 |
 | `DEBUGTOOLS_ERR_ALREADY_ACTIVE` | ハブがすでに開いている状態で `DebugTools_OpenHub()` が呼ばれた |
-| `DEBUGTOOLS_ERR_ID_INVALID`（クロージャ） | `action->id == 0`（予約／未初期化に見える番兵値。出荷済みアクションはすべて ID 1–11 を使用） |
+| `DEBUGTOOLS_ERR_ID_INVALID`（クロージャ） | `action->id == 0`（予約／未初期化に見える番兵値。出荷済みアクションはすべて ID 1–12 を使用） |
 | `DEBUGTOOLS_ERR_LABEL_INVALID`（クロージャ） | `label` が空（`""`）または `DEBUGTOOLS_LABEL_MAX_LENGTH`（24）を超過 |
-| `DEBUGTOOLS_ERR_ID_RESERVED` | 公開コントリビューターが組み込み ID 1–11 を要求した（有効なコントリビューター ID は 12–65535） |
+| `DEBUGTOOLS_ERR_ID_RESERVED` | 公開コントリビューターが組み込み ID 1–12 を要求した（有効なコントリビューター ID は 13–65535） |
 | `DEBUGTOOLS_ERR_TEXT_CAPACITY` | アクティブフォントが最大ハブ／ステータス 1 回分の割り当てを収容できない |
 
 追加されたクロージャ用コードはすべて `enum DebugToolsResult` の**末尾**に追記されており、既存のすべての名前付き値が元の整数値を維持します — 複数のシナリオ JSON ファイルが `gDebugToolsProbe.lastRegisterResult` を生の整数値でプローブしているため、既存値の番号変更は一切許されません。ラベル検証はポインタ自体以外のバイト列をコピー・保持しません（`src/debugtools_registry.c` の `sContributorActions[sContributorActionCount] = *action` は引き続きポインタのみを格納します）— コントリビューターは静的／永続記憶域期間を持つラベルを渡す責任を負い（このコードベースの全アクションは通常の C 文字列リテラルを使用しておりすでに満たしています）、長さ制限は C89 が実行時に検証できる寿命チェックではなく描画／ポリシー契約です。両新規コードのホスト実行証明（ちょうど `DEBUGTOOLS_LABEL_MAX_LENGTH` 文字のラベルは受理し、1 文字超えると拒否する厳密境界を含む）については `tools/gba-playtest/tests/c/debugtools_registry_label_validation_driver.c` を参照してください。
 
 `DebugTools_GetLastRegistrationResult()` は常に直前の呼び出し結果を反映します。`gDebugToolsProbe.lastRegisterResult` もプレイテストプローブ用に同じ値を反映します。
 
-有効な公開コントリビューター登録が受理される前に、組み込み項目はメニュー／ID 順 1–11 で厳密に 1 回だけ初期化されます。そのため初回のハブオープン前に行われたコントリビューター呼び出しが組み込みスロットを占有し、後から別のコールバックを保持したままその組み込み項目のローカライズ済みラベルを乗っ取ることはできません。最初の有効なコントリビューター ID（12 以上）は成功し、文書化された 9 個のコントリビュータースロットすべてが 11 個の組み込み項目すべてと共存でき、10 人目のコントリビューターのみが `DEBUGTOOLS_ERR_CAPACITY_FULL` を受け取ります。
+有効な公開コントリビューター登録が受理される前に、組み込み項目はメニュー／ID 順 1–12 で厳密に 1 回だけ初期化されます。そのため初回のハブオープン前に行われたコントリビューター呼び出しが組み込みスロットを占有し、後から別のコールバックを保持したままその組み込み項目のローカライズ済みラベルを乗っ取ることはできません。最初の有効なコントリビューター ID（13 以上）は成功し、文書化された 9 個のコントリビュータースロットすべてが 12 個の組み込み項目すべてと共存でき、10 人目のコントリビューターのみが `DEBUGTOOLS_ERR_CAPACITY_FULL` を受け取ります。
 
 ## テキストアロケータのライフサイクル
 
@@ -687,7 +700,7 @@ PLAY_FLAG_PREPSCREEN`（`include/types.h`）を観測し、真にセットされ
 
 ## 安全境界と拡張ルール
 
-- コントリビューターは ID 12–65535 を使い `DebugTools_RegisterAction()` を通じて**のみ**デバッグアクションを追加します。ID 1–11 は予約済み組み込み ID であり `DEBUGTOOLS_ERR_ID_RESERVED` を返します。`gDebugToolsHubMenuDef` や `sHubMenuItemDefs` を直接編集してはならず、2 つ目のタイトル画面（またはその他任意の）ホットキー呼び出し箇所を追加してもなりません — このスライスの単一入口経路は単なる開始慣例ではなく厳格な制約です。
+- コントリビューターは ID 13–65535 を使い `DebugTools_RegisterAction()` を通じて**のみ**デバッグアクションを追加します。ID 1–12 は予約済み組み込み ID であり `DEBUGTOOLS_ERR_ID_RESERVED` を返します。`gDebugToolsHubMenuDef` や `sHubMenuItemDefs` を直接編集してはならず、2 つ目のタイトル画面（またはその他任意の）ホットキー呼び出し箇所を追加してもなりません — このスライスの単一入口経路は単なる開始慣例ではなく厳格な制約です。
 - `src/bmdebug.c`、`src/uidebug.c`、`src/menu_def.c` の休眠デバッグメニューは `DebugTools` から分離され（コンパイル済み `DebugTools` シンボルの定義も参照もなし、ホスト上で `DebugToolsOneEntryPathTests.test_dormant_tools_untouched` により検証済み）、到達不能のまま維持されます。サポート対象のユニット／輸送隊／フラグ／RNG ツールは型付き・有界・debug 専用のアクションであり、セーブ／所持金／生メモリエディタは存在しません。
 - この機能によってゲームプレイ Proc が破棄・再生成されることは決してありません（`gProcScr_GameControl` への `Proc_EndEach`/`Proc_Start` なし、`gProc_BMapMain` リダイレクトなし）。追加される Proc は上述の有界 1-yield メニュー遷移ヘルパーのみです。ハブは保留要求フラグを武装／消費するだけであり、`Title_IDLE` の `Proc_Break` と `GameControl_PostIntro` の `Proc_Goto` はどちらもすでに存在し通常ライフサイクルを実行し続けている Proc 上に作用します。
 - 単発ブート時抑制ウィンドウ（`src/bm.c`、`src/playerphase.c`、`src/soundwrapper.c`）は、決定論的第 2 章ブート自身の冒頭遷移内に偶然入る自動フェイズ別中断セーブ／楽曲解放の永続書き込みのみをゲートします。1 回の起動につき 1 回武装され、3 つの有界経路 — 最初の安定したプレイヤーフェイズ、タイトル画面へ戻る中断実行（`DebugTools_NotifyTitleScreenStarting()`）、または通常の起動時間を十分上回るタイムアウト — のいずれかによって必ず解除されるため、中断・失敗した起動が後の通常ユーザーセッションに抑制（またはオブザーバ Proc）を残留させることはありません。再武装は冪等であり、新規に厳密に 1 個を起動する前に必ず古いオブザーバ／フラグを片付けます。抑制ウィンドウの外側および通常のユーザー操作による中断セーブ・楽曲解放のすべてにおいて、このスライスは永続 SRAM 書き込み、実時間／時刻依存状態、または非決定論的 RNG を一切持ち込みません。

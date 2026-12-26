@@ -118,11 +118,16 @@ unsigned AdvanceGetLCGRNValue(void) {
     return gLCGRNValue;
 }
 
-#if FE8_EXPANSION_AUTOPLAY_PLANNER && FE8_EXPANSION_DEBUG
+#if !defined(FE8_ARCHIVAL_BUILD) && ( \
+    (defined(FE8_EXPANSION_AUTOPLAY_PLANNER) && FE8_EXPANSION_AUTOPLAY_PLANNER && defined(FE8_EXPANSION_DEBUG) && FE8_EXPANSION_DEBUG) \
+    || (defined(FE8_EXPANSION_DEBUGTOOLS_ENABLED) && FE8_EXPANSION_DEBUGTOOLS_ENABLED) \
+    || (!defined(FE8_EXPANSION_DEBUGTOOLS_ENABLED) && defined(FE8_EXPANSION_DEBUG) && FE8_EXPANSION_DEBUG))
 unsigned GetLCGRNValue(void) {
     return gLCGRNValue;
 }
+#endif
 
+#if FE8_EXPANSION_AUTOPLAY_PLANNER && FE8_EXPANSION_DEBUG
 u32 GetRNConsumptionCount(void) {
     return sRNConsumptionCount;
 }

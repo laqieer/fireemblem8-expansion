@@ -866,6 +866,11 @@
         "ja": "能力エディタ",
         "key": "debug.action.unit_stat_editor",
         "zh-Hans": "能力编辑器"
+      },
+      {
+        "ja": "顔グラ表示",
+        "key": "debug.action.face_viewer",
+        "zh-Hans": "头像查看"
       }
     ],
     "reason": "Expansion registry keys have no original FE8J/FE8CN indexed source."

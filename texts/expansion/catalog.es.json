@@ -174,6 +174,7 @@
     "debug.help.rng": "Ver semilla RNG actual;\nconfirmar para reiniciar.",
     "debug.help.save_state": "Ver estado SRAM;\ncargar pruebas en Título.",
     "debug.help.music": "Izq/Der: elegir pista.\nA: oír / B: restaurar BGM.",
-    "debug.action.unit_stat_editor": "Editor estad."
+    "debug.action.unit_stat_editor": "Editor estad.",
+    "debug.action.face_viewer": "Retratos"
   }
 }

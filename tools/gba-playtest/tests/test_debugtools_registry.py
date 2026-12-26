@@ -529,9 +529,9 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0, f"host registry test failed:\n{out}")
             self.assertIn("DEBUGTOOLS_HOST_TEST: PASS", out)
-            self.assertIn("DEBUGTOOLS_BUILTIN_ACTION_MAX=11", out)
+            self.assertIn("DEBUGTOOLS_BUILTIN_ACTION_MAX=12", out)
             self.assertIn("DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX=9", out)
-            self.assertIn("DEBUGTOOLS_ACTION_MAX=20", out)
+            self.assertIn("DEBUGTOOLS_ACTION_MAX=21", out)
             self.assertIn("DEBUGTOOLS_HUB_MENU_SLOTS=11", out)
 
     def test_registry_id_and_label_validation(self):
@@ -636,7 +636,7 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            for first in range(1, 6):
+            for first in range(1, 7):
                 with self.subTest(first_initializer=first):
                     work = root / f"first-{first}"
                     work.mkdir()

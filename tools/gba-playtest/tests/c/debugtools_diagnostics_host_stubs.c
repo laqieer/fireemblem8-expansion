@@ -132,6 +132,10 @@ void DebugToolsActions_ForceCleanup(void)
 {
 }
 
+void DebugTools_CleanupFaceViewer(void)
+{
+}
+
 enum DebugToolsResult DebugTools_OpenHub(void)
 {
     return DEBUGTOOLS_ERR_ALREADY_ACTIVE;

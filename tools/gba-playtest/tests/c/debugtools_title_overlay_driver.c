@@ -249,6 +249,7 @@ void UnlockGame(void) { gBmSt.lock--; }
 void StartPlayerPhaseSideWindows(void) {}
 void EndPlayerPhaseSideWindows(void) {}
 void DebugToolsActions_ForceCleanup(void) {}
+void DebugTools_CleanupFaceViewer(void) {}
 void DebugToolsDiagnostics_OnSessionRestored(void) {}
 int DebugTools_IsHubActive(void) { return 1; }
 int DebugTools_IsTargetLaunchPending(void) { return 0; }
