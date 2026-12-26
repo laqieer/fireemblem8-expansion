@@ -760,10 +760,35 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         prenderer = render_portraits.CharacterPortraitRenderer(self.game)
         script = render_portraits.FULL_PORTRAIT_ANIMATION_SCRIPT
         idx_idle = script.index(("open", "closed", 550))
-        idx_eye_half = script.index(("half", "closed", 60))
-        idx_eye_closed = script.index(("closed", "closed", 80))
+        idx_eye_half = script.index(("half", "closed", 50))
+        idx_eye_closed = script.index(("closed", "closed", 50))
         idx_mouth_half = script.index(("open", "half", 90))
         idx_mouth_open = script.index(("open", "open", 110))
+        idx_combined = script.index(("half", "half", 50))
+
+        def expected_rgba_from_source(
+            sheet: np.ndarray,
+            pal_rgba: np.ndarray,
+            spec: render_portraits._CustomPortraitSpec,
+            eye_frame_key: str | None,
+            mouth_frame_key: str,
+        ) -> np.ndarray:
+            mx, my, mw, mh = (int(v) for v in spec.frames["main"])
+            out = (sheet[my : my + mh, mx : mx + mw] & 0xF).copy()
+            out[:48, :16] = 0
+            out[:48, 80:] = 0
+            mfx, mfy, mfw, mfh = (int(v) for v in spec.frames[mouth_frame_key])
+            mpatch = sheet[mfy : mfy + mfh, mfx : mfx + mfw] & 0xF
+            mdx, mdy = spec.mouth_anchor[0] * 8, spec.mouth_anchor[1] * 8
+            mreg = out[mdy : mdy + mfh, mdx : mdx + mfw]
+            mreg[mpatch != 0] = mpatch[mpatch != 0]
+            if eye_frame_key is not None:
+                efx, efy, efw, efh = (int(v) for v in spec.frames[eye_frame_key])
+                epatch = sheet[efy : efy + efh, efx : efx + efw] & 0xF
+                edx, edy = spec.eye_anchor[0] * 8, spec.eye_anchor[1] * 8
+                ereg = out[edy : edy + efh, edx : edx + efw]
+                ereg[epatch != 0] = epatch[epatch != 0]
+            return pal_rgba[out]
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
@@ -778,6 +803,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 self.assertEqual(p1.read_bytes(), p2.read_bytes(), f"Non-deterministic GIF for {pc.slug}")
 
                 spec = prenderer.custom_by_pid[pc.portrait_id]
+                src_sheet, src_pal = prenderer._load_custom_sheet_and_palette(spec)
                 ex0, ey0 = spec.eye_anchor[0] * 8, spec.eye_anchor[1] * 8
                 mx0, my0 = spec.mouth_anchor[0] * 8, spec.mouth_anchor[1] * 8
 
@@ -786,15 +812,52 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                     self.assertTrue(getattr(gim, "is_animated", False))
                     self.assertEqual(gim.n_frames, len(script))
                     frames_rgba: list[np.ndarray] = []
+                    decoded_durations: list[int] = []
                     for fi in range(gim.n_frames):
                         gim.seek(fi)
+                        decoded_durations.append(int(gim.info.get("duration", 0)))
                         frames_rgba.append(np.asarray(gim.convert("RGBA")))
+
+                # Verify decoded GIF durations match FE8 3-tick (~50 ms) blink and script cadence exactly
+                self.assertEqual(
+                    decoded_durations,
+                    [dur for _, _, dur in script],
+                    f"{pc.slug} decoded GIF frame durations drifted",
+                )
 
                 idle = frames_rgba[idx_idle]
                 eye_half = frames_rgba[idx_eye_half]
                 eye_closed = frames_rgba[idx_eye_closed]
                 mouth_half = frames_rgba[idx_mouth_half]
                 mouth_open = frames_rgba[idx_mouth_open]
+                combined = frames_rgba[idx_combined]
+
+                # Exact pixel match against independently composited source patches (catches swapped states)
+                exp_idle = expected_rgba_from_source(src_sheet, src_pal, spec, None, "mouthClosed")
+                exp_eye_half = expected_rgba_from_source(src_sheet, src_pal, spec, "eyeOpen", "mouthClosed")
+                exp_eye_closed = expected_rgba_from_source(src_sheet, src_pal, spec, "eyeClosed", "mouthClosed")
+                exp_mouth_half = expected_rgba_from_source(src_sheet, src_pal, spec, None, "mouthHalf")
+                exp_mouth_open = expected_rgba_from_source(src_sheet, src_pal, spec, None, "mouthOpen")
+                exp_combined = expected_rgba_from_source(src_sheet, src_pal, spec, "eyeOpen", "mouthHalf")
+
+                for label, actual, expected in (
+                    ("idle", idle, exp_idle),
+                    ("eye_half", eye_half, exp_eye_half),
+                    ("eye_closed", eye_closed, exp_eye_closed),
+                    ("mouth_half", mouth_half, exp_mouth_half),
+                    ("mouth_open", mouth_open, exp_mouth_open),
+                    ("combined_half_half", combined, exp_combined),
+                ):
+                    # Compare RGB on opaque pixels and exact alpha everywhere (GIF transparency index 0 clears RGB)
+                    self.assertTrue(
+                        np.array_equal(actual[:, :, 3], expected[:, :, 3]),
+                        f"{pc.slug} {label} alpha mask mismatch against source patches",
+                    )
+                    opaque_mask = expected[:, :, 3] == 255
+                    self.assertTrue(
+                        np.array_equal(actual[opaque_mask, :3], expected[opaque_mask, :3]),
+                        f"{pc.slug} {label} RGB mismatch against source patches",
+                    )
 
                 # Upper shoulder corners (outside gSprite_Face96x96) must be transparent (alpha == 0)
                 self.assertTrue(np.all(idle[:48, :16, 3] == 0), f"{pc.slug} upper-left corner not transparent")

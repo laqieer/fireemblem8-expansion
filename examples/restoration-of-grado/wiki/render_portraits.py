@@ -40,11 +40,13 @@ FULL_PORTRAIT_H = 80
 # GBA-accurate FE8 full-face animation loop: (eye_state, mouth_state, duration_ms)
 # eye_state:   "open" (base main portrait), "half" (eyeOpen 32x16), "closed" (eyeClosed 32x16)
 # mouth_state: "closed" (mouthClosed 32x16), "half" (mouthHalf 32x16), "open" (mouthOpen 32x16)
+# FaceBlink_AnimLoop (src/face.c) holds half/closed/half for 3 GBA frames each (~50 ms at 59.73 Hz,
+# rounded to GIF's 10 ms tick resolution).
 FULL_PORTRAIT_ANIMATION_SCRIPT: tuple[tuple[str, str, int], ...] = (
     ("open", "closed", 550),
-    ("half", "closed", 60),
-    ("closed", "closed", 80),
-    ("half", "closed", 60),
+    ("half", "closed", 50),
+    ("closed", "closed", 50),
+    ("half", "closed", 50),
     ("open", "closed", 350),
     ("open", "half", 90),
     ("open", "open", 110),
@@ -52,9 +54,9 @@ FULL_PORTRAIT_ANIMATION_SCRIPT: tuple[tuple[str, str, int], ...] = (
     ("open", "closed", 100),
     ("open", "half", 90),
     ("open", "open", 110),
-    ("half", "half", 60),
-    ("closed", "closed", 80),
-    ("half", "half", 60),
+    ("half", "half", 50),
+    ("closed", "closed", 50),
+    ("half", "half", 50),
     ("open", "open", 110),
     ("open", "half", 90),
     ("open", "closed", 120),
