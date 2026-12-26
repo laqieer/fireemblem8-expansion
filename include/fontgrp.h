@@ -204,9 +204,11 @@ const char * Text_DrawCharacter(struct Text * text, const char * str);
 #ifdef FE8_LOCALIZED_FONT_ENABLED
 /*
  * Returns TRUE only for the opt-in CJK runtime guard when the next scalar
- * would exceed this actual Text allocation. The caller advances its own
- * line/page state; this helper never injects or rewrites stream controls.
+ * would exceed this actual Text allocation (or an explicit narrower window
+ * such as banim's 144px speech bubble). The caller advances its own line/page
+ * state; these helpers never inject or rewrite stream controls.
  */
+bool8 Text_ShouldAutoWrapWithinLimit(struct Text *text, const char *str, u32 limit);
 bool8 Text_ShouldAutoWrap(struct Text *text, const char *str);
 #endif
 void *GetTextDrawDest(struct Text *a);

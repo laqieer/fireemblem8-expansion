@@ -474,13 +474,12 @@ static void Text_DrawLocalizedScalar(struct Text *text, u32 scalar)
     gActiveFont->drawGlyph(text, asciiGlyph);
 }
 
-bool8 Text_ShouldAutoWrap(struct Text *text, const char *str)
+bool8 Text_ShouldAutoWrapWithinLimit(struct Text *text, const char *str, u32 limit)
 {
 #if FE8_EXPANSION_LOCALIZED_TEXT_AUTO_WRAP
     struct TextUtf8Token token;
     const char *next;
     u32 width;
-    u32 limit;
 
     if (text == NULL || str == NULL || text->x == 0
         || !Text_UsesLocalizedFont())
@@ -496,13 +495,21 @@ bool8 Text_ShouldAutoWrap(struct Text *text, const char *str)
     else
         return FALSE;
 
-    limit = (u32)text->tile_width * 8u;
     return LocalizedFont_ShouldWrap((u32)text->x, width, limit);
 #else
     (void)text;
     (void)str;
+    (void)limit;
     return FALSE;
 #endif
+}
+
+bool8 Text_ShouldAutoWrap(struct Text *text, const char *str)
+{
+    if (text == NULL)
+        return FALSE;
+
+    return Text_ShouldAutoWrapWithinLimit(text, str, (u32)text->tile_width * 8u);
 }
 #endif
 

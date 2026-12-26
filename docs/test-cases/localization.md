@@ -989,30 +989,40 @@ remains outside automated consistency enforcement.
 
 When `IsBattleDeamonActive()` is true (`FaceConfig_FightEvent` sharing OBJ VRAM
 tile `0x40` and OBJ palette `3`), `src/scene.c` never keeps more than one
-`FaceProc` active simultaneously: `TalkLoadFace` cancels any pending
-`gProcScr_FaceEndIn8Frames` and evicts any other slot's `FaceProc` before
-loading, and `TalkPrepNextChar` reloads an evicted slot's recorded portrait ID
-if a script switches back without a second `[LoadFace]`. All 95 Restoration of
-Grado `gBattleTalkList` and `gDefeatTalkList` segments (including indirect
-`EventScr_*` entries) clear faces between speakers (`[ClearFace]`) and place
-enemy/boss combatants on `[OpenMidLeft]` (`xPos == 32`, `EKR_POS_L`) and
-player/ally combatants on `[OpenMidRight]` (`xPos == 208`, `EKR_POS_R`). On
-live headless `libmGBA` CH-00 `zh-Hans`, `FID_ONeill` (`48`) speaks alone on
-the left (`xPos == 32`, flipped) with O'Neill's mouth tiles, clears cleanly,
-and `FID_Amelia` (`25`) speaks alone on the right (`xPos == 208`, unflipped)
-with OBJ palette 3 matching `FID_Amelia.pal` and all 24 sampled talking frames
-matching `FID_Amelia.imgMouth` (`>= 2` distinct animated frames, `0` frames
-contaminated by `FID_ONeill.imgMouth`) across both the battle quote and the
-defeat quote.
+`FaceProc` active simultaneously: `EvictOtherBanimTalkFaces` cancels pending
+`gProcScr_FaceEndIn8Frames` and evicts both `sTalkState->faces[]` and orphaned
+`gFaces[]` entries, `StartTalkExt` preserves inherited speaker IDs across
+`TEXTSHOW2`, `EnsureActiveBanimTalkFace` reloads evicted speakers before both
+printable text and `0x80` eye/blink/move controls, and CJK `TalkInterpret`
+clamps runtime auto-wrap to `banim`'s `144px` (`18`-tile) inner speech-bubble
+`Win0` width. All 95 Restoration of Grado `gBattleTalkList` and
+`gDefeatTalkList` segments (including transitive `EventScr_*` sub-scripts)
+clear faces between speakers (`[ClearFace]`), fit within `144px` per line across
+`en`/`ja`/`zh-Hans`, and place enemy/boss combatants and ally-defeat responders
+on `[OpenMidLeft]` (`xPos == 32`, `EKR_POS_L`) and player/ally combatants on
+`[OpenMidRight]` (`xPos == 208`, `EKR_POS_R`). On live headless `libmGBA` CH-00
+`zh-Hans`, `FID_ONeill` (`48`) speaks alone on the left (`xPos == 32`, flipped)
+with all 120 non-mouth head/eye tiles (`3,840` bytes) matching `FID_ONeill.img`,
+clears cleanly, and `FID_Amelia` (`25`) speaks alone on the right (`xPos == 208`,
+unflipped) with all 120 non-mouth head/eye tiles matching `FID_Amelia.img`, OBJ
+palette 3 matching `FID_Amelia.pal`, all 24 sampled talking frames matching
+`FID_Amelia.imgMouth` (`0` frames contaminated by `FID_ONeill.imgMouth`), a
+single `FaceBlinkProc` rendering half-closed (`0x58`) and closed (`0x98`) eye
+sprites at `y == 112` (`0` sprites at O'Neill's `y == 104`), and zero BG0 ink
+clipped past `Win0`'s `144px` speech bubble across both the battle quote and
+both pages of the boss defeat quote.
 
 ### Negative control
 
 Map-mode (`IsBattleDeamonActive() == 0`) conversations continue keeping multiple
-concurrent portraits loaded in distinct `gDefaultFaceConfig` VRAM/palette slots;
-compiling with `-DFE8_ARCHIVAL_BUILD=1` reproduces the pre-fix dual-`FaceProc`
-and boss-mouth DMA overwrite on un-cleared `banim` scripts; and omitting
-`[ClearFace]`, pre-loading two portraits, or reversing combatant sides in any
-Grado battle or defeat segment causes `adapter.py validate` to fail closed.
+concurrent portraits loaded in distinct `gDefaultFaceConfig` VRAM/palette slots
+and `240px` wrap limits; compiling with `-DFE8_ARCHIVAL_BUILD=1` under
+production `RunProcessRecursive` sibling traversal reproduces the pre-fix
+dual-`FaceProc`, boss-mouth DMA overwrite, and dual-`FaceBlinkProc` eye-height
+collision on un-cleared `banim` scripts; and omitting `[ClearFace]`,
+pre-loading two portraits, reversing combatant sides (via `[LoadFace]` or
+`[Move*]`), or exceeding `144px` line width in any Grado battle or defeat
+segment causes `adapter.py validate` to fail closed.
 
 ### Interactions and save compatibility
 

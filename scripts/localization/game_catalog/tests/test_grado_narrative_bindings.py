@@ -817,6 +817,63 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 1 \(\[OpenMidLeft\]\) to match banim combatant side"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # 5. Cross-side [MoveMidRight] after [OpenMidLeft][LoadFace][FID_ONeill] fails closed.
+            d = _copy_text_dir(root_tmp / "move_bypass_banim_side")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = (
+                    "[OpenMidLeft][LoadFace][FID_ONeill][MoveMidRight]Traitors![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 1 \(\[OpenMidLeft\]\) to match banim combatant side, got slot 4"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 6. Positive controls: same-speaker reload on OpenMidRight and 3-turn ally defeat
+            #    exchange (Amelia -> Duessel -> Amelia) both pass, while fallen ally returning on
+            #    OpenMidLeft fails closed.
+            d = _copy_text_dir(root_tmp / "same_speaker_and_3turn_ally_defeat")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH01-GAMEOVER-AMELIA"] = (
+                    "[OpenMidRight][LoadFace][FID_Amelia]Hold on...[A][ClearFace]"
+                    "[OpenMidRight][LoadFace][FID_Amelia]Not yet...[A][X]"
+                )
+                cat["strings"]["SCN-CH02-RETREAT-DUESSEL"] = (
+                    "[OpenMidRight][LoadFace][FID_Duessel]Ingrid...[A][ClearFace]"
+                    "[OpenMidLeft][LoadFace][FID_GradoIngrid]General![A][ClearFace]"
+                    "[OpenMidRight][LoadFace][FID_Duessel]Go on![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH02-RETREAT-DUESSEL"] = (
+                    "[OpenMidRight][LoadFace][FID_Duessel]Ingrid...[A][ClearFace]"
+                    "[OpenMidLeft][LoadFace][FID_GradoIngrid]General![A][ClearFace]"
+                    "[OpenMidLeft][LoadFace][FID_Duessel]Go on![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 4 \(\[OpenMidRight\]\) to match banim combatant side, got slot 1"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 7. Over-width (>144px) line in any battle/defeat segment fails closed across en/ja/zh-Hans.
+            for loc, overlong in (
+                ("en", "[OpenMidLeft][LoadFace][FID_ONeill]Stand aside, daughter of Grado.[A][X]"),
+                ("ja", "[OpenMidLeft][LoadFace][FID_ONeill]この旗に触れる者は、すべて逆賊だ！[A][X]"),
+                ("zh-Hans", "[OpenMidLeft][LoadFace][FID_ONeill]陛下的旗……不能……倒……[A][X]"),
+            ):
+                d = _copy_text_dir(root_tmp / f"overwidth_banim_{loc}")
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = overlong
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 144px inner speech-bubble Win0 limit"):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -1677,10 +1734,116 @@ static uint32_t find_proc(struct mCore *c, uint32_t proc_array, uint32_t scr) {
     return 0;
 }
 
+static int count_procs(struct mCore *c, uint32_t proc_array, uint32_t scr) {
+    int count = 0;
+    for (int i = 0; i < 64; i++) {
+        uint32_t p = proc_array + (uint32_t)(i * 0x6C);
+        if (rd32(c, p) == scr) count++;
+    }
+    return count;
+}
+
 static void step(struct mCore *c, uint32_t k, int n) {
     c->setKeys(c, k);
     for (int i = 0; i < n; i++) c->runFrame(c);
     c->setKeys(c, 0);
+}
+
+/* Decompress GBA UnpackRaw (.fk, type 0x00, size = (hdr>>8)-4) or LZ77 (.lz, type 0x10) from ROM. */
+static uint32_t lz77_decomp_rom(struct mCore *c, uint32_t src, uint8_t *dst, uint32_t cap) {
+    uint32_t hdr = rd32(c, src);
+    if ((hdr & 0xF0u) == 0x00u) {
+        uint32_t raw_len = (hdr >> 8);
+        if (raw_len <= 4u || raw_len - 4u > cap) return 0;
+        raw_len -= 4u;
+        for (uint32_t i = 0; i < raw_len; i++) dst[i] = rd8(c, src + 4u + i);
+        return raw_len;
+    }
+    uint32_t out_len = hdr >> 8;
+    if (out_len == 0 || out_len > cap || (hdr & 0xF0u) != 0x10u) return 0;
+    uint32_t pos = src + 4, w = 0;
+    while (w < out_len) {
+        uint8_t flags = rd8(c, pos++);
+        for (int bit = 7; bit >= 0 && w < out_len; bit--) {
+            if ((flags >> bit) & 1u) {
+                uint8_t b0 = rd8(c, pos++);
+                uint8_t b1 = rd8(c, pos++);
+                uint32_t count = (uint32_t)(b0 >> 4) + 3u;
+                uint32_t disp = (((uint32_t)(b0 & 0x0Fu) << 8) | (uint32_t)b1) + 1u;
+                if (disp > w) return 0;
+                for (uint32_t k = 0; k < count && w < out_len; k++) {
+                    dst[w] = dst[w - disp];
+                    w++;
+                }
+            } else {
+                dst[w++] = rd8(c, pos++);
+            }
+        }
+    }
+    return w;
+}
+
+/* Compare all 120 non-mouth 4bpp tiles (3840 bytes: head + half-blink + closed-blink)
+ * in FightEvent OBJ VRAM 0x06010800..0x060117FF, excluding only dynamic mouth tiles 28..31 and 60..63. */
+static int match_head_and_eye_tiles(struct mCore *c, const uint8_t *expected_4k) {
+    for (int t = 0; t < 128; t++) {
+        if ((t >= 28 && t < 32) || (t >= 60 && t < 64)) continue;
+        uint32_t off = (uint32_t)(t * 32);
+        for (uint32_t b = 0; b < 32; b++) {
+            if (rd8(c, 0x06010800u + off + b) != expected_4k[off + b]) return 0;
+        }
+    }
+    return 1;
+}
+
+/* Verify OAM eye-blink overlay sprites (palette 3, tile 0x58/0x5A half or 0x98/0x9A closed). */
+static void check_eye_oam(struct mCore *c, int expected_tile, int expected_y, int forbidden_y,
+                          int *matched_out, int *forbidden_out) {
+    int matched = 0, forbidden = 0;
+    for (int i = 0; i < 128; i++) {
+        uint16_t a0 = rd16(c, 0x07000000u + (uint32_t)(i * 8));
+        uint16_t a2 = rd16(c, 0x07000004u + (uint32_t)(i * 8));
+        if ((a0 & 0x0300u) == 0x0200u || ((a2 >> 12) & 0xFu) != 3u) continue;
+        int tile = a2 & 0x03FFu;
+        if (tile == 0x58 || tile == 0x5A || tile == 0x98 || tile == 0x9A) {
+            int y = a0 & 0xFFu;
+            if (tile == expected_tile && y == expected_y) matched++;
+            if (y == forbidden_y) forbidden++;
+        }
+    }
+    *matched_out = matched;
+    *forbidden_out = forbidden;
+}
+
+/* Check banim speech-bubble Win0 width (144px = 18 tiles in gLCDControlBuffer) and ensure
+ * zero BG0 ink bytes are drawn past column 18 (tiles 18..29) on either talk line. */
+static void check_bubble_unclipped_bg0(struct mCore *c, uint32_t lcd_buf, uint32_t sTalkState_ptr, uint32_t bg0_tm,
+                                       int *win0_w_out, int *visible_ink_out, int *clipped_ink_out) {
+    *win0_w_out = (int)rd8(c, lcd_buf + 0x2Cu) - (int)rd8(c, lcd_buf + 0x2Du);
+    uint32_t ts = rd32(c, sTalkState_ptr);
+    int x_text = rd8(c, ts + 0x0Cu);
+    int y_text = rd8(c, ts + 0x0Du);
+    uint16_t bg0cnt = rd16(c, 0x04000008u);
+    uint32_t char_base = 0x06000000u + (uint32_t)(((bg0cnt >> 2) & 3u) * 0x4000u);
+    int vis = 0, clip = 0;
+    for (int row = 0; row < 4; row++) {
+        for (int col = 0; col < 28; col++) {
+            int tx = x_text + col;
+            int ty = y_text + row;
+            if (tx < 0 || tx >= 32 || ty < 0 || ty >= 32) continue;
+            uint16_t entry = rd16(c, bg0_tm + (uint32_t)((ty * 32 + tx) * 2));
+            uint32_t tile_idx = entry & 0x03FFu;
+            if (tile_idx == 0) continue;
+            for (uint32_t b = 0; b < 32; b++) {
+                if (rd8(c, char_base + tile_idx * 32u + b) != 0) {
+                    if (col < 18) vis++;
+                    else clip++;
+                }
+            }
+        }
+    }
+    *visible_ink_out = vis;
+    *clipped_ink_out = clip;
 }
 
 /* Match 2D OBJ VRAM mouth tiles at tile 0x5C (0x06010B80 top 4 tiles + 0x06010F80 bottom 4 tiles)
@@ -1717,7 +1880,7 @@ static int count_active_faces(struct mCore *c, uint32_t gFaces, uint32_t *sole_f
 }
 
 int main(int argc, char **argv) {
-    if (argc < 12) return 2;
+    if (argc < 16) return 2;
     const char *rom_path = argv[1];
     uint32_t proc_array = strtoul(argv[2], NULL, 0);
     uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
@@ -1729,7 +1892,11 @@ int main(int argc, char **argv) {
     uint32_t bdeamon = strtoul(argv[9], NULL, 0);
     uint32_t portrait_data = strtoul(argv[10], NULL, 0);
     uint32_t bm_map_unit = strtoul(argv[11], NULL, 0);
-    const char *fb_out = (argc >= 13) ? argv[12] : "";
+    uint32_t blink_scr = strtoul(argv[12], NULL, 0);
+    uint32_t sTalkState_sym = strtoul(argv[13], NULL, 0);
+    uint32_t bg0_tm = strtoul(argv[14], NULL, 0);
+    uint32_t lcd_buf = strtoul(argv[15], NULL, 0);
+    const char *fb_out = (argc >= 17) ? argv[16] : "";
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom_path);
@@ -1807,9 +1974,14 @@ int main(int argc, char **argv) {
     step(core, KEY_A, 4); step(core, 0, 25);
     step(core, KEY_A, 4);
 
+    uint32_t oneill_img = rd32(core, portrait_data + (uint32_t)((48 - 1) * 28 + 0));
+    uint32_t amelia_img = rd32(core, portrait_data + (uint32_t)((25 - 1) * 28 + 0));
     uint32_t oneill_mouth = rd32(core, portrait_data + (uint32_t)((48 - 1) * 28 + 12));
     uint32_t amelia_mouth = rd32(core, portrait_data + (uint32_t)((25 - 1) * 28 + 12));
     uint32_t amelia_pal = rd32(core, portrait_data + (uint32_t)((25 - 1) * 28 + 8));
+    static uint8_t oneill_tiles_4k[4096], amelia_tiles_4k[4096];
+    if (lz77_decomp_rom(core, oneill_img, oneill_tiles_4k, 4096) != 4096) return 12;
+    if (lz77_decomp_rom(core, amelia_img, amelia_tiles_4k, 4096) != 4096) return 13;
 
     /* 1. Battle quote Part 1 (Boss Raider FID_ONeill == 48 on OpenMidLeft x=32). */
     int found_bq = 0;
@@ -1828,9 +2000,12 @@ int main(int argc, char **argv) {
     int bq1_x = bq1_face ? (int16_t)rd16(core, bq1_face + 0x34) : -1;
     int bq1_flip = bq1_face ? (int)(rd32(core, bq1_face + 0x30) & 1u) : -1;
     int bq1_mouth = match_mouth_frame(core, oneill_mouth);
+    int bq1_head_ok = match_head_and_eye_tiles(core, oneill_tiles_4k);
 
     /* Finish Boss line, press A -> [ClearFace] (16f) -> [OpenMidRight][LoadFace][FID_Amelia] -> Amelia talking! */
     step(core, 0, 130);
+    int bq1_win0_w = 0, bq1_vis_ink = 0, bq1_clip_ink = -1;
+    check_bubble_unclipped_bg0(core, lcd_buf, sTalkState_sym, bg0_tm, &bq1_win0_w, &bq1_vis_ink, &bq1_clip_ink);
     step(core, KEY_A, 4);
     step(core, 0, 32);
 
@@ -1857,6 +2032,8 @@ int main(int argc, char **argv) {
         }
         if (on_m >= 0) oneill_contaminations++;
     }
+    int bq2_head_ok = match_head_and_eye_tiles(core, amelia_tiles_4k);
+    int bq2_head_not_oneill = !match_head_and_eye_tiles(core, oneill_tiles_4k);
     int pal3_matches_amelia = 1;
     for (int b = 0; b < 32; b++) {
         if (rd8(core, 0x05000260u + (uint32_t)b) != rd8(core, amelia_pal + (uint32_t)b)) {
@@ -1869,8 +2046,25 @@ int main(int argc, char **argv) {
         if (out) { fwrite(gFB, 4, 240 * 160, out); fclose(out); }
     }
 
+    /* Let Amelia's battle quote finish printing, verify Win0 unclipped BG0, and verify eye-blink OAM! */
+    step(core, 0, 110);
+    int bq2_win0_w = 0, bq2_vis_ink = 0, bq2_clip_ink = -1;
+    check_bubble_unclipped_bg0(core, lcd_buf, sTalkState_sym, bg0_tm, &bq2_win0_w, &bq2_vis_ink, &bq2_clip_ink);
+    int bq2_blink_procs = count_procs(core, proc_array, blink_scr);
+    uint32_t bq2_bp = find_proc(core, proc_array, blink_scr);
+    int bq2_half_eye_ok = 0, bq2_closed_eye_ok = 0, bq2_wrong_eye = 0, fq = 0;
+    if (bq2_bp != 0) {
+        wr32(core, bq2_bp + 0x38, 0);
+        step(core, 0, 3); /* unk_34 == 0 -> half-closed tile 0x58 at y = 80 + 4*8 = 112 */
+        check_eye_oam(core, 0x58, 112, 104, &bq2_half_eye_ok, &fq);
+        bq2_wrong_eye += fq;
+        step(core, 0, 3); /* unk_34 == 3 -> closed tile 0x98 at y = 112 */
+        check_eye_oam(core, 0x98, 112, 104, &bq2_closed_eye_ok, &fq);
+        bq2_wrong_eye += fq;
+        step(core, 0, 8);
+    }
+
     /* Dismiss Amelia's battle quote line so combat strike kills Boss Raider and triggers SCN-CH00-END-01.PART1! */
-    step(core, 0, 120);
     step(core, KEY_A, 4);
     for (int f = 0; f < 120; f++) {
         step(core, 0, 1);
@@ -1886,39 +2080,74 @@ int main(int argc, char **argv) {
         }
     }
     if (!found_dq) return 11;
-    step(core, 0, 35);
+    step(core, 0, 120);
     uint32_t dq1_face = 0;
     int dq1_count = count_active_faces(core, gFaces, &dq1_face);
     int dq1_fid = dq1_face ? rd16(core, dq1_face + 0x3E) : -1;
     int dq1_x = dq1_face ? (int16_t)rd16(core, dq1_face + 0x34) : -1;
+    int dq1_head_ok = match_head_and_eye_tiles(core, oneill_tiles_4k);
+    int dq1_win0_w = 0, dq1_vis_ink = 0, dq1_clip_ink = -1;
+    check_bubble_unclipped_bg0(core, lcd_buf, sTalkState_sym, bg0_tm, &dq1_win0_w, &dq1_vis_ink, &dq1_clip_ink);
 
-    step(core, 0, 120);
     step(core, KEY_A, 4);
-    step(core, 0, 35);
+    step(core, 0, 130);
     uint32_t dq2_face = 0;
     int dq2_count = count_active_faces(core, gFaces, &dq2_face);
     int dq2_fid = dq2_face ? rd16(core, dq2_face + 0x3E) : -1;
     int dq2_x = dq2_face ? (int16_t)rd16(core, dq2_face + 0x34) : -1;
+    int dq2_head_ok = match_head_and_eye_tiles(core, amelia_tiles_4k);
     int dq2_amelia_mouth = match_mouth_frame(core, amelia_mouth);
     int dq2_oneill_mouth = match_mouth_frame(core, oneill_mouth);
+    int dq2_p1_win0_w = 0, dq2_p1_vis_ink = 0, dq2_p1_clip_ink = -1;
+    check_bubble_unclipped_bg0(core, lcd_buf, sTalkState_sym, bg0_tm, &dq2_p1_win0_w, &dq2_p1_vis_ink, &dq2_p1_clip_ink);
+
+    int dq2_blink_procs = count_procs(core, proc_array, blink_scr);
+    uint32_t dq2_bp = find_proc(core, proc_array, blink_scr);
+    int dq2_half_eye_ok = 0, dq2_closed_eye_ok = 0, dq2_wrong_eye = 0;
+    if (dq2_bp != 0) {
+        wr32(core, dq2_bp + 0x38, 0);
+        step(core, 0, 3);
+        check_eye_oam(core, 0x58, 112, 104, &dq2_half_eye_ok, &fq);
+        dq2_wrong_eye += fq;
+        step(core, 0, 3);
+        check_eye_oam(core, 0x98, 112, 104, &dq2_closed_eye_ok, &fq);
+        dq2_wrong_eye += fq;
+        step(core, 0, 8);
+    }
+
+    /* Advance to page 2 of Amelia's boss death quote and verify zero Win0 clipping there as well! */
+    step(core, KEY_A, 4);
+    step(core, 0, 100);
+    int dq2_p2_win0_w = 0, dq2_p2_vis_ink = 0, dq2_p2_clip_ink = -1;
+    check_bubble_unclipped_bg0(core, lcd_buf, sTalkState_sym, bg0_tm, &dq2_p2_win0_w, &dq2_p2_vis_ink, &dq2_p2_clip_ink);
 
     int distinct_mouth_frames = 0;
     for (int bit = 0; bit < 8; bit++) if ((seen_mouth_mask >> bit) & 1u) distinct_mouth_frames++;
 
-    printf("{\"bq1_count\": %d, \"bq1_fid\": %d, \"bq1_x\": %d, \"bq1_flip\": %d, \"bq1_mouth\": %d, "
-           "\"max_bq2_faces\": %d, \"bq2_fid\": %d, \"bq2_x\": %d, \"bq2_flip\": %d, "
+    printf("{\"bq1_count\": %d, \"bq1_fid\": %d, \"bq1_x\": %d, \"bq1_flip\": %d, \"bq1_mouth\": %d, \"bq1_head_ok\": %d, "
+           "\"bq1_win0_w\": %d, \"bq1_vis_ink\": %d, \"bq1_clip_ink\": %d, "
+           "\"max_bq2_faces\": %d, \"bq2_fid\": %d, \"bq2_x\": %d, \"bq2_flip\": %d, \"bq2_head_ok\": %d, \"bq2_head_not_oneill\": %d, "
            "\"amelia_frames_ok\": %d, \"oneill_contaminations\": %d, \"distinct_mouth_frames\": %d, "
-           "\"pal3_matches_amelia\": %d, "
-           "\"dq1_count\": %d, \"dq1_fid\": %d, \"dq1_x\": %d, "
-           "\"dq2_count\": %d, \"dq2_fid\": %d, \"dq2_x\": %d, "
-           "\"dq2_amelia_mouth\": %d, \"dq2_oneill_mouth\": %d}\n",
-           bq1_count, bq1_fid, bq1_x, bq1_flip, bq1_mouth,
-           max_bq2_faces, bq2_fid, bq2_x, bq2_flip,
+           "\"pal3_matches_amelia\": %d, \"bq2_win0_w\": %d, \"bq2_vis_ink\": %d, \"bq2_clip_ink\": %d, "
+           "\"bq2_blink_procs\": %d, \"bq2_half_eye_ok\": %d, \"bq2_closed_eye_ok\": %d, \"bq2_wrong_eye\": %d, "
+           "\"dq1_count\": %d, \"dq1_fid\": %d, \"dq1_x\": %d, \"dq1_head_ok\": %d, \"dq1_win0_w\": %d, \"dq1_vis_ink\": %d, \"dq1_clip_ink\": %d, "
+           "\"dq2_count\": %d, \"dq2_fid\": %d, \"dq2_x\": %d, \"dq2_head_ok\": %d, "
+           "\"dq2_amelia_mouth\": %d, \"dq2_oneill_mouth\": %d, "
+           "\"dq2_p1_win0_w\": %d, \"dq2_p1_vis_ink\": %d, \"dq2_p1_clip_ink\": %d, "
+           "\"dq2_p2_win0_w\": %d, \"dq2_p2_vis_ink\": %d, \"dq2_p2_clip_ink\": %d, "
+           "\"dq2_blink_procs\": %d, \"dq2_half_eye_ok\": %d, \"dq2_closed_eye_ok\": %d, \"dq2_wrong_eye\": %d}\n",
+           bq1_count, bq1_fid, bq1_x, bq1_flip, bq1_mouth, bq1_head_ok,
+           bq1_win0_w, bq1_vis_ink, bq1_clip_ink,
+           max_bq2_faces, bq2_fid, bq2_x, bq2_flip, bq2_head_ok, bq2_head_not_oneill,
            amelia_frames_ok, oneill_contaminations, distinct_mouth_frames,
-           pal3_matches_amelia,
-           dq1_count, dq1_fid, dq1_x,
-           dq2_count, dq2_fid, dq2_x,
-           dq2_amelia_mouth, dq2_oneill_mouth);
+           pal3_matches_amelia, bq2_win0_w, bq2_vis_ink, bq2_clip_ink,
+           bq2_blink_procs, bq2_half_eye_ok, bq2_closed_eye_ok, bq2_wrong_eye,
+           dq1_count, dq1_fid, dq1_x, dq1_head_ok, dq1_win0_w, dq1_vis_ink, dq1_clip_ink,
+           dq2_count, dq2_fid, dq2_x, dq2_head_ok,
+           dq2_amelia_mouth, dq2_oneill_mouth,
+           dq2_p1_win0_w, dq2_p1_vis_ink, dq2_p1_clip_ink,
+           dq2_p2_win0_w, dq2_p2_vis_ink, dq2_p2_clip_ink,
+           dq2_blink_procs, dq2_half_eye_ok, dq2_closed_eye_ok, dq2_wrong_eye);
     core->deinit(core);
     return 0;
 }
@@ -1961,6 +2190,10 @@ class GradoNarrativeLiveBattleFaceTests(unittest.TestCase):
             "gBattleDeamonActive",
             "portrait_data",
             "gBmMapUnit",
+            "gProcScr_FaceBlink",
+            "sTalkState",
+            "gBG0TilemapBuffer",
+            "gLCDControlBuffer",
         ):
             self.assertIn(sym, syms, f"missing ELF symbol {sym}")
 
@@ -1998,6 +2231,10 @@ class GradoNarrativeLiveBattleFaceTests(unittest.TestCase):
                     hex(syms["gBattleDeamonActive"]),
                     hex(syms["portrait_data"]),
                     hex(syms["gBmMapUnit"]),
+                    hex(syms["gProcScr_FaceBlink"]),
+                    hex(syms["sTalkState"]),
+                    hex(syms["gBG0TilemapBuffer"]),
+                    hex(syms["gLCDControlBuffer"]),
                     str(fb_raw),
                 ],
                 cwd=ROOT,
@@ -2008,33 +2245,65 @@ class GradoNarrativeLiveBattleFaceTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"probe failed (rc={res.returncode}):\n{res.stderr}\n{res.stdout}")
             report = json.loads(res.stdout)
 
-            # 1. SCN-CH00-BATTLE-RAIDER.AMELIA Part 1: Boss Raider (FID_ONeill == 48) alone on OpenMidLeft (x=32, flipped).
+            # 1. SCN-CH00-BATTLE-RAIDER.AMELIA Part 1: Boss Raider (FID_ONeill == 48) alone on OpenMidLeft (x=32, flipped),
+            #    exact 3,840-byte decoded head+eye tiles at 0x06010800, and unclipped 144px Win0 BG0 text.
             self.assertEqual(report["bq1_count"], 1)
             self.assertEqual(report["bq1_fid"], 48)
             self.assertEqual(report["bq1_x"], 32)
             self.assertEqual(report["bq1_flip"], 1)
             self.assertGreaterEqual(report["bq1_mouth"], 0)
+            self.assertEqual(report["bq1_head_ok"], 1)
+            self.assertEqual(report["bq1_win0_w"], 144)
+            self.assertGreater(report["bq1_vis_ink"], 0)
+            self.assertEqual(report["bq1_clip_ink"], 0)
 
             # 2. SCN-CH00-BATTLE-RAIDER.AMELIA Part 2: Amelia (FID_Amelia == 25) alone on OpenMidRight (x=208, unflipped),
-            #    zero duplicate faces, OBJ palette 3 == FID_Amelia.pal, and 24/24 talking frames match Amelia's animated mouth!
+            #    exact 3,840-byte decoded head+eye tiles, OBJ palette 3 == FID_Amelia.pal, 24/24 talking mouth frames,
+            #    exact single FaceBlinkProc half-closed (0x58) + closed (0x98) OAM at y=112, and unclipped 144px BG0 text.
             self.assertEqual(report["max_bq2_faces"], 1)
             self.assertEqual(report["bq2_fid"], 25)
             self.assertEqual(report["bq2_x"], 208)
             self.assertEqual(report["bq2_flip"], 0)
+            self.assertEqual(report["bq2_head_ok"], 1)
+            self.assertEqual(report["bq2_head_not_oneill"], 1)
             self.assertEqual(report["amelia_frames_ok"], 24)
             self.assertEqual(report["oneill_contaminations"], 0)
             self.assertGreaterEqual(report["distinct_mouth_frames"], 2)
             self.assertEqual(report["pal3_matches_amelia"], 1)
+            self.assertEqual(report["bq2_win0_w"], 144)
+            self.assertGreater(report["bq2_vis_ink"], 0)
+            self.assertEqual(report["bq2_clip_ink"], 0)
+            self.assertEqual(report["bq2_blink_procs"], 1)
+            self.assertEqual(report["bq2_half_eye_ok"], 1)
+            self.assertEqual(report["bq2_closed_eye_ok"], 1)
+            self.assertEqual(report["bq2_wrong_eye"], 0)
 
-            # 3. SCN-CH00-END-01.PART1 (Boss Defeat): O'Neill alone at x=32 -> [ClearFace] -> Amelia alone at x=208!
+            # 3. SCN-CH00-END-01.PART1 (Boss Defeat): O'Neill alone at x=32 -> [ClearFace] -> Amelia alone at x=208,
+            #    exact 3,840-byte head+eye tiles, single FaceBlinkProc at y=112, and zero Win0 clipping on both pages!
             self.assertEqual(report["dq1_count"], 1)
             self.assertEqual(report["dq1_fid"], 48)
             self.assertEqual(report["dq1_x"], 32)
+            self.assertEqual(report["dq1_head_ok"], 1)
+            self.assertEqual(report["dq1_win0_w"], 144)
+            self.assertGreater(report["dq1_vis_ink"], 0)
+            self.assertEqual(report["dq1_clip_ink"], 0)
+
             self.assertEqual(report["dq2_count"], 1)
             self.assertEqual(report["dq2_fid"], 25)
             self.assertEqual(report["dq2_x"], 208)
+            self.assertEqual(report["dq2_head_ok"], 1)
             self.assertGreaterEqual(report["dq2_amelia_mouth"], 0)
             self.assertEqual(report["dq2_oneill_mouth"], -1)
+            self.assertEqual(report["dq2_p1_win0_w"], 144)
+            self.assertGreater(report["dq2_p1_vis_ink"], 0)
+            self.assertEqual(report["dq2_p1_clip_ink"], 0)
+            self.assertEqual(report["dq2_p2_win0_w"], 144)
+            self.assertGreater(report["dq2_p2_vis_ink"], 0)
+            self.assertEqual(report["dq2_p2_clip_ink"], 0)
+            self.assertEqual(report["dq2_blink_procs"], 1)
+            self.assertEqual(report["dq2_half_eye_ok"], 1)
+            self.assertEqual(report["dq2_closed_eye_ok"], 1)
+            self.assertEqual(report["dq2_wrong_eye"], 0)
 
             screenshot_out = os.environ.get("GRADO_BATTLE_SCREENSHOT_OUT", "").strip()
             if screenshot_out:

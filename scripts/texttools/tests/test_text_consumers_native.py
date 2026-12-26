@@ -518,6 +518,8 @@ class TextConsumerNativeTests(unittest.TestCase):
         ]
         if archival:
             common.append("-DFE8_ARCHIVAL_BUILD=1")
+        else:
+            common.append("-DFE8_EXPANSION_LOCALIZED_TEXT_AUTO_WRAP=1")
 
         objects = []
         for source in ("face.c", "scene.c", "text_utf8.c"):

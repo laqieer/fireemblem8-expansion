@@ -37,10 +37,12 @@ and without mutating tracked `include/constants/msg.h` or default ROM builds.
   `grado_consumers.c` into any caller-owned temporary/build directory
   (reusing the canonical shared `texts/locales/mapping/text_width_contexts.json`
 for `#375` renderer width policy), including single-slot `FaceConfig_FightEvent`
-(`[ClearFace]` before switching speakers) and `banim` combatant side
-(`[OpenMidLeft]` for `EKR_POS_L` enemies, `[OpenMidRight]` for `EKR_POS_R`
-player/ally combatants) enforcement across all `gBattleTalkList` and
-`gDefeatTalkList` segments.
+(`[ClearFace]` before switching speakers), `144px` (`18`-tile) in-battle
+`PutTalkBubble` `Win0` line-width bounds across `en`/`ja`/`zh-Hans`, and
+`banim` combatant side (`[OpenMidLeft]` for `EKR_POS_L` enemies and ally defeat
+responders, `[OpenMidRight]` for `EKR_POS_R` player/ally combatants, tracked
+across `[LoadFace]` and `[Move*]`) enforcement across all `gBattleTalkList` and
+`gDefeatTalkList` segments (including transitive `EventScr_*` sub-scripts).
 
 ## Boundaries and non-goals
 
