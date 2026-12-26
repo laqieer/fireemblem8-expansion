@@ -466,9 +466,9 @@ class GradoNarrativeHostTests(unittest.TestCase):
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
                 cat = json.loads(p.read_text(encoding="utf-8"))
-                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
+                cat["strings"]["SCN-CH00-OPEN-01"] = (
                     "[OpenFarLeft][LoadFace][FID_Duessel]"
-                    "[MoveMidLeft][OpenFarLeft][Wink]Empty[A][X]"
+                    "[MoveMidLeft][OpenFarLeft][Wink]Empty[A][BreakTalk]Done[A][X]"
                 )
                 p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "requires a loaded face in the active slot"):
@@ -542,8 +542,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
             d = _copy_text_dir(root_tmp / "locale_yes_choice")
             cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
-            cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = (
-                cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"][:-3] + "[Yes][X]"
+            cat["strings"]["SCN-CH00-OPEN-01"] = (
+                cat["strings"]["SCN-CH00-OPEN-01"][:-3] + "[Yes][X]"
             )
             (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "semantic control sequence"):
@@ -604,12 +604,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # 9d. Positive control: TalkInterpret supports [NormalPrint] (0x12) and [FastPrint] (0x13)
-            #     before its main switch (src/scene.c:749-770).
+            #     on map talk_dialogue_240 before its main switch (src/scene.c:749-770).
             d = _copy_text_dir(root_tmp / "talk_normal_print")
             for loc in ("en", "ja", "zh-Hans"):
                 cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
-                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
-                    "[OpenMidRight][LoadFace][FID_Duessel][NormalPrint]Hello[A][X]"
+                cat["strings"]["SCN-CH00-OPEN-01"] = (
+                    "[OpenMidRight][LoadFace][FID_Duessel][NormalPrint]Hello[A][BreakTalk]Done[A][X]"
                 )
                 (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
@@ -1990,11 +1990,12 @@ int main(int argc, char **argv) {
             wr32(core, u + 0x0C, rd32(core, u + 0x0C) | 0x05u);
         }
     }
+    if (boss_x < 0 || boss_y < 0) return 9;
     wr8(core, unit_blue + 0x14, 30); /* pow */
     wr8(core, unit_blue + 0x15, 30); /* skl */
-    uint8_t am_x = rd8(core, unit_blue + 0x10);
-    uint8_t am_y = rd8(core, unit_blue + 0x11);
-    wr8(core, rd32(core, map_rows + (uint32_t)(am_y * 4)) + am_x, 0);
+    int am_x = (int)rd8(core, unit_blue + 0x10);
+    int am_y = (int)rd8(core, unit_blue + 0x11);
+    wr8(core, rd32(core, map_rows + (uint32_t)(am_y * 4)) + (uint32_t)am_x, 0);
     wr8(core, unit_blue + 0x10, (uint8_t)boss_x);
     wr8(core, unit_blue + 0x11, (uint8_t)(boss_y + 2));
     wr8(core, rd32(core, map_rows + (uint32_t)((boss_y + 2) * 4)) + (uint32_t)boss_x, rd8(core, unit_blue + 0x0B));
