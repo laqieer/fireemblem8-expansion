@@ -432,6 +432,15 @@ void EndFace(struct FaceProc* proc) {
         return;
     }
 #endif
+#ifndef FE8_ARCHIVAL_BUILD
+    {
+        int i;
+
+        for (i = 0; i < 8; i++) {
+            proc->banimFaceIds[i] = 0;
+        }
+    }
+#endif
     gFaces[proc->faceSlot] = NULL;
     Proc_End(proc);
 

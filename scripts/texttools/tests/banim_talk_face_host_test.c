@@ -31,6 +31,7 @@ static int sTextDisplaySpeed;
 static int sUseLocalizedFont;
 static int sLastWrapLimit;
 static int sLastDrawnTextX;
+static int sProcFindCalls;
 
 static u8 sBossImg[32] = { 0x11 };
 static u8 sBossMouth[64 * 32];
@@ -197,6 +198,7 @@ ProcPtr Proc_Find(const struct ProcCmd *scr)
 {
     int i;
 
+    sProcFindCalls++;
     for (i = 0; i < 64; i++)
     {
         if (sPoolUsed[i] && sPool[i].base.proc_script == scr)
@@ -207,6 +209,7 @@ ProcPtr Proc_Find(const struct ProcCmd *scr)
 
 void Proc_FindBegin(struct ProcFindIterator *it, const struct ProcCmd *scr)
 {
+    sProcFindCalls++;
     it->script = scr;
     it->count = 0;
     it->proc = NULL;
@@ -1215,14 +1218,23 @@ static void TestMapModePreservesMultiFaceCoexistence(void)
     static const char script[] =
         "\x09\x10\x01\x01"
         "\x0C\x10\x02\x01" "Map" "\x03\x00";
+    static const char banimScript[] =
+        "\x09\x10\x01\x01" "Hit" "\x03\x00";
+    union HostProcSlot *talkSlot;
+    union HostProcSlot *faceSlot;
     int f;
+    int i;
 
     ResetProcPool();
     sBanimActive = 0;
     sHonorTempLock = 1;
     ResetFaces();
+    sProcFindCalls = 0;
     InitTalk(0x80, 2, 0);
-    StartTalk(1, 1, script);
+    /* Non-banim InitTalk / ClearTalkFaceRefs must not scan sProcArray (SetBackground VBlank budget). */
+    CHECK(sProcFindCalls == 0);
+    talkSlot = (union HostProcSlot *)StartTalk(1, 1, script);
+    CHECK(talkSlot != NULL);
 
     for (f = 0; f < 45; f++)
         StepFrame(0);
@@ -1232,6 +1244,29 @@ static void TestMapModePreservesMultiFaceCoexistence(void)
     CHECK(gFaces[1] != NULL && gFaces[1]->faceId == 2);
     CHECK(gFaces[0]->oam2 != gFaces[1]->oam2);
     CHECK(sFaceBodySpriteDraws == 2);
+    /* Non-banim TalkProc payload (+0x2C..+0x3B) must stay completely untouched (0xA5A5). */
+    for (i = 0; i < 8; i++)
+        CHECK(talkSlot->talk.banimFaceIds[i] == 0xA5A5);
+
+    /* In banim mode, EndTalk and EndFace zero banimFaceIds before freeing proc slots. */
+    ResetProcPool();
+    sBanimActive = 1;
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    talkSlot = (union HostProcSlot *)StartTalk(1, 1, banimScript);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
+    faceSlot = (union HostProcSlot *)gFaces[0];
+    CHECK(talkSlot != NULL && faceSlot != NULL);
+    CHECK(talkSlot->talk.banimFaceIds[1] == 1);
+    CHECK(faceSlot->face.banimFaceIds[1] == 1);
+    EndTalk();
+    EndFace(gFaces[0]);
+    for (i = 0; i < 8; i++)
+    {
+        CHECK(talkSlot->talk.banimFaceIds[i] == 0);
+        CHECK(faceSlot->face.banimFaceIds[i] == 0);
+    }
 }
 
 static void TestFaceChangeResetsMouthCountdownImmediately(void)
