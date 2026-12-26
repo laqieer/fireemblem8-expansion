@@ -48,7 +48,7 @@
     {
       "name": "ewram_overlay_0",
       "address": 33554432,
-      "size_bytes": 127486,
+      "size_bytes": 129536,
       "is_overlay": true,
       "region": "ewram"
     },
@@ -148,7 +148,7 @@
     {
       "name": "ewram_overlay_0",
       "address": 33554432,
-      "size_bytes": 127486,
+      "size_bytes": 129536,
       "peak_bytes": 131464,
       "region": "ewram"
     },
@@ -248,7 +248,13 @@
     },
     {
       "name": "__ewram_overlay_0_end",
-      "address": 33681918,
+      "address": 33683968,
+      "expression": ".",
+      "region": "ewram"
+    },
+    {
+      "name": "__gLoadUnitBuffer_end",
+      "address": 33683968,
       "expression": ".",
       "region": "ewram"
     },
@@ -1108,7 +1114,7 @@
         "name": "ewram_overlay_0",
         "type": "NOBITS",
         "address": 33554432,
-        "size_bytes": 127486,
+        "size_bytes": 129536,
         "flags": "WA"
       },
       {
