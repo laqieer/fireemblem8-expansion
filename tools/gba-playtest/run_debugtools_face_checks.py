@@ -506,15 +506,23 @@ def _verify_debug_runtime(
         )
 
     # 5. Prove portrait stepping (+1, +10, -1, -10, -2 wrap to last) and pixel change.
+    def _wrap_ord(delta: int) -> int:
+        return ((initial_ord - 1 + delta) % portrait_count) + 1
+
+    exp_plus_1 = _wrap_ord(1)
+    exp_plus_11 = _wrap_ord(11)
+    exp_plus_10 = _wrap_ord(10)
+    exp_wrap_last = _wrap_ord(-2)
+
     if (
-        p["step-plus-1"]["gDebugToolsFaceViewerProbe+0x14"] != initial_ord + 1
-        or p["step-plus-1"]["gDebugToolsFaceViewerProbe+0x10"] == first_fid
-        or p["step-plus-10"]["gDebugToolsFaceViewerProbe+0x14"] != initial_ord + 11
-        or p["step-minus-1"]["gDebugToolsFaceViewerProbe+0x14"] != initial_ord + 10
+        p["step-plus-1"]["gDebugToolsFaceViewerProbe+0x14"] != exp_plus_1
+        or (exp_plus_1 != initial_ord
+            and p["step-plus-1"]["gDebugToolsFaceViewerProbe+0x10"] == first_fid)
+        or p["step-plus-10"]["gDebugToolsFaceViewerProbe+0x14"] != exp_plus_11
+        or p["step-minus-1"]["gDebugToolsFaceViewerProbe+0x14"] != exp_plus_10
         or p["step-minus-10"]["gDebugToolsFaceViewerProbe+0x14"] != initial_ord
         or p["step-minus-10"]["gDebugToolsFaceViewerProbe+0x10"] != first_fid
-        or p["step-wrap-last"]["gDebugToolsFaceViewerProbe+0x14"]
-        != ((initial_ord - 1 - 2) % portrait_count) + 1
+        or p["step-wrap-last"]["gDebugToolsFaceViewerProbe+0x14"] != exp_wrap_last
     ):
         raise FaceViewerCheckError(
             f"portrait stepping/wraparound failed: "
@@ -524,7 +532,11 @@ def _verify_debug_runtime(
             f"-10={p['step-minus-10']['gDebugToolsFaceViewerProbe+0x14']} "
             f"wrap={p['step-wrap-last']['gDebugToolsFaceViewerProbe+0x14']}"
         )
-    if _region_hash(cps["mouth-talk-restored"], "portrait_box") == _region_hash(cps["step-plus-10"], "portrait_box"):
+    if (
+        exp_plus_11 != initial_ord
+        and _region_hash(cps["mouth-talk-restored"], "portrait_box")
+        == _region_hash(cps["step-plus-10"], "portrait_box")
+    ):
         raise FaceViewerCheckError("R (+10) step did not render a different character portrait")
 
     # 6. Prove clean close via B: PAL_OBJ(8) and shared gLCGRNValue restored byte-for-byte,
