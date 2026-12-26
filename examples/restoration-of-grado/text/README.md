@@ -36,7 +36,11 @@ and without mutating tracked `include/constants/msg.h` or default ROM builds.
   `grado_authored_{ja,zh_hans}.json`, `grado_aliases.json`, and
   `grado_consumers.c` into any caller-owned temporary/build directory
   (reusing the canonical shared `texts/locales/mapping/text_width_contexts.json`
-  for `#375` renderer width policy).
+for `#375` renderer width policy), including single-slot `FaceConfig_FightEvent`
+(`[ClearFace]` before switching speakers) and `banim` combatant side
+(`[OpenMidLeft]` for `EKR_POS_L` enemies, `[OpenMidRight]` for `EKR_POS_R`
+player/ally combatants) enforcement across all `gBattleTalkList` and
+`gDefeatTalkList` segments.
 
 ## Boundaries and non-goals
 

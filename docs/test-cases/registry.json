@@ -139,7 +139,8 @@
       "required_cases": [
         "TC-GRADO-NARRATIVE-001",
         "TC-GRADO-GOAL-WIDTH-001",
-        "TC-GRADO-TEXT-CONSISTENCY-001"
+        "TC-GRADO-TEXT-CONSISTENCY-001",
+        "TC-GRADO-BATTLE-FACE-001"
       ]
     },
     {
@@ -8086,6 +8087,43 @@
         {
           "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v",
           "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-BATTLE-FACE-001",
+      "title": "Keep in-battle FightEvent conversations single-portrait with matching mouth frames and combatant sides",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/640"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-battle-face-001-keep-in-battle-fightevent-conversations-single-portrait-with-matching-mouth-frames-and-combatant-sides",
+      "profiles": [
+        "Modern host-native src/scene.c + src/face.c consumer build (-DMODERN=1, with -DFE8_ARCHIVAL_BUILD=1 and map-mode negative controls)",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
+      ],
+      "purpose": "Prevent duplicated portraits and cross-speaker FaceMouth_Loop DMA overwrites in single-VRAM-slot FightEvent battle/defeat conversations across both the core framework engine and all 95 Restoration of Grado battle/defeat segments.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
+      "actions": "Run test_banim_talk_single_face_eviction_and_reload, adapter.py validate, adapter.py check-release, test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides, build the primary 32 MiB Grado release ROM, and run GradoNarrativeLiveBattleFaceTests in headless libmGBA.",
+      "expected_result": "src/scene.c evicts prior banim talk faces before loading and reloads evicted speaker IDs when switching back without [LoadFace], with zero EWRAM/IWRAM/overlay size growth; all 95 Grado battle/defeat segments enforce <=1 active face and banim combatant sides (OpenMidLeft for EKR_POS_L enemies, OpenMidRight for EKR_POS_R allies); and live headless libmGBA CH-00 zh-Hans boss battle and defeat conversations render FID_ONeill alone at x=32 then FID_Amelia alone at x=208 with 24/24 talking frames matching FID_Amelia.imgMouth and 0 frames contaminated by FID_ONeill.imgMouth.",
+      "negative_control": "Map-mode (IsBattleDeamonActive() == 0) preserves concurrent multi-portrait loading in distinct gDefaultFaceConfig slots; -DFE8_ARCHIVAL_BUILD=1 reproduces pre-fix dual-FaceProc occupancy and boss-mouth DMA overwrite; and omitting [ClearFace], pre-loading two portraits, or reversing combatant sides in any Grado battle/defeat segment fails adapter.py validate.",
+      "interactions": "Guarded under #ifndef FE8_ARCHIVAL_BUILD using gProcScr_Talk's existing struct Proc body (0 RAM bytes added) and project-scoped Grado catalogs with zero new CJK glyphs and no compile-time flag.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Temporary build and unittest sandboxes are deleted automatically on teardown.",
+      "limitations": "Automated checks assert exact FaceProc occupancy, screen coordinates/flip flags, OBJ palette 3, and 2D OBJ VRAM mouth tile bytes under live ARM7TDMI emulation.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_banim_talk_single_face_eviction_and_reload -v",
+          "evidence": "scripts/texttools/tests/banim_talk_face_host_test.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveBattleFaceTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
         }
       ]
     }

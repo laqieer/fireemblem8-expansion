@@ -392,14 +392,14 @@ class GradoNarrativeHostTests(unittest.TestCase):
             # English [TAB] emits native 0x81 0x40 matching tokenize_payload(..., native_english=True).
             d = _copy_text_dir(root_tmp / "en_tab_spacing")
             cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
-            cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenFarLeft][LoadFace][FID_Duessel][TAB]Hello[A][X]"
+            cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenMidRight][LoadFace][FID_Duessel][TAB]Hello[A][X]"
             (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # Unsupported internal [.] (0x1F) in Talk must be rejected (use [....]..[.......]).
             d = _copy_text_dir(root_tmp / "talk_dot_pause")
             cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
-            cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenFarLeft][LoadFace][FID_Duessel]Wait.[.]Go.[A][X]"
+            cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenMidRight][LoadFace][FID_Duessel]Wait.[.]Go.[A][X]"
             (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, r"0x1F|unsupported.*control"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
@@ -609,7 +609,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             for loc in ("en", "ja", "zh-Hans"):
                 cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
                 cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
-                    "[OpenFarLeft][LoadFace][FID_Duessel][NormalPrint]Hello[A][X]"
+                    "[OpenMidRight][LoadFace][FID_Duessel][NormalPrint]Hello[A][X]"
                 )
                 (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
@@ -745,6 +745,76 @@ class GradoNarrativeHostTests(unittest.TestCase):
                     break
             (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "must declare max_width_px=64"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+    def test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides(self):
+        """TC-GRADO-BATTLE-FACE-001: all 95 battle/defeat segments enforce <=1 loaded face and banim sides (#640)."""
+        GradoNarrativeError = self.adapter.GradoNarrativeError
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        battle_macros = info["battle_talk_macros"]
+        self.assertEqual(len(battle_macros), 95)
+        cats = info["catalogs"]
+
+        # Verify CH-00 boss battle & defeat quotes place Boss on OpenMidLeft, clear face, then Amelia on OpenMidRight.
+        for seg_id in ("SCN-CH00-BATTLE-RAIDER.AMELIA", "SCN-CH00-END-01.PART1"):
+            for loc in ("en", "ja", "zh-Hans"):
+                val = cats[loc][seg_id]
+                self.assertTrue(val.startswith("[OpenMidLeft][LoadFace][FID_ONeill]"), (loc, seg_id, val))
+                self.assertIn("[A][ClearFace][OpenMidRight][LoadFace][FID_Amelia]", val, (loc, seg_id, val))
+
+        with tempfile.TemporaryDirectory(prefix="grado-battle-face-neg-") as tmp:
+            root_tmp = Path(tmp)
+
+            # 1. Pre-fix missing [ClearFace] on CH-00 boss battle quote fails closed.
+            d = _copy_text_dir(root_tmp / "missing_clear_battle")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.AMELIA"] = (
+                    "[OpenMidLeft][LoadFace][FID_ONeill]Stand![A]"
+                    "[OpenMidRight][LoadFace][FID_Amelia]Never![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 1 physical FightEvent face slot"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 2. Pre-fix upfront dual-[LoadFace] on M5/M6 battle quote fails closed.
+            d = _copy_text_dir(root_tmp / "upfront_dual_battle")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CHFINAL-BATTLE-DREAM-AMELIA"] = (
+                    "[OpenMidRight][LoadFace][FID_Amelia]"
+                    "[OpenMidLeft][LoadFace][FID_GradoDream]Dream![A][OpenMidRight]Tomorrow![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 1 physical FightEvent face slot"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 3. Missing [ClearFace] on indirect gDefeatTalkList EventScr segment fails closed.
+            d = _copy_text_dir(root_tmp / "missing_clear_retreat_eventscr")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH02-RETREAT-DUESSEL"] = (
+                    "[OpenMidRight][LoadFace][FID_Duessel]Orders![A]"
+                    "[OpenMidLeft][LoadFace][FID_GradoIngrid]Understood![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 1 physical FightEvent face slot"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 4. Reversing enemy/player banim combatant sides fails closed even when [ClearFace] is present.
+            d = _copy_text_dir(root_tmp / "reversed_banim_sides")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.AMELIA"] = (
+                    "[OpenMidRight][LoadFace][FID_ONeill]Stand![A][ClearFace]"
+                    "[OpenMidLeft][LoadFace][FID_Amelia]Never![A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"must use slot 1 \(\[OpenMidLeft\]\) to match banim combatant side"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
 
@@ -1078,12 +1148,12 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
                 ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),
                 ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂愿望的残响，[NL]并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……我们仍可以用[NL]活下去的方式回应这份记忆。[A][X]", "inconsistent translation '里昂'"),
-                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidRight][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
+                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
                 ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
                 ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
                 ("ja_reva_drift", "ja", "UI-NOTICE-SCN-CH01-TALK-REVA", "レヴァが仲間になった。[X]", "inconsistent translation 'レヴァ'"),
                 ("ja_roderich_drift", "ja", "SCN-CH17-END-01", "五将の幻影は霧散した。[NL]ロデリヒは制憲議場へ向かう。[A][X]", "inconsistent translation 'ロデリヒ'"),
-                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidRight][LoadFace][FID_GradoBaldric]バルドリック：降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
+                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリック：降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
                 ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", "[OpenMidLeft][LoadFace][FID_Knoll]サレハとユアンも裂け目の調査に[NL]駆けつけてくれたか。[A][OpenRight][LoadFace][FID_Saleh]あの影はリオン王子ではない。[NL]本体を討ち、召喚を断つのだ！[A][X]", "inconsistent translation 'サレハ'"),
             ]
             for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
@@ -1571,6 +1641,414 @@ class GradoNarrativeLiveGoalWindowTests(unittest.TestCase):
             buggy_mask = _render_mask("击破护旗首领")
             self.assertEqual(live_mask, expected_mask, "live CH-00 zh-Hans Goal Window VRAM != '击破护旗队长'")
             self.assertNotEqual(live_mask, buggy_mask, "live CH-00 zh-Hans Goal Window still renders '击破护旗首领'")
+
+
+_LIVE_BATTLE_FACE_LIBMGBA_PROBE_C = r"""
+#include <mgba/core/core.h>
+#include <mgba/core/log.h>
+#include <mgba/gba/interface.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void NullLog(struct mLogger *l, int c, enum mLogLevel lv, const char *f, va_list a) {
+    (void)l; (void)c; (void)lv; (void)f; (void)a;
+}
+static struct mLogger gNullLogger = { .log = NullLog };
+static uint32_t gFB[240 * 160];
+
+enum {
+    KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3,
+    KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5, KEY_UP = 1 << 6, KEY_DOWN = 1 << 7,
+};
+
+static uint8_t rd8(struct mCore *c, uint32_t a) { return (uint8_t)c->busRead8(c, a); }
+static uint16_t rd16(struct mCore *c, uint32_t a) { return (uint16_t)c->busRead16(c, a); }
+static uint32_t rd32(struct mCore *c, uint32_t a) { return (uint32_t)c->busRead32(c, a); }
+static void wr8(struct mCore *c, uint32_t a, uint8_t v) { c->busWrite8(c, a, v); }
+static void wr32(struct mCore *c, uint32_t a, uint32_t v) { c->busWrite32(c, a, v); }
+
+static uint32_t find_proc(struct mCore *c, uint32_t proc_array, uint32_t scr) {
+    for (int i = 0; i < 64; i++) {
+        uint32_t p = proc_array + (uint32_t)(i * 0x6C);
+        if (rd32(c, p) == scr) return p;
+    }
+    return 0;
+}
+
+static void step(struct mCore *c, uint32_t k, int n) {
+    c->setKeys(c, k);
+    for (int i = 0; i < n; i++) c->runFrame(c);
+    c->setKeys(c, 0);
+}
+
+/* Match 2D OBJ VRAM mouth tiles at tile 0x5C (0x06010B80 top 4 tiles + 0x06010F80 bottom 4 tiles)
+ * against any of the 6 8-tile (256-byte) frames in portrait_data[fid - 1].imgMouth (offset +12). */
+static int match_mouth_frame(struct mCore *c, uint32_t img_mouth) {
+    static const int offsets[6] = { 0, 8, 16, 24, 32, 40 };
+    for (int f = 0; f < 6; f++) {
+        uint32_t base = img_mouth + (uint32_t)(offsets[f] * 32);
+        int ok = 1;
+        for (int b = 0; b < 128; b++) {
+            if (rd8(c, 0x06010B80u + (uint32_t)b) != rd8(c, base + (uint32_t)b) ||
+                rd8(c, 0x06010F80u + (uint32_t)b) != rd8(c, base + 128u + (uint32_t)b)) {
+                ok = 0;
+                break;
+            }
+        }
+        if (ok) return offsets[f];
+    }
+    return -1;
+}
+
+static int count_active_faces(struct mCore *c, uint32_t gFaces, uint32_t *sole_face_out) {
+    int count = 0;
+    uint32_t sole = 0;
+    for (int i = 0; i < 4; i++) {
+        uint32_t fp = rd32(c, gFaces + (uint32_t)(i * 4));
+        if (fp != 0) {
+            count++;
+            sole = fp;
+        }
+    }
+    if (sole_face_out) *sole_face_out = sole;
+    return count;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 12) return 2;
+    const char *rom_path = argv[1];
+    uint32_t proc_array = strtoul(argv[2], NULL, 0);
+    uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
+    uint32_t player_phase_scr = strtoul(argv[4], NULL, 0);
+    uint32_t talk_scr = strtoul(argv[5], NULL, 0);
+    uint32_t unit_blue = strtoul(argv[6], NULL, 0);
+    uint32_t unit_red = strtoul(argv[7], NULL, 0);
+    uint32_t gFaces = strtoul(argv[8], NULL, 0);
+    uint32_t bdeamon = strtoul(argv[9], NULL, 0);
+    uint32_t portrait_data = strtoul(argv[10], NULL, 0);
+    uint32_t bm_map_unit = strtoul(argv[11], NULL, 0);
+    const char *fb_out = (argc >= 13) ? argv[12] : "";
+
+    mLogSetDefaultLogger(&gNullLogger);
+    struct mCore *core = mCoreFind(rom_path);
+    if (!core) return 3;
+    core->init(core);
+    mCoreInitConfig(core, NULL);
+    core->setVideoBuffer(core, gFB, 240);
+    if (!mCoreLoadFile(core, rom_path)) return 4;
+    core->reset(core);
+
+    /* Boot CH-00 in zh-Hans (2 DOWN presses at locale selector). */
+    static const struct { int s, e; uint32_t k; } boot[] = {
+        { 90, 95, KEY_A }, { 155, 160, KEY_START }, { 220, 225, KEY_A },
+        { 285, 290, KEY_START }, { 650, 656, KEY_DOWN }, { 675, 681, KEY_DOWN },
+        { 700, 706, KEY_A }, { 950, 956, KEY_START }, { 1080, 1086, KEY_A },
+        { 1200, 1206, KEY_A }, { 1300, 1306, KEY_DOWN }, { 1340, 1346, KEY_A },
+        { 1450, 1456, KEY_A }, { 1850, 1856, KEY_START }, { 1990, 1996, KEY_START },
+    };
+    for (int f = 0; f < 2350; f++) {
+        uint32_t k = 0;
+        for (size_t i = 0; i < sizeof(boot)/sizeof(boot[0]); i++)
+            if (f >= boot[i].s && f <= boot[i].e) k |= boot[i].k;
+        core->setKeys(core, k);
+        core->runFrame(core);
+    }
+    core->setKeys(core, 0);
+
+    for (int s = 0; s < 60; s++) {
+        if (rd8(core, gPlaySt + 0x0E) == 0 && rd16(core, gPlaySt + 0x10) >= 1 &&
+            find_proc(core, proc_array, player_phase_scr) != 0) break;
+        step(core, KEY_A, 5);
+        step(core, 0, 65);
+    }
+    step(core, 0, 30);
+
+    /* Isolate Boss Raider (0x68) at 1 HP and boost Amelia's Str/Skl so both battle quote
+     * (SCN-CH00-BATTLE-RAIDER.AMELIA) and defeat quote (SCN-CH00-END-01.PART1) fire in banim. */
+    int boss_x = -1, boss_y = -1;
+    uint32_t map_rows = rd32(core, bm_map_unit);
+    for (int i = 0; i < 50; i++) {
+        uint32_t u = unit_red + (uint32_t)(i * 0x48);
+        uint32_t pchar = rd32(core, u + 0x00);
+        if (pchar == 0) continue;
+        uint8_t ux = rd8(core, u + 0x10);
+        uint8_t uy = rd8(core, u + 0x11);
+        if (rd8(core, pchar + 0x04) == 0x68) {
+            boss_x = ux;
+            boss_y = uy;
+            wr8(core, u + 0x13, 1); /* curHP = 1 */
+        } else {
+            uint32_t row_ptr = rd32(core, map_rows + (uint32_t)(uy * 4));
+            wr8(core, row_ptr + ux, 0);
+            wr32(core, u + 0x0C, rd32(core, u + 0x0C) | 0x05u);
+        }
+    }
+    wr8(core, unit_blue + 0x14, 30); /* pow */
+    wr8(core, unit_blue + 0x15, 30); /* skl */
+    uint8_t am_x = rd8(core, unit_blue + 0x10);
+    uint8_t am_y = rd8(core, unit_blue + 0x11);
+    wr8(core, rd32(core, map_rows + (uint32_t)(am_y * 4)) + am_x, 0);
+    wr8(core, unit_blue + 0x10, (uint8_t)boss_x);
+    wr8(core, unit_blue + 0x11, (uint8_t)(boss_y + 2));
+    wr8(core, rd32(core, map_rows + (uint32_t)((boss_y + 2) * 4)) + (uint32_t)boss_x, rd8(core, unit_blue + 0x0B));
+
+    while (am_x < boss_x) { step(core, KEY_RIGHT, 2); step(core, 0, 6); am_x++; }
+    while (am_x > boss_x) { step(core, KEY_LEFT, 2); step(core, 0, 6); am_x--; }
+    while (am_y > boss_y + 2) { step(core, KEY_UP, 2); step(core, 0, 6); am_y--; }
+    while (am_y < boss_y + 2) { step(core, KEY_DOWN, 2); step(core, 0, 6); am_y++; }
+    step(core, 0, 15);
+
+    step(core, KEY_A, 4); step(core, 0, 20);
+    step(core, KEY_UP, 4); step(core, 0, 20);
+    step(core, KEY_A, 4); step(core, 0, 25);
+    step(core, KEY_A, 4); step(core, 0, 25);
+    step(core, KEY_A, 4); step(core, 0, 25);
+    step(core, KEY_A, 4);
+
+    uint32_t oneill_mouth = rd32(core, portrait_data + (uint32_t)((48 - 1) * 28 + 12));
+    uint32_t amelia_mouth = rd32(core, portrait_data + (uint32_t)((25 - 1) * 28 + 12));
+    uint32_t amelia_pal = rd32(core, portrait_data + (uint32_t)((25 - 1) * 28 + 8));
+
+    /* 1. Battle quote Part 1 (Boss Raider FID_ONeill == 48 on OpenMidLeft x=32). */
+    int found_bq = 0;
+    for (int f = 0; f < 400; f++) {
+        step(core, 0, 1);
+        if (rd32(core, bdeamon) == 1 && find_proc(core, proc_array, talk_scr) != 0) {
+            found_bq = 1;
+            break;
+        }
+    }
+    if (!found_bq) return 10;
+    step(core, 0, 35);
+    uint32_t bq1_face = 0;
+    int bq1_count = count_active_faces(core, gFaces, &bq1_face);
+    int bq1_fid = bq1_face ? rd16(core, bq1_face + 0x3E) : -1;
+    int bq1_x = bq1_face ? (int16_t)rd16(core, bq1_face + 0x34) : -1;
+    int bq1_flip = bq1_face ? (int)(rd32(core, bq1_face + 0x30) & 1u) : -1;
+    int bq1_mouth = match_mouth_frame(core, oneill_mouth);
+
+    /* Finish Boss line, press A -> [ClearFace] (16f) -> [OpenMidRight][LoadFace][FID_Amelia] -> Amelia talking! */
+    step(core, 0, 130);
+    step(core, KEY_A, 4);
+    step(core, 0, 32);
+
+    int max_bq2_faces = 0;
+    int amelia_frames_ok = 0;
+    int oneill_contaminations = 0;
+    uint32_t seen_mouth_mask = 0;
+    int bq2_fid = -1, bq2_x = -1, bq2_flip = -1;
+    for (int f = 0; f < 24; f++) {
+        step(core, 0, 1);
+        uint32_t fp = 0;
+        int cnt = count_active_faces(core, gFaces, &fp);
+        if (cnt > max_bq2_faces) max_bq2_faces = cnt;
+        if (cnt == 1 && fp != 0) {
+            bq2_fid = rd16(core, fp + 0x3E);
+            bq2_x = (int16_t)rd16(core, fp + 0x34);
+            bq2_flip = (int)(rd32(core, fp + 0x30) & 1u);
+        }
+        int am_m = match_mouth_frame(core, amelia_mouth);
+        int on_m = match_mouth_frame(core, oneill_mouth);
+        if (am_m >= 0) {
+            amelia_frames_ok++;
+            seen_mouth_mask |= (1u << (am_m / 8));
+        }
+        if (on_m >= 0) oneill_contaminations++;
+    }
+    int pal3_matches_amelia = 1;
+    for (int b = 0; b < 32; b++) {
+        if (rd8(core, 0x05000260u + (uint32_t)b) != rd8(core, amelia_pal + (uint32_t)b)) {
+            pal3_matches_amelia = 0;
+            break;
+        }
+    }
+    if (fb_out[0] != '\0') {
+        FILE *out = fopen(fb_out, "wb");
+        if (out) { fwrite(gFB, 4, 240 * 160, out); fclose(out); }
+    }
+
+    /* Dismiss Amelia's battle quote line so combat strike kills Boss Raider and triggers SCN-CH00-END-01.PART1! */
+    step(core, 0, 120);
+    step(core, KEY_A, 4);
+    for (int f = 0; f < 120; f++) {
+        step(core, 0, 1);
+        if (find_proc(core, proc_array, talk_scr) == 0) break;
+    }
+
+    int found_dq = 0;
+    for (int f = 0; f < 600; f++) {
+        step(core, 0, 1);
+        if (rd32(core, bdeamon) == 1 && find_proc(core, proc_array, talk_scr) != 0) {
+            found_dq = 1;
+            break;
+        }
+    }
+    if (!found_dq) return 11;
+    step(core, 0, 35);
+    uint32_t dq1_face = 0;
+    int dq1_count = count_active_faces(core, gFaces, &dq1_face);
+    int dq1_fid = dq1_face ? rd16(core, dq1_face + 0x3E) : -1;
+    int dq1_x = dq1_face ? (int16_t)rd16(core, dq1_face + 0x34) : -1;
+
+    step(core, 0, 120);
+    step(core, KEY_A, 4);
+    step(core, 0, 35);
+    uint32_t dq2_face = 0;
+    int dq2_count = count_active_faces(core, gFaces, &dq2_face);
+    int dq2_fid = dq2_face ? rd16(core, dq2_face + 0x3E) : -1;
+    int dq2_x = dq2_face ? (int16_t)rd16(core, dq2_face + 0x34) : -1;
+    int dq2_amelia_mouth = match_mouth_frame(core, amelia_mouth);
+    int dq2_oneill_mouth = match_mouth_frame(core, oneill_mouth);
+
+    int distinct_mouth_frames = 0;
+    for (int bit = 0; bit < 8; bit++) if ((seen_mouth_mask >> bit) & 1u) distinct_mouth_frames++;
+
+    printf("{\"bq1_count\": %d, \"bq1_fid\": %d, \"bq1_x\": %d, \"bq1_flip\": %d, \"bq1_mouth\": %d, "
+           "\"max_bq2_faces\": %d, \"bq2_fid\": %d, \"bq2_x\": %d, \"bq2_flip\": %d, "
+           "\"amelia_frames_ok\": %d, \"oneill_contaminations\": %d, \"distinct_mouth_frames\": %d, "
+           "\"pal3_matches_amelia\": %d, "
+           "\"dq1_count\": %d, \"dq1_fid\": %d, \"dq1_x\": %d, "
+           "\"dq2_count\": %d, \"dq2_fid\": %d, \"dq2_x\": %d, "
+           "\"dq2_amelia_mouth\": %d, \"dq2_oneill_mouth\": %d}\n",
+           bq1_count, bq1_fid, bq1_x, bq1_flip, bq1_mouth,
+           max_bq2_faces, bq2_fid, bq2_x, bq2_flip,
+           amelia_frames_ok, oneill_contaminations, distinct_mouth_frames,
+           pal3_matches_amelia,
+           dq1_count, dq1_fid, dq1_x,
+           dq2_count, dq2_fid, dq2_x,
+           dq2_amelia_mouth, dq2_oneill_mouth);
+    core->deinit(core);
+    return 0;
+}
+"""
+
+
+class GradoNarrativeLiveBattleFaceTests(unittest.TestCase):
+    """Live headless libmGBA verification of CH-00 zh-Hans boss battle & defeat portraits (#640)."""
+
+    def test_ch00_zh_hans_boss_battle_and_defeat_conversations_render_single_face_and_matching_mouth(self):
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM", "0") == "1"
+        if not _DEFAULT_PRIMARY_ROM.is_file() or not _DEFAULT_PRIMARY_ELF.is_file():
+            if require_live:
+                self.fail(
+                    f"GRADO_REQUIRE_LIVE_ROM=1 but primary ROM/ELF missing: {_DEFAULT_PRIMARY_ROM}"
+                )
+            self.skipTest("primary Restoration of Grado release ROM/ELF not built")
+        if shutil.which("gcc") is None or shutil.which("arm-none-eabi-nm") is None:
+            if require_live:
+                self.fail("gcc and arm-none-eabi-nm are required for live battle face probe")
+            self.skipTest("gcc or arm-none-eabi-nm unavailable")
+
+        nm_out = subprocess.check_output(
+            ["arm-none-eabi-nm", str(_DEFAULT_PRIMARY_ELF)],
+            text=True,
+        )
+        syms: dict[str, int] = {}
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                syms[parts[2]] = int(parts[0], 16)
+        for sym in (
+            "sProcArray",
+            "gPlaySt",
+            "gProcScr_PlayerPhase",
+            "gProcScr_Talk",
+            "gUnitArrayBlue",
+            "gUnitArrayRed",
+            "gFaces",
+            "gBattleDeamonActive",
+            "portrait_data",
+            "gBmMapUnit",
+        ):
+            self.assertIn(sym, syms, f"missing ELF symbol {sym}")
+
+        work_root = ROOT / "build"
+        work_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work_root, prefix="grado-battle-face-mgba-") as td_s:
+            td = Path(td_s)
+            src_c = td / "battle_face_probe.c"
+            exe = td / "battle_face_probe"
+            fb_raw = td / "ch00_battle_amelia.rgba32"
+            src_c.write_text(_LIVE_BATTLE_FACE_LIBMGBA_PROBE_C, encoding="utf-8")
+            cc = subprocess.run(
+                ["gcc", "-O2", str(src_c), "-lmgba", "-o", str(exe)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cc.returncode != 0:
+                if require_live:
+                    self.fail(f"failed to compile libmGBA battle face probe:\n{cc.stderr}")
+                self.skipTest(f"libmGBA unavailable: {cc.stderr.strip()}")
+
+            res = subprocess.run(
+                [
+                    str(exe),
+                    str(_DEFAULT_PRIMARY_ROM),
+                    hex(syms["sProcArray"]),
+                    hex(syms["gPlaySt"]),
+                    hex(syms["gProcScr_PlayerPhase"]),
+                    hex(syms["gProcScr_Talk"]),
+                    hex(syms["gUnitArrayBlue"]),
+                    hex(syms["gUnitArrayRed"]),
+                    hex(syms["gFaces"]),
+                    hex(syms["gBattleDeamonActive"]),
+                    hex(syms["portrait_data"]),
+                    hex(syms["gBmMapUnit"]),
+                    str(fb_raw),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"probe failed (rc={res.returncode}):\n{res.stderr}\n{res.stdout}")
+            report = json.loads(res.stdout)
+
+            # 1. SCN-CH00-BATTLE-RAIDER.AMELIA Part 1: Boss Raider (FID_ONeill == 48) alone on OpenMidLeft (x=32, flipped).
+            self.assertEqual(report["bq1_count"], 1)
+            self.assertEqual(report["bq1_fid"], 48)
+            self.assertEqual(report["bq1_x"], 32)
+            self.assertEqual(report["bq1_flip"], 1)
+            self.assertGreaterEqual(report["bq1_mouth"], 0)
+
+            # 2. SCN-CH00-BATTLE-RAIDER.AMELIA Part 2: Amelia (FID_Amelia == 25) alone on OpenMidRight (x=208, unflipped),
+            #    zero duplicate faces, OBJ palette 3 == FID_Amelia.pal, and 24/24 talking frames match Amelia's animated mouth!
+            self.assertEqual(report["max_bq2_faces"], 1)
+            self.assertEqual(report["bq2_fid"], 25)
+            self.assertEqual(report["bq2_x"], 208)
+            self.assertEqual(report["bq2_flip"], 0)
+            self.assertEqual(report["amelia_frames_ok"], 24)
+            self.assertEqual(report["oneill_contaminations"], 0)
+            self.assertGreaterEqual(report["distinct_mouth_frames"], 2)
+            self.assertEqual(report["pal3_matches_amelia"], 1)
+
+            # 3. SCN-CH00-END-01.PART1 (Boss Defeat): O'Neill alone at x=32 -> [ClearFace] -> Amelia alone at x=208!
+            self.assertEqual(report["dq1_count"], 1)
+            self.assertEqual(report["dq1_fid"], 48)
+            self.assertEqual(report["dq1_x"], 32)
+            self.assertEqual(report["dq2_count"], 1)
+            self.assertEqual(report["dq2_fid"], 25)
+            self.assertEqual(report["dq2_x"], 208)
+            self.assertGreaterEqual(report["dq2_amelia_mouth"], 0)
+            self.assertEqual(report["dq2_oneill_mouth"], -1)
+
+            screenshot_out = os.environ.get("GRADO_BATTLE_SCREENSHOT_OUT", "").strip()
+            if screenshot_out:
+                from PIL import Image
+
+                raw = fb_raw.read_bytes()
+                self.assertEqual(len(raw), 240 * 160 * 4)
+                rgb = bytearray(240 * 160 * 3)
+                rgb[0::3] = raw[0::4]
+                rgb[1::3] = raw[1::4]
+                rgb[2::3] = raw[2::4]
+                out_path = Path(screenshot_out)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                Image.frombytes("RGB", (240, 160), bytes(rgb)).save(out_path)
 
 
 if __name__ == "__main__":

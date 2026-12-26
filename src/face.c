@@ -418,6 +418,11 @@ struct FaceProc* StartFace(int slot, int fid, int x, int y, int disp) {
 
 //! FE8U = 0x08005738
 void EndFace(struct FaceProc* proc) {
+#if !defined(FE8_ARCHIVAL_BUILD) || defined(FE8_TEXT_CONSUMER_HOST_TEST)
+    if (proc == NULL) {
+        return;
+    }
+#endif
     gFaces[proc->faceSlot] = NULL;
     Proc_End(proc);
 
@@ -452,6 +457,11 @@ int SetFaceDisplayBitsById(int slot, int disp) {
 
 //! FE8U = 0x080057A4
 int GetFaceDisplayBits(struct FaceProc* proc) {
+#if !defined(FE8_ARCHIVAL_BUILD) || defined(FE8_TEXT_CONSUMER_HOST_TEST)
+    if (proc == NULL) {
+        return 0;
+    }
+#endif
     return proc->displayBits;
 }
 
@@ -1264,6 +1274,12 @@ void FaceBlink_WinkLoop(struct FaceBlinkProc* proc) {
 void SetFaceBlinkControl(struct FaceProc* proc, int blinkControl) {
     struct FaceBlinkProc* blinkProc;
 
+#ifndef FE8_ARCHIVAL_BUILD
+    if (proc == NULL || proc->pBlinkProc == NULL) {
+        return;
+    }
+#endif
+
     if (blinkControl == 0) {
         blinkControl = proc->pFaceInfo->blinkKind;
     }
@@ -1306,6 +1322,11 @@ int FaceBlinkProc_GenBlinkInterval(struct FaceBlinkProc* proc) {
 
 //! FE8U = 0x080064D4
 void SetFaceEyeControl(struct FaceProc* proc, int unk) {
+#ifndef FE8_ARCHIVAL_BUILD
+    if (proc == NULL || proc->pBlinkProc == NULL) {
+        return;
+    }
+#endif
     proc->pBlinkProc->unk_32 = unk;
     return;
 }
@@ -1430,6 +1451,9 @@ void FaceChange_Finish(struct UnkFaceProc* proc) {
     }
 
     if (proc->pFaceProc->unk_44) {
+#ifndef FE8_ARCHIVAL_BUILD
+        ((struct FaceBlinkProc *)proc->pFaceProc->unk_44)->unk_32 = 0;
+#endif
         TryUnlockProc(proc->pFaceProc->unk_44);
     }
 

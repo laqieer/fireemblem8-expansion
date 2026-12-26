@@ -493,6 +493,68 @@ class TextConsumerNativeTests(unittest.TestCase):
         self._run_goal_display_clamp_host_test("modern", modern=True)
         self._run_goal_display_clamp_host_test("archival", modern=False)
 
+    def _run_banim_talk_face_host_test(self, mode_name: str, archival: bool):
+        common = [
+            "cc",
+            "-std=gnu89",
+            "-Wall",
+            "-Wextra",
+            "-Werror=implicit-function-declaration",
+            "-Werror=declaration-after-statement",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-address-of-packed-member",
+            "-Wno-unused-parameter",
+            "-no-pie",
+            "-funsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DMODERN=1",
+            "-DNONMATCHING=1",
+            "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+            "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
+            "-I",
+            ROOT / "include",
+        ]
+        if archival:
+            common.append("-DFE8_ARCHIVAL_BUILD=1")
+
+        objects = []
+        for source in ("face.c", "scene.c", "text_utf8.c"):
+            output = BUILD_DIR / f"{Path(source).stem}.banim_face.{mode_name}.o"
+            self._run(
+                common
+                + [
+                    "-c",
+                    ROOT / "src" / source,
+                    "-o",
+                    output,
+                ]
+            )
+            objects.append(output)
+
+        binary = BUILD_DIR / f"banim_talk_face_host_test_{mode_name}"
+        self._run(
+            common
+            + [
+                TEST_DIR / "banim_talk_face_host_test.c",
+            ]
+            + objects
+            + [
+                "-Wl,--gc-sections",
+                "-o",
+                binary,
+            ]
+        )
+        result = self._run([binary])
+        self.assertEqual(
+            result.stdout.strip(), "banim_talk_face_host_test: ok"
+        )
+
+    def test_banim_talk_single_face_eviction_and_reload(self):
+        self._run_banim_talk_face_host_test("modern", archival=False)
+        self._run_banim_talk_face_host_test("archival", archival=True)
+
 
 if __name__ == "__main__":
     unittest.main()

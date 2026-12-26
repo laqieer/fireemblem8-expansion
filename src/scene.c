@@ -373,8 +373,89 @@ void SetInitTalkTextFont(void) {
     return;
 }
 
+#ifndef FE8_ARCHIVAL_BUILD
+struct TalkProc
+{
+    PROC_HEADER;
+    u16 banimFaceIds[8];
+};
+
+typedef char TalkProcFitsInProc[(sizeof(struct TalkProc) <= sizeof(struct Proc)) ? 1 : -1];
+
+static void CancelPendingBanimFaceEnds(void)
+{
+    struct ProcFindIterator it;
+    struct DeleteFaceProc * delProc;
+
+    for (;;)
+    {
+        Proc_FindBegin(&it, gProcScr_FaceEndIn8Frames);
+        delProc = (struct DeleteFaceProc *)Proc_FindNext(&it);
+        if (delProc == NULL)
+            break;
+
+        if (delProc->target != NULL)
+        {
+            int i;
+            struct FaceProc * target = delProc->target;
+
+            delProc->target = NULL;
+            for (i = 0; i < 8; i++)
+            {
+                if (sTalkState->faces[i] == target)
+                    sTalkState->faces[i] = NULL;
+            }
+            EndFace(target);
+        }
+        Proc_End(delProc);
+    }
+}
+
+static void EvictOtherBanimTalkFaces(int keepSlot)
+{
+    int i;
+
+    CancelPendingBanimFaceEnds();
+
+    for (i = 0; i < 8; i++)
+    {
+        if (i == keepSlot || sTalkState->faces[i] == NULL)
+            continue;
+
+        if (sTalkState->speakingFaceSlot == i)
+            ClearTalkBubble();
+
+        EndFace(sTalkState->faces[i]);
+        sTalkState->faces[i] = NULL;
+    }
+}
+
+static void ReloadBanimTalkFace(ProcPtr proc, int slot, int faceId)
+{
+    int faceDisp = 0;
+
+    SetupFaceGfxDataInBanim();
+    EvictOtherBanimTalkFaces(slot);
+
+    if (GetTalkFaceHPos(slot) <= 14)
+        faceDisp |= FACE_DISP_FLIPPED;
+
+    sTalkState->faces[slot] = StartFaceAuto(faceId, GetTalkFaceHPos(slot) * 8, 80, faceDisp);
+    if (sTalkState->faces[slot] != NULL)
+    {
+        StartFaceFadeIn(sTalkState->faces[slot]);
+        SetTalkFaceLayer(slot, CheckTalkFlag(TALK_FLAG_4));
+        StartTemporaryLock(proc, 8);
+    }
+}
+#endif
+
 //! FE8U = 0x0800698C
 ProcPtr StartTalkExt(int x, int y, const char* str, ProcPtr parent) {
+#ifndef FE8_ARCHIVAL_BUILD
+    struct TalkProc* talkProc;
+    int i;
+#endif
     sTalkState->xText = x;
     sTalkState->yText = y;
 
@@ -403,11 +484,25 @@ ProcPtr StartTalkExt(int x, int y, const char* str, ProcPtr parent) {
 
     sTalkState->activeWidth = Div(GetStrTalkLen(sTalkState->str, 0) + 7, 8) + 2;
 
+#ifndef FE8_ARCHIVAL_BUILD
+    if (parent) {
+        talkProc = (struct TalkProc *)Proc_StartBlocking(gProcScr_Talk, parent);
+    } else {
+        talkProc = (struct TalkProc *)Proc_Start(gProcScr_Talk, PROC_TREE_3);
+    }
+    if (talkProc != NULL) {
+        for (i = 0; i < 8; i++) {
+            talkProc->banimFaceIds[i] = 0;
+        }
+    }
+    return talkProc;
+#else
     if (parent) {
         return Proc_StartBlocking(gProcScr_Talk, parent);
     } else {
         return Proc_Start(gProcScr_Talk, PROC_TREE_3);
     }
+#endif
 }
 
 //! FE8U = 0x08006A30
@@ -623,6 +718,21 @@ void Talk_OnIdle(ProcPtr proc) {
 
 //! FE8U = 0x08006DA0
 s8 TalkPrepNextChar(ProcPtr proc) {
+
+#ifndef FE8_ARCHIVAL_BUILD
+    if ((s8)IsBattleDeamonActive()
+        && sTalkState->activeFaceSlot < 8
+        && sTalkState->faces[sTalkState->activeFaceSlot] == NULL
+        && proc != NULL
+        && ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot] != 0)
+    {
+        ReloadBanimTalkFace(
+            proc,
+            sTalkState->activeFaceSlot,
+            ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot]);
+        return 1;
+    }
+#endif
 
     if (!TalkHasCorrectBubble() && sTalkState->activeFaceSlot != 0xFF && !CheckTalkFlag(TALK_FLAG_NOBUBBLE)) {
 
@@ -940,7 +1050,16 @@ int TalkInterpret(ProcPtr proc) {
                 ClearTalkBubble();
             }
 
+#ifndef FE8_ARCHIVAL_BUILD
+            if (proc != NULL && sTalkState->activeFaceSlot < 8) {
+                ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot] = 0;
+            }
+            if (sTalkState->faces[sTalkState->activeFaceSlot] != NULL) {
+                StartFaceFadeOut(sTalkState->faces[sTalkState->activeFaceSlot]);
+            }
+#else
             StartFaceFadeOut(sTalkState->faces[sTalkState->activeFaceSlot]);
+#endif
             sTalkState->faces[sTalkState->activeFaceSlot] = 0;
             sTalkState->str++;
             StartTemporaryLock(proc, 16);
@@ -1123,6 +1242,18 @@ int TalkInterpret(ProcPtr proc) {
                 case 0x10: // [MoveFarFarLeft]
                 case 0x11: // [MoveFarFarRight]
                     // _08007720
+#ifndef FE8_ARCHIVAL_BUILD
+                    if (proc != NULL
+                        && sTalkState->activeFaceSlot < 8
+                        && (unsigned)(*sTalkState->str - 10) < 8)
+                    {
+                        struct TalkProc * talkProc = (struct TalkProc *)proc;
+                        int dstSlot = *sTalkState->str - 10;
+                        u16 tmpFid = talkProc->banimFaceIds[sTalkState->activeFaceSlot];
+                        talkProc->banimFaceIds[sTalkState->activeFaceSlot] = talkProc->banimFaceIds[dstSlot];
+                        talkProc->banimFaceIds[dstSlot] = tmpFid;
+                    }
+#endif
                     MoveTalkFace(sTalkState->activeFaceSlot, *sTalkState->str - 10);
                     SetActiveTalkFace(*sTalkState->str - 10);
 
@@ -1242,6 +1373,15 @@ void TalkLoadFace(ProcPtr proc) {
     } else {
         faceId = faceId - 0x100;
     }
+
+#ifndef FE8_ARCHIVAL_BUILD
+    if ((s8)IsBattleDeamonActive()) {
+        if (proc != NULL && sTalkState->activeFaceSlot < 8) {
+            ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot] = (u16)faceId;
+        }
+        EvictOtherBanimTalkFaces(sTalkState->activeFaceSlot);
+    }
+#endif
 
     if (sTalkState->faces[sTalkState->activeFaceSlot] != NULL) {
         StartFaceChange(sTalkState->faces[sTalkState->activeFaceSlot], faceId);
