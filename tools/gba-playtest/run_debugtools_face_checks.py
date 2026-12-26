@@ -164,22 +164,29 @@ def _build_title_face_viewer_scenario(
             # Eye mode Closed (3), then START blink pulse verifying Closed restores.
             {"start": 1080 + shift, "end": 1083 + shift, "keys": ["DOWN"]},
             {"start": 1105 + shift, "end": 1108 + shift, "keys": ["START"]},
-            # Eye mode Wink (4), then Auto (0).
+            # Eye mode Wink (4), then Auto (0) while Mouth is still Closed so we
+            # can verify real unprompted automatic blinking (no START press!) on
+            # both FID 2 (ordinary blinkKind==1) and FID 3 (blinkKind==6).
             {"start": 1140 + shift, "end": 1143 + shift, "keys": ["DOWN"]},
             {"start": 1170 + shift, "end": 1173 + shift, "keys": ["DOWN"]},
+            # Sample FID 2 Auto blink across frames 1185..1245 (no keys pressed),
+            # then step RIGHT to FID 3 and sample FID 3 Auto blink across 1270..1330,
+            # then step LEFT back to FID 2 before resuming Mouth Smile -> Talk.
+            {"start": 1255 + shift, "end": 1258 + shift, "keys": ["RIGHT"]},
+            {"start": 1340 + shift, "end": 1343 + shift, "keys": ["LEFT"]},
             # Mouth Smile (3) -> Talk (0).
-            {"start": 1195 + shift, "end": 1198 + shift, "keys": ["A"]},
-            {"start": 1220 + shift, "end": 1223 + shift, "keys": ["A"]},
+            {"start": 1365 + shift, "end": 1368 + shift, "keys": ["A"]},
+            {"start": 1390 + shift, "end": 1393 + shift, "keys": ["A"]},
             # Step portraits: +1, +10, -1, -10, -1 (to ord 1), -1 (wrap to end).
-            {"start": 1245 + shift, "end": 1248 + shift, "keys": ["RIGHT"]},
-            {"start": 1270 + shift, "end": 1273 + shift, "keys": ["R"]},
-            {"start": 1295 + shift, "end": 1298 + shift, "keys": ["LEFT"]},
-            {"start": 1320 + shift, "end": 1323 + shift, "keys": ["L"]},
-            {"start": 1345 + shift, "end": 1348 + shift, "keys": ["LEFT"]},
-            {"start": 1370 + shift, "end": 1373 + shift, "keys": ["LEFT"]},
+            {"start": 1415 + shift, "end": 1418 + shift, "keys": ["RIGHT"]},
+            {"start": 1440 + shift, "end": 1443 + shift, "keys": ["R"]},
+            {"start": 1465 + shift, "end": 1468 + shift, "keys": ["LEFT"]},
+            {"start": 1490 + shift, "end": 1493 + shift, "keys": ["L"]},
+            {"start": 1515 + shift, "end": 1518 + shift, "keys": ["LEFT"]},
+            {"start": 1540 + shift, "end": 1543 + shift, "keys": ["LEFT"]},
             # Close Face Viewer (returns to Hub) then close Hub.
-            {"start": 1395 + shift, "end": 1399 + shift, "keys": ["B"]},
-            {"start": 1440 + shift, "end": 1444 + shift, "keys": ["B"]},
+            {"start": 1565 + shift, "end": 1569 + shift, "keys": ["B"]},
+            {"start": 1610 + shift, "end": 1614 + shift, "keys": ["B"]},
         ]
     )
 
@@ -248,16 +255,26 @@ def _build_title_face_viewer_scenario(
             {"name": "blink-closed-mid", "frame": 1106 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
             {"name": "blink-closed-restored", "frame": 1130 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
             {"name": "eye-wink", "frame": 1144 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
-            {"name": "eye-auto-restored", "frame": 1185 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-smile", "frame": 1210 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "mouth-talk-restored", "frame": 1235 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "step-plus-1", "frame": 1260 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-plus-10", "frame": 1285 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
-            {"name": "step-minus-1", "frame": 1310 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-minus-10", "frame": 1335 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "step-wrap-last", "frame": 1385 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
-            {"name": "after-viewer-close", "frame": 1425 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
-            {"name": "after-hub-close", "frame": 1475 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
+            {"name": "eye-auto-restored", "frame": 1185 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region},
+            # Mouth-frozen Auto blink samples (no START press) on FID 2 (ordinary)
+            # and FID 3 (blinkKind == 6) proving real unprompted blink -> open return.
+            *[
+                {"name": f"auto-fid2-{i}", "frame": 1188 + i * 3 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region}
+                for i in range(20)
+            ],
+            *[
+                {"name": f"auto-fid3-{i}", "frame": 1268 + i * 3 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": eye_only_region}
+                for i in range(24)
+            ],
+            {"name": "mouth-smile", "frame": 1380 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "mouth-talk-restored", "frame": 1405 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "step-plus-1", "frame": 1430 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-plus-10", "frame": 1455 + shift, "framebuffer": True, "sram_hash": False, "probes": probe_defs, "regions": portrait_region},
+            {"name": "step-minus-1", "frame": 1480 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-minus-10", "frame": 1505 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "step-wrap-last", "frame": 1555 + shift, "framebuffer": False, "sram_hash": False, "probes": probe_defs},
+            {"name": "after-viewer-close", "frame": 1595 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
+            {"name": "after-hub-close", "frame": 1645 + shift, "framebuffer": False, "sram_hash": True, "probes": probe_defs},
         ]
     )
 
@@ -411,6 +428,29 @@ def _verify_debug_runtime(
             f"open={h_open[:10]} half={h_half[:10]} closed={h_closed[:10]} wink={h_wink[:10]}"
         )
 
+    # 3b. Prove genuine unprompted automatic blinking (no START press!) in Auto
+    #     mode with mouth frozen: both FID 2 (ordinary blinkKind==1) and FID 3
+    #     (FACE_BLINK_CLOSED, blinkKind==6) must transition Open -> blink -> Open,
+    #     contrasting with Open mode's 30-frame static suppression control above.
+    def _assert_auto_blink_cycle(prefix: str, count: int, open_hash: str, label: str) -> None:
+        hashes = [_region_hash(cps[f"{prefix}-{i}"], "eye_only") for i in range(count)]
+        # Verify mouth remained frozen during the entire automatic blink window.
+        for i in range(count):
+            if _vram_mouth_tuple(p[f"{prefix}-{i}"]) != frozen_mouth_vram:
+                raise FaceViewerCheckError(f"mouth VRAM changed during {label} auto-blink sample {i}")
+            if p[f"{prefix}-{i}"]["gDebugToolsFaceViewerProbe+0x24"] != 2:
+                raise FaceViewerCheckError(f"unexpected START trigger during {label} auto-blink window")
+        non_open_indices = [i for i, h in enumerate(hashes) if h != open_hash]
+        if not non_open_indices:
+            raise FaceViewerCheckError(f"{label} did not perform an automatic blink in Auto mode")
+        first_blink = non_open_indices[0]
+        returned_open = any(hashes[i] == open_hash for i in range(first_blink + 1, count))
+        if not returned_open:
+            raise FaceViewerCheckError(f"{label} did not return to Open after automatic blink")
+
+    _assert_auto_blink_cycle("auto-fid2", 20, h_open, "FID 2 (ordinary)")
+    _assert_auto_blink_cycle("auto-fid3", 24, _region_hash(cps["fid3-open-a"], "eye_only"), "FID 3 (blinkKind==6)")
+
     # 4. Prove horizontal flip via SELECT with BOTH Mouth=Closed AND Eyes=Open
     #    completely frozen: flipped hash differs AND unflipped restores exact baseline!
     if (
@@ -504,6 +544,8 @@ def _verify_debug_runtime(
         "start_blink_closed_restored": True,
         "frozen_flip_changed_and_restored": True,
         "fid3_blink_closed_open_stable": True,
+        "auto_blink_fid2_cycled_and_returned_open": True,
+        "auto_blink_fid3_cycled_and_returned_open": True,
         "lcg_rn_restored_exact": True,
         "blink_trigger_count": p["blink-closed-mid"]["gDebugToolsFaceViewerProbe+0x24"],
         "step_count": p["step-wrap-last"]["gDebugToolsFaceViewerProbe+0x28"],
