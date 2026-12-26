@@ -1372,6 +1372,15 @@ struct FaceProc* StartFace2(int slot, int fid, int x, int y, int disp) {
 
     proc->unk_44 = NULL;
     proc->pBlinkProc = NULL;
+#ifndef FE8_ARCHIVAL_BUILD
+    {
+        int i;
+
+        for (i = 0; i < 8; i++) {
+            proc->banimFaceIds[i] = 0;
+        }
+    }
+#endif
 
     proc->displayBits = disp;
 

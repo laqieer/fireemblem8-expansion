@@ -1027,11 +1027,12 @@ Grado battle or defeat segment causes `adapter.py validate` to fail closed.
 ### Interactions and save compatibility
 
 Modern engine protection is guarded under `#ifndef FE8_ARCHIVAL_BUILD` and
-stores `sBanimTalkFaceIds[8]` (16 bytes) in tail EWRAM `.bss` (`0` bytes added
-to IWRAM or `ewram_overlay_banim`, and zero shift to `ewram_data` symbols).
-Grado catalog updates use zero new CJK glyphs and introduce no compile-time
-flag, save-format, or compatibility-epoch changes (Grado remains epoch 256;
-default remains epoch 2).
+stores `sBanimTalkFaceIdsLo[8]` inside the existing 8-byte `*fill*` pad before
+`. = 0x000108` in `linker/iwram.ld` plus `FaceProc.banimFaceIds[8]` inside
+`sProcArray`'s existing `0x6C`-byte `struct Proc` body (`0` bytes added to
+EWRAM, IWRAM, or any overlay). Grado catalog updates use zero new CJK glyphs
+and introduce no compile-time flag, save-format, or compatibility-epoch changes
+(Grado remains epoch 256; default remains epoch 2).
 
 ### Automation
 

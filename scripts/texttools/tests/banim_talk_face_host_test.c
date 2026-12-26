@@ -79,7 +79,14 @@ static int sLastEyeOam2;
     } \
 } while (0)
 
-static struct Proc sPool[64];
+union HostProcSlot
+{
+    struct Proc base;
+    struct FaceProc face;
+    struct FaceBlinkProc blink;
+};
+
+static union HostProcSlot sPool[64];
 static int sPoolUsed[64];
 struct Proc *gProcTreeRootArray[8];
 
@@ -110,9 +117,9 @@ static struct Proc *AllocProcHost(const struct ProcCmd *scr, ProcPtr parent)
         {
             sPoolUsed[i] = 1;
             memset(&sPool[i], 0, sizeof(sPool[i]));
-            sPool[i].proc_script = scr;
-            sPool[i].proc_scrCur = scr;
-            sPool[i].proc_flags = HOST_PROC_STARTING;
+            sPool[i].base.proc_script = scr;
+            sPool[i].base.proc_scrCur = scr;
+            sPool[i].base.proc_flags = HOST_PROC_STARTING;
             /* Match InsertRootProcess / InsertChildProcess in src/proc.c:157-182. */
             if ((uintptr_t)parent < 8)
             {
@@ -120,26 +127,26 @@ static struct Proc *AllocProcHost(const struct ProcCmd *scr, ProcPtr parent)
                 struct Proc *root = gProcTreeRootArray[r];
                 if (root)
                 {
-                    root->proc_next = &sPool[i];
-                    sPool[i].proc_prev = root;
+                    root->proc_next = &sPool[i].base;
+                    sPool[i].base.proc_prev = root;
                 }
-                sPool[i].proc_parent = (ProcPtr)(uintptr_t)r;
-                gProcTreeRootArray[r] = &sPool[i];
+                sPool[i].base.proc_parent = (ProcPtr)(uintptr_t)r;
+                gProcTreeRootArray[r] = &sPool[i].base;
             }
             else
             {
                 struct Proc *par = (struct Proc *)parent;
                 if (par->proc_child != NULL)
                 {
-                    ((struct Proc *)par->proc_child)->proc_next = &sPool[i];
-                    sPool[i].proc_prev = par->proc_child;
+                    ((struct Proc *)par->proc_child)->proc_next = &sPool[i].base;
+                    sPool[i].base.proc_prev = par->proc_child;
                 }
-                par->proc_child = &sPool[i];
-                sPool[i].proc_parent = par;
+                par->proc_child = &sPool[i].base;
+                sPool[i].base.proc_parent = par;
             }
-            RunScript(&sPool[i]);
-            sPool[i].proc_flags &= (u8)~HOST_PROC_STARTING;
-            return &sPool[i];
+            RunScript(&sPool[i].base);
+            sPool[i].base.proc_flags &= (u8)~HOST_PROC_STARTING;
+            return &sPool[i].base;
         }
     }
     return NULL;
@@ -170,8 +177,8 @@ ProcPtr Proc_Find(const struct ProcCmd *scr)
 
     for (i = 0; i < 64; i++)
     {
-        if (sPoolUsed[i] && sPool[i].proc_script == scr)
-            return &sPool[i];
+        if (sPoolUsed[i] && sPool[i].base.proc_script == scr)
+            return &sPool[i].base;
     }
     return NULL;
 }
@@ -188,9 +195,9 @@ ProcPtr Proc_FindNext(struct ProcFindIterator *it)
     while (it->count < 64)
     {
         int idx = it->count++;
-        if (sPoolUsed[idx] && sPool[idx].proc_script == it->script)
+        if (sPoolUsed[idx] && sPool[idx].base.proc_script == it->script)
         {
-            it->proc = &sPool[idx];
+            it->proc = &sPool[idx].base;
             return it->proc;
         }
     }
@@ -234,7 +241,7 @@ static void DeleteProcRecursiveHost(struct Proc *pr)
         return;
     if (pr->proc_endCb)
         pr->proc_endCb(pr);
-    idx = (int)(pr - sPool);
+    idx = (int)((union HostProcSlot *)pr - sPool);
     if (idx >= 0 && idx < 64)
         sPoolUsed[idx] = 0;
     pr->proc_script = NULL;
@@ -251,7 +258,7 @@ void Proc_End(ProcPtr p)
 
     if (!pr)
         return;
-    idx = (int)(pr - sPool);
+    idx = (int)((union HostProcSlot *)pr - sPool);
     if (idx < 0 || idx >= 64 || !sPoolUsed[idx])
         return;
     /* Match UnlinkProcess + DeleteProcessRecursive in src/proc.c:185-208, 102-135. */
@@ -280,8 +287,8 @@ void Proc_EndEach(const struct ProcCmd *scr)
 
     for (i = 0; i < 64; i++)
     {
-        if (sPoolUsed[i] && sPool[i].proc_script == scr)
-            Proc_End(&sPool[i]);
+        if (sPoolUsed[i] && sPool[i].base.proc_script == scr)
+            Proc_End(&sPool[i].base);
     }
 }
 
@@ -291,8 +298,8 @@ void Proc_ForEach(const struct ProcCmd *scr, ProcFunc fn)
 
     for (i = 0; i < 64; i++)
     {
-        if (sPoolUsed[i] && sPool[i].proc_script == scr)
-            fn(&sPool[i]);
+        if (sPoolUsed[i] && sPool[i].base.proc_script == scr)
+            fn(&sPool[i].base);
     }
 }
 
