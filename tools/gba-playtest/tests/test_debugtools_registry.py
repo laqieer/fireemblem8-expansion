@@ -752,7 +752,7 @@ class DebugToolsRegistryHostTests(unittest.TestCase):
         )
         self.assertLess(
             modern.index("*(debugtools_contributor_data)"),
-            modern.index("PROVIDE(gLoadUnitBuffer"),
+            modern.index("PROVIDE(end = .)"),
         )
         self.assertLess(
             legacy.index("src/bmshop.o(ewram_data)"),
