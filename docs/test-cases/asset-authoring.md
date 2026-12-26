@@ -1154,7 +1154,7 @@ vanilla FE8 builds.
   bound (per-stage `GetAutoleveledStatIncrease` variance/rounding, promoted &
   Hard bonuses, stat caps, WTA/Reaver, effectiveness, `IA_BRAVE`, 3x crits &
   `IA_NEGATE_CRIT`, and `AI_A_03..05`/stay-flag semantics), persuadable-squad
-  safety, Blue-Phase ending-turn timed/two-leg escort budgets, and 29 pre-fix /
+  safety, Blue-Phase ending-turn timed/two-leg escort budgets, and 32 pre-fix /
   boundary failure-injection negative controls.
 - Grado M1/M2/M4/M5/M6/M9/M10 native harnesses and live `libmGBA` scenarios
   (including M10's zero-cheat 22-chapter `legal_full` and 20-chapter

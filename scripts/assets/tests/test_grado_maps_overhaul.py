@@ -2285,7 +2285,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 attrs = set(w.get("attributes") or [])
                 weff = str(w.get("weaponEffect") or "")
                 if weff == "WPN_EFFECT_HPHALVE":
-                    tot = defender_hp // 2 if defender_hp > 1 else 0
+                    # Exact src/bmbattle.c:726-736: rounded up, minimum 1, def=0, crit=0.
+                    tot = max(1, (defender_hp + 1) // 2)
                     if tot > best_dmg:
                         best_dmg = tot
                         best_w = w_id
@@ -2482,13 +2483,30 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         )
                         for p in init_players
                     )
-                    # Group red arrays into difficulty/variant cohorts so Easy + Normal aren't double-summed
-                    non_easy_reds = [(nm, r) for nm, r in turn1_reds if "Easy" not in nm]
-                    easy_reds = [(nm, r) for nm, r in turn1_reds if "Easy" in nm]
+                    # Build exact Easy / Normal / Hard Turn-1 enemy cohorts:
+                    # shared arrays (lacking Easy/Normal/Hard tags) belong to ALL three difficulties;
+                    # chapters with a dedicated *Easy formation swap *Normal out for *Easy while
+                    # keeping shared arrays; *Hard* extra spawns belong exclusively to Hard.
+                    has_easy_formation = any("Easy" in nm for nm, _ in turn1_reds)
+                    easy_cohort = [
+                        (nm, r)
+                        for nm, r in turn1_reds
+                        if "Hard" not in nm and (not has_easy_formation or "Normal" not in nm)
+                    ]
+                    normal_cohort = [
+                        (nm, r)
+                        for nm, r in turn1_reds
+                        if "Easy" not in nm and "Hard" not in nm
+                    ]
+                    hard_cohort = [
+                        (nm, r)
+                        for nm, r in turn1_reds
+                        if "Easy" not in nm
+                    ]
                     for cohort_name, cohort, bonus in (
-                        ("Normal", non_easy_reds, 0),
-                        ("Hard", non_easy_reds, hard_bonus),
-                        ("Easy", easy_reds, 0),
+                        ("Easy", easy_cohort, 0),
+                        ("Normal", normal_cohort, 0),
+                        ("Hard", hard_cohort, hard_bonus),
                     ):
                         if not cohort:
                             continue
@@ -2870,6 +2888,29 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             hoplon_uas.append((nm, new_us))
         self.assertEqual(hoplon_hits, 2)
         self.assertEqual(_audit_chapter_feasibility("CH04", ch04_bt, hoplon_uas, ch04_le, ch04_txt), [])
+
+        # Eclipse (WPN_EFFECT_HPHALVE) odd-HP (7 -> 4) & 1-HP (1 -> 1 lethal) boundary controls:
+        eclipse_atk = {
+            "char": "GRADO_CHAR_CH04_GUARD_TROOP",
+            "class": "CLASS_DRUID",
+            "faction": "FACTION_ID_RED",
+            "level": 1,
+            "autolevel": False,
+            "x": 6,
+            "y": 4,
+            "items": ["ITEM_DARK_ECLIPSE"],
+            "ai": ["AI_A_00", "AI_B_00", "0", "0"],
+        }
+        civ01 = next(u for nm, us in ch04_uas if nm == "sGradoCh04NpcUnits" for u in us)
+        self.assertEqual(_max_one_round_dmg("CH04", eclipse_atk, civ01, "Normal", 0, 7), (4, "ITEM_DARK_ECLIPSE"))
+        self.assertEqual(_max_one_round_dmg("CH04", eclipse_atk, civ01, "Normal", 0, 1), (1, "ITEM_DARK_ECLIPSE"))
+
+        # Easy shared-array cohort negative controls:
+        # Shared enemy arrays (CH-FINAL Draco Zombie & CH-02 Easy Thief under CENTRAL) must fail under [Easy].
+        e_chfinal_easy = _mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5})
+        self.assertTrue(any("[Easy]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_easy), e_chfinal_easy)
+        e_ch02_easy_thief = _mutate_unit("CH02", "sGradoCh02EnemyUnitsEasy", 1, {"x": 10, "y": 6})
+        self.assertTrue(any("CH02/CENTRAL" in e and "[Easy]" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_easy_thief), e_ch02_easy_thief)
 
 
 if __name__ == "__main__":
