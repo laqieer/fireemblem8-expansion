@@ -1,4 +1,4 @@
-"""Pixel-accurate FE8 80x72 character portrait PNG exporter for Restoration of Grado wiki pages.
+"""Pixel-accurate FE8 80x72 portrait PNG and 96x80 animated full-face GIF exporter for Restoration of Grado wiki pages.
 
 Resolves every playable character's live `portraitId` through:
   1. Custom Grado formatted portrait packages in `examples/restoration-of-grado/assets/manifest.json`
@@ -8,12 +8,15 @@ Resolves every playable character's live `portraitId` through:
      (`PutFace80x72_Core`, `PutFace80x72_Standard`, `PutFace80x72_Raised`,
      `ShouldFaceBeRaised`, `graphics/misc/gBattleForecast_{0,1}.tsa.bin`).
 
-Output PNGs are 80x72 RGBA (palette index 0 transparent), matching classic FE8 status
+Output status PNGs are 80x72 RGBA (palette index 0 transparent), matching classic FE8 status
 portraits and `fireemblem.net/fe/fe8/fe8--data/jiaru.htm`.
+Animated full-face GIFs for the 8 new original Grado playable characters are 96x80 transparent
+GIFs matching `gSprite_Face96x96`, `FaceBlink_AnimLoop`, and `FaceMouth_Loop` in `src/face.c`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -31,6 +34,46 @@ import data_loader
 
 PORTRAIT_W = 80
 PORTRAIT_H = 72
+FULL_PORTRAIT_W = 96
+FULL_PORTRAIT_H = 80
+
+# GBA-accurate FE8 full-face animation loop: (eye_state, mouth_state, duration_ms)
+# eye_state:   "open" (base main portrait), "half" (eyeOpen 32x16), "closed" (eyeClosed 32x16)
+# mouth_state: "closed" (mouthClosed 32x16), "half" (mouthHalf 32x16), "open" (mouthOpen 32x16)
+# FaceBlink_AnimLoop (src/face.c) holds half/closed/half for 3 GBA frames each (~50 ms at 59.73 Hz,
+# rounded to GIF's 10 ms tick resolution).
+FULL_PORTRAIT_ANIMATION_SCRIPT: tuple[tuple[str, str, int], ...] = (
+    ("open", "closed", 550),
+    ("half", "closed", 50),
+    ("closed", "closed", 50),
+    ("half", "closed", 50),
+    ("open", "closed", 350),
+    ("open", "half", 90),
+    ("open", "open", 110),
+    ("open", "half", 90),
+    ("open", "closed", 100),
+    ("open", "half", 90),
+    ("open", "open", 110),
+    ("half", "half", 50),
+    ("closed", "closed", 50),
+    ("half", "half", 50),
+    ("open", "open", 110),
+    ("open", "half", 90),
+    ("open", "closed", 120),
+    ("open", "half", 90),
+    ("open", "open", 110),
+    ("open", "half", 90),
+    ("open", "closed", 450),
+)
+
+
+@dataclass(frozen=True)
+class _CustomPortraitSpec:
+    png_path: Path
+    pal_path: Path | None
+    frames: dict[str, list[int]]
+    eye_anchor: tuple[int, int]
+    mouth_anchor: tuple[int, int]
 
 
 def _require_imaging_deps() -> None:
@@ -208,8 +251,74 @@ def _pack_formatted_sheet_to_tileset(idx_sheet: Any, frames: dict[str, list[int]
     return tileset
 
 
+def _assemble_full_portrait_indices_96x80(
+    idx_sheet: Any,
+    frames: dict[str, list[int]],
+    eye_anchor: tuple[int, int],
+    mouth_anchor: tuple[int, int],
+    eye_state: str,
+    mouth_state: str,
+) -> Any:
+    """Assemble one 96x80 indexed full-face frame matching gSprite_Face96x96, FaceBlink, and FaceMouth."""
+    _require_imaging_deps()
+    mx, my, mw, mh = (int(v) for v in frames["main"])
+    if mw != FULL_PORTRAIT_W or mh != FULL_PORTRAIT_H:
+        raise RuntimeError(
+            f"Animated full-face GIF requires a {FULL_PORTRAIT_W}x{FULL_PORTRAIT_H} main frame, got {(mw, mh)}"
+        )
+
+    canvas = (idx_sheet[my : my + FULL_PORTRAIT_H, mx : mx + FULL_PORTRAIT_W] & 0xF).copy()
+    # gSprite_Face96x96 renders center 64x80 (cols 2..9) plus lower shoulders (cols 0..1, 10..11, rows 6..9).
+    # Upper shoulder corners (y < 48, x < 16 or x >= 80) are never drawn by hardware OAM -> transparent index 0.
+    canvas[:48, :16] = 0
+    canvas[:48, 80:] = 0
+
+    def _overlay_32x16(frame_key: str, anchor: tuple[int, int]) -> None:
+        fx, fy, fw, fh = (int(v) for v in frames[frame_key])
+        if fw != 32 or fh != 16:
+            raise RuntimeError(f"Expected 32x16 overlay for {frame_key}, got {(fw, fh)}")
+        patch = idx_sheet[fy : fy + fh, fx : fx + fw] & 0xF
+        dx, dy = anchor[0] * 8, anchor[1] * 8
+        if dx < 0 or dy < 0 or dx + fw > FULL_PORTRAIT_W or dy + fh > FULL_PORTRAIT_H:
+            raise RuntimeError(f"Overlay {frame_key} at {(dx, dy)} exceeds {FULL_PORTRAIT_W}x{FULL_PORTRAIT_H}")
+        region = canvas[dy : dy + fh, dx : dx + fw]
+        mask = patch != 0
+        region[mask] = patch[mask]
+
+    mouth_key_map = {
+        "closed": "mouthClosed",
+        "half": "mouthHalf" if "mouthHalf" in frames else "mouthOpen",
+        "open": "mouthOpen",
+    }
+    if mouth_state not in mouth_key_map:
+        raise RuntimeError(f"Unsupported mouth_state: {mouth_state!r}")
+    _overlay_32x16(mouth_key_map[mouth_state], mouth_anchor)
+
+    if eye_state == "half":
+        _overlay_32x16("eyeOpen", eye_anchor)
+    elif eye_state == "closed":
+        _overlay_32x16("eyeClosed", eye_anchor)
+    elif eye_state != "open":
+        raise RuntimeError(f"Unsupported eye_state: {eye_state!r}")
+
+    return canvas
+
+
+def _indexed_frame_to_pil_p(indices: Any, pal_rgba: Any) -> Any:
+    """Wrap a (H, W) uint8 4bpp index array into a PIL mode-'P' image with exact GBA RGB555 palette."""
+    _require_imaging_deps()
+    im = Image.fromarray(indices.astype(np.uint8), mode="P")
+    flat_pal: list[int] = []
+    for i in range(16):
+        flat_pal.extend(int(pal_rgba[i, c]) for c in range(3))
+    flat_pal.extend([0] * (256 * 3 - len(flat_pal)))
+    im.putpalette(flat_pal)
+    im.info["transparency"] = 0
+    return im
+
+
 class CharacterPortraitRenderer:
-    """Renders 80x72 RGBA portrait PNGs for Restoration of Grado characters."""
+    """Renders 80x72 RGBA portrait PNGs and 96x80 animated full-face GIFs for Restoration of Grado."""
 
     def __init__(self, g: data_loader.GradoGameData) -> None:
         _require_imaging_deps()
@@ -226,7 +335,7 @@ class CharacterPortraitRenderer:
         }
 
         # 2. Index custom Grado formatted portrait packages (and apply existing-components alias overrides)
-        self.custom_by_pid: dict[int, tuple[Path, Path | None, dict[str, list[int]], tuple[int, int]]] = {}
+        self.custom_by_pid: dict[int, _CustomPortraitSpec] = {}
         manifest = json.loads(
             (self.repo_root / "examples/restoration-of-grado/assets/manifest.json").read_text(encoding="utf-8")
         )
@@ -255,36 +364,51 @@ class CharacterPortraitRenderer:
             png_path = self.repo_root / sources[0]
             pal_path = (self.repo_root / sources[2]) if len(sources) >= 3 else None
             frames = dict(meta.get("frames", {}))
+            eyes_raw = meta.get("anchors", {}).get("eyes", [2, 2])
             mouth_raw = meta.get("anchors", {}).get("mouth", [2, 5])
-            mouth_anchor = (int(mouth_raw[0]), int(mouth_raw[1]))
-            self.custom_by_pid[pid] = (png_path, pal_path, frames, mouth_anchor)
+            self.custom_by_pid[pid] = _CustomPortraitSpec(
+                png_path=png_path,
+                pal_path=pal_path,
+                frames=frames,
+                eye_anchor=(int(eyes_raw[0]), int(eyes_raw[1])),
+                mouth_anchor=(int(mouth_raw[0]), int(mouth_raw[1])),
+            )
+
+    def _load_custom_sheet_and_palette(self, spec: _CustomPortraitSpec) -> tuple[Any, Any]:
+        with Image.open(spec.png_path) as im:
+            idx_sheet = np.asarray(im)
+            if spec.pal_path is not None and spec.pal_path.is_file():
+                pal_rgba = _load_jasc_pal_rgba(spec.pal_path)
+            else:
+                raw_pal = im.getpalette()
+                if not raw_pal:
+                    raise RuntimeError(f"Indexed palette missing from portrait PNG: {spec.png_path}")
+                pal_rgba = np.zeros((16, 4), dtype=np.uint8)
+                color_count = min(16, len(raw_pal) // 3)
+                for i in range(color_count):
+                    pal_rgba[i] = (
+                        _rgb555_channel_upconvert(raw_pal[i * 3]),
+                        _rgb555_channel_upconvert(raw_pal[i * 3 + 1]),
+                        _rgb555_channel_upconvert(raw_pal[i * 3 + 2]),
+                        0 if i == 0 else 255,
+                    )
+        return idx_sheet, pal_rgba
 
     def render_portrait_image(self, portrait_id: int) -> Any:
         """Render a single 80x72 RGBA portrait image for the given FE8/Grado portrait ID."""
         raised = portrait_id in self.raised_fids
         tsa_rows = self.tsa_raised if raised else self.tsa_standard
         if portrait_id in self.custom_by_pid:
-            png_path, pal_path, frames, (x_mouth, y_mouth) = self.custom_by_pid[portrait_id]
-            with Image.open(png_path) as im:
-                idx_sheet = np.asarray(im)
-                if pal_path is not None and pal_path.is_file():
-                    pal_rgba = _load_jasc_pal_rgba(pal_path)
-                else:
-                    raw_pal = im.getpalette()
-                    if not raw_pal:
-                        raise RuntimeError(f"Indexed palette missing from portrait PNG: {png_path}")
-                    pal_rgba = np.zeros((16, 4), dtype=np.uint8)
-                    color_count = min(16, len(raw_pal) // 3)
-                    for i in range(color_count):
-                        pal_rgba[i] = (
-                            _rgb555_channel_upconvert(raw_pal[i * 3]),
-                            _rgb555_channel_upconvert(raw_pal[i * 3 + 1]),
-                            _rgb555_channel_upconvert(raw_pal[i * 3 + 2]),
-                            0 if i == 0 else 255,
-                        )
-            tileset_2d = _pack_formatted_sheet_to_tileset(idx_sheet, frames)
+            spec = self.custom_by_pid[portrait_id]
+            idx_sheet, pal_rgba = self._load_custom_sheet_and_palette(spec)
+            tileset_2d = _pack_formatted_sheet_to_tileset(idx_sheet, spec.frames)
             return _assemble_tileset_portrait_80x72(
-                tileset_2d, pal_rgba, tsa_rows, x_mouth, y_mouth, raised
+                tileset_2d,
+                pal_rgba,
+                tsa_rows,
+                spec.mouth_anchor[0],
+                spec.mouth_anchor[1],
+                raised,
             )
 
         entry = self.registry_by_pid.get(portrait_id)
@@ -307,6 +431,50 @@ class CharacterPortraitRenderer:
             raised,
         )
 
+    def render_full_portrait_frames(
+        self,
+        portrait_id: int,
+        script: tuple[tuple[str, str, int], ...] = FULL_PORTRAIT_ANIMATION_SCRIPT,
+    ) -> tuple[list[Any], list[int]]:
+        """Render the 96x80 animated eye+mouth frames and durations for a custom formatted portrait."""
+        spec = self.custom_by_pid.get(portrait_id)
+        if spec is None:
+            raise RuntimeError(
+                f"Portrait ID {portrait_id} does not have a custom formatted 96x80 portrait package"
+            )
+        idx_sheet, pal_rgba = self._load_custom_sheet_and_palette(spec)
+        pil_frames: list[Any] = []
+        durations: list[int] = []
+        for eye_state, mouth_state, dur_ms in script:
+            idx_frame = _assemble_full_portrait_indices_96x80(
+                idx_sheet,
+                spec.frames,
+                spec.eye_anchor,
+                spec.mouth_anchor,
+                eye_state,
+                mouth_state,
+            )
+            pil_frames.append(_indexed_frame_to_pil_p(idx_frame, pal_rgba))
+            durations.append(int(dur_ms))
+        return pil_frames, durations
+
+    def save_animated_full_portrait_gif(self, portrait_id: int, dest: Path) -> Path:
+        """Write a deterministic 96x80 looping animated GIF with eye blink and 3-frame talking mouth."""
+        frames, durations = self.render_full_portrait_frames(portrait_id)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        frames[0].save(
+            dest,
+            format="GIF",
+            save_all=True,
+            append_images=frames[1:],
+            duration=durations,
+            loop=0,
+            disposal=2,
+            transparency=0,
+            optimize=False,
+        )
+        return dest
+
     def render_all_playable(self, out_dir: Path) -> dict[str, Path]:
         """Render all 26 playable character portraits to `out_dir/<slug_lower>.png`."""
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -315,5 +483,17 @@ class CharacterPortraitRenderer:
             img = self.render_portrait_image(pc.portrait_id)
             dest = out_dir / f"{pc.slug.lower()}.png"
             img.save(dest, format="PNG", optimize=True, compress_level=9)
+            written[pc.slug] = dest
+        return written
+
+    def render_original_animated_full_portraits(self, out_dir: Path) -> dict[str, Path]:
+        """Render 96x80 animated full-face GIFs for the 8 new original Grado playable characters."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        written: dict[str, Path] = {}
+        for pc in self.g.playable:
+            if pc.role != "original":
+                continue
+            dest = out_dir / f"{pc.slug.lower()}_full.gif"
+            self.save_animated_full_portrait_gif(pc.portrait_id, dest)
             written[pc.slug] = dest
         return written
