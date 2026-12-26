@@ -41,6 +41,17 @@ SECTIONS
         PROVIDE(gSoundRoomVolumeGraphBuffer = .);
         . += 0x62;
 
+        /* Event unit loader (GetUnitDefinitionFormEventScr: <= 64 units * 20 B
+         * + terminator = 1,300 B) and dialogue fade palette backup
+         * (BackupPalette/RestorePalette: <= 32 palettes * 32 B + 4 B = 1,028 B)
+         * scratch buffer. Reserved in the disjoint overlay tail above
+         * ewram_overlay_0 and ewram_overlay_worldmap and strictly below
+         * ewram_overlay_debugtools and persistent ewram_data/.bss. */
+        . = ALIGN(4);
+        PROVIDE(gLoadUnitBuffer = .);
+        . += 0x800;
+        __gLoadUnitBuffer_end = .;
+
         __ewram_overlay_0_end = .;
     } > ewram AT> ewram
     __ewram_overlay_0_size = __ewram_overlay_0_end - __ewram_start;
@@ -235,6 +246,14 @@ SECTIONS
         "debugtools display backup overlaps title/gamestart overlay"
     )
     ASSERT(
+        gLoadUnitBuffer >= __ewram_overlay_worldmap_end,
+        "gLoadUnitBuffer overlaps worldmap overlay"
+    )
+    ASSERT(
+        (__gLoadUnitBuffer_end - gLoadUnitBuffer) >= 0x800,
+        "gLoadUnitBuffer reservation smaller than 0x800-byte event scratch budget"
+    )
+    ASSERT(
         __debugtools_display_backup_start >= __ewram_overlay_0_end,
         "debugtools display backup overlaps map/prep overlay"
     )
@@ -260,13 +279,12 @@ SECTIONS
     {
         *(.bss .bss.* COMMON)
         . = ALIGN(4);
-        PROVIDE(gLoadUnitBuffer = .);
         PROVIDE(end = .);
     } > ewram
     __ewram_used_end = .;
     ASSERT(
-        gLoadUnitBuffer >= ADDR(.bss) + SIZEOF(.bss),
-        "gLoadUnitBuffer overlaps .bss"
+        __gLoadUnitBuffer_end <= __ewram_persistent_start,
+        "gLoadUnitBuffer overlaps persistent ewram_data/.bss"
     )
 
     ROM __text_start : ALIGN(4)
