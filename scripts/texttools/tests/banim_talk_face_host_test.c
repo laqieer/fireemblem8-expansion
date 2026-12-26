@@ -40,7 +40,7 @@ static u8 sAmeliaImg[32] = { 0x22 };
 static u8 sAmeliaMouth[64 * 32];
 static u16 sAmeliaPal[16] = { 0x2222 };
 
-const struct FaceData portrait_data[4] = {
+const struct FaceData portrait_data[0x100] = {
     [0] = {
         .img = sBossImg,
         .imgMouth = sBossMouth,
@@ -59,6 +59,16 @@ const struct FaceData portrait_data[4] = {
         .yMouth = 5,
         .xEyes = 3,
         .yEyes = 4,
+        .blinkKind = 1,
+    },
+    [0xFF] = {
+        .img = sBossImg,
+        .imgMouth = sBossMouth,
+        .pal = sBossPal,
+        .xMouth = 3,
+        .yMouth = 5,
+        .xEyes = 3,
+        .yEyes = 3,
         .blinkKind = 1,
     },
 };
@@ -84,6 +94,7 @@ union HostProcSlot
     struct Proc base;
     struct FaceProc face;
     struct FaceBlinkProc blink;
+    struct { PROC_HEADER; u16 banimFaceIds[8]; } talk;
 };
 
 static union HostProcSlot sPool[64];
@@ -920,19 +931,46 @@ static void TestUpfrontDualLoadAndPreTextEyeControlReload(void)
 static void TestStartTalkExtPreservesInheritedFacesForTextShow2(void)
 {
     /*
-     * 1. Two successive talk processes (TEXTSHOW -> TEXTSHOW2, r5059629249):
-     *    First message loads FID=1 in slot 1, then loads FID=2 in slot 4 (evicting
-     *    slot 1), and ends. Second StartTalk (without InitTalk/ClearTalkFaceRefs)
-     *    switches back with [OpenMidLeft] and must reload evicted FID=1!
+     * 1. Full-width portrait ID >= 0xFF (FID = 0x100 -> encoded \x00\x02) across:
+     *    (a) [ClearFace][OpenMidLeft] temporary zero-face fadeout interval within
+     *        one TalkProc (r5059829682), and
+     *    (b) Two successive talk processes (TEXTSHOW -> TEXTSHOW2, r5059629249).
      */
+    static const char clearThenReloadHighIdMsg[] =
+        "\x09\x10\x00\x02" "HighBoss" "\x03"
+        "\x0C\x10\x02\x01" "Amelia" "\x03"
+        "\x11\x09" "Reloaded" "\x03\x00";
     static const char firstMsg[] =
-        "\x09\x10\x01\x01" "Oneill" "\x03"
+        "\x09\x10\x00\x02" "Oneill" "\x03"
         "\x0C\x10\x02\x01" "Amelia" "\x03\x00";
     static const char secondMsg[] =
         "\x09" "Return" "\x03\x00";
     static const char postRemaMsg[] =
         "\x09\x80\x1D\x00";
     int f;
+
+    ResetProcPool();
+    sBanimActive = 1;
+    sHonorTempLock = 1;
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    StartTalk(1, 1, clearThenReloadHighIdMsg);
+    for (f = 0; f < 45; f++)
+        StepFrame(0);
+    StepFrame(A_BUTTON);
+    for (f = 0; f < 45; f++)
+        StepFrame(0);
+    CHECK(CountActiveFaces() == 1);
+    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 2);
+    /* Press A -> [ClearFace] fades out FID=2 (0 faces alive during 16f lock), then [OpenMidLeft] reloads FID=0x100! */
+    StepFrame(A_BUTTON);
+    for (f = 0; f < 55; f++)
+        StepFrame(0);
+    CHECK(CountActiveFaces() == 1);
+    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 0x100);
+    CHECK(gFaces[0]->xPos == 32);
+    CHECK(MouthIsBoss());
+    EndTalk();
 
     ResetProcPool();
     sBanimActive = 1;
@@ -953,12 +991,12 @@ static void TestStartTalkExtPreservesInheritedFacesForTextShow2(void)
         StepFrame(0);
     EndTalk();
 
-    /* TEXTSHOW2 continuation without InitTalk: evicted slot 1 reloads FID=1! */
+    /* TEXTSHOW2 continuation without InitTalk: evicted slot 1 reloads FID=0x100! */
     StartTalk(1, 1, secondMsg);
     for (f = 0; f < 40; f++)
         StepFrame(0);
     CHECK(CountActiveFaces() == 1);
-    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 1);
+    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 0x100);
     CHECK(gFaces[0]->xPos == 32);
     CHECK(MouthIsBoss());
     EndTalk();
