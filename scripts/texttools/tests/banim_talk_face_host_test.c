@@ -1032,6 +1032,51 @@ static void TestBanimAutoWrapUses144PxBubbleInnerWidth(void)
         StepFrame(0);
     CHECK(sLastWrapLimit == 240);
     CHECK(sTalkState->lineActive == 0);
+
+    /*
+     * 3-line & 4-line auto-wrap scroll regression (r5059551341):
+     * 55 scalars * 8px = 3 full 144px lines (3 * 18 = 54) + 1 scalar on line 4 at
+     * instant print speed (printDelay == 0). Must invoke TalkShiftClear twice
+     * (topTextNum == 2) without stalling when lineActive == lines (2).
+     */
+    {
+        static const char fourLineBanimScript[] =
+            "\x0C\x10\x02\x01"
+            "123456789012345678"
+            "123456789012345678"
+            "123456789012345678"
+            "Z\x03\x00";
+        static const char threeLineMapScript[] =
+            "\x0C\x10\x02\x01"
+            "123456789012345678901234567890"
+            "123456789012345678901234567890"
+            "M\x03\x00";
+
+        ResetProcPool();
+        sBanimActive = 1;
+        sLastDrawnTextX = 0;
+        ResetFaces();
+        InitTalk(0x80, 2, 0);
+        StartTalk(1, 1, fourLineBanimScript);
+        for (f = 0; f < 100; f++)
+            StepFrame(0);
+        CHECK(sTalkState->topTextNum == 2);
+        CHECK(sTalkState->lineActive == 1);
+        CHECK(sLastDrawnTextX == 8);
+
+        ResetProcPool();
+        sBanimActive = 0;
+        sLastDrawnTextX = 0;
+        ResetFaces();
+        InitTalk(0x80, 2, 0);
+        StartTalk(1, 1, threeLineMapScript);
+        for (f = 0; f < 80; f++)
+            StepFrame(0);
+        CHECK(sTalkState->topTextNum == 1);
+        CHECK(sTalkState->lineActive == 1);
+        CHECK(sLastDrawnTextX == 8);
+    }
+
     sUseLocalizedFont = 0;
 }
 

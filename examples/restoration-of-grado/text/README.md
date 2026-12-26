@@ -38,11 +38,13 @@ and without mutating tracked `include/constants/msg.h` or default ROM builds.
   (reusing the canonical shared `texts/locales/mapping/text_width_contexts.json`
 for `#375` renderer width policy), including single-slot `FaceConfig_FightEvent`
 (`[ClearFace]` before switching speakers), `144px` (`18`-tile) in-battle
-`PutTalkBubble` `Win0` line-width bounds across `en`/`ja`/`zh-Hans`, and
-`banim` combatant side (`[OpenMidLeft]` for `EKR_POS_L` enemies and ally defeat
-responders, `[OpenMidRight]` for `EKR_POS_R` player/ally combatants, tracked
-across `[LoadFace]` and `[Move*]`) enforcement across all `gBattleTalkList` and
-`gDefeatTalkList` segments (including transitive `EventScr_*` sub-scripts).
+`PutTalkBubble` `Win0` line-width bounds across `en`/`ja`/`zh-Hans`, closed
+in-battle control opcodes (rejecting map-only `0x12..0x15` bubble-resize/close,
+`0x18..0x1B` choices, and `[Move*]`), and `banim` combatant side
+(`[OpenMidLeft]` for `EKR_POS_L` enemies and ally defeat responders,
+`[OpenMidRight]` for `EKR_POS_R` player/ally combatants) enforcement across all
+`gBattleTalkList` and `gDefeatTalkList` segments (including transitive
+`EventScr_*` sub-scripts).
 
 ## Boundaries and non-goals
 

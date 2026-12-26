@@ -1020,9 +1020,9 @@ and `240px` wrap limits; compiling with `-DFE8_ARCHIVAL_BUILD=1` under
 production `RunProcessRecursive` sibling traversal reproduces the pre-fix
 dual-`FaceProc`, boss-mouth DMA overwrite, and dual-`FaceBlinkProc` eye-height
 collision on un-cleared `banim` scripts; and omitting `[ClearFace]`,
-pre-loading two portraits, reversing combatant sides (via `[LoadFace]` or
-`[Move*]`), or exceeding `144px` line width in any Grado battle or defeat
-segment causes `adapter.py validate` to fail closed.
+pre-loading two portraits, reversing combatant sides, using map-only
+bubble-resize/choice/`[Move*]` controls, or exceeding `144px` line width in any
+Grado battle or defeat segment causes `adapter.py validate` to fail closed.
 
 ### Interactions and save compatibility
 

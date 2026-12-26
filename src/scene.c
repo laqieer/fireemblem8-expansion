@@ -924,14 +924,16 @@ int TalkInterpret(ProcPtr proc) {
         /*
          * Explicit [NL] remains authoritative. This guard only sees the
          * next visible scalar and makes the same line/page transition as an
-         * [NL] without mutating generated or authored stream bytes.
+         * [NL] without mutating generated or authored stream bytes. Skip when
+         * lineActive >= lines so TalkPrepNextChar can run TalkShiftClear first.
          */
+        if (!CheckTalkFlag(TALK_FLAG_SPRITE)
+            && sTalkState->lineActive < sTalkState->lines)
         {
             struct Text * activeText = TALK_TEXT_BY_LINE(sTalkState->lineActive);
             u32 wrapLimit = (u32)activeText->tile_width * 8u;
 
             if ((s8)IsBattleDeamonActive()
-                && !CheckTalkFlag(TALK_FLAG_SPRITE)
                 && !CheckTalkFlag(TALK_FLAG_NOBUBBLE)
                 && wrapLimit > 18u * 8u)
             {

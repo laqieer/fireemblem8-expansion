@@ -130,8 +130,13 @@ _MAX_PHYSICAL_FACE_SLOTS = 4
 _MAX_BANIM_PHYSICAL_FACE_SLOTS = 1
 # In-battle speech bubble inner Win0 text width (src/scene.c:PutTalkBubble sets width = 20
 # tiles when IsBattleDeamonActive() is non-zero; InitTalkTextWin clips BG0 text to
-# (width - 2) * 8 = 18 * 8 = 144px).
+# (width - 2) * 8 = 18 * 8 = 144px). Map-only bubble-resize/close controls (0x12..0x15),
+# 240px choice menus (0x18..0x1B), and [Move*] (0x80 0x0A..0x11) are disallowed in banim.
 _BANIM_TALK_BUBBLE_MAX_WIDTH_PX = 144
+_BANIM_DISALLOWED_SINGLE_BYTE_CONTROLS: frozenset[int] = frozenset((
+    0x12, 0x13, 0x14, 0x15,  # [NormalPrint], [FastPrint], [CloseSpeechFast], [CloseSpeechSlow]
+    0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
+))
 _BANIM_ENEMY_SPEAKER_IDS: frozenset[str] = frozenset((
     "CHAR-BALDRIC",
     "CHAR-KRAHL",
@@ -664,95 +669,20 @@ def _measure_talk_tokens_layout_px(
     locale: str,
     seg_id: str,
     ascii_metrics: Mapping[int, tuple[int, int]],
-    cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]],
+    cjk_metrics: Mapping[str, Mapping[int, int]] | Mapping[str, Mapping[int, tuple[int, int]]],
 ) -> tuple[int, int]:
-    """Return (max_advance_px, max_ink_end_px) across talk-bubble lines using FE8 Talk bitmaps.
+    """Return (max_advance_px, max_ink_end_px) across banim talk-bubble lines using FE8 Talk bitmaps.
 
-    Models src/scene.c StartTalkExt / TalkInterpret / TalkPrepNextChar /
-    TalkHasCorrectBubble / GetStrTalkLen / ClearTalkBubble so conditional
-    bubble-width controls ([NormalPrint], [FastPrint], [CloseSpeechFast], and
-    [ClearFace]) reset the line cursor only when ClearTalkBubble() actually
-    executes at runtime.
+    Called after _check_payload_controls enforces the closed banim control subset
+    (_MAX_BANIM_PHYSICAL_FACE_SLOTS == 1, no 0x12..0x15 bubble-resize/close controls,
+    no 0x18..0x1B choices, and no [Move*] controls), so only [NL], [NL2], and
+    [ClearFace] on the active loaded speaker reset the line cursor.
     """
     max_advance_px = 0
     max_ink_end_px = 0
     cur_advance_px = 0
     cur_ink_right_px = 0
     loc_cjk = cjk_metrics.get(locale, {})
-
-    def _scalar_metrics(scalar: int) -> tuple[int, int]:
-        if scalar == LEGACY_SJIS_SPACE_SCALAR:
-            return (6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH), 0
-        if scalar < 0x80:
-            metric = ascii_metrics.get(scalar)
-            if metric is None:
-                raise GradoNarrativeError(
-                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
-                )
-            return metric
-        if scalar == 0x3000 and locale != "en":
-            return 16, 0
-        if locale == "en":
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
-            )
-        metric = loc_cjk.get(scalar)
-        if metric is None:
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
-            )
-        return metric
-
-    def _get_str_talk_len(
-        start_idx: int,
-        *,
-        is_bubble_open: bool,
-        speak_face: int,
-        active_face: int,
-    ) -> int:
-        cur_len = 0
-        max_len = 24
-        for tok in tokens[start_idx:]:
-            if tok.kind == "control" and tok.control is not None:
-                ctrl = tok.control
-                if ctrl in (0x00, 0x15):  # [X], [CloseSpeechSlow]
-                    return max(max_len, cur_len)
-                if ctrl in (0x01, 0x02):  # [NL], [NL2]
-                    if cur_len > max_len:
-                        max_len = cur_len
-                    cur_len = 0
-                elif ctrl == 0x03:  # [A]
-                    cur_len += 12
-                elif 0x08 <= ctrl <= 0x0F:  # [Open*]
-                    active_face = ctrl - 0x08
-                elif ctrl == 0x11:  # [ClearFace]
-                    if active_face == speak_face:
-                        return max(max_len, cur_len)
-                elif ctrl in (0x12, 0x13, 0x14):  # [NormalPrint], [FastPrint], [CloseSpeechFast]
-                    if not is_bubble_open:
-                        return max(max_len, cur_len)
-                elif 0x18 <= ctrl <= 0x1B:  # [Yes], [No], [BuySell], [ShopContinue]
-                    cur_len += 0x80
-                continue
-            if tok.kind == "extended" and tok.scalar is not None:
-                ext = tok.scalar
-                if ext == 0x05:  # [G]
-                    cur_len += 60
-                elif ext == 0x20:  # [Tact]
-                    cur_len += 64
-                elif ext in _FACE_MOVE_EXTENDED_CONTROLS:
-                    active_face = ext - 0x0A
-                continue
-            if tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
-                if active_face != speak_face and active_face != 0xFF:
-                    if not is_bubble_open:
-                        is_bubble_open = True
-                        speak_face = active_face
-                    else:
-                        return max(max_len, cur_len)
-                w, _ = _scalar_metrics(tok.scalar)
-                cur_len += w
-        return max(max_len, cur_len)
 
     def _finish_line() -> None:
         nonlocal max_advance_px, max_ink_end_px, cur_advance_px, cur_ink_right_px
@@ -763,89 +693,46 @@ def _measure_talk_tokens_layout_px(
         cur_advance_px = 0
         cur_ink_right_px = 0
 
-    active_face_slot = 0xFF
-    speaking_face_slot = -1
-    speaking_width = 0
-    active_width = 2 + (_get_str_talk_len(0, is_bubble_open=False, speak_face=-1, active_face=0xFF) + 7) // 8
-
-    def _has_correct_bubble() -> bool:
-        return (
-            speaking_face_slot != -1
-            and speaking_face_slot == active_face_slot
-            and speaking_width == active_width
-        )
-
-    def _clear_talk_bubble() -> None:
-        nonlocal speaking_face_slot
-        _finish_line()
-        speaking_face_slot = -1
-
-    def _prep_next_char(idx: int, *, in_backup: bool = False) -> None:
-        nonlocal active_width, speaking_face_slot, speaking_width
-        if not _has_correct_bubble() and active_face_slot != 0xFF:
-            active_width = 2 + (
-                _get_str_talk_len(
-                    idx,
-                    is_bubble_open=False,
-                    speak_face=speaking_face_slot,
-                    active_face=active_face_slot,
-                )
-                + 7
-            ) // 8
-            if in_backup:
-                # TalkPrepNextChar uses strBackup when expanding [G]/[Tact].
-                pass
-            _clear_talk_bubble()
-            speaking_face_slot = active_face_slot
-            speaking_width = active_width
-
-    for idx, token in enumerate(tokens):
+    for token in tokens:
         if token.kind == "control" and token.control is not None:
-            ctrl = token.control
-            if ctrl in (0x12, 0x13, 0x14):  # [NormalPrint], [FastPrint], [CloseSpeechFast]
-                active_width = 2 + (
-                    _get_str_talk_len(
-                        idx + 1,
-                        is_bubble_open=_has_correct_bubble(),
-                        speak_face=speaking_face_slot,
-                        active_face=active_face_slot,
-                    )
-                    + 7
-                ) // 8
-            elif ctrl in (0x01, 0x02):  # [NL], [NL2]
+            if token.control in (0x01, 0x02, 0x11):  # [NL], [NL2], [ClearFace]
                 _finish_line()
-            elif ctrl == 0x15:  # [CloseSpeechSlow]
-                _clear_talk_bubble()
-            elif ctrl == 0x11:  # [ClearFace]
-                if _has_correct_bubble():
-                    _clear_talk_bubble()
-            elif 0x08 <= ctrl <= 0x0F:  # [Open*]
-                active_face_slot = ctrl - 0x08
-            elif ctrl == 0x10:  # [LoadFace]
-                if active_face_slot == 0xFF:
-                    active_face_slot = 1
-                if speaking_face_slot != -1 and speaking_face_slot != active_face_slot:
-                    # EvictOtherBanimTalkFaces clears the evicted speaker's open bubble.
-                    _clear_talk_bubble()
-            elif 0x18 <= ctrl <= 0x1B:  # [Yes], [No], [BuySell], [ShopContinue]
-                # StartTalkChoice lays out labels across text->tile_width * 8 (240px).
-                cur_advance_px += 0x80
-                cur_ink_right_px = max(cur_ink_right_px, 240)
             continue
-        if token.kind == "extended" and token.scalar is not None:
-            ext = token.scalar
-            if ext in _FACE_MOVE_EXTENDED_CONTROLS:
-                active_face_slot = ext - 0x0A
-            elif ext in (0x05, 0x20):  # [G], [Tact]
-                _prep_next_char(idx, in_backup=True)
-                sub_w = 60 if ext == 0x05 else 64
-                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + sub_w)
-                cur_advance_px += sub_w
+        if token.kind == "extended" and token.scalar in (0x05, 0x20):  # [G], [Tact]
+            sub_w = 60 if token.scalar == 0x05 else 64
+            cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + sub_w)
+            cur_advance_px += sub_w
             continue
         if token.kind != "scalar" or token.scalar is None or token.scalar < 0x20:
             continue
-        _prep_next_char(idx)
-        w, ink_right = _scalar_metrics(token.scalar)
+        scalar = token.scalar
+        if scalar == LEGACY_SJIS_SPACE_SCALAR:
+            cur_advance_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
+            continue
+        if scalar < 0x80:
+            metric = ascii_metrics.get(scalar)
+            if metric is None:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
+                )
+            w, ink_right = metric
+            if ink_right > 0:
+                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
+            cur_advance_px += w
+            continue
+        if scalar == 0x3000 and locale != "en":
+            cur_advance_px += 16
+            continue
+        if locale == "en":
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
+            )
+        metric = loc_cjk.get(scalar)
+        if metric is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
+            )
+        w, ink_right = metric  # type: ignore[misc]
         if ink_right > 0:
             cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
         cur_advance_px += w
@@ -1071,7 +958,6 @@ def _check_payload_controls(
 
     face_operands: list[int] = []
     face_slot_loads: list[tuple[int, int]] = []
-    face_slot_placements: list[tuple[int, int]] = []
     semantic_controls: list[tuple[str, int]] = []
     max_face_slots = (
         _MAX_BANIM_PHYSICAL_FACE_SLOTS if is_battle_talk else _MAX_PHYSICAL_FACE_SLOTS
@@ -1079,7 +965,6 @@ def _check_payload_controls(
     allowed_subs = _RENDERER_ALLOWED_SUBSTITUTIONS[renderer]
     active_slot: int | None = None
     loaded_slots: set[int] = set()
-    slot_pids: dict[int, int] = {}
     break_count = 0
     mouth_toggles = 0
     page_breaks = 0
@@ -1110,6 +995,11 @@ def _check_payload_controls(
             if ctrl not in _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS[renderer]:
                 raise GradoNarrativeError(
                     f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported by renderer {renderer!r}"
+                )
+            if is_battle_talk and ctrl in _BANIM_DISALLOWED_SINGLE_BYTE_CONTROLS:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported in battle/defeat dialogue "
+                    "(fixed 20x6 PutTalkBubble)"
                 )
             if 0x08 <= ctrl <= 0x0F:  # [OpenFarLeft]..[OpenFarFarRight]
                 if renderer != "talk_dialogue_240":
@@ -1150,10 +1040,8 @@ def _check_payload_controls(
                         f"{_MAX_PHYSICAL_FACE_SLOTS} physical face slots (include/face.h:4)"
                     )
                 loaded_slots.add(active_slot)
-                slot_pids[active_slot] = pid
                 face_operands.append(pid)
                 face_slot_loads.append((active_slot, pid))
-                face_slot_placements.append((active_slot, pid))
                 semantic_controls.append(("face", pid))
             elif ctrl == 0x11:  # [ClearFace]
                 if renderer != "talk_dialogue_240":
@@ -1165,7 +1053,6 @@ def _check_payload_controls(
                         f"{locale}:{seg_id}: [ClearFace] requires a loaded face in the active slot"
                     )
                 loaded_slots.discard(active_slot)
-                slot_pids.pop(active_slot, None)
                 semantic_controls.append(("ctrl", ctrl))
             elif ctrl == 0x16:  # [ToggleMouthMove]
                 mouth_toggles += 1
@@ -1185,26 +1072,21 @@ def _check_payload_controls(
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
                     )
+                if is_battle_talk:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} is unsupported in battle/defeat dialogue "
+                        "(MoveTalkFace does not update banim combatant side/flip)"
+                    )
                 if active_slot is None or active_slot not in loaded_slots:
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} requires a loaded face in the active slot"
                     )
                 dst_slot = ext - 0x0A
-                src_pid = slot_pids[active_slot]
                 # MoveTalkFace swaps faces when dst_slot is occupied (src/scene.c:1337-1346),
                 # so source occupancy is cleared only when moving into an empty slot.
-                if dst_slot in loaded_slots:
-                    dst_pid = slot_pids[dst_slot]
-                    slot_pids[active_slot] = dst_pid
-                    slot_pids[dst_slot] = src_pid
-                    face_slot_placements.append((active_slot, dst_pid))
-                    face_slot_placements.append((dst_slot, src_pid))
-                else:
+                if dst_slot not in loaded_slots:
                     loaded_slots.discard(active_slot)
                     loaded_slots.add(dst_slot)
-                    del slot_pids[active_slot]
-                    slot_pids[dst_slot] = src_pid
-                    face_slot_placements.append((dst_slot, src_pid))
                 active_slot = dst_slot
             elif ext in _FACE_EYE_BLINK_EXTENDED_CONTROLS:
                 if renderer != "talk_dialogue_240":
@@ -1307,7 +1189,6 @@ def _check_payload_controls(
     return {
         "face_operands": tuple(face_operands),
         "face_slot_loads": tuple(face_slot_loads),
-        "face_slot_placements": tuple(face_slot_placements),
         "semantic_controls": tuple(semantic_controls),
         "break_count": break_count,
         "page_breaks": page_breaks,
@@ -1578,7 +1459,7 @@ def validate_grado_bindings(
         # Validate every locale catalog entry and assert cross-locale portrait & semantic-control parity.
         is_battle_talk = macro in battle_talk_macros
         ally_subjects = defeat_ally_subject_pids.get(macro, frozenset())
-        per_locale_slot_placements: dict[str, tuple[tuple[int, int], ...]] = {}
+        per_locale_slot_loads: dict[str, tuple[tuple[int, int], ...]] = {}
         en_faces: tuple[int, ...] | None = None
         en_semantic: tuple[tuple[str, int], ...] | None = None
         surface_max_width_px = (
@@ -1608,7 +1489,7 @@ def validate_grado_bindings(
                 talk_cjk_metrics=talk_cjk_metrics,
             )
             page_counts[locale][seg_id] = stats["page_breaks"]
-            per_locale_slot_placements[locale] = stats["face_slot_placements"]
+            per_locale_slot_loads[locale] = stats["face_slot_loads"]
             if locale == "en":
                 en_faces = stats["face_operands"]
                 en_semantic = stats["semantic_controls"]
@@ -1624,9 +1505,9 @@ def validate_grado_bindings(
 
         if is_battle_talk:
             for locale in SUPPORTED_LOCALES:
-                placements = per_locale_slot_placements[locale]
+                loads = per_locale_slot_loads[locale]
                 first_ally_pid: int | None = None
-                for slot, pid in placements:
+                for slot, pid in loads:
                     if pid in banim_enemy_pids:
                         expected_slot = 1  # OpenMidLeft (EKR_POS_L)
                     elif ally_subjects:
