@@ -228,10 +228,6 @@ SECTIONS
          * remain active after the title-only image is consumed. */
         . = ALIGN(4);
         *(debug_save_fixture_data)
-
-        . = ALIGN(4);
-        PROVIDE(gLoadUnitBuffer = .);
-        PROVIDE(end = .);
     } > ewram AT> ewram
 
     ASSERT(
@@ -263,8 +259,15 @@ SECTIONS
     .bss (NOLOAD) : ALIGN(4)
     {
         *(.bss .bss.* COMMON)
+        . = ALIGN(4);
+        PROVIDE(gLoadUnitBuffer = .);
+        PROVIDE(end = .);
     } > ewram
     __ewram_used_end = .;
+    ASSERT(
+        gLoadUnitBuffer >= ADDR(.bss) + SIZEOF(.bss),
+        "gLoadUnitBuffer overlaps .bss"
+    )
 
     ROM __text_start : ALIGN(4)
     {
