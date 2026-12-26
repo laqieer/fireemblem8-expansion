@@ -912,10 +912,19 @@ static void TestUpfrontDualLoadAndPreTextEyeControlReload(void)
 
 static void TestStartTalkExtPreservesInheritedFacesForTextShow2(void)
 {
-    /* TEXTSHOW2 continuation: StartTalkFace populates sTalkState->faces[1] before StartTalkExt. */
-    static const char contScript[] =
-        "\x0C\x10\x02\x01" "Reply" "\x03"
+    /*
+     * 1. Two successive talk processes (TEXTSHOW -> TEXTSHOW2, r5059629249):
+     *    First message loads FID=1 in slot 1, then loads FID=2 in slot 4 (evicting
+     *    slot 1), and ends. Second StartTalk (without InitTalk/ClearTalkFaceRefs)
+     *    switches back with [OpenMidLeft] and must reload evicted FID=1!
+     */
+    static const char firstMsg[] =
+        "\x09\x10\x01\x01" "Oneill" "\x03"
+        "\x0C\x10\x02\x01" "Amelia" "\x03\x00";
+    static const char secondMsg[] =
         "\x09" "Return" "\x03\x00";
+    static const char postRemaMsg[] =
+        "\x09\x80\x1D\x00";
     int f;
 
     ResetProcPool();
@@ -923,25 +932,36 @@ static void TestStartTalkExtPreservesInheritedFacesForTextShow2(void)
     sHonorTempLock = 1;
     ResetFaces();
     InitTalk(0x80, 2, 0);
-    SetupFaceGfxDataInBanim();
-    StartTalkFace(1, GetTalkFaceHPos(1) * 8, 80, FACE_DISP_FLIPPED, 1);
-    CHECK(sTalkState->faces[1] != NULL && sTalkState->faces[1]->faceId == 1);
-
-    StartTalk(1, 1, contScript);
+    StartTalk(1, 1, firstMsg);
     for (f = 0; f < 40; f++)
         StepFrame(0);
-
-    CHECK(CountActiveFaces() == 1);
-    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 2);
-
     StepFrame(A_BUTTON);
     for (f = 0; f < 40; f++)
         StepFrame(0);
+    CHECK(CountActiveFaces() == 1);
+    CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 2);
+    CHECK(sTalkState->faces[1] == NULL);
+    StepFrame(A_BUTTON);
+    for (f = 0; f < 10; f++)
+        StepFrame(0);
+    EndTalk();
 
+    /* TEXTSHOW2 continuation without InitTalk: evicted slot 1 reloads FID=1! */
+    StartTalk(1, 1, secondMsg);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
     CHECK(CountActiveFaces() == 1);
     CHECK(gFaces[0] != NULL && gFaces[0]->faceId == 1);
     CHECK(gFaces[0]->xPos == 32);
     CHECK(MouthIsBoss());
+    EndTalk();
+
+    /* After REMA / ResetFaces ends all faces, a fresh StartTalk does NOT resurrect stale IDs. */
+    ResetFaces();
+    StartTalk(1, 1, postRemaMsg);
+    for (f = 0; f < 20; f++)
+        StepFrame(0);
+    CHECK(CountActiveFaces() == 0);
 }
 
 static void TestOrphanedGFacesFromInitTalkAreEvictedCleanly(void)

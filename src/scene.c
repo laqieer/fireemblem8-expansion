@@ -296,12 +296,23 @@ struct ProcCmd CONST_DATA ProcScr_ScreenFlashing[] =
     PROC_END,
 };
 
+#ifndef FE8_ARCHIVAL_BUILD
+#ifdef FE8_TEXT_CONSUMER_HOST_TEST
+static u16 sBanimTalkFaceIds[8];
+#else
+static u16 SECTION(".bss.banim_talk_face_ids") sBanimTalkFaceIds[8];
+#endif
+#endif
+
 //! FE8U = 0x080067E8
 void ClearTalkFaceRefs(void) {
     int i;
 
     for (i = 0; i < 8; i++) {
         sTalkState->faces[i] = NULL;
+#ifndef FE8_ARCHIVAL_BUILD
+        sBanimTalkFaceIds[i] = 0;
+#endif
     }
 
     return;
@@ -374,13 +385,18 @@ void SetInitTalkTextFont(void) {
 }
 
 #ifndef FE8_ARCHIVAL_BUILD
-struct TalkProc
+static s8 AnyFaceSlotOccupied(void)
 {
-    PROC_HEADER;
-    u16 banimFaceIds[8];
-};
+    int i;
 
-typedef char TalkProcFitsInProc[(sizeof(struct TalkProc) <= sizeof(struct Proc)) ? 1 : -1];
+    for (i = 0; i < FACE_SLOT_COUNT; i++)
+    {
+        if (gFaces[i] != NULL)
+            return 1;
+    }
+
+    return 0;
+}
 
 static void CancelPendingBanimFaceEnds(void)
 {
@@ -456,9 +472,9 @@ static void ReloadBanimTalkFace(ProcPtr proc, int slot, int faceId)
         SetTalkFaceLayer(slot, CheckTalkFlag(TALK_FLAG_4));
         StartTemporaryLock(proc, 8);
     }
-    else if (proc != NULL && slot >= 0 && slot < 8)
+    else if (slot >= 0 && slot < 8)
     {
-        ((struct TalkProc *)proc)->banimFaceIds[slot] = 0;
+        sBanimTalkFaceIds[slot] = 0;
     }
 }
 
@@ -467,13 +483,12 @@ static s8 EnsureActiveBanimTalkFace(ProcPtr proc)
     if ((s8)IsBattleDeamonActive()
         && sTalkState->activeFaceSlot < 8
         && sTalkState->faces[sTalkState->activeFaceSlot] == NULL
-        && proc != NULL
-        && ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot] != 0)
+        && sBanimTalkFaceIds[sTalkState->activeFaceSlot] != 0)
     {
         ReloadBanimTalkFace(
             proc,
             sTalkState->activeFaceSlot,
-            ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot]);
+            sBanimTalkFaceIds[sTalkState->activeFaceSlot]);
         return 1;
     }
 
@@ -493,8 +508,8 @@ static s8 RewindForBanimFaceReload(ProcPtr proc)
 //! FE8U = 0x0800698C
 ProcPtr StartTalkExt(int x, int y, const char* str, ProcPtr parent) {
 #ifndef FE8_ARCHIVAL_BUILD
-    struct TalkProc* talkProc;
     int i;
+    s8 keepEvicted = (s8)IsBattleDeamonActive() && AnyFaceSlotOccupied();
 #endif
     sTalkState->xText = x;
     sTalkState->yText = y;
@@ -525,25 +540,19 @@ ProcPtr StartTalkExt(int x, int y, const char* str, ProcPtr parent) {
     sTalkState->activeWidth = Div(GetStrTalkLen(sTalkState->str, 0) + 7, 8) + 2;
 
 #ifndef FE8_ARCHIVAL_BUILD
-    if (parent) {
-        talkProc = (struct TalkProc *)Proc_StartBlocking(gProcScr_Talk, parent);
-    } else {
-        talkProc = (struct TalkProc *)Proc_Start(gProcScr_Talk, PROC_TREE_3);
-    }
-    if (talkProc != NULL) {
-        for (i = 0; i < 8; i++) {
-            talkProc->banimFaceIds[i] =
-                (sTalkState->faces[i] != NULL) ? (u16)sTalkState->faces[i]->faceId : 0;
+    for (i = 0; i < 8; i++) {
+        if (sTalkState->faces[i] != NULL) {
+            sBanimTalkFaceIds[i] = (u16)sTalkState->faces[i]->faceId;
+        } else if (!keepEvicted) {
+            sBanimTalkFaceIds[i] = 0;
         }
     }
-    return talkProc;
-#else
+#endif
     if (parent) {
         return Proc_StartBlocking(gProcScr_Talk, parent);
     } else {
         return Proc_Start(gProcScr_Talk, PROC_TREE_3);
     }
-#endif
 }
 
 //! FE8U = 0x08006A30
@@ -1096,8 +1105,8 @@ int TalkInterpret(ProcPtr proc) {
             }
 
 #ifndef FE8_ARCHIVAL_BUILD
-            if (proc != NULL && sTalkState->activeFaceSlot < 8) {
-                ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot] = 0;
+            if (sTalkState->activeFaceSlot < 8) {
+                sBanimTalkFaceIds[sTalkState->activeFaceSlot] = 0;
             }
             if (sTalkState->faces[sTalkState->activeFaceSlot] != NULL) {
                 StartFaceFadeOut(sTalkState->faces[sTalkState->activeFaceSlot]);
@@ -1291,15 +1300,13 @@ int TalkInterpret(ProcPtr proc) {
                     if (RewindForBanimFaceReload(proc)) {
                         return 3;
                     }
-                    if (proc != NULL
-                        && sTalkState->activeFaceSlot < 8
+                    if (sTalkState->activeFaceSlot < 8
                         && (unsigned)(*sTalkState->str - 10) < 8)
                     {
-                        struct TalkProc * talkProc = (struct TalkProc *)proc;
                         int dstSlot = *sTalkState->str - 10;
-                        u16 tmpFid = talkProc->banimFaceIds[sTalkState->activeFaceSlot];
-                        talkProc->banimFaceIds[sTalkState->activeFaceSlot] = talkProc->banimFaceIds[dstSlot];
-                        talkProc->banimFaceIds[dstSlot] = tmpFid;
+                        u16 tmpFid = sBanimTalkFaceIds[sTalkState->activeFaceSlot];
+                        sBanimTalkFaceIds[sTalkState->activeFaceSlot] = sBanimTalkFaceIds[dstSlot];
+                        sBanimTalkFaceIds[dstSlot] = tmpFid;
                     }
 #endif
                     MoveTalkFace(sTalkState->activeFaceSlot, *sTalkState->str - 10);
@@ -1474,8 +1481,8 @@ void TalkLoadFace(ProcPtr proc) {
 
 #ifndef FE8_ARCHIVAL_BUILD
     if ((s8)IsBattleDeamonActive()) {
-        if (proc != NULL && sTalkState->activeFaceSlot < 8) {
-            ((struct TalkProc *)proc)->banimFaceIds[sTalkState->activeFaceSlot] = (u16)faceId;
+        if (sTalkState->activeFaceSlot < 8) {
+            sBanimTalkFaceIds[sTalkState->activeFaceSlot] = (u16)faceId;
         }
         EvictOtherBanimTalkFaces(sTalkState->activeFaceSlot);
     }
@@ -1490,6 +1497,9 @@ void TalkLoadFace(ProcPtr proc) {
 
 #ifndef FE8_ARCHIVAL_BUILD
     if (sTalkState->faces[sTalkState->activeFaceSlot] == NULL) {
+        if (sTalkState->activeFaceSlot < 8) {
+            sBanimTalkFaceIds[sTalkState->activeFaceSlot] = 0;
+        }
         return;
     }
 #endif
@@ -1505,6 +1515,13 @@ void TalkLoadFace(ProcPtr proc) {
 //! FE8U = 0x08007938
 ProcPtr StartTalkFace(int faceId, int x, int y, int disp, int talkFace) {
     sTalkState->faces[talkFace] = StartFaceAuto(faceId, x, y, disp);
+
+#ifndef FE8_ARCHIVAL_BUILD
+    if ((unsigned)talkFace < 8) {
+        sBanimTalkFaceIds[talkFace] =
+            (sTalkState->faces[talkFace] != NULL) ? (u16)faceId : 0;
+    }
+#endif
 
     return sTalkState->faces[talkFace];
 }
