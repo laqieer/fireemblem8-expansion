@@ -14,6 +14,7 @@ GCC/AAPCS 发布框架**；原有基于 agbcc 的反编译工作流作为显式�
 
 | 我想要…… | 阅读文档 |
 | --- | --- |
+| 使用此 GitHub 模板创建自己的项目 | [`quickstart.md`](quickstart.md#使用本模板仓库创建自己的项目), [`../project_selection.md`](../project_selection.md), [`../config_identity.md`](../config_identity.md) |
 | 首次构建本项目 | [`quickstart.md`](quickstart.md) |
 | 了解真实受支持的范围（主机、工具链、构建目标） | [`framework-support.md`](framework-support.md) |
 | 在深入源码前先掌握整体架构图谱 | [`architecture.md`](architecture.md) |
@@ -50,6 +51,13 @@ GCC/AAPCS 发布框架**；原有基于 agbcc 的反编译工作流作为显式�
 | 编写未来跨版本迁移指南 | [`../release-migration-template.md`](../release-migration-template.md) |
 
 ## 学习路径
+
+**基于模板创建自己的游戏或改版项目（下游作品作者）：**
+1. [`quickstart.md`](quickstart.md#使用本模板仓库创建自己的项目) — 通过 **Use this template**（`gh repo create --template`）创建仓库并完成基线启动验证。
+2. [`../config_identity.md`](../config_identity.md) 与 [`../save_format.md`](../save_format.md) — 设置你的 `EXPANSION_ROM_TITLE`、游戏代码、版本号与 `EXPANSION_SAVE_COMPAT_EPOCH`。
+3. [`../project_selection.md`](../project_selection.md) — 选择直接修改仓库文件，或在 `examples/<name>/project.mk` 下使用独立的 `FE8_PROJECT` 配置。
+4. [`generated_data_tutorial.md`](generated_data_tutorial.md)、[`../asset_manifest.md`](../asset_manifest.md)、[`starter_features.md`](starter_features.md) 与 [`localization.md`](localization.md) — 编写游戏数据、资源、机制与多语言内容。
+5. [`debugtools.md`](debugtools.md) 与 [`gba-playtest.md`](gba-playtest.md) — 规范调试并编写确定性测试场景。
 
 **新贡献者（现代框架，大多数人的首选）：**
 1. [`quickstart.md`](quickstart.md) — 安装依赖并完成首次构建与启动验证。

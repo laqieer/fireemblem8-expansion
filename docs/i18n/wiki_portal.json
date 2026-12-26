@@ -43,7 +43,7 @@
     "en": {
       "title": "Projects Built on Fire Emblem 8 Expansion",
       "back_to_home": "Back to Wiki Home",
-      "intro": "This page collects projects built on [`fireemblem8-expansion`]({repo_url}). Whether you are building a full campaign, a mechanics showcase, or a localized ROM-hack base, we welcome you to share your project here.",
+      "intro": "This page collects projects built on the [`fireemblem8-expansion`]({repo_url}) template repository. Whether you are building a full campaign, a mechanics showcase, or a localized ROM-hack base, we welcome you to start your own project from the template and share it here.",
       "list_heading": "Featured projects",
       "table_headers": ["Project", "Type", "Languages", "Overview", "Links"],
       "source_label": "Source overview",
@@ -59,7 +59,7 @@
     "ja": {
       "title": "Fire Emblem 8 Expansion 製プロジェクト一覧",
       "back_to_home": "Wiki トップへ戻る",
-      "intro": "このページでは [`fireemblem8-expansion`]({repo_url}) を基盤に構築されたプロジェクトをまとめています。完全キャンペーン、メカニクス実証作品、多言語対応ベースなど、本フレームワークで制作されたプロジェクトの登録を歓迎します。",
+      "intro": "このページでは [`fireemblem8-expansion`]({repo_url}) テンプレートリポジトリを基盤に構築されたプロジェクトをまとめています。完全キャンペーン、メカニクス実証作品、多言語対応ベースなど、テンプレートから始めたご自身の作品の登録を歓迎します。",
       "list_heading": "登録プロジェクト",
       "table_headers": ["プロジェクト", "種別", "対応言語", "概要", "リンク"],
       "source_label": "ソース概要",
@@ -75,7 +75,7 @@
     "zh-Hans": {
       "title": "基于 Fire Emblem 8 Expansion 构建的项目列表",
       "back_to_home": "返回 Wiki 首页",
-      "intro": "本页面汇总基于 [`fireemblem8-expansion`]({repo_url}) 构建的各类项目。无论你是开发完整战役、机制演示作品还是多语言改版基础，都欢迎将你的项目收录于此。",
+      "intro": "本页面汇总基于 [`fireemblem8-expansion`]({repo_url}) 模板仓库构建的各类项目。无论你是开发完整战役、机制演示作品还是多语言改版基础，都欢迎使用本模板开启自己的项目并分享于此。",
       "list_heading": "收录项目",
       "table_headers": ["项目", "类型", "支持语言", "简介", "链接"],
       "source_label": "源码概览",
@@ -94,6 +94,8 @@
     "ja": "（英語）",
     "zh-Hans": "（英文）"
   },
+  "template_doc": "docs/quickstart.md",
+  "template_command": "gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone\ncd my-fe8-project\ngit submodule update --init --recursive\n./scripts/quickstart.sh",
   "quickstart_command": "./scripts/quickstart.sh",
   "grado_portals": [
     {
@@ -160,6 +162,23 @@
     }
   ],
   "contributor_paths": [
+    {
+      "goal": {
+        "en": "Start your own project from this GitHub template",
+        "ja": "この GitHub テンプレートから独自プロジェクトを始める",
+        "zh-Hans": "使用本 GitHub 模板创建自己的项目"
+      },
+      "links": [
+        {
+          "doc": "docs/quickstart.md",
+          "label": {
+            "en": "Quick-start & template guide",
+            "ja": "クイックスタート＆テンプレートガイド",
+            "zh-Hans": "快速开始与模板指南"
+          }
+        }
+      ]
+    },
     {
       "goal": {
         "en": "Understand the framework",
@@ -384,11 +403,14 @@
   "home_copy": {
     "en": {
       "title": "Fire Emblem 8 Expansion",
-      "welcome": "Welcome to the project wiki for [`fireemblem8-expansion`]({repo_url}), a modern GCC/AAPCS framework for building Fire Emblem: The Sacred Stones expansions.",
+      "welcome": "Welcome to the project wiki for [`fireemblem8-expansion`]({repo_url}), a **GitHub template repository** and modern GCC/AAPCS framework for building your own Fire Emblem: The Sacred Stones expansion projects.",
       "policy": "**Documentation policy:** for the core framework, the versioned Markdown files in the repository (`docs/`, `docs/ja/`, `docs/zh-Hans/`) remain the authoritative technical documentation and are checked by CI across **English**, **Japanese**, and **Simplified Chinese**. For the playable example campaign (**Restoration of Grado**), this wiki also hosts complete trilingual player walkthroughs and game data generated directly from the repository's live game sources.",
       "grado_heading": "Example Project Player Wiki — Restoration of Grado",
       "grado_intro": "Complete chapter-by-chapter walkthroughs (22 chapters), character recruitment, base stats, growth rates & Lv.20 averages, class caps & promotions, weapons & items, shops & chests, supports, combat formulas, branching choices, and all endings in all **3 supported in-game languages**:",
       "grado_table_headers": ["Language", "Player Wiki Portal", "Direct Highlights"],
+      "template_heading": "Start your own project (Template repository)",
+      "template_intro": "[`fireemblem8-expansion`]({repo_url}) is configured as a **GitHub template repository** for building your own Fire Emblem: The Sacred Stones ROM hack or campaign. Click **[Use this template]({template_url})** (**Create a new repository**) on GitHub, or create and initialize your repository with the GitHub CLI:",
+      "template_body": "Pass `--private` instead of `--public` for a private repository (fork only when contributing back to the framework itself). Next, customize `EXPANSION_ROM_TITLE`, `EXPANSION_ROM_GAME_CODE`, `EXPANSION_ROM_MAKER_CODE`, and `EXPANSION_SAVE_COMPAT_EPOCH` in `config.mk`, persist optional features/locales with `./configure`, and author your content directly or as an isolated `FE8_PROJECT` profile. See the [quick-start & template guide]({template_doc_url}), keep copyrighted ROMs/saves/patches out of Git (`python3 scripts/artifact_guard.py --revision HEAD`), and share finished work in [Projects Built on Fire Emblem 8 Expansion]({projects_page_slug}).",
       "quickstart_heading": "Quick start (Framework)",
       "quickstart_intro": "From a repository checkout:",
       "quickstart_body": "This installs or verifies the supported modern toolchain, builds the release ROM, and runs the deterministic boot check. The original agbcc build remains available only through the explicit archival path.",
@@ -406,11 +428,14 @@
     },
     "ja": {
       "title": "Fire Emblem 8 Expansion",
-      "welcome": "[`fireemblem8-expansion`]({repo_url}) のプロジェクト Wiki へようこそ。現代的な GCC/AAPCS ツールチェインで『ファイアーエムブレム 聖魔の光石』の拡張ベースを構築するためのフレームワークです。",
+      "welcome": "[`fireemblem8-expansion`]({repo_url}) のプロジェクト Wiki へようこそ。現代的な GCC/AAPCS ツールチェインで独自の『ファイアーエムブレム 聖魔の光石』拡張プロジェクトを構築するための **GitHub テンプレートリポジトリ**兼フレームワークです。",
       "policy": "**ドキュメント方針:** コアフレームワークの権威ある技術ドキュメントはリポジトリ内のバージョン管理された Markdown ファイル（`docs/`・`docs/ja/`・`docs/zh-Hans/`）であり、CI により**英語・日本語・簡体字中国語**の同期整合性が検証されます。同梱のプレイアブル作品（**『グラド復興記』 / Restoration of Grado**）については、リポジトリのソースデータから直接生成された3言語完全攻略＆データベース Wiki も公開しています。",
       "grado_heading": "サンプル作品プレイヤー Wiki — 『グラド復興記』(Restoration of Grado)",
       "grado_intro": "全22章の攻略チャート、仲間加入条件、初期能力・成長率・Lv.20期待値、クラス上限・クラスチェンジ補正、武器・アイテム、店・宝箱、支援会話、戦闘計算式、ルート分岐・全エンディングを**ゲーム対応の3言語すべて**で収録しています。",
       "grado_table_headers": ["言語", "プレイヤー Wiki ポータル", "主なダイレクトリンク"],
+      "template_heading": "独自プロジェクトを始める（テンプレートリポジトリ）",
+      "template_intro": "[`fireemblem8-expansion`]({repo_url}) は、独自の『ファイアーエムブレム 聖魔の光石』改造 ROM やキャンペーンを構築するための **GitHub テンプレートリポジトリ**です。GitHub 上で **[Use this template]({template_url})**（**Create a new repository**）をクリックするか、GitHub CLI で作成・初期化します。",
+      "template_body": "非公開リポジトリにする場合は `--public` の代わりに `--private` を指定してください（フォークはフレームワーク本体へ貢献する場合のみ使用します）。続いて `config.mk` の `EXPANSION_ROM_TITLE`・`EXPANSION_ROM_GAME_CODE`・`EXPANSION_ROM_MAKER_CODE`・`EXPANSION_SAVE_COMPAT_EPOCH` を作品向けに更新し、`./configure` で任意機能やロケールを永続化した上で、直接編集または分離された `FE8_PROJECT` プロファイルとしてコンテンツを作成します。詳細は[クイックスタート＆テンプレートガイド]({template_doc_url})を参照し、著作権のある ROM・セーブ・パッチを Git に含めない（`python3 scripts/artifact_guard.py --revision HEAD`）よう確認した上で、完成作品は[Fire Emblem 8 Expansion 製プロジェクト一覧]({projects_page_slug})へぜひ登録してください。",
       "quickstart_heading": "クイックスタート（フレームワーク）",
       "quickstart_intro": "リポジトリのチェックアウト直下で次を実行します。",
       "quickstart_body": "これによりサポート対象のモダンツールチェインを自動導入または検証し、リリース ROM をビルドして決定論的起動チェックを実行します。旧来の agbcc ビルドは明示的なアーカイブ経路でのみ利用可能です。",
@@ -428,11 +453,14 @@
     },
     "zh-Hans": {
       "title": "Fire Emblem 8 Expansion",
-      "welcome": "欢迎访问 [`fireemblem8-expansion`]({repo_url}) 项目 Wiki。这是一个基于现代 GCC/AAPCS 工具链构建《火焰之纹章：圣魔之光石》扩展作品的开发框架。",
+      "welcome": "欢迎访问 [`fireemblem8-expansion`]({repo_url}) 项目 Wiki。这是一个 **GitHub 模板仓库**与现代 GCC/AAPCS 开发框架，可用于构建你自己的《火焰之纹章：圣魔之光石》扩展作品。",
       "policy": "**文档策略：** 对于核心框架，仓库中受版本控制的 Markdown 文件（`docs/`、`docs/ja/`、`docs/zh-Hans/`）始终是权威技术文档，并由 CI 强制校验**英文、日文与简体中文**内容同步。对于内置可游玩示例战役（**《古拉德复兴录》 / Restoration of Grado**），本 Wiki 同时托管直接从仓库源码数据生成的完整三语玩家攻略与资料库。",
       "grado_heading": "示例作品玩家 Wiki — 《古拉德复兴录》(Restoration of Grado)",
       "grado_intro": "包含全部 22 章图文攻略、角色加入条件、初始能力、成长率与 Lv.20 期望值、职业上限与转职加成、武器道具、商店宝箱、支援对话、战斗公式、剧情分支及全部结局，完整支持**游戏内置全部 3 种语言**：",
       "grado_table_headers": ["语言", "玩家 Wiki 首页", "常用直达入口"],
+      "template_heading": "创建你自己的项目（模板仓库）",
+      "template_intro": "[`fireemblem8-expansion`]({repo_url}) 已配置为 **GitHub 模板仓库**，方便你构建自己的《火焰之纹章：圣魔之光石》改版或原创战役。在 GitHub 页面点击 **[Use this template]({template_url})**（**Create a new repository**），或通过 GitHub CLI 创建并初始化仓库：",
+      "template_body": "如需私有仓库，请将 `--public` 替换为 `--private`（仅在向本框架反馈贡献时才需要 Fork）。随后在 `config.mk` 中自定义 `EXPANSION_ROM_TITLE`、`EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE` 与 `EXPANSION_SAVE_COMPAT_EPOCH`，通过 `./configure` 持久化可选特性与多语言，并直接编辑源码或以独立的 `FE8_PROJECT` 配置组织内容。详见[快速开始与模板指南]({template_doc_url})；注意切勿将受版权保护的 ROM、存档或补丁提交到 Git（可用 `python3 scripts/artifact_guard.py --revision HEAD` 检查），作品完成后欢迎提交至[基于 Fire Emblem 8 Expansion 构建的项目列表]({projects_page_slug})。",
       "quickstart_heading": "快速开始（框架）",
       "quickstart_intro": "在仓库根目录运行：",
       "quickstart_body": "该脚本会自动安装或验证受支持的现代工具链，构建 Release ROM，并执行确定性启动检查。原版 agbcc 构建仅作为显式的归档路径保留。",

@@ -157,6 +157,8 @@ def _build_valid_fixture_repo(root: str) -> None:
             },
         },
         "english_only_suffix": {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"},
+        "template_doc": "docs/guide.md",
+        "template_command": "gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone",
         "quickstart_command": "./scripts/quickstart.sh",
         "grado_portals": [
             {
@@ -202,6 +204,9 @@ def _build_valid_fixture_repo(root: str) -> None:
                 "grado_heading": "Grado",
                 "grado_intro": "Grado intro.",
                 "grado_table_headers": ["Lang", "Portal", "Links"],
+                "template_heading": "Template",
+                "template_intro": "Use [template]({template_url}) on [`repo`]({repo_url}):",
+                "template_body": "Read [guide]({template_doc_url}) and [projects]({projects_page_slug}).",
                 "quickstart_heading": "Quick start",
                 "quickstart_intro": "Run:",
                 "quickstart_body": "Done.",
@@ -224,6 +229,9 @@ def _build_valid_fixture_repo(root: str) -> None:
                 "grado_heading": "グラド",
                 "grado_intro": "紹介文。",
                 "grado_table_headers": ["言語", "ポータル", "リンク"],
+                "template_heading": "テンプレート",
+                "template_intro": "[`repo`]({repo_url}) で [template]({template_url}) を使用します。",
+                "template_body": "[ガイド]({template_doc_url}) と [プロジェクト]({projects_page_slug}) を参照。",
                 "quickstart_heading": "クイックスタート",
                 "quickstart_intro": "実行:",
                 "quickstart_body": "完了。",
@@ -246,6 +254,9 @@ def _build_valid_fixture_repo(root: str) -> None:
                 "grado_heading": "古拉德",
                 "grado_intro": "简介文本。",
                 "grado_table_headers": ["语言", "入口", "链接"],
+                "template_heading": "模板使用",
+                "template_intro": "在 [`repo`]({repo_url}) 使用 [template]({template_url})：",
+                "template_body": "参见[指南]({template_doc_url})与[项目列表]({projects_page_slug})。",
                 "quickstart_heading": "快速开始",
                 "quickstart_intro": "运行：",
                 "quickstart_body": "完成。",
@@ -381,6 +392,14 @@ class MultilingualDocsRealRepoTests(unittest.TestCase):
         self.assertIn("blob/master/README.ja.md", pages["_Sidebar.md"])
         self.assertIn("blob/master/README.zh-Hans.md", pages["_Sidebar.md"])
         self.assertIn("Projects-Built-on-FE8-Expansion", pages["_Sidebar.md"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["_Sidebar.md"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["Home.md"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["Home-JA.md"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["Home-ZH.md"])
+        self.assertIn("blob/master/docs/quickstart.md", pages["Home.md"])
+        self.assertIn("gh repo create my-fe8-project --template laqieer/fireemblem8-expansion", pages["Home.md"])
+        self.assertIn("gh repo create my-fe8-project --template laqieer/fireemblem8-expansion", pages["Home-JA.md"])
+        self.assertIn("gh repo create my-fe8-project --template laqieer/fireemblem8-expansion", pages["Home-ZH.md"])
         # Every sidebar doc must expose both 日本語 and 简体中文 links (100% Wiki portal coverage).
         sidebar_doc_lines = [
             ln for ln in pages["_Sidebar.md"].splitlines()
@@ -1169,6 +1188,40 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         ref_detected, ref_findings = docs_i18n.detect_ci_diff_base(self.root, environ=default_env)
         self.assertEqual(ref_findings, [])
         self.assertEqual(ref_detected, "origin/main")
+
+    def test_wiki_portal_template_section_enforces_schema_and_parity(self) -> None:
+        orig = _read_json(self.root, docs_i18n.WIKI_PORTAL_PATH)
+
+        # 1. Missing template_doc or referencing an untranslated template_doc fails closed.
+        mut_missing = json.loads(json.dumps(orig))
+        del mut_missing["template_doc"]
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_missing, indent=2) + "\n")
+        self.assertTrue(
+            any("template_doc" in f.message for f in self._run_check()),
+        )
+
+        _write(self.root, "docs/untranslated_template.md", "# Untranslated\n\nEnglish only.\n")
+        mut_untr = json.loads(json.dumps(orig))
+        mut_untr["template_doc"] = "docs/untranslated_template.md"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_untr, indent=2) + "\n")
+        self.assertTrue(
+            any("untranslated doc 'docs/untranslated_template.md'" in f.message for f in self._run_check()),
+        )
+
+        # 2. Drifted inline token or English CJK leakage in template_body fails closed.
+        mut_tok = json.loads(json.dumps(orig))
+        mut_tok["home_copy"]["ja"]["template_body"] += " `extra_token`"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_tok, indent=2) + "\n")
+        self.assertTrue(
+            any("inline technical tokens diverge" in f.message for f in self._run_check()),
+        )
+
+        mut_cjk = json.loads(json.dumps(orig))
+        mut_cjk["home_copy"]["en"]["template_body"] += " 中文泄露"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_cjk, indent=2) + "\n")
+        self.assertTrue(
+            any("English document leaks unexpected CJK" in f.message for f in self._run_check()),
+        )
 
 
 if __name__ == "__main__":

@@ -24,6 +24,65 @@
   その他の環境でも手動導入で実行できます。
 - 約 2.5 GB の空きディスク容量と、初回フルビルド用に最大 15 分程度の時間。
 
+## テンプレートから独自プロジェクトを開始する
+
+`laqieer/fireemblem8-expansion` は **GitHub テンプレートリポジトリ**です。
+独自の『ファイアーエムブレム 聖魔の光石』改造 ROM、キャンペーン、またはメカニクス作品を
+構築したい場合は、フォークではなくテンプレートから独立したリポジトリを作成してください
+（**Fork** は `fireemblem8-expansion` へ変更を還元する場合のみ使用します —
+[`CONTRIBUTING.md`](CONTRIBUTING.md) 参照）。
+
+1. **プロジェクト用リポジトリを作成する:**
+   - **GitHub Web UI:**
+     **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+     を開く（または GitHub 上で **Use this template → Create a new repository** を
+     クリックする）ことで所有者とリポジトリ名を指定し、サブモジュール付きでクローンします。
+     ```bash
+     git clone --recurse-submodules <your-repo-url>
+     cd <your-repo-dir>
+     ```
+   - **GitHub CLI (`gh`):** 1ステップで作成・クローンし、サブモジュールを初期化します
+     （非公開にする場合は `--public` の代わりに `--private` を指定します）。
+     ```bash
+     gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone
+     cd my-fe8-project
+     git submodule update --init --recursive
+     ```
+2. **ベースラインビルドを検証する:** 下の「ワンコマンド導入」にある
+   `./scripts/quickstart.sh` を実行し、モダンツールチェイン／libmGBA を導入して
+   初期 ROM のビルドと起動チェックが通ることを確認します。
+3. **プロジェクトのアイデンティティとセーブ互換性を設定する:** `config.mk` を編集して
+   `EXPANSION_ROM_TITLE`、`EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE`、
+   `EXPANSION_ROM_REVISION`、`EXPANSION_VERSION_*` を独自設定にします。
+   セーブ構造体のレイアウトやフラグ／ブロックの意味を変更する場合は
+   `EXPANSION_SAVE_COMPAT_EPOCH` を上げて、他ビルドのセーブデータが誤読されず安全に
+   分類されるようにしてください（[`../config_identity.md`](../config_identity.md) と
+   [`../save_format.md`](../save_format.md) 参照）。オプション機能フラグ、アイテム ID 上限、
+   ROM サイズ（英語以外の実ロケールを使う場合は `32M`）、およびロケール選択は
+   `./configure` で永続化できます。
+4. **プロジェクトソースの構成方法を選ぶ:**
+   - *リポジトリを直接カスタマイズする:* テンプレートから作成したリポジトリ内の
+     `src/data/*.json`、`texts/`、`texts/expansion/`、`assets/`、`src/` を直接編集します。
+   - *分離された `FE8_PROJECT` プロファイルを使う:* フレームワークのコアファイルを保ったまま、
+     作品の差し替えテーブル・C プロバイダ・テキストカタログ・フォント・アセットを
+     `examples/<name>/` 配下と `examples/<name>/project.mk` にまとめ、
+     `make FE8_PROJECT=<name>` または `./configure --with-project=<name>` でビルドします
+     （[`../project_selection.md`](../project_selection.md) および同梱の
+     [`../../examples/restoration-of-grado/README.md`](../../examples/restoration-of-grado/README.md) 参照）。
+5. **クリーンなリポジトリ履歴の維持とフレームワーク更新の取り込み（任意）:**
+   - 著作権保護された ROM、ELF、SRAM セーブ、ステートセーブ、パッチ、または生成済みの
+     `.lz`/`.4bpp`/`.8bpp`/`.gbapal` 出力は絶対にコミットしないでください —
+     `python3 scripts/artifact_guard.py --revision HEAD` で検証できます。
+   - テンプレートリポジトリは単一の新しい初期コミット履歴から始まるため、後から
+     フレームワークの改善を取り込みたい場合はリモートを追加して cherry-pick またはマージします。
+     ```bash
+     git remote add framework https://github.com/laqieer/fireemblem8-expansion.git
+     git fetch framework
+     ```
+   - 作品が公開できる状態になったら、
+     **[Fire Emblem 8 Expansion 製プロジェクト一覧](https://github.com/laqieer/fireemblem8-expansion/wiki/Projects-Built-on-FE8-Expansion-JA)**
+     への登録もぜひご検討ください。
+
 ## ワンコマンド導入
 
 リポジトリルートで次を実行します。

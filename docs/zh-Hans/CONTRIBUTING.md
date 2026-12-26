@@ -19,7 +19,11 @@
 ## 1. 环境准备
 
 1. 如尚未拥有 [GitHub](https://github.com/) 账号，请先注册。
-2. Fork 并克隆本仓库，然后初始化子模块：
+2. 如需向 `fireemblem8-expansion` 贡献变更，请 Fork 并克隆本仓库，然后初始化子模块
+   （若只想开启自己的独立游戏或改版项目，请使用
+   **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+   创建仓库 — 参见
+   [`docs/zh-Hans/quickstart.md`](quickstart.md#使用本模板仓库创建自己的项目)）：
    ```bash
    git submodule update --init --recursive
    ```

@@ -18,6 +18,7 @@ and are checked by CI.
 
 | If you want to... | Read |
 | --- | --- |
+| Start your own project from this GitHub template | [`quickstart.md`](quickstart.md#starting-your-own-project-from-the-template), [`project_selection.md`](project_selection.md), [`config_identity.md`](config_identity.md) |
 | Build the project for the first time | [`quickstart.md`](quickstart.md) |
 | Understand what's actually supported (hosts, toolchains, targets) | [`framework-support.md`](framework-support.md) |
 | Get the architecture map before diving into source | [`architecture.md`](architecture.md) |
@@ -54,6 +55,13 @@ and are checked by CI.
 | Write a future version-to-version migration guide | [`release-migration-template.md`](release-migration-template.md) |
 
 ## Learning paths
+
+**Starting your own game or ROM-hack from the template (downstream authors):**
+1. [`quickstart.md`](quickstart.md#starting-your-own-project-from-the-template) — create your repository via **Use this template** (`gh repo create --template`) and boot-verify the baseline build.
+2. [`config_identity.md`](config_identity.md) and [`save_format.md`](save_format.md) — set your `EXPANSION_ROM_TITLE`, game code, version, and `EXPANSION_SAVE_COMPAT_EPOCH`.
+3. [`project_selection.md`](project_selection.md) — choose between direct customization or an isolated `FE8_PROJECT` profile under `examples/<name>/project.mk`.
+4. [`generated_data_tutorial.md`](generated_data_tutorial.md), [`asset_manifest.md`](asset_manifest.md), [`starter_features.md`](starter_features.md), and [`localization.md`](localization.md) — author game data, assets, mechanics, and languages.
+5. [`debugtools.md`](debugtools.md) and [`../tools/gba-playtest/README.md`](../tools/gba-playtest/README.md) — debug and verify deterministic scenarios cleanly.
 
 **New contributor, modern framework (most people):**
 1. [`quickstart.md`](quickstart.md) — install and boot-verify a build.

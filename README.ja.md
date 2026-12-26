@@ -6,6 +6,8 @@
 
 モダンな `arm-none-eabi` GCC/AAPCS ツールチェインで構築・リリースされる
 **『ファイアーエムブレム 聖魔の光石』(GBA) 拡張フレームワーク**です。
+このリポジトリは **GitHub テンプレートリポジトリ**として設定されており、
+クリーンなコミット履歴から独自の改造 ROM や拡張キャンペーンをすぐに始められます。
 拡張 ROM はソースからビルドされ、原作ゲームとバイト単位で一致する
 必要は**ありません**。従来の agbcc ベースのデコンパイルビルドは、
 バイト一致デコンパイル作業専用の明示的かつ分離された**アーカイブ**経路として
@@ -37,9 +39,51 @@ Make ターゲットを使用します。完全なロケール対応表、テキ
 [English](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-EN) ·
 [日本語](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-JA)）。
 
+## 独自プロジェクトを始める
+
+`fireemblem8-expansion` は **GitHub テンプレートリポジトリ**であるため、
+自身のゲームや改造 ROM を作るためにフォークする必要はありません
+（**Fork** はフレームワーク自体へ変更を還元する場合のみ使用します —
+[`docs/ja/CONTRIBUTING.md`](docs/ja/CONTRIBUTING.md) 参照）。
+
+1. **テンプレートから新しいリポジトリを作成する:** GitHub 上で
+   **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+   （または **Use this template → Create a new repository**）をクリックするか、
+   GitHub CLI (`gh`) で作成してサブモジュール込みで初期化します。
+
+   ```bash
+   gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone
+   cd my-fe8-project
+   git submodule update --init --recursive
+   ./scripts/quickstart.sh
+   ```
+
+   非公開リポジトリにする場合は `--public` の代わりに `--private` を指定してください。
+   後からクローンする場合は `git clone --recurse-submodules <your-repo-url>` を使用します。
+2. **プロジェクトのアイデンティティを設定する:** `config.mk` 内の
+   `EXPANSION_ROM_TITLE`、`EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE`、
+   `EXPANSION_VERSION_*`、および（セーブ構造や意味を変更する場合）
+   `EXPANSION_SAVE_COMPAT_EPOCH` を自身の作品に合わせて更新し
+   （[`docs/config_identity.md`](docs/config_identity.md)・
+   [`docs/save_format.md`](docs/save_format.md) 参照）、機能やロケール選択は
+   `./configure` で永続化します。
+3. **作品コンテンツを作成する:** リポジトリ内の `src/data/*.json`、`texts/`、
+   `texts/expansion/`、`assets/`、`src/` を直接編集するか、
+   [`docs/project_selection.md`](docs/project_selection.md) および同梱の
+   [`examples/restoration-of-grado`](examples/restoration-of-grado/README.md)
+   キャンペーンに倣って `examples/<name>/project.mk`（`FE8_PROJECT=<name>`）として
+   プロジェクト入力を分離構成します。
+4. **健全性検証と公開:** 著作権保護された ROM・セーブ・ステートセーブ・パッチを
+   Git に含めないよう `python3 scripts/artifact_guard.py --revision HEAD` を守り、
+   `make` と `make expansion-modern-linker-check` で検証してください。
+   テンプレート活用の詳しい手順やフレームワーク更新の取り込み方法は
+   [`docs/ja/quickstart.md`](docs/ja/quickstart.md#テンプレートから独自プロジェクトを開始する)
+   を参照してください。
+
 ## クイックスタート
 
-Ubuntu/WSL、Arch Linux、または macOS/Homebrew 環境のリポジトリルートで次を実行します。
+テンプレートから作成したリポジトリ（またはフレームワークのチェックアウト）のルートにて、
+Ubuntu/WSL、Arch Linux、または macOS/Homebrew 環境で次を実行します。
 
 ```bash
 ./scripts/quickstart.sh [--rom /path/to/baserom.gba] [--legacy] [--refresh-agbcc]
@@ -106,6 +150,7 @@ make expansion-modern-boot-check MODERN_CONFIG=release MODERN_ABI=aapcs -j$(npro
 
 | やりたいこと | 参照先 |
 | --- | --- |
+| このテンプレートから独自のゲーム／改造 ROM プロジェクトを始める | [`docs/ja/quickstart.md`](docs/ja/quickstart.md#テンプレートから独自プロジェクトを開始する), [`docs/project_selection.md`](docs/project_selection.md) |
 | ゲームデータを作成する（キャラクター・クラス・アイテム・章） | [`docs/ja/generated_data_tutorial.md`](docs/ja/generated_data_tutorial.md) |
 | 型付きスターターコンテンツやメカニクス例を有効化・拡張する | [`docs/ja/starter_features.md`](docs/ja/starter_features.md) |
 | 拡張 UI テキストやロケールカタログを作成する | [`docs/ja/localization.md`](docs/ja/localization.md) |

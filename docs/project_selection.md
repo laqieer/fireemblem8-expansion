@@ -5,6 +5,12 @@ copy the engine, synchronize an external repository, or qualify its content.
 An unconfigured build remains `default/default`: modern GCC/AAPCS, English,
 16 MiB, and the existing framework output paths.
 
+Downstream projects created from the `fireemblem8-expansion`
+[GitHub template repository](quickstart.md#starting-your-own-project-from-the-template)
+can either modify framework files directly or isolate their project's tables,
+code providers, text catalogs, fonts, and assets under `examples/NAME/` using
+this `FE8_PROJECT` mechanism so core framework files stay cleanly separated.
+
 ## Select a reviewed project
 
 A bundled project supplies `examples/NAME/project.mk`. Names and profiles

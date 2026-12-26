@@ -5,7 +5,9 @@
 [![Build CI](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml/badge.svg)](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml)
 
 A **Fire Emblem: The Sacred Stones (GBA) expansion framework**, built and
-released with a modern `arm-none-eabi` GCC/AAPCS toolchain. The expansion
+released with a modern `arm-none-eabi` GCC/AAPCS toolchain. This repository is
+set up as a **GitHub template repository** so you can start your own ROM-hack
+or expansion campaign directly with a clean commit history. The expansion
 ROM is built from source and is **not** required to be byte-identical to
 the original game. The original agbcc-based decompilation build is kept as
 an explicit, unbroken **archival** side lane for decomp-matching work — see
@@ -36,9 +38,48 @@ the trilingual player walkthrough and game-data wiki for the bundled
 [English](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-EN) ·
 [日本語](https://github.com/laqieer/fireemblem8-expansion/wiki/Restoration-of-Grado-JA)).
 
+## Start your own project
+
+Because `fireemblem8-expansion` is a **GitHub template repository**, you do not
+need to fork it to build your own game or ROM hack (use **Fork** only when
+contributing changes back to the framework — see [`CONTRIBUTING.md`](CONTRIBUTING.md)):
+
+1. **Create a new repository from the template:** click
+   **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
+   (or **Use this template → Create a new repository** on GitHub), or run with
+   the GitHub CLI (`gh`) and clone with submodules:
+
+   ```bash
+   gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone
+   cd my-fe8-project
+   git submodule update --init --recursive
+   ./scripts/quickstart.sh
+   ```
+
+   Pass `--private` instead of `--public` if you want a private repository, or
+   run `git clone --recurse-submodules <your-repo-url>` when cloning later.
+2. **Set your project identity:** update `EXPANSION_ROM_TITLE`,
+   `EXPANSION_ROM_GAME_CODE`, `EXPANSION_ROM_MAKER_CODE`, `EXPANSION_VERSION_*`,
+   and `EXPANSION_SAVE_COMPAT_EPOCH` (whenever your save layout or semantics
+   diverge) in `config.mk` — see [`docs/config_identity.md`](docs/config_identity.md)
+   and [`docs/save_format.md`](docs/save_format.md) — and persist feature/locale
+   options with `./configure`.
+3. **Author your project:** edit `src/data/*.json`, `texts/`, `texts/expansion/`,
+   `assets/`, and `src/` directly in your repository, or isolate your project's
+   inputs under `examples/<name>/project.mk` (`FE8_PROJECT=<name>`) following
+   [`docs/project_selection.md`](docs/project_selection.md) and the bundled
+   [`examples/restoration-of-grado`](examples/restoration-of-grado/README.md)
+   campaign.
+4. **Verify cleanly and share:** keep copyrighted ROMs, saves, savestates, and
+   patches out of Git (`python3 scripts/artifact_guard.py --revision HEAD`),
+   verify builds with `make` and `make expansion-modern-linker-check`, and see
+   [`docs/quickstart.md`](docs/quickstart.md#starting-your-own-project-from-the-template)
+   for the full template walkthrough and framework update tips.
+
 ## Quick start
 
-From the repo root, on Ubuntu/WSL, Arch Linux, or macOS/Homebrew, run:
+From the root of your template-created repository (or a framework checkout), on
+Ubuntu/WSL, Arch Linux, or macOS/Homebrew, run:
 
 ```bash
 ./scripts/quickstart.sh [--rom /path/to/baserom.gba] [--legacy] [--refresh-agbcc]
@@ -106,6 +147,7 @@ slow battle-animation compression outputs).
 
 | I want to... | Go to |
 | --- | --- |
+| Start my own game or ROM-hack project from this template | [`docs/quickstart.md`](docs/quickstart.md#starting-your-own-project-from-the-template), [`docs/project_selection.md`](docs/project_selection.md) |
 | Author game content (characters, classes, items, chapters) | [`docs/generated_data_tutorial.md`](docs/generated_data_tutorial.md) |
 | Enable/extend the typed starter-content and mechanics examples | [`docs/starter_features.md`](docs/starter_features.md) |
 | Author expansion UI text or locale catalogs | [`docs/localization.md`](docs/localization.md) |
