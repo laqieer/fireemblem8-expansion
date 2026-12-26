@@ -695,7 +695,7 @@ def render_characters_recruitment(g: data_loader.GradoGameData, locale: str) -> 
     orig_intro = {
         "zh-Hans": "以下为《古拉德复兴录》新增的 8 名原创可操控角色 96×80 全身对话框头像动态预览（按 GBA 实机眨眼与 3 帧口型动画合成）：",
         "en": "Animated 96×80 dialogue full portraits for all 8 newly added original Grado playable characters (rendered with GBA eye-blink and 3-frame talking mouth frames):",
-        "ja": "『グラド復興録』で新規追加されたオリジナル操作可能キャラ8名の 96×80 フル顔グラフィック（GBA実機仕様のまばたき＋3フレーム口パクアニメ）です。",
+        "ja": "『グラド復興記』で新規追加されたオリジナル操作可能キャラ8名の 96×80 フル顔グラフィック（GBA実機仕様のまばたき＋3フレーム口パクアニメ）です。",
     }[locale]
     lines = [
         f"# {u['page_recruit']}",
