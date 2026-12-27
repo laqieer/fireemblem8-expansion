@@ -163,7 +163,7 @@
     "SCN-CH01-BATTLE-GARR.DEFEAT": "[OpenMidLeft][LoadFace][FID_GradoGarr]The promised grain...[....] Those[NL]robed liars... played me...[A][X]",
     "SCN-CH01-BATTLE-GARR.AMELIA": "[OpenMidLeft][LoadFace][FID_GradoGarr]A little girl blocking my road?[....][NL]Someone paid grain for this![A][ClearFace][OpenMidRight][LoadFace][FID_Amelia]Whoever paid you is using[NL]my neighbors as pawns![A][X]",
     "SCN-CH04-BOSS-AGGRO": "[OpenMidRight][LoadFace][FID_GradoHagen]Show them who feeds this village![....][NL]Cut off the fleeing civilians![A][X]",
-    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier1]...All ranks, salute the throne...[....][NL]Salute... salute...[A][OpenMidLeft][LoadFace][FID_Amelia]He keeps chanting old army orders...[....][NL]His eyes aren't seeing anyone.[A][X]",
+    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier2]...All ranks, salute the throne...[....][NL]Salute... salute...[A][OpenMidLeft][LoadFace][FID_Amelia]He keeps chanting old army orders...[....][NL]His eyes aren't seeing anyone.[A][X]",
     "SCN-CH04-REINFORCE-WARN": "The eastern chasm widens with fresh[NL]monsters, while the northern granary[A][NL2]calls out reinforcements.[A][X]",
     "UI-TITLE-CH-01": "Ch.1: A Recruit Returns[X]",
     "SCN-CH04-OMEN-CELLAR": "From the tainted cellar, villagers[NL]mutter in sleep: 'The empire still[A][NL2]stands... the emperor commands...'[A][X]",

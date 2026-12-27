@@ -721,6 +721,107 @@ The unittest cleans its own transient build directory on teardown. Host tests
 verify proc lifecycle, palette preservation, and draw cadence against minimal
 stubs; full-frame GBA rendering remains covered by modern ROM builds.
 
+## TC-CORE-CJK-CLASSCHG-001: Keep CJK Class Change screen free of class-name flicker and description-box VRAM corruption
+
+- **Feature / originating issue:** `localized-text-input-ui` /
+  [#667](https://github.com/laqieer/fireemblem8-expansion/issues/667).
+- **Supported configuration or artifact:** modern host-native text-consumer
+  profile (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u` CJK profile and `0x01u`
+  English-only negative control); modern AAPCS CJK/multi-locale ROMs (e.g.
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`).
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler. Do not run concurrent text-consumer host tests in
+  the same checkout because they share the transient host build directory.
+
+### Actions
+
+1. **Automated host-native verification (CJK `0x07u` and English-only `0x01u`):**
+
+   ```sh
+   python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_change_avoids_ui_vram_clobber_and_flicker -v
+   ```
+
+   Verify `ClassChgSel_InitDescAndBg`, `LoadClassReelFontPalette`, and
+   `LoadClassNameInClassReelFont` against real compiled `src/classchg-sel.c`
+   with guarded byte-level BG VRAM emulation modeling `DrawGlyph`'s 3-column
+   per-glyph writes across normal, boundary (10×12px), and oversized
+   (11×12px CJK and 19×7px ASCII) class names.
+
+2. **Live ROM / emulator verification (`zh-Hans`):**
+   - Build the multi-locale modern ROM from clean source:
+
+     ```sh
+     make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+     ```
+
+   - Boot the built ROM in mGBA (or `libmGBA`), select Simplified Chinese
+     (`zh-Hans`), and enter any promotion branch screen (for example, the
+     Trainee promotion prompt entering CH-02, or using a Knight Crest / Master
+     Seal on a level-10 promotable unit on a chapter map).
+   - Observe the screen idle for at least 30 frames: confirm the top class name
+     renders steadily in white-with-dark-outline text without flicker or
+     clipping, and the bottom class description box renders its full blue fill
+     and unbroken top, side, and bottom borders.
+   - Press `Down` and `Up` to switch promotion branches: confirm both the top
+     class name and bottom description text update cleanly without flicker or
+     border corruption.
+   - Press `A` to open the `确定` / `取消` confirmation popup, then press `B`
+     to cancel it, and press `Up`/`Down` again: confirm the top class name,
+     bottom description text, and blue description frame remain intact.
+
+### Expected result
+
+In the CJK/localized profile, `ClassChgSel_InitDescAndBg` and
+`LoadClassReelFontPalette` initialize a dedicated `sClassChgNameFont` at
+disjoint BG VRAM `BG_VRAM + 0x3400..0x37FF` (tiles `0x1A0..0x1BF`, BG palette
+5 `Pal_Text`) without allocating out of `sTalkFont` (`0x2000..0x2EFF`) or
+clobbering `Img_ClassChangeSelectUi` (`0x3000..0x337F`). The initial class name
+renders once on BG0 at `(14, 1)` before fade-in, subsequent idle frames in
+`LoadBattleSpritesForBranchScreen` perform zero VRAM clears/draws, switching
+`main_select` redraws once into `0x3400..0x37FF` even after confirm-menu
+interactions change `gActiveFont` to `gFontClassChgMenu` or `gFontClassChg`,
+oversized class names shift `cursorX` and truncate cleanly on a character
+boundary so `DrawGlyph`'s 3-column per-glyph write footprint never escapes
+`0x3400..0x37FF`, and `gActiveFont` is always restored. On the live ROM,
+`Img_ClassChangeSelectUi` (`0x06003000..0x0600337F`) has `0/896` byte
+mismatches, `sTalkFont` (`0x06002000..0x06002EFF`) is unchanged across `A`→`B`,
+and the top class name has zero idle-frame VRAM changes or glyph pixel jitter.
+
+### Negative control
+
+- **Pre-fix defect control (`origin/master` @ `abaa83de7`):** entering the CC
+  screen in `zh-Hans` flickers the top class name every frame (white pixel
+  count oscillating across idle frames), overwrites `Img_ClassChangeSelectUi`
+  tiles `0x180..0x197` (erasing the blue box fill and corrupting the top border
+  with class-name glyph tiles), and canceling the confirm menu (`A`→`B`)
+  redirects writes to `0x06002300` inside `sTalkText[0]`. Compiling
+  `classchg_cjk_host_test.c` against pre-fix `src/classchg-sel.c` fails across
+  VRAM canary and draw-cadence checks.
+- **English-only control (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u`):** built
+  from the same `src/classchg-sel.c`, `LoadClassReelFontPalette` preserves
+  vanilla `Decompress(&Img_ClassReelFont, OBJ_VRAM0 + 0x1000)` and
+  `ApplyPalettes(Pal_ClassReelFont, 0x14, 2)`, and `LoadClassNameInClassReelFont`
+  submits per-frame class-reel OBJ sprites via `PutSpriteExt`.
+
+### Interactions and save compatibility
+
+Uses the existing `FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED` build guard and
+`src/classchg-sel.c` proc lifecycle with no new compile flag, save field,
+migration, or archival-lane impact.
+
+### Automation
+
+- `python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_change_avoids_ui_vram_clobber_and_flicker -v`
+  — `scripts/texttools/tests/classchg_cjk_host_test.c`.
+
+### Cleanup and limitations
+
+The unittest cleans its own transient build directory on teardown. Host tests
+verify real compiled VRAM bounds, palette selection, active-font preservation,
+and draw cadence against minimal stubs; full-frame GBA rendering and
+`Img_ClassChangeSelectUi` tile integrity are additionally verified on live
+modern ROMs via `libmGBA`.
+
 ## TC-CORE-CJK-SUPPORT-001: Order support remaining count by active runtime locale
 
 - **Feature / originating issue:** `localized-text-input-ui` /
@@ -1246,6 +1347,86 @@ Automated checks cover all 38 `GIVEITEMTOMAIN` gold paths, all `ui_notice` and
 `choice_confirm` `[A]` waits, CH-01/CH-02 handover scenes, and live ARM7TDMI
 CH-01 execution at `textSpeed == 3`; subjective literary polish across human
 playthroughs remains separate.
+
+## TC-GRADO-PORTRAIT-FOCUS-001: Use red Grado portrait for CH-01 residue soldier and focus camera/cursor on mid-map enemy speeches
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#663](https://github.com/laqieer/fireemblem8-expansion/issues/663).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM verification.
+
+### Actions
+
+1. Validate Restoration of Grado bindings, release provider sync, portrait
+   faction guard, and compiled 6-event mid-map enemy camera/cursor focus
+   contract:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract -v
+   ```
+
+2. Build the primary Restoration of Grado 32 MiB release ROM and run the
+   headless `libmGBA` CH-01 live verification across `en`, `ja`, and `zh-Hans`:
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v
+   ```
+
+### Expected result
+
+- `NPC-CH01-RESIDUE` binds to `FID_Soldier2` (`0x6B` / portrait `107`, red
+  Grado Imperial armor) across `bindings.json`, `catalog.{en,ja,zh-Hans}.json`,
+  and generated release providers, instead of `FID_Soldier1` (`0x6A` / `106`,
+  blue Renais/Frelia armor).
+- All 6 compiled mid-map enemy dialogue `EventScr` scripts (`ch00` Turn2Warn &
+  Turn4Aggro, `ch01` PostAction Omen & Turn5BossAggro, `ch03` Turn2Warn, `ch04`
+  Turn3BossAndR1) run alive-guarded `CAMERA_CAHR` + `CUMO_CHAR` + `STAL(45)` +
+  `CURE` targeting the speaking enemy before `TEXTSHOW`, and skip cleanly (zero
+  camera/cursor/text, no `EVC_ERROR`) when that enemy is dead.
+- On live headless `libmGBA` across `en`, `ja`, and `zh-Hans`, moving an allied
+  unit within Manhattan distance `<= 2` of `X6` (`GRADO_CHAR_CH01_RESIDUE_SOLDIER`)
+  in CH-01 activates `ProcScr_EventDisplayCursor` at `X6`'s exact coordinates
+  before `SCN-CH01-OMEN-WISPER` opens, and loads `faceId == 107` (`FID_Soldier2`)
+  and `faceId == 25` (`FID_Amelia`) with zero `faceId == 106` (`FID_Soldier1`).
+
+### Negative control
+
+- Rebinding `NPC-CH01-RESIDUE` (or any hostile/remnant Grado speaker) to blue
+  allied portraits `FID_Soldier1` (`106`) or `FID_FreliaKnight` (`105`) fails
+  `adapter.py validate` closed.
+- Running any of the 6 mid-map enemy dialogue `EventScr` scripts with the
+  speaking enemy dead emits zero camera/cursor commands and zero dialogue.
+- `FE8_PROJECT=default` and archival `fireemblem8.gba` are untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` with zero new CJK glyphs,
+no compile-time flag, and no save-format or compatibility-epoch change (Grado
+remains epoch 256; default remains epoch 2).
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` —
+  `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`
+  (`RunCompiledMidMapEnemyFocusContract`).
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v`
+  — live headless `libmGBA` CH-01 `en`/`ja`/`zh-Hans` probe.
+
+### Cleanup and limitations
+
+Temporary build and unittest sandboxes are deleted automatically on teardown.
+Automated checks verify portrait palette color, validator fail-closed rules,
+compiled `EventScr` alive/dead camera-cursor sequencing across all 6 mid-map
+enemy speeches, and live ARM7TDMI CH-01 cursor coordinates and loaded face IDs.
 
 ## TC-TALK-BUBBLE-BOUNDS-001: Keep map Talk speech bubbles inside 28 tiles so WIN0H never inverts or clips BG0 text
 

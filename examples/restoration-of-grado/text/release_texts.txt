@@ -462,7 +462,7 @@ The inland valley.[NL]Where Amelia grew up,[A][NL2]now rises with smoke.[A][X]
 [OpenMidRight][LoadFace][FID_VillagerMan2]Take these funds for defense.[....][NL]Our archer only trusts Amelia.[A][OpenMidLeft][LoadFace][FID_Active]Understood. We will use it[NL]to secure the road.[A][X]
 
 ## GRADO_MSG_SCN_CH01_OMEN_WISPER
-[OpenMidRight][LoadFace][FID_Soldier1]...All ranks, salute the throne...[....][NL]Salute... salute...[A][OpenMidLeft][LoadFace][FID_Amelia]He keeps chanting old army orders...[....][NL]His eyes aren't seeing anyone.[A][X]
+[OpenMidRight][LoadFace][FID_Soldier2]...All ranks, salute the throne...[....][NL]Salute... salute...[A][OpenMidLeft][LoadFace][FID_Amelia]He keeps chanting old army orders...[....][NL]His eyes aren't seeing anyone.[A][X]
 
 ## GRADO_MSG_SCN_CH01_REINFORCE_WARN
 More raiders stir in the northeast[NL]fort, and monsters creep from[A][NL2]the eastern hills.[A][X]

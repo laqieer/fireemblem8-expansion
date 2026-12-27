@@ -163,7 +163,7 @@
     "SCN-CH01-BATTLE-GARR.DEFEAT": "[OpenMidLeft][LoadFace][FID_GradoGarr]说好的粮饷……[....]那帮穿[NL]誓袍的……骗子……[A][X]",
     "SCN-CH01-BATTLE-GARR.AMELIA": "[OpenMidLeft][LoadFace][FID_GradoGarr]小丫头也敢拦道？[....]有人给[NL]了粮，我就替他清场！[A][ClearFace][OpenMidRight][LoadFace][FID_Amelia]谁给你的粮，谁就在[NL]拿我们乡亲当筹码。[A][X]",
     "SCN-CH04-BOSS-AGGRO": "[OpenMidRight][LoadFace][FID_GradoHagen]让百姓看看护得住他们的是谁！[....][NL]拦住那些逃的！[A][X]",
-    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier1]……全体，向皇座——[....]敬礼……[NL]敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]他一直在念旧军的口令……[....][NL]可他的眼睛，像没在看人。[A][X]",
+    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier2]……全体，向皇座——[....]敬礼……[NL]敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]他一直在念旧军的口令……[....][NL]可他的眼睛，像没在看人。[A][X]",
     "SCN-CH04-REINFORCE-WARN": "东边地裂又涌出魔物，[NL]北粮仓的护民队也在调兵。[A][X]",
     "UI-TITLE-CH-01": "第1章 新兵归乡[X]",
     "SCN-CH04-OMEN-CELLAR": "残响侵染的地下室里，村民低语：[NL]“帝国还在，皇帝还在下令……”[A][NL2]醒来后神情迷乱。[A][X]",

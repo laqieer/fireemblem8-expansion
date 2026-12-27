@@ -157,7 +157,7 @@
     "SCN-CH01-VISIT-V1": "[OpenMidRight][LoadFace][FID_VillagerMan2]军爷……这点钱是全村凑的。[....][NL]求你们别再征粮了。[A][OpenMidLeft][LoadFace][FID_Active]我们不收征粮。[....][NL]剩下的，交给我们来挡。[A][X]",
     "SCN-CH01-TALK-REVA": "[OpenLeft][LoadFace][FID_GradoReva]站住。[....]穿军装的，[NL]别往这院里走。[A][OpenMidLeft][LoadFace][FID_Amelia]蕾娃？是我，阿米莉娅——[NL]我们一起掏过鸟窝的。[A][OpenLeft]……阿米莉娅。[....][NL]你怎么也去当了兵。[A][OpenMidLeft]因为我想护住这里。[....][NL]可我一个人护不过来。[A][OpenLeft]这半个村是我拿弓喂饱的。[NL]行，我跟你去——[A][NL2]看你说的护，是不是真的。[A][X]",
     "SCN-CH01-VISIT-V2-OTHER": "[OpenMidRight][LoadFace][FID_VillagerMan2]这点钱拿去防贼吧。[....][NL]院里的弓手只认阿米莉娅。[A][OpenMidLeft][LoadFace][FID_Active]明白。我们会把路守住。[A][X]",
-    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier1]……全体，向皇座——[....]敬礼……[NL]敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]他一直在念旧军的口令……[....][NL]可他的眼睛，像没在看人。[A][X]",
+    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier2]……全体，向皇座——[....]敬礼……[NL]敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]他一直在念旧军的口令……[....][NL]可他的眼睛，像没在看人。[A][X]",
     "SCN-CH01-REINFORCE-WARN": "东北旧山寨还窝着一伙，[NL]旗升起来了。[A][NL2]东坡也有魔物在逼近。[A][X]",
     "SCN-CH01-BOSS-AGGRO": "[OpenMidRight][LoadFace][FID_GradoGarr]守着路口有啥赚头？[....]抢！[NL]把这帮当兵的连人带粮，[A][NL2]都给我剁了！[A][X]",
     "SCN-CH01-BATTLE-GARR.AMELIA": "[OpenMidLeft][LoadFace][FID_GradoGarr]小丫头也敢拦道？[....]有人给[NL]了粮，我就替他清场！[A][ClearFace][OpenMidRight][LoadFace][FID_Amelia]谁给你的粮，谁就在[NL]拿我们乡亲当筹码。[A][X]",

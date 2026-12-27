@@ -44,6 +44,7 @@ u16 gBG0TilemapBuffer[32 * 32];
 u16 gBG1TilemapBuffer[32 * 32];
 u16 gBG2TilemapBuffer[32 * 32];
 u16 gBG3TilemapBuffer[32 * 32];
+struct Font *gActiveFont;
 struct Text Text_0;
 struct Text Texts_1[10];
 struct PlaySt gPlaySt;
@@ -162,11 +163,41 @@ int GetStringTextLen(const char *str)
     }
 }
 
+const char *GetCharTextLen(const char *str, u32 *pWidth)
+{
+    struct TextUtf8Token token;
+    const char *next;
+
+    next = TextUtf8_Next(str, &token);
+    *pWidth = 0;
+    if (token.kind == TEXT_UTF8_TOKEN_SCALAR)
+        *pWidth = token.scalar < 0x80 ? 7u : 12u;
+    else if (token.kind == TEXT_UTF8_TOKEN_INVALID)
+        *pWidth = 7u;
+    return next;
+}
+
 struct ClassDisplayFont *GetClassDisplayFontInfo(char chr)
 {
     (void)chr;
     sClassDisplayFontCalls++;
     return NULL;
+}
+
+void InitTextFont(struct Font *font, void *vramDest, int chr, int palid)
+{
+    if (font == NULL)
+        return;
+    font->vramDest = vramDest;
+    font->tileref = TILEREF(chr, palid);
+    font->chr_counter = 0;
+    font->palid = palid;
+    gActiveFont = font;
+}
+
+void SetTextFont(struct Font *font)
+{
+    gActiveFont = font;
 }
 
 void InitText(struct Text *text, int tileWidth)

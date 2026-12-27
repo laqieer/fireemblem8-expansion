@@ -1851,6 +1851,15 @@ def validate_grado_bindings(
                 raise GradoNarrativeError(
                     f"{bindings_path}: speaker {sp_id!r} portrait_id 0x{pid:04X} not in portrait_registry.json"
                 )
+            if (
+                sp_id.startswith("BOSS-")
+                or sp_id in _BANIM_ENEMY_SPEAKER_IDS
+                or sp_id == "NPC-CH01-RESIDUE"
+            ) and fid_tok in {"FID_Soldier1", "FID_FreliaKnight"}:
+                raise GradoNarrativeError(
+                    f"{bindings_path}: hostile/remnant Grado speaker {sp_id!r} must not use blue allied portrait "
+                    f"{fid_tok!r}; use red Grado soldier FID_Soldier2 (0x6B) or an authored enemy portrait"
+                )
         else:
             if fid_tok is not None or pid is not None:
                 raise GradoNarrativeError(

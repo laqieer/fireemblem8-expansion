@@ -958,6 +958,7 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("ending_scenes_total") != 74
             or res.get("compiled_gold_reward_paths_verified") != 38
             or not res.get("transitive_double_pay_neg_control_passed")
+            or res.get("midmap_enemy_focus_events_verified") != 6
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 

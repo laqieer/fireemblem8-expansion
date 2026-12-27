@@ -137,6 +137,7 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/643",
         "https://github.com/laqieer/fireemblem8-expansion/issues/640",
         "https://github.com/laqieer/fireemblem8-expansion/issues/657",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/663",
         "https://github.com/laqieer/fireemblem8-expansion/issues/665"
       ],
       "reference": "examples/restoration-of-grado/text/README.md",
@@ -148,6 +149,7 @@
         "TC-GRADO-NPC-REWARD-TALK-001",
         "TC-GRADO-BATTLE-FACE-001",
         "TC-GRADO-REWARD-UX-001",
+        "TC-GRADO-PORTRAIT-FOCUS-001",
         "TC-TALK-BUBBLE-BOUNDS-001"
       ]
     },
@@ -718,6 +720,7 @@
         "TC-CORE-UDF-001",
         "TC-CORE-UDF-002",
         "TC-CORE-CJK-CLASSREEL-001",
+        "TC-CORE-CJK-CLASSCHG-001",
         "TC-CORE-CJK-SUPPORT-001",
         "TC-CORE-CHOICE-BOX-FIT-001"
       ]
@@ -7511,6 +7514,35 @@
       ]
     },
     {
+      "id": "TC-CORE-CJK-CLASSCHG-001",
+      "title": "Keep CJK Class Change screen free of class-name flicker and description-box VRAM corruption",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/667"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-core-cjk-classchg-001-keep-cjk-class-change-screen-free-of-class-name-flicker-and-description-box-vram-corruption",
+      "profiles": [
+        "Modern host-native text-consumer profile with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+        "English-only negative control with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"
+      ],
+      "purpose": "Verify CJK Class Change uses a dedicated disjoint BG VRAM font (0x3400..0x37FF, palette 5), preserves Img_ClassChangeSelectUi (0x3000..0x337F) and sTalkFont (0x2000..0x2EFF), restores gActiveFont across confirm-menu transitions, and draws once per selected class instead of clearing live VRAM every frame.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler; do not run concurrent text-consumer host tests in the same checkout.",
+      "actions": "Run the class-change host-native unittest compiling real src/classchg-sel.c in CJK and English-only modes with guarded 3-column glyph-write VRAM emulation, and verify on the rebuilt restoration-of-grado primary ROM in zh-Hans across 30 idle frames, Up/Down branch switches, and confirm A->B cancellation.",
+      "expected_result": "CJK ClassChgSel_InitDescAndBg and LoadClassNameInClassReelFont keep every ClearText and 3-column DrawGlyph write strictly within BG VRAM 0x3400..0x37FF on BG palette 5 at BG0 (14, 1) without touching Img_ClassChangeSelectUi (0x3000..0x337F), sTalkFont (0x2000..0x2EFF), or post-allocation guard bytes (0x3800..0x3FFF), preserve gActiveFont across sTalkFont/gFontClassChgMenu/gFontClassChg, perform zero VRAM writes across idle frames, redraw once on class switch, and bound/truncate oversized names cleanly.",
+      "negative_control": "Pre-fix origin/master (abaa83de7) flickers the class name every frame, clobbers Img_ClassChangeSelectUi tiles 0x180..0x197, overwrites sTalkText[0] after confirm A->B, and fails classchg_cjk_host_test.c; the English-only FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u control preserves vanilla Decompress(&Img_ClassReelFont, OBJ_VRAM0 + 0x1000), ApplyPalettes(Pal_ClassReelFont, 0x14, 2), and per-frame PutSpriteExt submission.",
+      "interactions": "Uses existing FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED guards in src/classchg-sel.c with no new compile flag or archival-lane impact.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests verify real compiled VRAM bounds, palette selection, active-font preservation, and draw cadence using minimal stubs; full target rendering is covered by modern ROM builds and live libmGBA checks.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_change_avoids_ui_vram_clobber_and_flicker -v",
+          "evidence": "scripts/texttools/tests/classchg_cjk_host_test.c"
+        }
+      ]
+    },
+    {
       "id": "TC-CORE-CJK-SUPPORT-001",
       "title": "Order support remaining count by active runtime locale",
       "feature_id": "modern-framework-build",
@@ -8360,6 +8392,42 @@
         {
           "command": "python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m2/test_m2_early_campaign.c"
+        },
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-PORTRAIT-FOCUS-001",
+      "title": "Use red Grado portrait for CH-01 residue soldier and focus camera/cursor on mid-map enemy speeches",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/663"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-portrait-focus-001-use-red-grado-portrait-for-ch-01-residue-soldier-and-focus-cameracursor-on-mid-map-enemy-speeches",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
+      ],
+      "purpose": "Verify that CH-01's remnant Grado soldier (NPC-CH01-RESIDUE / X6) renders with red Grado soldier portrait FID_Soldier2 (0x6B) rather than blue Renais FID_Soldier1 (0x6A), and that all 6 mid-map enemy dialogue events focus camera and cursor on the speaking enemy before TEXTSHOW.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
+      "actions": "Run adapter.py validate, adapter.py check-release, test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract, M10 check-native compiled EventScr checks, rebuild the primary 32 MiB Grado release ROM, and run GradoNarrativeLiveCh01RewardTests in headless libmGBA across en, ja, and zh-Hans.",
+      "expected_result": "NPC-CH01-RESIDUE resolves to FID_Soldier2 (107 / 0x6B, red armor palette) in bindings.json, catalog.{en,ja,zh-Hans}.json, and release providers; all 6 mid-map enemy dialogue EventScr scripts execute alive-guarded CAMERA_CAHR + CUMO_CHAR + STAL(45) + CURE targeting the exact speaking PID before TEXTSHOW; live headless libmGBA across en/ja/zh-Hans shows ProcScr_EventDisplayCursor on X6's exact (x,y) tile before SCN-CH01-OMEN-WISPER and loads faceId 107 (FID_Soldier2) with zero faceId 106 (FID_Soldier1).",
+      "negative_control": "Rebinding NPC-CH01-RESIDUE (or any hostile/remnant Grado speaker) to FID_Soldier1 (106) or FID_FreliaKnight (105) fails adapter.py validate closed; running any of the 6 mid-map enemy EventScr scripts with the speaking enemy dead emits zero camera/cursor commands and zero dialogue; default and archival builds are untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ with zero new CJK glyphs, no compile-time flag, and no default-profile or archival-lane impact.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Temporary build and unittest sandboxes are deleted automatically on teardown.",
+      "limitations": "Automated checks verify portrait palette color, validator fail-closed rules, compiled EventScr alive/dead camera-cursor sequencing across all 6 mid-map enemy speeches, and live ARM7TDMI CH-01 cursor coordinates and loaded face IDs.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
         },
         {
           "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v",

@@ -192,8 +192,8 @@
       "slot": "OpenMidRight"
     },
     "NPC-CH01-RESIDUE": {
-      "fid_token": "FID_Soldier1",
-      "portrait_id": 106,
+      "fid_token": "FID_Soldier2",
+      "portrait_id": 107,
       "portrait_status": "provisional-standin",
       "slot": "OpenRight"
     },
