@@ -25,6 +25,7 @@
 
 static EWRAM_DATA u16 sGradoCh15PendingMed  = GRADO_RAUSTEN_MED_UNSET;
 static EWRAM_DATA u16 sGradoCh15PendingData = GRADO_RAUSTEN_DATA_UNSET;
+static EWRAM_DATA u8 sGradoCh15MedGoldArmed = 0;
 
 static const struct UnitDefinition sGradoCh15DeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 2, .yPosition = 5 },
@@ -122,6 +123,7 @@ void GradoCh15_InitOpeningState(void)
 {
     u16 med = GRADO_RAUSTEN_MED_UNSET;
 
+    sGradoCh15MedGoldArmed = 0;
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh15FallbackPlayer);
     if (GetUnitFromCharId(GRADO_CHAR_LARACHEL) == NULL)
@@ -256,13 +258,27 @@ void GradoCh15_CheckTempleArrival(void)
     }
 }
 
-void GradoCh15_OpenChestPhysic(void)
+static int GradoCh15_ClaimChestGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH15_CHEST, GRADO_CHAPTER_CH15, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 1200;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH15_CHEST, GRADO_CHAPTER_CH15, 1);
+    return 1200;
+}
+
+static void GradoCh15_ClaimChestGold(void)
+{
+    int gold = GradoCh15_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh15_OpenChestPhysic(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh15_ClaimChestGoldCore();
 }
 
 void GradoCh15_RecordOmen(void)
@@ -270,12 +286,17 @@ void GradoCh15_RecordOmen(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH15_OMEN, GRADO_CHAPTER_CH15, 1);
 }
 
+static int GradoCh15_RaustenMedGoldAmount(u16 choice)
+{
+    return (choice == GRADO_RAUSTEN_MED_FULL) ? 1500 : 0;
+}
+
 /* TEST-CHOICE-DUAL Sub-Choice 1 (STATE-RAUSTEN-MED, led by Natasha):
  *   - Independent of STATE-RAUSTEN-DATA!
  *   - If Natasha is retired at-event, sets GRADO_FLAG_CH15_MED_NATASHA_ABSENT=1 and substitutes LIMITED.
  *   - Once written, idempotent (later Natasha retirement NEVER rewrites a prior valid outcome!).
  *   - FULL grants +1,500G once; REFUSE closes GRADO_FLAG_CH15_SHOP_OPEN=0. */
-void GradoCh15_ApplyRaustenMedChoice(u16 choice)
+static void GradoCh15_ApplyRaustenMedChoiceCore(u16 choice, int payGoldNow)
 {
     u16 existing = GRADO_RAUSTEN_MED_UNSET;
     u16 natRet = 0;
@@ -299,11 +320,48 @@ void GradoCh15_ApplyRaustenMedChoice(u16 choice)
     }
 
     GradoState_WriteSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, choice);
-    if (choice == GRADO_RAUSTEN_MED_FULL)
-        gPlaySt.partyGoldAmount += 1500;
-    else if (choice == GRADO_RAUSTEN_MED_REFUSE)
+    if (choice == GRADO_RAUSTEN_MED_REFUSE)
         GradoState_WriteSymbol(GRADO_FLAG_CH15_SHOP_OPEN, GRADO_CHAPTER_CH15, 0);
+    if (payGoldNow)
+    {
+        if (!CheckFlag(EVFLAG_TMP(29)))
+        {
+            gPlaySt.partyGoldAmount += (u32)GradoCh15_RaustenMedGoldAmount(choice);
+            SetFlag(EVFLAG_TMP(29));
+        }
+        sGradoCh15MedGoldArmed = 0;
+    }
+    else
+    {
+        sGradoCh15MedGoldArmed = 1;
+    }
     gEventSlots[EVT_SLOT_C] = choice;
+}
+
+void GradoCh15_ApplyRaustenMedChoice(u16 choice)
+{
+    GradoCh15_ApplyRaustenMedChoiceCore(choice, TRUE);
+}
+
+static void GradoCh15_ClaimRaustenMedGold(void)
+{
+    u16 choice = GRADO_RAUSTEN_MED_UNSET;
+    u16 cleared = 0;
+    int gold = 0;
+
+    if (sGradoCh15MedGoldArmed != 0
+        && !CheckFlag(EVFLAG_TMP(29))
+        && (GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &cleared)
+                != GRADO_STATE_VALUE_VALID || cleared == 0)
+        && GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &choice) == GRADO_STATE_VALUE_VALID
+        && choice >= GRADO_RAUSTEN_MED_FULL && choice <= GRADO_RAUSTEN_MED_REFUSE)
+    {
+        gold = GradoCh15_RaustenMedGoldAmount(choice);
+        SetFlag(EVFLAG_TMP(29));
+    }
+    sGradoCh15MedGoldArmed = 0;
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
 }
 
 /* TEST-CHOICE-DUAL Sub-Choice 2 (STATE-RAUSTEN-DATA, led by Knoll):
@@ -343,19 +401,24 @@ void GradoCh15_SelectPendingMed(u16 choice)
     gEventSlots[EVT_SLOT_C] = sGradoCh15PendingMed;
 }
 
-int GradoCh15_ConfirmPendingMed(int confirmed)
+static int GradoCh15_ConfirmPendingMedCore(int confirmed, int payGoldNow)
 {
     if (confirmed && sGradoCh15PendingMed >= GRADO_RAUSTEN_MED_FULL && sGradoCh15PendingMed <= GRADO_RAUSTEN_MED_REFUSE)
     {
         u16 c = sGradoCh15PendingMed;
         sGradoCh15PendingMed = GRADO_RAUSTEN_MED_UNSET;
-        GradoCh15_ApplyRaustenMedChoice(c);
+        GradoCh15_ApplyRaustenMedChoiceCore(c, payGoldNow);
         gEventSlots[EVT_SLOT_C] = 1;
         return TRUE;
     }
     sGradoCh15PendingMed = GRADO_RAUSTEN_MED_UNSET;
     gEventSlots[EVT_SLOT_C] = 0;
     return FALSE;
+}
+
+int GradoCh15_ConfirmPendingMed(int confirmed)
+{
+    return GradoCh15_ConfirmPendingMedCore(confirmed, TRUE);
 }
 
 void GradoCh15_SelectPendingData(u16 choice)
@@ -379,9 +442,10 @@ int GradoCh15_ConfirmPendingData(int confirmed)
     return FALSE;
 }
 
-void GradoCh15_RecordClear(void)
+static int GradoCh15_RecordClearCore(int payGoldNow)
 {
     u16 med = GRADO_RAUSTEN_MED_UNSET, data = GRADO_RAUSTEN_DATA_UNSET, cleared = 0;
+    int gold = 0;
 
     /* Escort failure gate: never record SAFE/CLEAR unless the Rausten envoy is alive and reached the temple. */
     if (!GradoCh15_HasEnvoyArrivedAtTemple())
@@ -389,29 +453,45 @@ void GradoCh15_RecordClear(void)
         ClearFlag(EVFLAG_WIN);
         SetFlag(EVFLAG_GAMEOVER);
         GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 0);
-        return;
+        return 0;
     }
 
     GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 1);
 
     if (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &med) != GRADO_STATE_VALUE_VALID
         || med == GRADO_RAUSTEN_MED_UNSET)
-        GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_LIMITED);
+        GradoCh15_ApplyRaustenMedChoiceCore(GRADO_RAUSTEN_MED_LIMITED, payGoldNow);
     if (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &data) != GRADO_STATE_VALUE_VALID
         || data == GRADO_RAUSTEN_DATA_UNSET)
         GradoCh15_ApplyRaustenDataChoice(GRADO_RAUSTEN_DATA_JOINT);
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 800;
+        gold = 800;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, 1);
     }
+    return gold;
+}
+
+static void GradoCh15_RecordClearForEvent(void)
+{
+    int gold = GradoCh15_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh15_RecordClear(void)
+{
+    (void)GradoCh15_RecordClearCore(TRUE);
 }
 
 static u8 GradoCh15_SelMedFull(struct MenuProc * m, struct MenuItemProc * it) { (void)m; (void)it; GradoCh15_SelectPendingMed(GRADO_RAUSTEN_MED_FULL);    return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
 static u8 GradoCh15_SelMedLim(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh15_SelectPendingMed(GRADO_RAUSTEN_MED_LIMITED); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
 static u8 GradoCh15_SelMedRef(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh15_SelectPendingMed(GRADO_RAUSTEN_MED_REFUSE);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
-static u8 GradoCh15_ConfMedY(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; GradoCh15_ConfirmPendingMed(TRUE);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+static u8 GradoCh15_ConfMedY(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; GradoCh15_ConfirmPendingMedCore(TRUE, FALSE);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
 static u8 GradoCh15_ConfMedN(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; GradoCh15_ConfirmPendingMed(FALSE); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6B | MENU_ACT_END; }
 static u8 GradoCh15_SelDatSur(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh15_SelectPendingData(GRADO_RAUSTEN_DATA_SURRENDER); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
 static u8 GradoCh15_SelDatJnt(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh15_SelectPendingData(GRADO_RAUSTEN_DATA_JOINT);     return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
@@ -494,7 +574,10 @@ static CONST_DATA EventScr EventScr_GradoCh15_Opening[] = {
 
 CONST_DATA EventScr EventScr_GradoCh15_ChestPhysic[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_CHEST) TEXTEND REMA
-    ASMC(GradoCh15_OpenChestPhysic)
+    ASMC(GradoCh15_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     SVAL(EVT_SLOT_3, ITEM_STAFF_PHYSIC)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7) ENDA
@@ -547,6 +630,9 @@ LABEL(0x1A)
     SVAL(EVT_SLOT_1, GRADO_RAUSTEN_MED_FULL)
     BNE(0x1B, EVT_SLOT_C, EVT_SLOT_1)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_CHOICE_MED_FULL) TEXTEND REMA
+    ASMC(GradoCh15_ClaimRaustenMedGold)
+    BEQ(0x1D, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
     GOTO(0x1D)
 LABEL(0x1B)
     SVAL(EVT_SLOT_1, GRADO_RAUSTEN_MED_REFUSE)
@@ -649,8 +735,11 @@ static CONST_DATA EventScr EventScr_GradoCh15_Ending[] = {
 LABEL(0x1)
     MUSC(SONG_VICTORY)
     CALL(EventScr_GradoCh15_DualChoice)
-    ASMC(GradoCh15_RecordClear)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_END_01) TEXTEND REMA
+    ASMC(GradoCh15_RecordClearForEvent)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x30)
     MNC2(GRADO_CHAPTER_CH16)
 LABEL(0xFF)
     ENDA

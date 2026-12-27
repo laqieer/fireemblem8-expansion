@@ -73,13 +73,27 @@ void GradoCh17_ReadPrayerStele(void)
 
 void GradoCh17_OpenChestGarm(void)     { GradoState_WriteSymbol(GRADO_FLAG_CH17_GARM, GRADO_CHAPTER_CH17, 1); }
 void GradoCh17_OpenChestGleipnir(void) { GradoState_WriteSymbol(GRADO_FLAG_CH17_GLEIPNIR, GRADO_CHAPTER_CH17, 1); }
-void GradoCh17_OpenChestRelic(void)
+static int GradoCh17_ClaimChestRelicGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH17_CHEST, GRADO_CHAPTER_CH17, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 3000;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH17_CHEST, GRADO_CHAPTER_CH17, 1);
+    return 3000;
+}
+
+static void GradoCh17_ClaimChestRelicGold(void)
+{
+    int gold = GradoCh17_ClaimChestRelicGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh17_OpenChestRelic(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh17_ClaimChestRelicGoldCore();
 }
 
 /* Deferred post-combat Roderich withdrawal (keeps pClassData valid through BattleApplyGameStateUpdates). */
@@ -198,7 +212,10 @@ CONST_DATA EventScr EventScr_GradoCh17_ChestGleipnir[] = {
 
 CONST_DATA EventScr EventScr_GradoCh17_ChestRelic[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_CHEST_RELIC) TEXTEND REMA
-    ASMC(GradoCh17_OpenChestRelic)
+    ASMC(GradoCh17_ClaimChestRelicGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     SVAL(EVT_SLOT_3, ITEM_MASTERSEAL)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7) ENDA

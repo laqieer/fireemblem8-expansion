@@ -80,7 +80,8 @@
       "flashcart-autosave-suppression",
       "flashcart-safe-rom-header",
       "ezflash-omega-profile",
-      "map-unit-stat-debug-menu"
+      "map-unit-stat-debug-menu",
+      "muzaipixel-missing-glyphs"
     ],
     "deferred_issues": []
   },
@@ -134,7 +135,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/601",
         "https://github.com/laqieer/fireemblem8-expansion/issues/623",
         "https://github.com/laqieer/fireemblem8-expansion/issues/643",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/640"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/640",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/657"
       ],
       "reference": "examples/restoration-of-grado/text/README.md",
       "status": "current",
@@ -143,7 +145,8 @@
         "TC-GRADO-GOAL-WIDTH-001",
         "TC-GRADO-TEXT-CONSISTENCY-001",
         "TC-GRADO-NPC-REWARD-TALK-001",
-        "TC-GRADO-BATTLE-FACE-001"
+        "TC-GRADO-BATTLE-FACE-001",
+        "TC-GRADO-REWARD-UX-001"
       ]
     },
     {
@@ -346,13 +349,15 @@
       "id": "project-input-selection",
       "title": "Explicit project input providers and isolated profiles",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/313"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/313",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/659"
       ],
       "reference": "docs/project_selection.md",
       "status": "current",
       "required_cases": [
         "TC-PROJECT-SELECTION-001",
-        "TC-CORE-CH5X-ISOLATION-001"
+        "TC-CORE-CH5X-ISOLATION-001",
+        "TC-CORE-CONVOY-CHAPTER-001"
       ]
     },
     {
@@ -1247,6 +1252,18 @@
       "status": "current",
       "required_cases": [
         "TC-UNITSTAT-001"
+      ]
+    },
+    {
+      "id": "muzaipixel-missing-glyphs",
+      "title": "Default-enabled MuzaiPixel CJK missing-glyph fallback gate",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/655"
+      ],
+      "reference": "docs/cjk_fonts.md",
+      "status": "current",
+      "required_cases": [
+        "TC-FONTS-MUZAIPIXEL-001"
       ]
     }
   ],
@@ -7587,6 +7604,39 @@
       ]
     },
     {
+      "id": "TC-CORE-CONVOY-CHAPTER-001",
+      "title": "Restrict vanilla convoyless slot checks to vanilla chapter metadata and route full-hand map drops to Supply",
+      "feature_id": "project-input-selection",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/659"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-convoy-chapter-001-restrict-vanilla-convoyless-slot-checks-to-vanilla-chapter-metadata-and-route-full-hand-map-drops-to-supply",
+      "profiles": [
+        "Modern host-native build (-DMODERN=1) compiling src/bmcontainer.c, src/convoymenu.c, src/bmgold.c, src/prep_sallycursor.c, and src/bmdifficulty.c",
+        "Archival C89 negative control (without -DMODERN) and Restoration of Grado M3 native suite"
+      ],
+      "purpose": "Verify non-vanilla chapters occupying slots 0, 1, 5, or 0x38 grant Supply convoy access and route full-inventory map item drops to gSendToConvoyMenuDef while vanilla FE8 chapters preserve convoyless behavior.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the Ch5x/convoy isolation native unittest and the Restoration of Grado M3 native suite.",
+      "expected_result": "Custom chapters on slots 0 (GRADO_CH00), 1 (GRADO_CH01), 5 (GRADO_CH05), and 0x38 return HasConvoyAccess() == TRUE on map and world map, enable SupplyUsability(), and route HandleNewItemGetFromDrop()/ConvoyMenuProc_StarMenu() to gSendToConvoyMenuDef (0x867) storing sent items in gConvoyItemArray.",
+      "negative_control": "Vanilla FE8 L00, L01, I05, and C00 metadata (hasPrepScreen FALSE), NULL/zeroed chapter pointers, archival non-MODERN builds, and full 100-item convoys return HasConvoyAccess() == FALSE or route to gConvoyMenuDef (0x866) discard.",
+      "interactions": "Extends GetROMChapterStruct() metadata matching in include/chapterdata.h with no project-name hardcoding or new compile flags.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests cover real src/bmcontainer.c, src/convoymenu.c, and Grado M3 providers; target ROM verification covers end-to-end map pickup.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v",
+          "evidence": "scripts/modernize/tests/ch5x_isolation_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v",
+          "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
+        }
+      ]
+    },
+    {
       "id": "TC-GRADO-MAPS-001",
       "title": "Restoration of Grado 22-chapter maps, tilesets, interactive landmarks, and enemy faction names",
       "feature_id": "grado-native-visuals",
@@ -8276,6 +8326,46 @@
       ]
     },
     {
+      "id": "TC-GRADO-REWARD-UX-001",
+      "title": "Show Got Gold popups, play house/chest scenes before item handovers, and enforce [A] waits on all notice/confirm textboxes",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/657"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-reward-ux-001-show-got-gold-popups-play-housechest-scenes-before-item-handovers-and-enforce-a-waits-on-all-noticeconfirm-textboxes",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
+      ],
+      "purpose": "Verify that all 38 non-initial Restoration of Grado gold rewards show FE8's localized PopupScr_GotGold popup via GIVEITEMTOMAIN, CH-01 Central House and CH-02 Vault Chest display story scenes before GIVEITEMTO, and all ui_notice and choice_confirm tutorial textboxes end with [A][X] so they wait for user A input even at instant text speed.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
+      "actions": "Run adapter.py validate, adapter.py check-release, test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract, native M1/M2 compiled EventScr suites, build the primary 32 MiB Grado release ROM, and run GradoNarrativeLiveCh01RewardTests in headless libmGBA at textSpeed=3 across en, ja, and zh-Hans.",
+      "expected_result": "All 38 gold rewards route through GIVEITEMTOMAIN with zero EventScr calling a gold-adding ASMC directly; CH-01 House plays SCN-CH01-VISIT-HOUSE before GIVEITEMTO(ITEM_LANCE_JAVELIN) and CH-02 Chest plays SCN-CH02-CHEST before GIVEITEMTO(ITEM_BOOSTER_HP) with zero new CJK glyphs (1,011 segments / 4,425 slots); all 6 ui_notice segments bind to box_dialogue_192 and all 12 updated notice/confirm segments end with [A][X]; live libmGBA across en/ja/zh-Hans at textSpeed=3 shows PopupScr_GotGold(1000) on V1, FID_VillagerOldMan+FID_Amelia talk before PopupScr_GotItem(Javelin) on House, and holds Reva's join notice open in gProcScr_TalkWaitForInput for 120 idle frames until A is pressed before showing PopupScr_GotGold(500).",
+      "negative_control": "Omitting [A] before [X] on any ui_notice, choice_confirm, box_dialogue_192 (non-ui_desc/ending), or talk_dialogue_240 segment, or rebinding event_popup_notice to system_default_240, fails adapter.py validate closed; replaying visited CH-01 villages/house grants zero duplicate gold or items; default and archival builds are untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ with zero new CJK glyphs, no compile-time flag, and no default-profile or archival-lane impact.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Temporary build and unittest sandboxes are deleted automatically on teardown.",
+      "limitations": "Automated checks verify all 38 GIVEITEMTOMAIN paths, all notice/confirm terminal [A] waits, CH-01/CH-02 handover scenes, and live ARM7TDMI CH-01 execution at textSpeed=3; subjective literary polish remains separate.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m1/test_m1_vertical_slice.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m2/test_m2_early_campaign.c"
+        },
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
       "id": "TC-GRADO-ODO-SKIN-001",
       "title": "Keep Odo's portrait and OP Face Montage on a natural warm FE8 peach skin ramp separate from gold armor trim",
       "feature_id": "formatted-portrait-package",
@@ -8316,6 +8406,43 @@
         {
           "command": "python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v",
           "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-FONTS-MUZAIPIXEL-001",
+      "title": "Resolve FEHRR-missing CJK glyphs from MuzaiPixel by default and preserve FEBuilderGBA fallback when disabled",
+      "feature_id": "muzaipixel-missing-glyphs",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/655"
+      ],
+      "document": "docs/test-cases/muzaipixel-fallback.md",
+      "anchor": "tc-fonts-muzaipixel-001-resolve-fehrr-missing-cjk-glyphs-from-muzaipixel-by-default-and-preserve-febuildergba-fallback-when-disabled",
+      "profiles": [
+        "Modern AAPCS debug/release localized CJK source builds (EXPANSION_ENABLED_LOCALES=en,ja,zh-Hans MODERN_ROM_SIZE=32M) with EXPANSION_MUZAIPIXEL_FALLBACK=1 vs 0",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary with EXPANSION_MUZAIPIXEL_FALLBACK=1 vs 0"
+      ],
+      "purpose": "Verify EXPANSION_MUZAIPIXEL_FALLBACK defaults to 1, resolves strictly FEHRR-missing CJK scalars to authentic GBA 2bpp MuzaiPixel glyphs and measured advance widths while leaving FEHRR-backed glyphs unchanged, and restores FEBuilderGBA fallback glyphs byte-for-byte when set to 0.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, and modern arm-none-eabi toolchain.",
+      "actions": "Run test_muzaipixel, MuzaiPixelFallbackFlagTests, make -f cjk_fonts.mk cjk-fonts-muzaipixel-check, and build_grado_fonts.py check.",
+      "expected_result": "EXPANSION_MUZAIPIXEL_FALLBACK resolves to 1 by default; offline verification confirms cjk=1 glyph (69B) and grado=23 glyphs (1,587B) with exact FEHRR-missing scalar partition, complete System 4-connected outlines, Talk 1px right drop-shadows, and OFL-1.1 license pins; host C LocalizedFont_Lookup() and ARM measure_selected_fonts() resolve MuzaiPixel bitmaps/widths at 1 while preserving FEHRR glyphs unchanged.",
+      "negative_control": "With EXPANSION_MUZAIPIXEL_FALLBACK=0 (--disable-muzaipixel-fallback), config_fingerprint changes deterministically, all gLocalizedFont*Muzai* symbols compile out of localized_font_data.o, and LocalizedFont_Lookup() + measure_selected_fonts() return the committed FEBuilderGBA fallback glyphs/widths byte-for-byte; tampered bitmaps, XML entity declarations, edge-clipping strokes, non-binary flag values, and explicit make legacy EXPANSION_MUZAIPIXEL_FALLBACK=1 fail closed.",
+      "interactions": "Independent of gameplay/flashcart/debugtools/autoplay flags and Latin/European fonts; weak zero-count defaults keep custom FE8_PROJECT_FONT_REPLACEMENTS providers without MuzaiPixel tables linking cleanly.",
+      "save_compatibility": "No save layout or EXPANSION_SAVE_COMPAT_EPOCH change (2 default, 256 Grado); saves interchange between 1 and 0.",
+      "cleanup": "Temporary build and test sandboxes are deleted automatically on teardown.",
+      "limitations": "Offline checks validate committed compact 2bpp packs and pins; raw .kbitx regeneration uses explicit bootstrap + generate.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.fonttools.muzaipixel.tests.test_muzaipixel -v",
+          "evidence": "scripts/fonttools/muzaipixel/tests/test_muzaipixel.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.modernize.tests.test_expansion_config.MuzaiPixelFallbackFlagTests -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        },
+        {
+          "command": "make -f cjk_fonts.mk cjk-fonts-muzaipixel-check",
+          "evidence": "scripts/fonttools/muzaipixel/cli.py"
         }
       ]
     }

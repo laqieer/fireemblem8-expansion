@@ -81,7 +81,7 @@ SHORT_UI_SURFACE_CONTRACT: Mapping[str, tuple[str, str]] = {
     "character_name_40": ("ui_name", "character_name_40"),
     "character_desc_192": ("ui_desc", "box_dialogue_192"),
     "chapter_objective_text": ("ui_objective", "goal_window_64"),
-    "event_popup_notice": ("ui_notice", "system_default_240"),
+    "event_popup_notice": ("ui_notice", "box_dialogue_192"),
     "choice_menu_label": ("choice_label", "system_default_240"),
     "choice_confirm_menu": ("choice_label", "system_default_240"),
     "choice_confirmation_cost": ("choice_confirm", "box_dialogue_192"),
@@ -177,8 +177,28 @@ _RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
 # Extended controls that operate on sTalkState->faces[activeFaceSlot] (src/scene.c:1120-1205).
 _FACE_MOVE_EXTENDED_CONTROLS: frozenset[int] = frozenset(range(0x0A, 0x12))
 _FACE_EYE_BLINK_EXTENDED_CONTROLS: frozenset[int] = frozenset(range(0x16, 0x20))
+# Controls permitted between the final [A] wait and [X] in interactive dialogue/box payloads.
+_TRAILING_POST_A_SINGLE_CONTROLS: frozenset[int] = frozenset((
+    0x11,  # [ClearFace]
+    0x14,  # [CloseSpeechFast]
+    0x15,  # [CloseSpeechSlow]
+    0x16,  # [ToggleMouthMove]
+    0x17,  # [ToggleSmile]
+))
+_TRAILING_POST_A_EXTENDED_CONTROLS: frozenset[int] = frozenset((
+    0x25,  # [ToggleColorInvert]
+))
 # Renderers whose emitted consumer generates continuation resume calls (TEXTCONT/TEXTEND).
 _CONTINUATION_CAPABLE_RENDERERS: frozenset[str] = frozenset(("talk_dialogue_240",))
+
+
+def _requires_terminal_a_wait(renderer: str, kind: str, seg_id: str) -> bool:
+    """Return True for every interactive Talk/BoxDialogue segment that must wait for input."""
+    is_ending_card = kind == "ending" and seg_id.startswith("END-")
+    return (
+        renderer == "talk_dialogue_240"
+        or (renderer == "box_dialogue_192" and kind != "ui_desc" and not is_ending_card)
+    )
 FORBIDDEN_PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER|UNTRANSLATED)\b", re.IGNORECASE),
     re.compile(r"\[(?:TODO|TBD|MT|MISSING)[^\]]*\]", re.IGNORECASE),
@@ -487,6 +507,20 @@ def _load_grado_system_font_metrics(
         for i, (cp, w) in enumerate(zip(cps, w_raw)):
             rows = struct.unpack_from("<16I", tile_raw, i * 64)
             loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
+        from scripts.fonttools.muzaipixel import (
+            default_muzaipixel_fallback_enabled,
+            load_muzaipixel_override_blobs,
+        )
+        if default_muzaipixel_fallback_enabled(repo_root):
+            override = load_muzaipixel_override_blobs(repo_root, target="grado").get(
+                f"{locale}.system"
+            )
+            if override is not None:
+                m_cp_raw, m_w_raw, m_tile_raw = override
+                m_cps = struct.unpack(f"<{len(m_w_raw)}I", m_cp_raw)
+                for i, (cp, w) in enumerate(zip(m_cps, m_w_raw)):
+                    rows = struct.unpack_from("<16I", m_tile_raw, i * 64)
+                    loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
         cjk_metrics[locale] = loc_map
     return ascii_metrics, cjk_metrics
 
@@ -659,6 +693,20 @@ def _load_grado_talk_font_metrics(
         for i, (cp, w) in enumerate(zip(cps, w_raw)):
             rows = struct.unpack_from("<16I", tile_raw, i * 64)
             loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
+        from scripts.fonttools.muzaipixel import (
+            default_muzaipixel_fallback_enabled,
+            load_muzaipixel_override_blobs,
+        )
+        if default_muzaipixel_fallback_enabled(repo_root):
+            override = load_muzaipixel_override_blobs(repo_root, target="grado").get(
+                f"{locale}.talk"
+            )
+            if override is not None:
+                m_cp_raw, m_w_raw, m_tile_raw = override
+                m_cps = struct.unpack(f"<{len(m_w_raw)}I", m_cp_raw)
+                for i, (cp, w) in enumerate(zip(m_cps, m_w_raw)):
+                    rows = struct.unpack_from("<16I", m_tile_raw, i * 64)
+                    loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
         cjk_metrics[locale] = loc_map
     return ascii_metrics, cjk_metrics
 
@@ -1135,6 +1183,38 @@ def _check_payload_controls(
             f"{locale}:{seg_id}: [BreakTalk] count {break_count} != declared continuations {continuations}"
         )
 
+    requires_terminal_a = _requires_terminal_a_wait(renderer, kind, seg_id)
+    if requires_terminal_a:
+        # Walk backwards from before the final [X] terminator, skipping only
+        # non-rendered closing visual controls, and require [A] (0x03) so
+        # TalkInterpret / BoxDialogueInterpreter_Main always waits for input
+        # even when text speed is set to instant.
+        idx_back = len(tokens) - 1
+        while idx_back >= 0 and (
+            tokens[idx_back].kind == "end"
+            or (tokens[idx_back].kind == "control" and tokens[idx_back].control == 0x00)
+        ):
+            idx_back -= 1
+        while idx_back >= 0:
+            tok_back = tokens[idx_back]
+            if tok_back.kind == "control" and tok_back.control in _TRAILING_POST_A_SINGLE_CONTROLS:
+                idx_back -= 1
+                continue
+            if tok_back.kind == "extended" and tok_back.scalar in _TRAILING_POST_A_EXTENDED_CONTROLS:
+                idx_back -= 1
+                continue
+            break
+        has_terminal_a = (
+            idx_back >= 0
+            and tokens[idx_back].kind == "control"
+            and tokens[idx_back].control in (0x03, 0x18, 0x19)
+        )
+        if not has_terminal_a:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: {renderer} ({kind}) payload must end with [A] wait before [X] "
+                "so textboxes wait for user input at fast text speed"
+            )
+
     width_px: int | None = None
     ink_end_px: int | None = None
     if max_width_px is not None:
@@ -1577,6 +1657,41 @@ def validate_grado_bindings(
         raise GradoNarrativeError(
             f"{bindings_path}: short_ui_resources missing UI-* segment(s): {missing_ui[:5]}"
         )
+
+    # Enforce that every interactive TEXTSHOW/TEXTSHOW2/GRADO_END_* message referenced by live
+    # chapter event scripts binds to a wait-capable renderer (so terminal [A] enforcement applies).
+    src_dir = repo_root / "examples/restoration-of-grado/src"
+    if src_dir.is_dir():
+        segments_by_macro = {seg["macro"]: seg for seg in segments_by_id.values()}
+        for ch_path in sorted(src_dir.glob("ch*_events.c")):
+            ch_src = _strip_comments(ch_path.read_text(encoding="utf-8"), source_name=str(ch_path))
+            ts_macros: set[str] = set()
+            for m_ts in re.finditer(r"\bTEXTSHOW2?\s*\(\s*(GRADO_MSG_[A-Z0-9_]+)\s*\)", ch_src):
+                ts_macros.add(m_ts.group(1))
+            for m_end in re.finditer(
+                r"\bGRADO_END_(?:BOX|3WAY|IF_SET)\s*\(([^)]+)\)",
+                ch_src,
+                re.S,
+            ):
+                ts_macros.update(re.findall(r"\bGRADO_MSG_[A-Z0-9_]+\b", m_end.group(1)))
+            dir_tokens = re.findall(
+                r"\bGRADO_DEFINE_NATIONAL_ENDING_SCRIPT\s*\(\s*[A-Za-z0-9_]+\s*,\s*([A-Z0-9_]+)\s*\)",
+                ch_src,
+            )
+            if dir_tokens:
+                for m_paste in re.finditer(r"\b(GRADO_MSG_[A-Z0-9_]+)##DIR##([A-Z0-9_]+)\b", ch_src):
+                    for dtok in dir_tokens:
+                        ts_macros.add(f"{m_paste.group(1)}{dtok}{m_paste.group(2)}")
+            for ts_macro in sorted(ts_macros):
+                ts_seg = segments_by_macro.get(ts_macro)
+                if ts_seg is None:
+                    continue
+                if not _requires_terminal_a_wait(ts_seg["renderer"], ts_seg["kind"], ts_seg["segment_id"]):
+                    raise GradoNarrativeError(
+                        f"{ch_path.name}: interactive TEXTSHOW({ts_macro}) references {ts_seg['segment_id']} "
+                        f"with non-interactive renderer={ts_seg['renderer']!r}, kind={ts_seg['kind']!r}; "
+                        "interactive display targets must use box_dialogue_192 or talk_dialogue_240 with terminal [A]"
+                    )
 
     _validate_terminology_consistency(catalogs)
 

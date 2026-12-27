@@ -82,10 +82,38 @@ int GradoCh16_ComputeEvacueeHp(void)
     return 20;
 }
 
-void GradoCh16_InitOpeningState(void)
+static int GradoCh16_ClaimOpeningBonusCore(void)
+{
+    u16 wyv = 0;
+    int gold = 0;
+
+    /* When reloading a Prep-screen save, FE8 clears chapter flags and replays
+     * the opening event with PLAY_FLAG_PREPSCREEN already set in gPlaySt; do
+     * not pay the airlift morale bonus again while still setting EVFLAG_TMP(18)
+     * so the post-Prep initializer cannot pay it either. */
+    if (!CheckFlag(EVFLAG_TMP(18)))
+    {
+        if ((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0
+            && GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, &wyv) == GRADO_STATE_VALUE_VALID
+            && wyv == GRADO_WYVERN_SHIELD)
+            gold = 500;
+        SetFlag(EVFLAG_TMP(18));
+    }
+    return gold;
+}
+
+static void GradoCh16_ClaimOpeningBonus(void)
+{
+    int gold = GradoCh16_ClaimOpeningBonusCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+static void GradoCh16_InitOpeningUnits(void)
 {
     int i, hp;
-    u16 wyv = 0, data = 0;
+    u16 data = 0;
 
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh16FallbackPlayer);
@@ -110,22 +138,16 @@ void GradoCh16_InitOpeningState(void)
             && data == GRADO_RAUSTEN_DATA_RETAIN)
             GradoM4_LoadEnemyUnits(sGradoCh16RetainedDataExtra, GRADO_CHAPTER_CH16);
     }
-    /* When reloading a Prep-screen save, FE8 clears chapter flags and replays
-     * the opening event with PLAY_FLAG_PREPSCREEN already set in gPlaySt; do
-     * not pay the airlift morale bonus again while still setting EVFLAG_TMP(18)
-     * so the post-Prep initializer cannot pay it either. */
-    if (!CheckFlag(EVFLAG_TMP(18)))
-    {
-        if ((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0
-            && GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, &wyv) == GRADO_STATE_VALUE_VALID
-            && wyv == GRADO_WYVERN_SHIELD)
-            gPlaySt.partyGoldAmount += 500;
-        SetFlag(EVFLAG_TMP(18));
-    }
 
     gPlaySt.xCursor = 12;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(12, 6);
+}
+
+void GradoCh16_InitOpeningState(void)
+{
+    GradoCh16_InitOpeningUnits();
+    gPlaySt.partyGoldAmount += (u32)GradoCh16_ClaimOpeningBonusCore();
 }
 
 void GradoCh16_ForecastQuake(void)
@@ -175,13 +197,27 @@ void GradoCh16_ResetArmoryFlagIfUnclaimed(void)
         ClearFlag(EVFLAG_TMP(22));
 }
 
-void GradoCh16_OpenChestVault(void)
+static int GradoCh16_ClaimChestVaultGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH16_CHEST, GRADO_CHAPTER_CH16, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 1500;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH16_CHEST, GRADO_CHAPTER_CH16, 1);
+    return 1500;
+}
+
+static void GradoCh16_ClaimChestVaultGold(void)
+{
+    int gold = GradoCh16_ClaimChestVaultGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh16_OpenChestVault(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh16_ClaimChestVaultGoldCore();
 }
 
 /* Count ONLY squads actually evacuated through western exits (1,4..8).
@@ -279,9 +315,10 @@ void GradoCh16_ResetEscapeFlag(void)
     ClearFlag(EVFLAG_TMP(23));
 }
 
-void GradoCh16_RecordClear(void)
+static int GradoCh16_RecordClearCore(int payGoldNow)
 {
     u16 cleared = 0;
+    int gold = 0;
     struct Unit * weiss = GetUnitFromCharId(GRADO_CHAR_WEISS);
 
     if (weiss == NULL || (weiss->state & US_DEAD))
@@ -292,19 +329,39 @@ void GradoCh16_RecordClear(void)
         GradoCh16_TriggerAftershock();
     if (GradoState_ReadSymbol(GRADO_FLAG_CH16_CLEAR, GRADO_CHAPTER_CH16, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 1500;
+        gold = 1500;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH16_CLEAR, GRADO_CHAPTER_CH16, 1);
     }
+    return gold;
+}
+
+static void GradoCh16_RecordClearForEvent(void)
+{
+    int gold = GradoCh16_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh16_RecordClear(void)
+{
+    (void)GradoCh16_RecordClearCore(TRUE);
 }
 
 static CONST_DATA EventScr EventScr_GradoCh16_Opening[] = {
     MUSC(SONG_TENSION)
-    ASMC(GradoCh16_InitOpeningState)
+    ASMC(GradoCh16_InitOpeningUnits)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_TALK) TEXTEND REMA
+    ASMC(GradoCh16_ClaimOpeningBonus)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x1)
     CALL(EventScr_CommonPrep)
-    ASMC(GradoCh16_InitOpeningState)
+    ASMC(GradoCh16_InitOpeningUnits)
     FADU(16)
     EVBIT_T(7) ENDA
 };
@@ -357,7 +414,10 @@ static CONST_DATA EventScr EventScr_GradoCh16_ResetFlags[] = {
 
 CONST_DATA EventScr EventScr_GradoCh16_ChestVault[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_CHEST) TEXTEND REMA
-    ASMC(GradoCh16_OpenChestVault)
+    ASMC(GradoCh16_ClaimChestVaultGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     SVAL(EVT_SLOT_3, ITEM_LANCE_BRIGHTLANCE)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7) ENDA
@@ -369,8 +429,11 @@ static CONST_DATA EventScr EventScr_GradoCh16_Ending[] = {
     CALL(EventScr_GradoCh16_Turn4Quake)
 LABEL(0x1)
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
-    ASMC(GradoCh16_RecordClear)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_END_01) TEXTEND REMA
+    ASMC(GradoCh16_RecordClearForEvent)
+    BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x2)
     MNC2(CHAPTER_E_18)
     ENDA
 };

@@ -2335,3 +2335,72 @@ The unittest cleans its transient build directory automatically. No ROM or
 external asset is needed for the host checks; full ROM integration is covered
 by modern default and Restoration of Grado builds.
 
+## TC-CORE-CONVOY-CHAPTER-001: Restrict vanilla convoyless slot checks to vanilla chapter metadata and route full-hand map drops to Supply
+
+- **Feature / originating issue:** `project-input-selection` /
+  [#659](https://github.com/laqieer/fireemblem8-expansion/issues/659).
+- **Supported configuration or artifact:** modern host-native build (`-DMODERN=1`)
+  and C89 archival negative control (without `-DMODERN`) compiling real
+  `src/bmcontainer.c`, `src/convoymenu.c`, `src/bmgold.c`,
+  `src/prep_sallycursor.c`, and `src/bmdifficulty.c`; Restoration of Grado M3
+  native campaign suite.
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler.
+
+### Actions
+
+1. Run:
+
+   ```sh
+   python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v
+   ```
+
+2. Run the Restoration of Grado M3 native campaign verification that exercises
+   `CH-00` (`CHAPTER_L_PROLOGUE`), `CH-01` (`CHAPTER_L_1`), `CH-05`
+   (`GRADO_CHAPTER_CH05`), and unmapped `CHAPTER_CASTLE_FRELIA` through real
+   linked `examples/restoration-of-grado/providers/bmcontainer.c`,
+   `providers/bmmenu.c`, and `providers/chapterdata.c`:
+
+   ```sh
+   python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v
+   ```
+
+### Expected result
+
+In modern builds, `IsVanillaConvoylessChapter()` returns `FALSE` for custom
+non-vanilla chapters occupying slots `0` (`GRADO_CH00`), `1` (`GRADO_CH01`),
+`5` (`GRADO_CH05`), or `0x38` on both map and world-map paths, so
+`HasConvoyAccess()` returns `TRUE`, `SupplyUsability()` enables Supply for
+Amelia on `CH-00`/`CH-01`, and `HandleNewItemGetFromDrop()` +
+`ConvoyMenuProc_StarMenu()` open `&gSendToConvoyMenuDef` (`0x867`) and deliver
+either the newly obtained item (`MenuCommand_SendItemToConvoy`) or a swapped
+held item (`SendToConvoyMenu_NormalEffect`) into `gConvoyItemArray` with
+`NewPopup2_SendItem()`.
+
+### Negative control
+
+Vanilla FE8 chapters (`"L00"`, `"L01"`, `"I05"`, `"C00"` with
+`hasPrepScreen=FALSE`), zeroed/NULL chapter pointers, archival non-`MODERN`
+builds, and full 100-item convoys (`GetConvoyItemCount() == CONVOY_ITEM_COUNT`)
+continue returning `HasConvoyAccess() == FALSE` or falling back to discard
+(`0x866` / `&gConvoyMenuDef` / `NewPopup2_DropItem()`).
+
+### Interactions and save compatibility
+
+Extends the existing `GetROMChapterStruct()` metadata seam in
+`include/chapterdata.h` without project-name hardcoding or new compile flags.
+Save layout, compatibility epoch, and archival builds are unchanged.
+
+### Automation
+
+- `python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v`
+  — `scripts/modernize/tests/ch5x_isolation_host_test.c`.
+- `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v`
+  — `examples/restoration-of-grado/m3/test_m3_mid_campaign.c`.
+
+### Cleanup and limitations
+
+The unittest cleans its transient build directory automatically. Host checks
+prove real `src/bmcontainer.c` and `src/convoymenu.c` state transitions; live
+ROM verification confirms full-hand item pickup on Restoration of Grado CH-01.
+

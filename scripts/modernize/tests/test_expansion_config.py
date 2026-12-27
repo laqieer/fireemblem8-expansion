@@ -4806,6 +4806,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
             )
             ezflash = self._identity(tmp, ezflash_omega="1")
             unit_stat = self._identity(tmp, unit_stat_debug_menu="1")
+            muzaipixel_off = self._identity(tmp, muzaipixel_fallback="0")
 
         expected = {
             key.removeprefix("EXPANSION_").lower()
@@ -4816,6 +4817,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
             | set(custom_spell.fingerprint_fields()["features"])
             | set(ezflash.fingerprint_fields()["features"])
             | set(unit_stat.fingerprint_fields()["features"])
+            | set(muzaipixel_off.fingerprint_fields()["features"])
             | {"bgm_continuation_policy"}
         )
         self.assertEqual(actual, expected)
@@ -5850,6 +5852,104 @@ class ProjectBootFingerprintSelectionTests(unittest.TestCase):
         finally:
             if escape_link.is_symlink() or escape_link.exists():
                 escape_link.unlink()
+
+
+class MuzaiPixelFallbackFlagTests(unittest.TestCase):
+    """Issue #655 permanent default-on MuzaiPixel CJK missing-glyph fallback gate."""
+
+    def _identity(self, **kwargs):
+        params = dict(
+            config_mk_path=ROOT / "config.mk",
+            config_preset="release",
+            abi="aapcs",
+            rom_size="16M",
+            build_id_override="abcdef12",
+        )
+        params.update(kwargs)
+        return ec.load_identity(**params)
+
+    def test_default_enabled_preserves_fingerprint_schema_and_zero_changes_fingerprint(self):
+        implicit_default = self._identity()
+        explicit_default = self._identity(muzaipixel_fallback=1)
+        disabled = self._identity(muzaipixel_fallback=0)
+
+        self.assertEqual(implicit_default.muzaipixel_fallback, 1)
+        self.assertEqual(explicit_default.muzaipixel_fallback, 1)
+        self.assertEqual(disabled.muzaipixel_fallback, 0)
+        self.assertEqual(
+            implicit_default.fingerprint_fields(),
+            explicit_default.fingerprint_fields(),
+        )
+        self.assertEqual(
+            implicit_default.config_fingerprint,
+            explicit_default.config_fingerprint,
+        )
+        self.assertNotIn(
+            "muzaipixel_fallback", implicit_default.fingerprint_fields()["features"]
+        )
+        self.assertEqual(
+            disabled.fingerprint_fields()["features"]["muzaipixel_fallback"], 0
+        )
+        self.assertNotEqual(
+            implicit_default.config_fingerprint, disabled.config_fingerprint
+        )
+        self.assertEqual(
+            implicit_default.save_compat_epoch, disabled.save_compat_epoch
+        )
+        self.assertEqual(implicit_default.to_dict()["muzaipixel_fallback"], 1)
+        self.assertEqual(disabled.to_dict()["muzaipixel_fallback"], 0)
+
+        for invalid in ("-1", "2", "yes"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ec.ConfigError):
+                    self._identity(muzaipixel_fallback=invalid)
+
+    def test_autoconf_and_archival_guard_enforce_muzaipixel_fallback_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = Path(tmp)
+            off = subprocess.run(
+                [str(ROOT / "configure"), "--disable-muzaipixel-fallback"],
+                cwd=build_dir,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+            self.assertIn(
+                "EXPANSION_MUZAIPIXEL_FALLBACK := 0",
+                (build_dir / "config.autotools.mk").read_text(encoding="utf-8"),
+            )
+            on = subprocess.run(
+                [str(ROOT / "configure"), "--enable-muzaipixel-fallback"],
+                cwd=build_dir,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(on.returncode, 0, on.stdout + on.stderr)
+            self.assertIn(
+                "EXPANSION_MUZAIPIXEL_FALLBACK := 1",
+                (build_dir / "config.autotools.mk").read_text(encoding="utf-8"),
+            )
+            bad = subprocess.run(
+                [str(ROOT / "configure"), "--enable-muzaipixel-fallback=maybe"],
+                cwd=build_dir,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("accepts only yes or no", bad.stderr + bad.stdout)
+
+        # Explicit archival opt-in rejects before compilation; explicit 0 does not hit the guard.
+        rejected = subprocess.run(
+            ["make", "-n", "legacy", "EXPANSION_MUZAIPIXEL_FALLBACK=1"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn(
+            "EXPANSION_MUZAIPIXEL_FALLBACK=1 is unsupported by the archival lane",
+            rejected.stderr + rejected.stdout,
+        )
 
 
 if __name__ == "__main__":

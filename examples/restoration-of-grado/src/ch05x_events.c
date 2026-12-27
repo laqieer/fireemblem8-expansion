@@ -152,16 +152,29 @@ void GradoCh05x_ReadFinalLetter(void)
     GradoCh05x_UpdateLettersAll();
 }
 
-void GradoCh05x_OpenChest(void)
+static int GradoCh05x_ClaimChestGoldCore(void)
 {
     u16 done = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH05X_CHEST, GRADO_CHAPTER_CH05X, &done)
         == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 1000;
     GradoState_WriteSymbol(GRADO_FLAG_CH05X_CHEST, GRADO_CHAPTER_CH05X, 1);
+    return 1000;
+}
+
+static void GradoCh05x_ClaimChestGold(void)
+{
+    int gold = GradoCh05x_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh05x_OpenChest(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh05x_ClaimChestGoldCore();
 }
 
 void GradoCh05x_RecordPersuadeOmen(void)
@@ -258,7 +271,10 @@ CONST_DATA EventScr EventScr_GradoCh05x_OpenChest[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH05X_CHEST)
     TEXTEND
     REMA
-    ASMC(GradoCh05x_OpenChest)
+    ASMC(GradoCh05x_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

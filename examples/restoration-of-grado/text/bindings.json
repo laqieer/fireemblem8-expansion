@@ -1421,7 +1421,7 @@
       "msg_id": "0x0233"
     }
   ],
-  "target_count": 1010,
+  "target_count": 1012,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -1685,7 +1685,7 @@
       "chapter": "CH-02",
       "msg_id": "0x0011",
       "macro": "GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_ODO",
-      "renderer": "system_default_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -1701,7 +1701,7 @@
       "chapter": "CH-02",
       "msg_id": "0x0012",
       "macro": "GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_PERRIN",
-      "renderer": "system_default_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -1717,7 +1717,7 @@
       "chapter": "CH-02",
       "msg_id": "0x0013",
       "macro": "GRADO_MSG_UI_NOTICE_SCN_CH02_END_KNOLL",
-      "renderer": "system_default_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -3995,7 +3995,7 @@
       "chapter": "CH-01",
       "msg_id": "0x0091",
       "macro": "GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA",
-      "renderer": "system_default_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -4011,7 +4011,7 @@
       "chapter": "CH-04",
       "msg_id": "0x0092",
       "macro": "GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN",
-      "renderer": "system_default_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -5764,7 +5764,7 @@
       "chapter": "CH-05",
       "msg_id": "0x00FF",
       "macro": "GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED",
-      "renderer": "system_default_240",
+      "renderer": "box_dialogue_192",
       "continuations": 0,
       "condition": null,
       "speakers": [
@@ -19648,6 +19648,39 @@
         "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/fireemblem8-expansion#643:examples/restoration-of-grado/src/ch04_events.c#EventScr_GradoCh04_Ending",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH01-VISIT-HOUSE",
+      "kind": "scene",
+      "chapter": "CH-01",
+      "msg_id": "0x03F2",
+      "macro": "GRADO_MSG_SCN_CH01_VISIT_HOUSE",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-HERALD",
+        "NPC-VISITOR"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#657:examples/restoration-of-grado/src/ch01_events.c#EventScr_GradoCh01_VisitHouse",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH02-CHEST",
+      "kind": "scene",
+      "chapter": "CH-02",
+      "msg_id": "0x03F3",
+      "macro": "GRADO_MSG_SCN_CH02_CHEST",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#657:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_OpenChest",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": null
     }

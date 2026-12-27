@@ -10,8 +10,9 @@
 
 bool8 HasConvoyAccess(void)
 {
-    /* Slot 5 is vanilla CHAPTER_L_5X (convoyless Ephraim gaiden), which Grado remaps to
-     * main chapter CH-05 (Imperial Library) with full prep-screen and Supply convoy access. */
+    /* Restoration of Grado remaps CH-00 (slot 0), CH-01 (slot 1), and CH-05 (slot 5)
+     * with non-vanilla chapter metadata, so core IsVanillaConvoylessChapter() enables
+     * Supply convoy access across CH-00..CH-FINAL on both map and world map. */
     if (!gGMData.state.bits.state_0 && gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
         return true;
 

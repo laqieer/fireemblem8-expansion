@@ -242,6 +242,18 @@ AC_ARG_ENABLE(
         [AC_MSG_ERROR([--enable-unit-stat-debug-menu accepts only yes or no])])],
     [fe8_unit_stat_debug_menu=])
 
+AC_ARG_ENABLE(
+    [muzaipixel-fallback],
+    [AS_HELP_STRING(
+        [--disable-muzaipixel-fallback],
+        [use FEBuilderGBA Noto fallback instead of default MuzaiPixel for FEHRR-missing CJK glyphs])],
+    [AS_CASE(
+        [$enableval],
+        [yes], [fe8_muzaipixel_fallback=1],
+        [no], [fe8_muzaipixel_fallback=0],
+        [AC_MSG_ERROR([--enable-muzaipixel-fallback accepts only yes or no])])],
+    [fe8_muzaipixel_fallback=])
+
 AC_ARG_WITH(
     [bgm-continuation-policy],
     [AS_HELP_STRING(
@@ -403,6 +415,11 @@ AS_IF(
     [FE8_CFG_UNIT_STAT_DEBUG_MENU="EXPANSION_UNIT_STAT_DEBUG_MENU := $fe8_unit_stat_debug_menu
 FE8_AUTOTOOLS_UNIT_STAT_DEBUG_MENU_EXPLICIT := 1"],
     [FE8_CFG_UNIT_STAT_DEBUG_MENU=])
+AS_IF(
+    [test -n "$fe8_muzaipixel_fallback"],
+    [FE8_CFG_MUZAIPIXEL_FALLBACK="EXPANSION_MUZAIPIXEL_FALLBACK := $fe8_muzaipixel_fallback
+FE8_AUTOTOOLS_MUZAIPIXEL_FALLBACK_EXPLICIT := 1"],
+    [FE8_CFG_MUZAIPIXEL_FALLBACK=])
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 AS_IF(
@@ -453,6 +470,7 @@ AC_SUBST([FE8_CFG_DISABLE_AUTOSAVE])
 AC_SUBST([FE8_CFG_FLASHCART_SAFE_HEADER])
 AC_SUBST([FE8_CFG_EZFLASH_OMEGA])
 AC_SUBST([FE8_CFG_UNIT_STAT_DEBUG_MENU])
+AC_SUBST([FE8_CFG_MUZAIPIXEL_FALLBACK])
 AC_SUBST([FE8_CFG_MODERN_CONFIG])
 AC_SUBST([FE8_AUTOTOOLS_DEFAULT_GOAL])
 AC_SUBST([FE8_CFG_BGM_CONTINUATION_POLICY])
@@ -527,6 +545,7 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --flashcart-safe-header "$fe8_flashcart_safe_header" \
     --ezflash-omega "$fe8_ezflash_omega" \
     --unit-stat-debug-menu "$fe8_unit_stat_debug_menu" \
+    --muzaipixel-fallback "$fe8_muzaipixel_fallback" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

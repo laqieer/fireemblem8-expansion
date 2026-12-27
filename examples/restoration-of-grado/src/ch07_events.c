@@ -280,10 +280,9 @@ void GradoCh07_SpawnReinforceWave(int turnNumber)
     GradoState_WriteSymbol(GRADO_FLAG_CH07_WARN, GRADO_CHAPTER_CH07, 1);
 }
 
-void GradoCh07_RecordClear(void)
+static int GradoCh07_PrepareGuardKept(void)
 {
     u16 kept = 0;
-    u16 cleared = 0;
 
     if (!CheckFlag(EVFLAG_TMP(19)))
         GradoCh07_WithdrawBaldric();
@@ -294,18 +293,48 @@ void GradoCh07_RecordClear(void)
         kept = 3;
         GradoState_WriteSymbol(GRADO_FLAG_CH07_GUARD_KEPT, GRADO_CHAPTER_CH07, kept);
     }
+    return (kept == 1) ? 1 : 0;
+}
+
+static void GradoCh07_PrepareEnding(void)
+{
+    gEventSlots[EVT_SLOT_C] = (u32)GradoCh07_PrepareGuardKept();
+}
+
+static int GradoCh07_ClaimClearCore(int payGoldNow)
+{
+    u16 cleared = 0;
+    int gold = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, &cleared)
         != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 2000;
+        gold = 2000;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, 1);
     }
     /* Advance active world-map story node from NODE_RENVALL_07 to NODE_RENVALL_08 (GRADO_CHAPTER_CH08). */
     gGMData.nodes[NODE_RENVALL_07].state = GM_NODE_STATE_VALID;
     gGMData.nodes[NODE_RENVALL_08].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
     gGMData.units[0].location = NODE_RENVALL_08;
-    gEventSlots[EVT_SLOT_C] = (kept == 1) ? 1 : 0;
+    return gold;
+}
+
+static void GradoCh07_RecordClearForEvent(void)
+{
+    int gold = GradoCh07_ClaimClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh07_RecordClear(void)
+{
+    int keptFlag = GradoCh07_PrepareGuardKept();
+
+    (void)GradoCh07_ClaimClearCore(TRUE);
+    gEventSlots[EVT_SLOT_C] = (u32)keptFlag;
 }
 
 int GradoCh07_IsCormagActive(void)
@@ -444,7 +473,7 @@ static CONST_DATA EventScr EventScr_GradoCh07_Turn4[] = { ASMC(GradoCh07_SpawnT4
 
 static CONST_DATA EventScr EventScr_GradoCh07_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
-    ASMC(GradoCh07_RecordClear)
+    ASMC(GradoCh07_PrepareEnding)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -459,6 +488,10 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    ASMC(GradoCh07_RecordClearForEvent)
+    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x3)
     MNC2(GRADO_CHAPTER_CH08)
     ENDA
 };

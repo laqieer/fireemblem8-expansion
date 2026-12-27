@@ -1053,11 +1053,22 @@ def check_native_render_probe(
     repo_root: Path = REPO_ROOT,
     *,
     custom_records: Sequence[Mapping[str, Any]] | None = None,
+    muzaipixel_fallback: bool | None = None,
 ) -> dict[str, Any]:
     """Compile and run the bounded native C System/Talk probe against real Grado fonts and dialogue (4925817236)."""
     import tempfile
+    from scripts.fonttools.muzaipixel import default_muzaipixel_fallback_enabled
 
     repo_root = repo_root.resolve()
+    muzai_flag = (
+        1
+        if (
+            default_muzaipixel_fallback_enabled(repo_root)
+            if muzaipixel_fallback is None
+            else bool(muzaipixel_fallback)
+        )
+        else 0
+    )
     cc = shutil.which("cc")
     if cc is None:
         raise M0bQualificationError("host C compiler 'cc' unavailable for native Grado System/Talk render probe")
@@ -1174,10 +1185,14 @@ def check_native_render_probe(
             "-fdata-sections",
             "-DMODERN=1",
             "-DNONMATCHING=1",
+            "-DFE8_EXPANSION_MODERN_BUILD=1",
+            f"-DFE8_EXPANSION_MUZAIPIXEL_FALLBACK={muzai_flag}",
             "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
             "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
             "-I",
             str(repo_root / "include"),
+            "-I",
+            str(repo_root),
         ]
         objs: list[Path] = []
         for label, src in (

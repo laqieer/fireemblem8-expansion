@@ -946,6 +946,16 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 tr->itemsGiven[tr->itemsGivenCount++] = itemId;
             p += words;
         }
+        else if (op == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTOMAIN)
+        {
+            s16 pid = (s16)arg0;
+            struct Unit * target = (pid == (s16)CHAR_EVT_ACTIVE_UNIT)
+                ? gActiveUnit
+                : GetUnitFromCharId((int)pid);
+            EXPECT(target != NULL && UNIT_FACTION(target) == FACTION_BLUE);
+            gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+            p += words;
+        }
         else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
         {
             if (tr != NULL && tr->textCount < 96)

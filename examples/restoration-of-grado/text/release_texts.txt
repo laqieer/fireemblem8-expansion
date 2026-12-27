@@ -51,13 +51,13 @@ Defeat boss[X]
 Seize the dais[X]
 
 ## GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_ODO
-Odo joined the party.[X]
+Odo joined the party.[A][X]
 
 ## GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_PERRIN
-Perrin joined the party.[X]
+Perrin joined the party.[A][X]
 
 ## GRADO_MSG_UI_NOTICE_SCN_CH02_END_KNOLL
-Knoll joined the party.[X]
+Knoll joined the party.[A][X]
 
 ## GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_LABEL
 Regent's rule[X]
@@ -435,10 +435,10 @@ Rout / Recruit[X]
 Escape west[X]
 
 ## GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA
-Reva joined the party.[X]
+Reva joined the party.[A][X]
 
 ## GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN
-Rein joined the party.[X]
+Rein joined the party.[A][X]
 
 ## GRADO_MSG_SCN_CH01_OPEN_01_NARRATION
 The inland valley.[NL]Where Amelia grew up,[A][NL2]now rises with smoke.[A][X]
@@ -732,40 +732,40 @@ A former imperial quartermaster now[NL]ruling the Salt Road customs post.[X]
 Full Accord[X]
 
 ## GRADO_MSG_CHOICE_CH06_RENAIS_FULL_CONFIRM
-Accept full Renais aid and[NL]shared frontier oversight?[X]
+Accept full Renais aid and[NL]shared frontier oversight?[A][X]
 
 ## GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_LABEL
 Limited Pact[X]
 
 ## GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_CONFIRM
-Sign a limited pact preserving[NL]Grado's command autonomy?[X]
+Sign a limited pact preserving[NL]Grado's command autonomy?[A][X]
 
 ## GRADO_MSG_CHOICE_CH06_RENAIS_DECLINE_LABEL
 Stand Alone[X]
 
 ## GRADO_MSG_CHOICE_CH06_RENAIS_DECLINE_CONFIRM
-Decline foreign oversight and[NL]rebuild strictly on Grado's own?[X]
+Decline foreign oversight and[NL]rebuild strictly on Grado's own?[A][X]
 
 ## GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL
 Direct Rule[X]
 
 ## GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_CONFIRM
-Bring the Salt Road customs[NL]strictly under central rule?[X]
+Bring the Salt Road customs[NL]strictly under central rule?[A][X]
 
 ## GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_LABEL
 Shared Charter[X]
 
 ## GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_CONFIRM
-Cut salt tariffs and draft a[NL]shared guild-crown charter?[X]
+Cut salt tariffs and draft a[NL]shared guild-crown charter?[A][X]
 
 ## GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_LABEL
 Local Guilds[X]
 
 ## GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_CONFIRM
-Grant the Salt Road towns[NL]autonomous trade governance?[X]
+Grant the Salt Road towns[NL]autonomous trade governance?[A][X]
 
 ## GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED
-Lyon's private lockbox secured![NL]Gaiden Ch.5x unlocked.[X]
+Lyon's private lockbox secured![NL]Gaiden Ch.5x unlocked.[A][X]
 
 ## GRADO_MSG_SCN_CH05_OPEN_01_NARRATION
 Smoke curls from the basement[NL]of Lyon's imperial library.[A][NL2]Arsonists are burning the last[NL]records of the Dark Stone.[A][X]
@@ -3028,3 +3028,9 @@ The continent of Magvel.[A][NL2][NL]Six months ago, the War of the Stones[NL]tor
 
 ## GRADO_MSG_SCN_CH04_END_01_REWARD_MID
 [OpenMidRight][LoadFace][FID_VillagerWoman]Please, miss... Don't blame yourself[NL]alone. You brought us out alive.[A][NL2]Without your escort, none of us[NL]would have crossed that pass.[A][NL2]Take this Vulnerary. It's all we[NL]could carry, with our gratitude.[A][OpenMidLeft][LoadFace][FID_Amelia]Thank you. I won't forget those[NL]we lost... or those we saved.[A][X]
+
+## GRADO_MSG_SCN_CH01_VISIT_HOUSE
+[OpenMidRight][LoadFace][FID_VillagerOldMan]Wait, soldier! You're really fighting[NL]off those brigands for our valley?[A][NL2]I kept this Javelin by the hearth[NL]from my old border-watch days.[A][NL2]Take it--you can strike back at[NL]those axe raiders from a distance![A][OpenMidLeft][LoadFace][FID_Active]Thank you, sir. We'll put it to good[NL]use and keep this valley safe.[A][X]
+
+## GRADO_MSG_SCN_CH02_CHEST
+Recovered an Angelic Robe from[NL]the council hall vault.[A][X]

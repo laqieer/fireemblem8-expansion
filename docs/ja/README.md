@@ -200,6 +200,7 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | [`../test-cases/flashcart.md`](../test-cases/flashcart.md) | Current | 登録済みフラッシュカート安全および EZ-FLASH OMEGA テスター手順 (issue #558) |
 | [`../unit_stat_debug_menu.md`](../unit_stat_debug_menu.md) | Current | 青／赤／緑／第4勢力の RAM 能力調整用マップデバッグメニュー (issue #578) |
 | [`../test-cases/unit-stat-debug-menu.md`](../test-cases/unit-stat-debug-menu.md) | Current | マップユニット能力デバッグメニュー手順 `TC-UNITSTAT-001` (issue #578) |
+| [`../test-cases/muzaipixel-fallback.md`](../test-cases/muzaipixel-fallback.md) | Current | MuzaiPixel CJK 欠字フォールバック手順 `TC-FONTS-MUZAIPIXEL-001` (issue #655) |
 | [`../game_localization_catalog.md`](../game_localization_catalog.md) | Current | FE8U 索引 CJK フルゲームカタログ生成、有界ランタイム、合成リンクゲート |
 | [`../documentation-inventory.md`](../documentation-inventory.md) | Current | 認識対象 Markdown 完全網羅台帳 |
 | [`../external-link-registry.md`](../external-link-registry.md) | Current | オフライン URL 所有・ステータス網羅台帳 |

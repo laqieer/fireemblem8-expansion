@@ -25,6 +25,7 @@
 #include "../include/grado_roster.h"
 
 static EWRAM_DATA u16 sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
+static EWRAM_DATA u8 sGradoCh06RenaisGoldArmed = 0;
 
 /* Full 10-slot walkable deployment table for CH-06 prep screen (West Frontier Road). */
 static const struct UnitDefinition sGradoCh06PlayerDeploySlots[] = {
@@ -162,6 +163,7 @@ static const u16 sGradoCh06VendorItems[] = {
 
 void GradoCh06_InitOpeningState(void)
 {
+    sGradoCh06RenaisGoldArmed = 0;
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh06FallbackPlayer);
 
@@ -177,16 +179,29 @@ void GradoCh06_InitOpeningState(void)
     SetCursorMapPosition(2, 6);
 }
 
-void GradoCh06_VisitNorthVillage(void)
+static int GradoCh06_ClaimNorthVillageGoldCore(void)
 {
     u16 done = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH06_NORTH, GRADO_CHAPTER_CH06, &done)
         == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 1000;
     GradoState_WriteSymbol(GRADO_FLAG_CH06_NORTH, GRADO_CHAPTER_CH06, 1);
+    return 1000;
+}
+
+static void GradoCh06_ClaimNorthVillageGold(void)
+{
+    int gold = GradoCh06_ClaimNorthVillageGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh06_VisitNorthVillage(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh06_ClaimNorthVillageGoldCore();
 }
 
 void GradoCh06_VisitSouthVillage(void)
@@ -217,7 +232,16 @@ void GradoCh06_SpawnReinforceWave(int turnNumber)
     GradoState_WriteSymbol(GRADO_FLAG_CH06_WARN, GRADO_CHAPTER_CH06, 1);
 }
 
-void GradoCh06_ApplyRenaisChoice(u16 choice)
+static int GradoCh06_RenaisChoiceGoldAmount(u16 choice)
+{
+    if (choice == GRADO_RENAIS_FULL)
+        return 2000;
+    if (choice == GRADO_RENAIS_LIMITED)
+        return 1000;
+    return 0;
+}
+
+static void GradoCh06_ApplyRenaisChoiceCore(u16 choice, int payGoldNow)
 {
     u16 existing = GRADO_RENAIS_UNSET;
 
@@ -232,11 +256,47 @@ void GradoCh06_ApplyRenaisChoice(u16 choice)
         choice = GRADO_RENAIS_LIMITED;
 
     GradoState_WriteSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, choice);
-    if (choice == GRADO_RENAIS_FULL)
-        gPlaySt.partyGoldAmount += 2000;
-    else if (choice == GRADO_RENAIS_LIMITED)
-        gPlaySt.partyGoldAmount += 1000;
+    if (payGoldNow)
+    {
+        if (!CheckFlag(EVFLAG_TMP(29)))
+        {
+            gPlaySt.partyGoldAmount += (u32)GradoCh06_RenaisChoiceGoldAmount(choice);
+            SetFlag(EVFLAG_TMP(29));
+        }
+        sGradoCh06RenaisGoldArmed = 0;
+    }
+    else
+    {
+        sGradoCh06RenaisGoldArmed = 1;
+    }
     gEventSlots[EVT_SLOT_C] = choice;
+}
+
+void GradoCh06_ApplyRenaisChoice(u16 choice)
+{
+    GradoCh06_ApplyRenaisChoiceCore(choice, TRUE);
+}
+
+static void GradoCh06_ClaimRenaisChoiceGold(void)
+{
+    u16 choice = GRADO_RENAIS_UNSET;
+    u16 cleared = 0;
+    int gold = 0;
+
+    if (sGradoCh06RenaisGoldArmed != 0
+        && !CheckFlag(EVFLAG_TMP(29))
+        && (GradoState_ReadSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, &cleared)
+                != GRADO_STATE_VALUE_VALID || cleared == 0)
+        && GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &choice)
+            == GRADO_STATE_VALUE_VALID
+        && choice >= GRADO_RENAIS_FULL && choice <= GRADO_RENAIS_DECLINE)
+    {
+        gold = GradoCh06_RenaisChoiceGoldAmount(choice);
+        SetFlag(EVFLAG_TMP(29));
+    }
+    sGradoCh06RenaisGoldArmed = 0;
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
 }
 
 static int GradoCh06_IsUnitAlive(u8 charId)
@@ -304,7 +364,7 @@ u16 GradoCh06_GetPendingRenais(void)
     return sGradoCh06PendingRenais;
 }
 
-int GradoCh06_ConfirmPendingRenais(int confirmed)
+static int GradoCh06_ConfirmPendingRenaisCore(int confirmed, int payGoldNow)
 {
     if (confirmed
         && sGradoCh06PendingRenais >= GRADO_RENAIS_FULL
@@ -312,7 +372,7 @@ int GradoCh06_ConfirmPendingRenais(int confirmed)
     {
         u16 chosen = sGradoCh06PendingRenais;
         sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
-        GradoCh06_ApplyRenaisChoice(chosen);
+        GradoCh06_ApplyRenaisChoiceCore(chosen, payGoldNow);
         gEventSlots[EVT_SLOT_C] = 1;
         return TRUE;
     }
@@ -321,6 +381,11 @@ int GradoCh06_ConfirmPendingRenais(int confirmed)
     sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
     gEventSlots[EVT_SLOT_C] = 0;
     return FALSE;
+}
+
+int GradoCh06_ConfirmPendingRenais(int confirmed)
+{
+    return GradoCh06_ConfirmPendingRenaisCore(confirmed, TRUE);
 }
 
 static u8 GradoCh06_SelectFull(struct MenuProc * m, struct MenuItemProc * it)
@@ -358,7 +423,7 @@ static u8 GradoCh06_ConfirmYes(struct MenuProc * m, struct MenuItemProc * it)
 {
     (void)m;
     (void)it;
-    GradoCh06_ConfirmPendingRenais(TRUE);
+    GradoCh06_ConfirmPendingRenaisCore(TRUE, FALSE);
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
 }
 
@@ -427,7 +492,7 @@ static void GradoCh06_EnsureRenaisResolved(void)
             != GRADO_STATE_VALUE_VALID
         || choice == GRADO_RENAIS_UNSET)
     {
-        GradoCh06_ApplyRenaisChoice(GRADO_RENAIS_LIMITED);
+        GradoCh06_ApplyRenaisChoiceCore(GRADO_RENAIS_LIMITED, FALSE);
     }
     else
     {
@@ -463,7 +528,10 @@ static CONST_DATA EventScr EventScr_GradoCh06_VisitNorth[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH06_VILLAGE_NORTH)
     TEXTEND
     REMA
-    ASMC(GradoCh06_VisitNorthVillage)
+    ASMC(GradoCh06_ClaimNorthVillageGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -602,6 +670,10 @@ LABEL(0x2)
     TEXTEND
     REMA
 LABEL(0x3)
+    ASMC(GradoCh06_ClaimRenaisChoiceGold)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x30)
     ASMC(GradoCh06_RecordClear)
     ASMC(GradoCh06_SlotCCormagActive)
     BEQ(0x4, EVT_SLOT_C, EVT_SLOT_0)

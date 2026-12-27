@@ -230,6 +230,16 @@ EXPANSION_EZFLASH_OMEGA         ?= 0
 #   and is rejected by the archival agbcc lane.
 EXPANSION_UNIT_STAT_DEBUG_MENU  ?= 0
 
+# --- MuzaiPixel fallback for FEHRR-missing CJK glyphs (issue #655) ----------
+# EXPANSION_MUZAIPIXEL_FALLBACK -- permanent project choice (0 or 1, default 1)
+#   controlling whether CJK scalars absent from FEHRR resolve to hand-crafted
+#   DWNfonts/MuzaiPixel (OFL-1.1) 2bpp pixel glyphs (1) or FEBuilderGBA-
+#   rasterized Noto Sans CJK glyphs (0). FEHRR-backed original-game and
+#   supplemental glyphs remain unchanged under either setting. Changes config
+#   identity when overridden to 0 without touching save layout or
+#   EXPANSION_SAVE_COMPAT_EPOCH.
+EXPANSION_MUZAIPIXEL_FALLBACK   ?= 1
+
 # Scenario/build contract namespace used by the planner START provenance.
 # Downstream planner scenarios may override this stable 32-bit value; the
 # runtime also binds the current chapter and map dimensions.

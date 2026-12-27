@@ -90,15 +90,29 @@ void GradoCh14_InitOpeningState(void)
     SetCursorMapPosition(2, 6);
 }
 
-void GradoCh14_VisitVillage(void)
+static int GradoCh14_ClaimVillageGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH14_VILLAGE, GRADO_CHAPTER_CH14, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 800;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH14_VILLAGE, GRADO_CHAPTER_CH14, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH14_FORGERY_NAMED, GRADO_CHAPTER_CH14, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH14_LUND_EXPOSED, GRADO_CHAPTER_CH14, 1);
+    return 800;
+}
+
+static void GradoCh14_ClaimVillageGold(void)
+{
+    int gold = GradoCh14_ClaimVillageGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh14_VisitVillage(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh14_ClaimVillageGoldCore();
 }
 
 void GradoCh14_OpenChestOceanSeal(void)
@@ -142,9 +156,10 @@ int GradoCh14_ConfirmPendingVillage(int confirmed)
     return FALSE;
 }
 
-void GradoCh14_RecordClear(void)
+static int GradoCh14_RecordClearCore(int payGoldNow)
 {
     u16 existing = GRADO_VILLAGE_UNSET, cleared = 0;
+    int gold = 0;
     struct Unit * elwin = GetUnitFromCharId(GRADO_CHAR_CH14_ELWIN);
     struct Unit * rep = GetUnitFromCharId(GRADO_CHAR_CH14_VILLAGE_REP);
     struct Unit * vosk = GetUnitFromCharId(GRADO_CHAR_BOSS_CH14_VOSK);
@@ -163,9 +178,25 @@ void GradoCh14_RecordClear(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH14_CLEAR, GRADO_CHAPTER_CH14, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 1700;
+        gold = 1700;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH14_CLEAR, GRADO_CHAPTER_CH14, 1);
     }
+    return gold;
+}
+
+static void GradoCh14_RecordClearForEvent(void)
+{
+    int gold = GradoCh14_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh14_RecordClear(void)
+{
+    (void)GradoCh14_RecordClearCore(TRUE);
 }
 
 static u8 GradoCh14_SelSelf(struct MenuProc * m, struct MenuItemProc * it) { (void)m; (void)it; GradoCh14_SelectPendingVillage(GRADO_VILLAGE_SELF);     return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
@@ -210,7 +241,10 @@ static CONST_DATA EventScr EventScr_GradoCh14_Opening[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh14_Village[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_VILLAGE) TEXTEND REMA
-    ASMC(GradoCh14_VisitVillage)
+    ASMC(GradoCh14_ClaimVillageGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_EXPOSURE) TEXTEND REMA
     EVBIT_T(7) ENDA
 };
@@ -261,8 +295,11 @@ LABEL(0x1)
 LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_MEDIATE) TEXTEND REMA
 LABEL(0x3)
-    ASMC(GradoCh14_RecordClear)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_END_01) TEXTEND REMA
+    ASMC(GradoCh14_RecordClearForEvent)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x30)
     MNC2(GRADO_CHAPTER_CH15)
     ENDA
 };

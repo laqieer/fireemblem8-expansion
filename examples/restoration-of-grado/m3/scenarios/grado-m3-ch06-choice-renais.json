@@ -145,93 +145,93 @@
       ]
     },
     {
-      "start": 2730,
-      "end": 2779,
+      "start": 2700,
+      "end": 2705,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2780,
-      "end": 2786,
+      "start": 2770,
+      "end": 2819,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2820,
+      "end": 2826,
       "keys": [
         "A",
         "START"
       ]
     },
     {
-      "start": 2787,
-      "end": 2860,
+      "start": 2827,
+      "end": 2900,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2900,
-      "end": 2905,
+      "start": 2940,
+      "end": 2945,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 3020,
-      "end": 3025,
+      "start": 3060,
+      "end": 3065,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 3080,
-      "end": 3085,
+      "start": 3120,
+      "end": 3125,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3220,
-      "end": 3225,
+      "start": 3260,
+      "end": 3265,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3360,
-      "end": 3365,
+      "start": 3400,
+      "end": 3405,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3500,
-      "end": 3505,
+      "start": 3510,
+      "end": 3515,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3640,
-      "end": 3645,
+      "start": 3620,
+      "end": 3625,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3780,
-      "end": 3785,
-      "keys": [
-        "START"
-      ]
-    },
-    {
-      "start": 3920,
-      "end": 3925,
+      "start": 3820,
+      "end": 3825,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 4060,
-      "end": 4065,
+      "start": 4050,
+      "end": 4055,
       "keys": [
         "START"
       ]
@@ -239,6 +239,34 @@
     {
       "start": 4200,
       "end": 4205,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4350,
+      "end": 4355,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 4500,
+      "end": 4505,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4650,
+      "end": 4655,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 4800,
+      "end": 4805,
       "keys": [
         "A"
       ]
@@ -424,7 +452,7 @@
     },
     {
       "name": "ch06_pending_held_a_confirm_no_commit",
-      "frame": 2850,
+      "frame": 2890,
       "framebuffer": true,
       "probes": [
         {
@@ -483,7 +511,7 @@
     },
     {
       "name": "ch06_after_b_cancel_back",
-      "frame": 2980,
+      "frame": 3020,
       "framebuffer": true,
       "probes": [
         {
@@ -542,7 +570,7 @@
     },
     {
       "name": "ch06_pending_limited",
-      "frame": 3160,
+      "frame": 3200,
       "framebuffer": true,
       "probes": [
         {
@@ -601,7 +629,7 @@
     },
     {
       "name": "ch06_confirmed_limited_to_ch07",
-      "frame": 4400,
+      "frame": 5100,
       "framebuffer": true,
       "probes": [
         {

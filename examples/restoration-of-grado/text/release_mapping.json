@@ -19180,6 +19180,44 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH04-END-01.REWARD_MID.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1147",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH01-VISIT-HOUSE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#657:examples/restoration-of-grado/src/ch01_events.c#EventScr_GradoCh01_VisitHouse",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH01_VISIT_HOUSE",
+        "source_key": "SCN-CH01-VISIT-HOUSE",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH01-VISIT-HOUSE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1148",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHEST"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#657:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_OpenChest",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHEST",
+        "source_key": "SCN-CH02-CHEST",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHEST.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

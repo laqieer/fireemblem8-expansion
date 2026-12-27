@@ -3,9 +3,16 @@
 This directory contract supplies the final Japanese and Simplified Chinese
 system/talk glyph bitmaps used by the modern UTF-8 renderer. Final assets are
 FEHRR-first: the original FE8J (`glyph/fe8j`) and FE8CN (`glyph/fe8cn`) glyph
-bitmaps and width records win whenever they cover a scalar. Only missing
-glyphs retain the immutable FEBuilderGBA/Noto result. Bare `make` does not
-invoke FEHRR, FEBuilderGBA, .NET, a GUI, the network, or a system font lookup.
+bitmaps and width records win whenever they cover a scalar. For scalars absent
+from FEHRR, `EXPANSION_MUZAIPIXEL_FALLBACK` (default `1`, issue
+[#655](https://github.com/laqieer/fireemblem8-expansion/issues/655); see
+[`docs/test-cases/muzaipixel-fallback.md`](test-cases/muzaipixel-fallback.md))
+selects crisp hand-crafted 2bpp pixel glyphs derived from
+[`DWNfonts/MuzaiPixel`](https://github.com/DWNfonts/MuzaiPixel) (`OFL-1.1`,
+`graphics/fonts/muzaipixel/`), while `--disable-muzaipixel-fallback`
+(`EXPANSION_MUZAIPIXEL_FALLBACK=0`) retains the immutable FEBuilderGBA/Noto
+baseline. Bare `make` does not invoke FEHRR, FEBuilderGBA, .NET, a GUI, the
+network, or a system font lookup.
 
 ## Resource index storage
 

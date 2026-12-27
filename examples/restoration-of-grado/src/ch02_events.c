@@ -582,8 +582,10 @@ void GradoCh02_EnforcePreRetreat(void)
     }
 }
 
-void GradoCh02_InitOpeningState(void)
+static int GradoCh02_ClaimOpeningStipendCore(void)
 {
+    int gold = 0;
+
     /* Skip-safe imperial stipend: 1,500g base (+ 500g Civic House = 2,000g total).
      * When reloading a Prep-screen save, FE8 clears chapter flags and replays
      * the opening event with PLAY_FLAG_PREPSCREEN already set in gPlaySt; do
@@ -591,10 +593,22 @@ void GradoCh02_InitOpeningState(void)
     if (!CheckFlag(EVFLAG_TMP(14)))
     {
         if ((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0)
-            gPlaySt.partyGoldAmount += 1500;
+            gold = 1500;
         SetFlag(EVFLAG_TMP(14));
     }
+    return gold;
+}
 
+static void GradoCh02_ClaimOpeningStipend(void)
+{
+    int gold = GradoCh02_ClaimOpeningStipendCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+static void GradoCh02_InitOpeningUnits(void)
+{
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh02InitialPlayerUnits);
 
@@ -623,6 +637,12 @@ void GradoCh02_InitOpeningState(void)
     gPlaySt.xCursor = 7;
     gPlaySt.yCursor = 10;
     SetCursorMapPosition(7, 10);
+}
+
+void GradoCh02_InitOpeningState(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh02_ClaimOpeningStipendCore();
+    GradoCh02_InitOpeningUnits();
 }
 
 void GradoCh02_RecordRoderichSeenAndOmen(void)
@@ -741,16 +761,29 @@ void GradoCh02_TryOpenShopForTurn(int turnNumber)
     }
 }
 
-void GradoCh02_GrantCivicFunds(void)
+static int GradoCh02_ClaimCivicFundsCore(void)
 {
     u16 visited = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, &visited)
         == GRADO_STATE_VALUE_VALID && visited != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 500;
     GradoState_WriteSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, 1);
+    return 500;
+}
+
+static void GradoCh02_ClaimCivicFunds(void)
+{
+    int gold = GradoCh02_ClaimCivicFundsCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh02_GrantCivicFunds(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh02_ClaimCivicFundsCore();
 }
 
 void GradoCh02_RecruitOdo(void)
@@ -1097,7 +1130,7 @@ static void GradoCh02_SlotCTurn5ShopAndR2(void)
 
 static CONST_DATA EventScr EventScr_GradoCh02_Opening[] = {
     MUSC(SONG_LEGACY)
-    ASMC(GradoCh02_InitOpeningState)
+    ASMC(GradoCh02_InitOpeningUnits)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -1122,10 +1155,14 @@ LABEL(0x2)
     TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_01_PART4)
     TEXTEND
     REMA
+    ASMC(GradoCh02_ClaimOpeningStipend)
+    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x3)
     /* Invoke native FE8 preparation screen with 7 nonzero deployment slots, then
      * ensure enemies/NPCs and fade state are ready for Turn 1. */
     CALL(EventScr_CommonPrep)
-    ASMC(GradoCh02_InitOpeningState)
+    ASMC(GradoCh02_InitOpeningUnits)
     FADU(16)
     EVBIT_T(7)
     ENDA
@@ -1384,16 +1421,24 @@ static CONST_DATA EventScr EventScr_GradoCh02_TalkPerrinByDuessel[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh02_VisitCivic[] = {
-    ASMC(GradoCh02_GrantCivicFunds)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_VISIT_CIVIC)
     TEXTEND
     REMA
+    ASMC(GradoCh02_ClaimCivicFunds)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
 
 CONST_DATA EventScr EventScr_GradoCh02_OpenChest[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_CHEST)
+    TEXTEND
+    REMA
     SVAL(EVT_SLOT_3, ITEM_BOOSTER_HP)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7)

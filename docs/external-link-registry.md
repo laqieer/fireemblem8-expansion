@@ -62,7 +62,11 @@ repo) instead of one registry line per pinned link.
 - prefix:https://github.com/TwitchPlaysPokemon/pret3 | laqieer | third-party-reference | External datadump & funchash tool reference.
 - prefix:https://github.com/bminor/binutils-gdb | laqieer | third-party-reference | Pinned binutils changelog reference for a specific troubleshooting note.
 - prefix:https://github.com/ez-flash/omega-kernel | laqieer | third-party-reference | Upstream EZ-FLASH OMEGA kernel source inspected for Fire Emblem patching and save-mode recognition.
+- prefix:https://github.com/DWNfonts/MuzaiPixel | laqieer | third-party-reference | Upstream OFL-1.1 MuzaiPixel (k8x12-derived) CJK pixel font repository and pinned .kbitx/license files used for FEHRR-missing glyphs (issue #655).
+- prefix:https://github.com/DWNfonts | laqieer | third-party-reference | DWNfonts organization referenced verbatim in MuzaiPixel OFL-1.1 copyright notice.
 - host:github.com | laqieer | third-party-reference | Bare github.com references (e.g. 'register a GitHub account') not covered by a more specific rule above.
+- host:littlelimit.net | laqieer | third-party-reference | Upstream k8x12 pixel font site by Num Kadoma referenced in MuzaiPixel OFL-1.1 copyright notice.
+- host:openfontlicense.org | laqieer | third-party-reference | Official SIL Open Font License FAQ/homepage referenced in MuzaiPixel OFL-1.1 notice.
 - host:help.github.com | laqieer | third-party-reference | GitHub Help.
 - host:cexplore.karathan.at | laqieer | third-party-reference | Compiler Explorer instance used for archival decomp work.
 - host:developer.arm.com | laqieer | third-party-reference | ARM GNU Embedded Toolchain download page.

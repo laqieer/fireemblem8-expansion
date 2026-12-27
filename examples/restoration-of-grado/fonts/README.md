@@ -16,10 +16,14 @@ CJK font assets for **Restoration of Grado** (`FE8_PROJECT=restoration-of-grado`
      FE8 glyphs plus **338** FEHRR supplemental-tier glyphs (`179 gba-tier1`,
      `67 common-japanese`, `45 punctuation`, `29 gba-tier2`, `11 missing-glyph`,
      `7 fe8j`).
-  2. `FEBuilderGBA.CLI --build-font-library` schema-v1 batch output using pinned
-     upstream Noto CJK OFL-1.1 fonts strictly for scalars absent from FEHRR
-     (**15 / 7,244 glyphs, 0.21%**: 1 `ja.system`, 12 `ja.talk`, 0
-     `zh-Hans.system`, 2 `zh-Hans.talk`).
+  2. For the **23 / 7,829** scalars absent from FEHRR (`8 ja.system`,
+     `12 ja.talk`, `1 zh-Hans.system`, `2 zh-Hans.talk`), default builds
+     (`EXPANSION_MUZAIPIXEL_FALLBACK=1`, issue `#655`) resolve sparse 2bpp
+     override tables from [`DWNfonts/MuzaiPixel`](https://github.com/DWNfonts/MuzaiPixel)
+     (`OFL-1.1`, `graphics/fonts/muzaipixel/grado/`, `1,587 B` total), while
+     `EXPANSION_MUZAIPIXEL_FALLBACK=0` (`--disable-muzaipixel-fallback`) falls
+     back to `FEBuilderGBA.CLI --build-font-library` schema-v1 batch output
+     using pinned upstream Noto CJK OFL-1.1 fonts.
 - **Source & license honesty:** Reusing FEHRR-first plus FEBuilderGBA fallback
   follows `#326` / `DEC-028`. This does **not** claim all upstream glyph sources
   are open-licensed or grant additional redistribution rights beyond upstream
