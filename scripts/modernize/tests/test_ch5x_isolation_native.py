@@ -62,6 +62,7 @@ class Ch5xIsolationNativeTests(unittest.TestCase):
         for source in (
             "bmgold.c",
             "bmcontainer.c",
+            "convoymenu.c",
             "prep_sallycursor.c",
             "bmdifficulty.c",
         ):

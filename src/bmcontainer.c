@@ -97,6 +97,19 @@ int GetConvoyItemSlot(int item)
 
 bool8 HasConvoyAccess(void)
 {
+#if defined(MODERN)
+    u32 chapterId;
+    if (gGMData.state.bits.state_0)
+    {
+        chapterId = GetNextUnclearedChapter();
+        if (chapterId != CHAPTER_L_5X && IsVanillaConvoylessChapter((int)chapterId))
+            return false;
+        else
+            return true;
+    }
+
+    return (bool8)(!IsVanillaConvoylessChapter(gPlaySt.chapterIndex));
+#else
     u32 chapterId;
     if (gGMData.state.bits.state_0)
     {
@@ -117,6 +130,7 @@ bool8 HasConvoyAccess(void)
         return true;
 
     return false;
+#endif
 }
 
 bool8 ChapterHasMerchant(void)
