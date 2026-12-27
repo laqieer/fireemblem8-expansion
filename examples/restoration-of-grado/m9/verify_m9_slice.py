@@ -361,9 +361,14 @@ def _load_terrain_constants(repo_root: Path) -> dict[str, int]:
 
 
 def _parse_tile_config_terrain_lut(repo_root: Path, tc_num: int, terrains: dict[str, int]) -> list[int]:
-    """Parse a committed TileConfiguration<N>.S into its 1024-entry terrain LUT."""
+    """Parse a committed TileConfiguration<N>.S (preferring Grado overrides) into its 1024-entry terrain LUT."""
+    grado_rel = f"graphics/map/grado/TileConfiguration{tc_num}.S"
     rel = f"graphics/map/TileConfiguration{tc_num}.S"
-    path = repo_root / rel
+    path = repo_root / grado_rel
+    if not path.exists():
+        path = REPO_ROOT / grado_rel
+    if not path.exists():
+        path = repo_root / rel
     if not path.exists():
         path = REPO_ROOT / rel
     lut: list[int] = []
@@ -1268,7 +1273,7 @@ def check_m9_emulator(
         # ------------------------------------------------------------------
         shop_results: dict[str, Any] = {}
 
-        # 2a. CH-02 Armory at (1, 10): closed (flag 120 unset) vs open (flag 120 set)
+        # 2a. CH-02 Armory at (1, 10): closed (flag 120 unset -> MENU_DISABLED = 2) vs open (flag 120 set -> MENU_ENABLED = 1)
         for label, pflags, expect_open in (("closed", (), False), ("open_central", (120,), True)):
             sram_p = td / f"ch02_armory_{label}.sav"
             sram_p.write_bytes(_build_grado_m9_sram(
@@ -1288,29 +1293,20 @@ def check_m9_emulator(
             cps = _run_scen(td, f"m9-ch02-armory-{label}", frames, [
                 {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             ], sram_p)
-            if expect_open:
-                _assert_open_unit_action_menu(
-                    cps["action_menu"],
-                    expected_chapter=2,
-                    shop_cmd=f"CH-02 Armory ({label})",
-                    menu_proc_addr=menu_proc_addr,
-                    unit_action_menu_def_addr=unit_action_menu_def_addr,
-                    menu_item_proc_addr=menu_item_proc_addr,
-                    wait_def_addr=wait_def_addr,
-                )
-                avail = _menu_def_avail(cps["action_menu"], armory_def_addr)
-                if avail != 1:
-                    raise M9VerificationError(f"CH-02 Armory expected ENABLED (1), got {avail}")
-            else:
-                avail = _assert_shop_absent_in_open_action_menu(
-                    cps["action_menu"],
-                    expected_chapter=2,
-                    shop_cmd=f"CH-02 Armory ({label})",
-                    menu_proc_addr=menu_proc_addr,
-                    unit_action_menu_def_addr=unit_action_menu_def_addr,
-                    menu_item_proc_addr=menu_item_proc_addr,
-                    wait_def_addr=wait_def_addr,
-                    shop_def_addr=armory_def_addr,
+            _assert_open_unit_action_menu(
+                cps["action_menu"],
+                expected_chapter=2,
+                shop_cmd=f"CH-02 Armory ({label})",
+                menu_proc_addr=menu_proc_addr,
+                unit_action_menu_def_addr=unit_action_menu_def_addr,
+                menu_item_proc_addr=menu_item_proc_addr,
+                wait_def_addr=wait_def_addr,
+            )
+            avail = _menu_def_avail(cps["action_menu"], armory_def_addr)
+            want_avail = 1 if expect_open else 2
+            if avail != want_avail:
+                raise M9VerificationError(
+                    f"CH-02 Armory ({label}) expected availability {want_avail}, got {avail}"
                 )
             shop_results[f"ch02_armory_{label}"] = {"armory_availability": avail}
 
@@ -1342,7 +1338,7 @@ def check_m9_emulator(
             {"name": "pre_visit_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             {"name": "post_visit", "frame": 2150, "framebuffer": False, "probes": menu_probes + [{"address": "0x03005271", "size": 1}]},
         ], sram_p)
-        pre_visit_vendor_avail = _assert_shop_absent_in_open_action_menu(
+        _assert_open_unit_action_menu(
             cps_v["pre_visit_menu"],
             expected_chapter=10,
             shop_cmd="CH-09 pre-Visit Vendor",
@@ -1350,8 +1346,10 @@ def check_m9_emulator(
             unit_action_menu_def_addr=unit_action_menu_def_addr,
             menu_item_proc_addr=menu_item_proc_addr,
             wait_def_addr=wait_def_addr,
-            shop_def_addr=vendor_def_addr,
         )
+        pre_visit_vendor_avail = _menu_def_avail(cps_v["pre_visit_menu"], vendor_def_addr)
+        if pre_visit_vendor_avail != 2:
+            raise M9VerificationError(f"CH-09 pre-Visit Vendor expected DISABLED (2), got {pre_visit_vendor_avail}")
         if _menu_def_avail(cps_v["pre_visit_menu"], visit_def_addr) != 1:
             raise M9VerificationError("CH-09 pre-Visit: Visit command not ENABLED on (13,3)")
         if cps_v["post_visit"]["gplayst+0x08"] != 2500:
@@ -1416,30 +1414,19 @@ def check_m9_emulator(
             cps = _run_scen(td, f"m9-ch15-vendor-{label}", frames, [
                 {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": menu_probes},
             ], sram_p)
-            if expect_open:
-                _assert_open_unit_action_menu(
-                    cps["action_menu"],
-                    expected_chapter=16,
-                    shop_cmd=f"CH-15 Vendor ({label})",
-                    menu_proc_addr=menu_proc_addr,
-                    unit_action_menu_def_addr=unit_action_menu_def_addr,
-                    menu_item_proc_addr=menu_item_proc_addr,
-                    wait_def_addr=wait_def_addr,
-                )
-                avail = _menu_def_avail(cps["action_menu"], vendor_def_addr)
-                if avail != 1:
-                    raise M9VerificationError(f"CH-15 Vendor {label}: expected ENABLED (1), got {avail}")
-            else:
-                avail = _assert_shop_absent_in_open_action_menu(
-                    cps["action_menu"],
-                    expected_chapter=16,
-                    shop_cmd=f"CH-15 Vendor ({label})",
-                    menu_proc_addr=menu_proc_addr,
-                    unit_action_menu_def_addr=unit_action_menu_def_addr,
-                    menu_item_proc_addr=menu_item_proc_addr,
-                    wait_def_addr=wait_def_addr,
-                    shop_def_addr=vendor_def_addr,
-                )
+            _assert_open_unit_action_menu(
+                cps["action_menu"],
+                expected_chapter=16,
+                shop_cmd=f"CH-15 Vendor ({label})",
+                menu_proc_addr=menu_proc_addr,
+                unit_action_menu_def_addr=unit_action_menu_def_addr,
+                menu_item_proc_addr=menu_item_proc_addr,
+                wait_def_addr=wait_def_addr,
+            )
+            avail = _menu_def_avail(cps["action_menu"], vendor_def_addr)
+            want_avail = 1 if expect_open else 2
+            if avail != want_avail:
+                raise M9VerificationError(f"CH-15 Vendor {label}: expected availability {want_avail}, got {avail}")
             shop_results[f"ch15_vendor_{label}"] = {"vendor_availability": avail}
 
         # ------------------------------------------------------------------

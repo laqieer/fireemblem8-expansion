@@ -598,7 +598,9 @@ def _parse_unit_definition_arrays(c_text: str) -> dict[str, list[UnitDef]]:
 def _load_tile_configs(repo_root: Path) -> dict[int, list[str]]:
     configs: dict[int, list[str]] = {}
     for tc_num in sorted(set(TILE_CONFIG_ID_TO_NUM.values())):
-        text = (repo_root / f"graphics/map/TileConfiguration{tc_num}.S").read_text(encoding="utf-8")
+        grado_p = repo_root / f"graphics/map/grado/TileConfiguration{tc_num}.S"
+        tc_path = grado_p if grado_p.is_file() else (repo_root / f"graphics/map/TileConfiguration{tc_num}.S")
+        text = tc_path.read_text(encoding="utf-8")
         terrains = [
             tok.strip()
             for m in re.finditer(r"\.byte\s+([^\n]+)", text)
@@ -640,6 +642,11 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "zh-Hans": "祭坛异兆触发区（记录 `GRADO_FLAG_CH00_OMEN`）",
         "en": "Memorial Altar Omen Zone (records `GRADO_FLAG_CH00_OMEN`)",
         "ja": "祭壇オーメン発生エリア（`GRADO_FLAG_CH00_OMEN` 記録）",
+    },
+    "EventScr_GradoCh02_VisitCivic": {
+        "zh-Hans": "东侧市民大厅区（任一我方单位在此区域待机/行动结束后自动触发一次，获 **+500G**）",
+        "en": "East Civic Hall Zone (triggers once when any blue unit finishes an action inside, granting **+500G**)",
+        "ja": "東の市民庁エリア（味方がエリア内で待機・行動終了すると一度だけ発生し **+500G** 獲得）",
     },
     "EventScr_GradoCh03_CaptureBanner": {
         "zh-Hans": "高地军旗区（触发异兆与动摇阵营倒戈/撤离事件）",
@@ -974,8 +981,9 @@ def _load_vanilla_recruits(repo_root: Path) -> dict[str, list[VanillaRecruitEntr
     return out
 
 
-# Cutscene-only UnitDefinition arrays that are loaded and immediately removed via ClearUnit()
-# inside the same non-interactive event scene (never fightable on the map).
+# Event-withdrawal UnitDefinition arrays that appear on the Turn-1 map (and thus belong
+# on the chapter's Turn-1 map & enemy table) but withdraw via cutscene before combat
+# and therefore do not represent fightable boss encounters in boss_map.
 CUTSCENE_ONLY_UNIT_ARRAYS: frozenset[str] = frozenset({
     "sGradoCh02RoderichGroup",
 })
@@ -1257,8 +1265,8 @@ def load_game_data(repo_root: Path) -> GradoGameData:
         if ch_key == "CH03":
             reinforcement_waves.extend(_build_ch03_dynamic_waves())
 
-        # Initial enemy rosters (Normal/Hard baseline vs Easy; Wavering squads load on ALL difficulties,
-        # while cutscene-only arrays like sGradoCh02RoderichGroup are excluded!)
+        # Initial enemy rosters (Normal/Hard baseline vs Easy; Wavering squads and
+        # Turn-1 withdrawing groups like sGradoCh02RoderichGroup load on ALL difficulties!)
         initial_enemies_normal: list[UnitDef] = []
         initial_enemies_easy: list[UnitDef] = []
         has_easy_array = any(
@@ -1268,7 +1276,6 @@ def load_game_data(repo_root: Path) -> GradoGameData:
         for arr_name, ulist in unit_arrays.items():
             if (
                 arr_name in reinf_array_names
-                or arr_name in CUTSCENE_ONLY_UNIT_ARRAYS
                 or "Deploy" in arr_name
                 or "Fallback" in arr_name
                 or "InitialPlayer" in arr_name
@@ -1281,7 +1288,7 @@ def load_game_data(repo_root: Path) -> GradoGameData:
                         initial_enemies_easy.append(unit)
                     else:
                         initial_enemies_normal.append(unit)
-                        if has_easy_array and "Wavering" in arr_name:
+                        if has_easy_array and ("Wavering" in arr_name or arr_name in CUTSCENE_ONLY_UNIT_ARRAYS):
                             initial_enemies_easy.append(unit)
 
         cd = chapterdata_map[ch_key]

@@ -3,7 +3,6 @@
 #include "bm.h"
 #include "bmitem.h"
 #include "bmmap.h"
-#include "bmmenu.h"
 #include "bmsave.h"
 #include "bmshop.h"
 #include "bmtrap.h"
@@ -17,6 +16,7 @@
 #include "eventscript.h"
 #include "hardware.h"
 #include "uimenu.h"
+#include "bmmenu.h"
 #include "worldmap.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
@@ -77,6 +77,22 @@ int GradoCh02_IsShopOpen(void)
         == GRADO_STATE_VALUE_VALID && open != 0)
         return TRUE;
     return FALSE;
+}
+
+int GradoCh02_GetClosedArmoryHelpMsgId(void)
+{
+    u16 leg = GRADO_LEGITIMACY_UNSET;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &leg)
+        == GRADO_STATE_VALUE_VALID)
+    {
+        if (leg == GRADO_LEGITIMACY_COUNCIL)
+            return GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4;
+        if (leg == GRADO_LEGITIMACY_LOCAL)
+            return GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5;
+    }
+
+    return GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1;
 }
 
 /* 7 nonzero player deployment slots along walkable South Plaza road (row 10, cols 3..9).
@@ -316,18 +332,18 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
         .items = { ITEM_BOW_IRON },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
-    /* X7: Oathsworn Agitator Thief Lv 4 (east corridor outside vault; drops Chest Key for East Vault (14,5)) */
+    /* X7: Oathsworn Agitator Thief Lv 4 (starts at (9,7), dashes to East Vault (14,5) on T1 EP, loots T2 EP, escapes north via (8,0) on T5 EP; drops Angelic Robe once looted or Chest Key beforehand) */
     {
         .charIndex = GRADO_CHAR_CH02_INGRID_THIEF,
         .classIndex = CLASS_THIEF,
         .allegiance = FACTION_ID_RED,
         .level = 4,
         .autolevel = TRUE,
-        .xPosition = 14,
+        .xPosition = 9,
         .yPosition = 7,
         .itemDrop = TRUE,
         .items = { ITEM_SWORD_IRON, ITEM_CHESTKEY },
-        .ai = { AI_A_00, AI_B_00, 0, 0 },
+        .ai = { AI_A_06, AI_B_05, 0, 0 },
     },
     /* B: BOSS-CH02-DRUS on Throne (14,1), drops Steel Lance (GetUnitLastItem -> last slot) */
     {
@@ -363,11 +379,11 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
         .allegiance = FACTION_ID_RED,
         .level = 2,
         .autolevel = TRUE,
-        .xPosition = 14,
+        .xPosition = 9,
         .yPosition = 7,
         .itemDrop = TRUE,
         .items = { ITEM_SWORD_IRON, ITEM_CHESTKEY },
-        .ai = { AI_A_00, AI_B_00, 0, 0 },
+        .ai = { AI_A_06, AI_B_05, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_BOSS_CH02_DRUS,
@@ -633,6 +649,8 @@ static void GradoCh02_InitOpeningUnits(void)
             ? sGradoCh02EnemyUnitsEasy
             : sGradoCh02EnemyUnitsNormal);
     }
+    if (GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL && !CheckFlag(EVFLAG_TMP(15)))
+        Grado_LoadEnemyUnits(sGradoCh02RoderichGroup);
 
     gPlaySt.xCursor = 7;
     gPlaySt.yCursor = 10;
@@ -771,6 +789,44 @@ static int GradoCh02_ClaimCivicFundsCore(void)
 
     GradoState_WriteSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, 1);
     return 500;
+}
+
+static void GradoCh02_CanTriggerCivicArea(void)
+{
+    u16 visited = 0;
+
+    /* Re-arm EVFLAG_TMP(20) if a non-blue unit (e.g. Thief X7 or green NPC) ends
+     * its action inside Civic Hall (9,5)-(15,8) so enemy/NPC moves never consume it. */
+    if (gPlaySt.faction != FACTION_BLUE
+        || gActiveUnit == NULL
+        || gActiveUnit->pCharacterData == NULL
+        || UNIT_FACTION(gActiveUnit) != FACTION_BLUE
+        || (gActiveUnit->state & US_DEAD) != 0
+        || (gActiveUnit->pClassData != NULL && gActiveUnit->pClassData->number == CLASS_PHANTOM))
+    {
+        ClearFlag(EVFLAG_TMP(20));
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, &visited)
+        == GRADO_STATE_VALUE_VALID && visited != 0)
+    {
+        SetFlag(EVFLAG_TMP(20));
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    SetFlag(EVFLAG_TMP(20));
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+static void GradoCh02_SlotCActiveIsBlue(void)
+{
+    gEventSlots[EVT_SLOT_C] = (gPlaySt.faction == FACTION_BLUE
+                               && gActiveUnit != NULL
+                               && gActiveUnit->pCharacterData != NULL
+                               && UNIT_FACTION(gActiveUnit) == FACTION_BLUE) ? 1u : 0u;
 }
 
 static void GradoCh02_ClaimCivicFunds(void)
@@ -1170,6 +1226,13 @@ LABEL(0x3)
 
 static CONST_DATA EventScr EventScr_GradoCh02_Turn2RoderichAndChoice[] = {
     ASMC(GradoCh02_RecordRoderichSeenAndOmen)
+    CHECK_EXISTS(GRADO_CHAR_RODERICH)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_RODERICH)
+    CUMO_CHAR(GRADO_CHAR_RODERICH)
+    STAL(45)
+    CURE
+LABEL(0x30)
     ASMC(GradoCh02_SlotCDuesselActive)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -1268,8 +1331,17 @@ LABEL(0x24)
     TEXTSHOW(GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_CENTRAL)
     TEXTEND
     REMA
+    CAMERA(1, 10)
+    CUMO_AT(1, 10)
+    STAL(45)
+    CURE
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_SHOP_OPEN_CENTRAL)
+    TEXTEND
+    REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN)
     TEXTEND
     REMA
     GOTO(0x12)
@@ -1311,6 +1383,13 @@ LABEL(0x16)
     TEXTEND
     REMA
 LABEL(0x12)
+    CHECK_EXISTS(GRADO_CHAR_RODERICH)
+    BEQ(0x31, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_RODERICH)
+    CUMO_CHAR(GRADO_CHAR_RODERICH)
+    STAL(30)
+    CURE
+LABEL(0x31)
     ASMC(GradoCh02_SlotCDuesselActive)
     BEQ(0x13, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -1325,6 +1404,20 @@ LABEL(0x13)
     TEXTEND
     REMA
 LABEL(0x14)
+    CHECK_EXISTS(GRADO_CHAR_RODERICH)
+    BEQ(0x32, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA(10, 1)
+    SVAL(EVT_SLOT_B, 0x0002000C)
+    MOVE(0x10, CHAR_EVT_POSITION_AT_SLOTB, 8, 0)
+    MOVE(0x10, GRADO_CHAR_RODERICH, 9, 0)
+    SVAL(EVT_SLOT_B, 0x0002000E)
+    MOVE(0x10, CHAR_EVT_POSITION_AT_SLOTB, 10, 0)
+    ENUN
+    STAL(16)
+    DISA(GRADO_CHAR_RODERICH)
+    DISA(GRADO_CHAR_CH02_RODERICH_GUARD)
+    DISA(GRADO_CHAR_CH02_RODERICH_GUARD)
+LABEL(0x32)
     ASMC(GradoCh02_WithdrawRoderichAndGuards)
     EVBIT_T(7)
     ENDA
@@ -1339,8 +1432,17 @@ static CONST_DATA EventScr EventScr_GradoCh02_Turn3Reinforce[] = {
 static CONST_DATA EventScr EventScr_GradoCh02_Turn4Events[] = {
     ASMC(GradoCh02_SlotCTurn4ShopAndR2)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA(1, 10)
+    CUMO_AT(1, 10)
+    STAL(45)
+    CURE
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_SHOP_OPEN_PART1)
+    TEXTEND
+    REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN)
     TEXTEND
     REMA
 LABEL(0x0)
@@ -1351,8 +1453,17 @@ LABEL(0x0)
 static CONST_DATA EventScr EventScr_GradoCh02_Turn5Events[] = {
     ASMC(GradoCh02_SlotCTurn5ShopAndR2)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA(1, 10)
+    CUMO_AT(1, 10)
+    STAL(45)
+    CURE
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_SHOP_OPEN_LOCAL)
+    TEXTEND
+    REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN)
     TEXTEND
     REMA
 LABEL(0x0)
@@ -1421,6 +1532,8 @@ static CONST_DATA EventScr EventScr_GradoCh02_TalkPerrinByDuessel[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh02_VisitCivic[] = {
+    ASMC(GradoCh02_CanTriggerCivicArea)
+    BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_VISIT_CIVIC)
     TEXTEND
@@ -1429,16 +1542,20 @@ static CONST_DATA EventScr EventScr_GradoCh02_VisitCivic[] = {
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
 LABEL(0x1)
+LABEL(0x2)
     EVBIT_T(7)
     ENDA
 };
 
 CONST_DATA EventScr EventScr_GradoCh02_OpenChest[] = {
+    ASMC(GradoCh02_SlotCActiveIsBlue)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_CHEST)
     TEXTEND
     REMA
+LABEL(0x1)
     SVAL(EVT_SLOT_3, ITEM_BOOSTER_HP)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7)
@@ -1613,9 +1730,6 @@ static CONST_DATA EventListScr sGradoCh02CharEvents[] = {
 
 static CONST_DATA EventListScr sGradoCh02LocationEvents[] = {
     Seize(14, 1)
-    /* Use trigger flag EVFLAG_TMP(20) distinct from GRADO_FLAG_CH02_CIVIC (flag 8) so
-     * StartEventFromInfo's pre-set trigger flag does not short-circuit GrantCivicFunds(). */
-    House(EVFLAG_TMP(20), EventScr_GradoCh02_VisitCivic, 13, 5)
     LOCA(EVFLAG_TMP(21), EventScr_GradoCh02_OpenChest, 14, 5, TILE_COMMAND_CHEST)
     Armory(sGradoCh02ArmoryItems, 1, 10)
     END_MAIN
@@ -1628,6 +1742,9 @@ static CONST_DATA EventScr EventScr_GradoCh02_PostAction[] = {
 };
 
 static CONST_DATA EventListScr sGradoCh02MiscEvents[] = {
+    /* Civic Hall east chamber (9,5)-(15,8): triggers once when any blue unit ends its action
+     * inside the hall; GradoCh02_CanTriggerCivicArea re-arms EVFLAG_TMP(20) on non-blue actions. */
+    AREA(EVFLAG_TMP(20), EventScr_GradoCh02_VisitCivic, 9, 5, 15, 8)
     AFEV(0, EventScr_GradoCh02_PostAction, 0)
     CauseGameOverIfLordDies
     END_MAIN

@@ -854,13 +854,42 @@ static CONST_DATA EventScr EventScr_GradoCh03_Turn3R1[] = { ASMC(GradoCh03_Spawn
 static CONST_DATA EventScr EventScr_GradoCh03_Turn5R1[] = { ASMC(GradoCh03_SpawnTurn5) EVBIT_T(7) ENDA };
 static CONST_DATA EventScr EventScr_GradoCh03_Turn7R1[] = { ASMC(GradoCh03_SpawnTurn7) EVBIT_T(7) ENDA };
 
+static void GradoCh03_ShouldBaldricWithdraw(void)
+{
+    struct Unit * baldric;
+    int threshold = Grado_IsEasyMode() ? 14 : 10;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (CheckFlag(EVFLAG_TMP(19)))
+        return;
+
+    baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+    if (baldric == NULL || (baldric->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || baldric->curHP <= 0)
+    {
+        GradoCh03_WithdrawBaldric();
+        return;
+    }
+
+    if (baldric->curHP <= threshold || gPlaySt.chapterTurnNumber >= 8)
+        gEventSlots[EVT_SLOT_C] = 1;
+}
+
 static CONST_DATA EventScr EventScr_GradoCh03_PostAction[] = {
-    ASMC(GradoCh03_CheckBaldricWithdraw)
+    ASMC(GradoCh03_ShouldBaldricWithdraw)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    CHECK_EXISTS(GRADO_CHAR_BALDRIC)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_BALDRIC)
+    CUMO_CHAR(GRADO_CHAR_BALDRIC)
+    STAL(30)
+    CURE
+LABEL(0x1)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
     TEXTEND
     REMA
+    DISA(GRADO_CHAR_BALDRIC)
+    ASMC(GradoCh03_WithdrawBaldric)
 LABEL(0x0)
     EVBIT_T(7)
     ENDA

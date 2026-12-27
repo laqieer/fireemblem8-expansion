@@ -1055,7 +1055,7 @@ static void RunTestCh09MedicalNetwork(void)
     EXPECT(GradoCh09_IsShopOpen() == FALSE);
     EXPECT(GetAvailableTileEventCommand(13, 3) == TILE_COMMAND_VISIT);
     EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
-    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
 
     /* Execute real Relief Station House bytecode -> awards +500G once, sets SHOP_OPEN=1, unlocks Vendor! */
     ResetScriptTrace(0);
@@ -1101,6 +1101,67 @@ static void RunTestCh09MedicalNetwork(void)
     gPlaySt.faction = FACTION_BLUE;
     EXPECT(HostRunTurnEvents() == 1);
     EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+
+    /* (b2) Negative controls for expanded (7,1)-(11,2) plaza: slain blue unit (US_DEAD),
+     * living Phantom (CLASS_PHANTOM), and slain Phantom (pCharacterData == NULL) MUST NOT
+     * trigger EventScr_GradoCh09_RetakeDepot, lose ITEM_STAFF_RESTORE, or burn EVFLAG_TMP(22). */
+    {
+        struct Unit deadBlue;
+        struct Unit phantom;
+        struct ClassData phantomCls;
+        const EventListScr * depotEntry = NULL;
+        const EventListScr * scr = gGradoCh09Events.miscBasedEvents;
+        while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+        {
+            if (((scr[0] >> 16) & 0xFFFFu) == EVFLAG_TMP(22))
+            {
+                depotEntry = scr;
+                break;
+            }
+            scr += 3;
+        }
+        EXPECT(depotEntry != NULL);
+
+        memset(&deadBlue, 0, sizeof(deadBlue));
+        deadBlue.index = FACTION_BLUE + 5;
+        deadBlue.pCharacterData = amelia->pCharacterData;
+        deadBlue.pClassData = amelia->pClassData;
+        deadBlue.xPos = 7;
+        deadBlue.yPos = 2;
+        deadBlue.state = US_DEAD | US_HIDDEN;
+        gActiveUnit = &deadBlue;
+        SetFlag(EVFLAG_TMP(22));
+        ResetScriptTrace(0);
+        RunEventScript((const EventScr *)(uintptr_t)depotEntry[1]);
+        EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH09_DEPOT, NULL) < 0);
+        EXPECT(!TestUnitHasItem(&deadBlue, ITEM_STAFF_RESTORE));
+
+        memset(&phantom, 0, sizeof(phantom));
+        memset(&phantomCls, 0, sizeof(phantomCls));
+        phantomCls.number = CLASS_PHANTOM;
+        phantom.index = FACTION_BLUE + 6;
+        phantom.pCharacterData = amelia->pCharacterData;
+        phantom.pClassData = &phantomCls;
+        phantom.xPos = 11;
+        phantom.yPos = 2;
+        gActiveUnit = &phantom;
+        SetFlag(EVFLAG_TMP(22));
+        ResetScriptTrace(0);
+        RunEventScript((const EventScr *)(uintptr_t)depotEntry[1]);
+        EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH09_DEPOT, NULL) < 0);
+        EXPECT(!TestUnitHasItem(&phantom, ITEM_STAFF_RESTORE));
+
+        phantom.pCharacterData = NULL;
+        phantom.state = US_DEAD;
+        SetFlag(EVFLAG_TMP(22));
+        ResetScriptTrace(0);
+        RunEventScript((const EventScr *)(uintptr_t)depotEntry[1]);
+        EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH09_DEPOT, NULL) < 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+    }
 
     /* (c) Blue Amelia moves onto (8,2) -> wait-event loop terminates in 1 iteration, retakes depot & gives Restore! */
     depotFighter->state |= US_DEAD;

@@ -363,11 +363,12 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("(3, 3)–(5, 4)", ch00_md)
             self.assertIn("**`R1`**", ch00_md)
 
-            # Ch.02 initial Enemy Roster excludes cutscene-only Roderich group (5 Easy, 6 Normal) + Wave 2 is LOCAL-only
+            # Ch.02 initial Enemy Roster includes Turn-1 Roderich + 2 guards (8 Easy, 9 Normal) + Civic Hall area event (9,5)-(15,8) + Wave 2 is LOCAL-only
             ch02_md = self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"]
-            self.assertIn("**`E6`**", ch02_md)     # 2 wavering + 4 normal = 6 initial enemies
-            self.assertNotIn("**`E7`**", ch02_md)  # cutscene-only sGradoCh02RoderichGroup excluded
-            self.assertIn("**5**", ch02_md)        # 2 wavering + 3 easy = 5 easy enemies
+            self.assertIn("**`E9`**", ch02_md)     # 3 Roderich group + 2 wavering + 4 normal = 9 initial Turn-1 enemies
+            self.assertNotIn("**`E10`**", ch02_md)
+            self.assertIn("**8**", ch02_md)        # 3 Roderich group + 2 wavering + 3 easy = 8 easy enemies
+            self.assertIn("(9, 5)–(15, 8)", ch02_md)
             self.assertIn("**`R1`**", ch02_md)
             wave2_headings = [ln for ln in ch02_md.splitlines() if ln.startswith("#### ") and ("Wave 2" in ln or "第 2 波" in ln or "増援第2波" in ln)]
             self.assertEqual(len(wave2_headings), 2)
@@ -579,15 +580,16 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertTrue(has_color(tile_patch(arr11, 17, 5), (220, 20, 60)))
         self.assertTrue(has_color(tile_patch(arr11, 19, 7), (220, 20, 60)))
 
-        # Ch.02 Boss E6 (Drus) must render Boss gold ring (250, 204, 21) & R1 amber (217, 119, 6);
-        # cutscene-only Roderich tile (13, 2) must NOT have a Boss gold ring!
+        # Ch.02 Turn-1 enemies include Roderich + 2 guards (9 total: E1 Roderich at (13,2) & E9 Drus at (14,1) render Boss gold rings),
+        # Civic Hall area (9,5)-(15,8) renders crimson border, and R1 renders amber (217, 119, 6).
         arr02 = np.asarray(renderer.render_chapter_image(ch02))
         idx02 = render_maps.assign_chapter_map_indices(self.game, ch02)
-        self.assertEqual(len(idx02.enemy_badges), 6)
+        self.assertEqual(len(idx02.enemy_badges), 9)
         boss_matches = [u for _, u, is_boss in idx02.enemy_badges if is_boss]
-        self.assertEqual(len(boss_matches), 1)
-        self.assertTrue(has_color(tile_patch(arr02, boss_matches[0].x, boss_matches[0].y), (250, 204, 21)))
-        self.assertFalse(has_color(tile_patch(arr02, 13, 2), (250, 204, 21)))
+        self.assertEqual(len(boss_matches), 2)
+        for bu in boss_matches:
+            self.assertTrue(has_color(tile_patch(arr02, bu.x, bu.y), (250, 204, 21)))
+        self.assertTrue(has_color(tile_patch(arr02, 9, 5), (220, 20, 60)))
         _, rx, ry = idx02.reinf_badges[0]
         self.assertTrue(has_color(tile_patch(arr02, rx, ry), (217, 119, 6)))
 
@@ -673,7 +675,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("(11, 2)", self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"])
             self.assertIn("(15, 1)", self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"])
             self.assertIn("(13, 3)", self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"])
-            self.assertIn("(14, 7)", self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"])
+            self.assertIn("(9, 7)", self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"])
             self.assertIn("(4, 4)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
             self.assertIn("(4, 2)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
             self.assertIn("(15, 5)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])

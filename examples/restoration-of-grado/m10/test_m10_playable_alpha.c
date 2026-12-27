@@ -1036,6 +1036,22 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             gPlaySt.chapterIndex = (u8)arg0;
             p += words;
         }
+        else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_EXISTS)
+        {
+            gEventSlots[EVT_SLOT_C] = (GetUnitFromCharId((int)arg0) != NULL) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_CHANGESTATE && sub == EVSUBCMD_DISA)
+        {
+            struct Unit * u = GetUnitFromCharId((int)arg0);
+            if (u != NULL)
+                ClearUnit(u);
+            p += words;
+        }
+        else if (op == EV_CMD_MOVEUNIT || op == EV_CMD_ENUN)
+        {
+            p += words;
+        }
         else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC4)
         {
             tr->hitCredits = 1;
@@ -2101,9 +2117,9 @@ static void RunPathA_Full22Chapters(void)
         gActiveUnit = amelia;
         OpenScriptedChestReal(14, 5);
         sPathAChestsVerified++;
-        /* Shop #1 negative control before unlock -> then unlock via COUNCIL T4 */
+        /* Shop #1 negative control before unlock (MENU_DISABLED with help) -> then unlock via COUNCIL T4 */
         sForcedTileCmd = TILE_COMMAND_ARMORY;
-        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_DISABLED);
         GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
         GradoCh02_TryOpenShopForTurn(4);
         EXPECT(GradoCh02_IsShopOpen() == TRUE);
@@ -2288,7 +2304,8 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_ARTUR, FACTION_BLUE) != NULL);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         sForcedTileCmd = TILE_COMMAND_VENDOR;
-        EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        amelia->xPos = 13; amelia->yPos = 3;
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
         GradoCh09_VisitReliefStation();
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
@@ -3330,6 +3347,39 @@ static const EventScr * FindChapterLocEventScr(u8 chapterIndex, s8 x, s8 y)
     return NULL;
 }
 
+static const EventScr * FindChapterAreaEventScr(u8 chapterIndex, s8 x1, s8 y1, s8 x2, s8 y2)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(chapterIndex);
+    const EventListScr * p;
+    int guard = 0;
+
+    EXPECT(grp != NULL && grp->miscBasedEvents != NULL);
+    p = grp->miscBasedEvents;
+    while (guard++ < 256)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (cmdId == EVT_LIST_CMD_AREA)
+        {
+            u32 arg = (u32)p[2];
+            s8 ax1 = (s8)(arg & 0xFFu);
+            s8 ay1 = (s8)((arg >> 8) & 0xFFu);
+            s8 ax2 = (s8)((arg >> 16) & 0xFFu);
+            s8 ay2 = (s8)((arg >> 24) & 0xFFu);
+            if (ax1 == x1 && ay1 == y1 && ax2 == x2 && ay2 == y2)
+            {
+                EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                return (const EventScr *)(uintptr_t)p[1];
+            }
+        }
+        p += wlen;
+    }
+    FailTest("FindChapterAreaEventScr: rect not found in miscBasedEvents", __LINE__);
+    return NULL;
+}
+
 static void EnsureBlueUnitAlive(u8 charId)
 {
     struct Unit * u = GetUnitFromCharId(charId);
@@ -3474,7 +3524,8 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
         &delta, &popups, &popTotal) == 1);
     sitesVerified++;
     SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
-    VerifyCompiledGoldRewardOnceAndReplay("CH02_CIVIC", FindChapterLocEventScr(CHAPTER_L_2, 13, 5), 500u, 1, NULL, 0, 0);
+    gPlaySt.faction = FACTION_BLUE;
+    VerifyCompiledGoldRewardOnceAndReplay("CH02_CIVIC", FindChapterAreaEventScr(CHAPTER_L_2, 9, 5, 15, 8), 500u, 1, NULL, 0, 0);
     sitesVerified++;
 
     /* 5. CH-03: Ending clear (+1500) */

@@ -1375,7 +1375,7 @@ static void RunTestCh15DualChoice(void)
                 && val == (med == GRADO_RAUSTEN_MED_REFUSE ? 0 : 1));
             amelia->xPos = 4; amelia->yPos = 2; amelia->state &= ~US_HAS_MOVED;
             gActiveUnit = amelia;
-            EXPECT(VendorCommandUsability(NULL, 0) == (med == GRADO_RAUSTEN_MED_REFUSE ? MENU_NOTSHOWN : MENU_ENABLED));
+            EXPECT(VendorCommandUsability(NULL, 0) == (med == GRADO_RAUSTEN_MED_REFUSE ? MENU_DISABLED : MENU_ENABLED));
 
             /* Later retirement of BOTH Natasha & Knoll MUST NOT rewrite either committed choice! */
             GradoState_WriteSymbol(GRADO_STATE_RETREAT_NATASHA, GRADO_CHAPTER_CH15, 1);
@@ -1438,7 +1438,7 @@ static void RunTestCh15DualChoice(void)
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_MED_REFUSE);
         carrier->xPos = 4; carrier->yPos = 2; carrier->state &= ~US_HAS_MOVED;
         gActiveUnit = carrier;
-        EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
     }
 
     /* 3. Independent at-event absence through REAL EventScr_GradoCh15_Ending (envoy arrived at temple):

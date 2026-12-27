@@ -294,7 +294,9 @@ def _load_tileconfig_terrains(
     config_num: int,
     terrain_by_name: dict[str, int],
 ) -> bytes:
-    src_s = repo_root / f"graphics/map/TileConfiguration{config_num}.S"
+    src_s = repo_root / f"graphics/map/grado/TileConfiguration{config_num}.S"
+    if not src_s.is_file():
+        src_s = repo_root / f"graphics/map/TileConfiguration{config_num}.S"
     if not src_s.is_file():
         raise M10VerificationError(f"missing {src_s}")
     values: list[int] = []

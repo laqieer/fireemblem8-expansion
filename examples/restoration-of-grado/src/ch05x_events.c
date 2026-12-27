@@ -242,7 +242,13 @@ static CONST_DATA EventScr EventScr_GradoCh05x_LetterB[] = {
 static void GradoCh05x_CanActiveBlueReadDesk(void)
 {
     gEventSlots[EVT_SLOT_C] = 0;
-    if (gActiveUnit != NULL && UNIT_FACTION(gActiveUnit) == FACTION_BLUE && !CheckFlag(EVFLAG_TMP(22)))
+    if (gPlaySt.faction == FACTION_BLUE
+        && gActiveUnit != NULL
+        && gActiveUnit->pCharacterData != NULL
+        && UNIT_FACTION(gActiveUnit) == FACTION_BLUE
+        && (gActiveUnit->state & US_DEAD) == 0
+        && !(gActiveUnit->pClassData != NULL && gActiveUnit->pClassData->number == CLASS_PHANTOM)
+        && !CheckFlag(EVFLAG_TMP(22)))
     {
         SetFlag(EVFLAG_TMP(22));
         gEventSlots[EVT_SLOT_C] = 1;

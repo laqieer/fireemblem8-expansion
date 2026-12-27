@@ -1014,6 +1014,12 @@
     "SCN-CH04-END-01.REWARD_HIGH": "[OpenMidRight][LoadFace][FID_VillagerWoman]姑娘请留步！多亏你们一路掩护，[NL]大家才平安闯出了西边山口！[A][NL2]起初我们还怕当兵的，[NL]没想到你们拼了命来救我们。[A][NL2]这瓶村里攒下的特效药，请收下，[NL]算是乡亲们的一点谢礼！[A][OpenMidLeft][LoadFace][FID_Amelia]谢谢大姐！大家平安就好，[NL]往后路上千万小心。[A][X]",
     "SCN-CH04-END-01.REWARD_MID": "[OpenMidRight][LoadFace][FID_VillagerWoman]姑娘，别太自责了……若非你们[NL]拼死护送，我们谁都走不出来。[A][NL2]能活着越过西边山口，[NL]全靠你们相救，实在谢谢你们。[A][NL2]仓促间只带出这瓶伤药，[NL]请收下当作我们的一点谢意吧。[A][OpenMidLeft][LoadFace][FID_Amelia]谢谢……救下与没能救下的人，[NL]我都不会忘记。[A][X]",
     "SCN-CH01-VISIT-HOUSE": "[OpenMidRight][LoadFace][FID_VillagerOldMan]请留步，士兵大人！[NL]你们真的是来击退山贼、保护村子的吗？[A][NL2]我年轻时守过边境，[NL]家里还留着这支旧投枪。[A][NL2]拿去用吧，远距离也能反击[NL]那些挥斧的山贼！[A][OpenMidLeft][LoadFace][FID_Active]多谢老伯。我们一定用好它，[NL]守住这片山谷。[A][X]",
-    "SCN-CH02-CHEST": "在议事堂宝箱中[NL]找到了天使之衣。[A][X]"
+    "SCN-CH02-CHEST": "在议事堂宝箱中[NL]找到了天使之衣。[A][X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T1": "帝都武器店尚未开放。[NL]第2回合决定后开放。[X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T4": "帝都武器店尚未开放。[NL]第4回合起开放。[X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T5": "帝都武器店尚未开放。[NL]第5回合起开放。[X]",
+    "UI-NOTICE-CH02-ARMORY-OPEN": "西南方的帝都武器店现已开放！[NL]派遣单位前往即可购买装备。[A][X]",
+    "UI-DESC-CH09-VENDOR-CLOSED": "请先访问救济站，[NL]再使用此道具店。[X]",
+    "UI-DESC-CH15-VENDOR-CLOSED": "已拒绝医疗合作，[NL]神殿道具店已关闭。[X]"
   }
 }

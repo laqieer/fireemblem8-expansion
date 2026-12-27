@@ -937,13 +937,44 @@ static CONST_DATA EventScr EventScr_GradoCh00_Turn4AggroAndReinforce[] = {
     ENDA
 };
 
+static void GradoCh00_CanTriggerOmenAltar(void)
+{
+    u16 seen = 0;
+
+    if (gPlaySt.faction != FACTION_BLUE
+        || gActiveUnit == NULL
+        || gActiveUnit->pCharacterData == NULL
+        || UNIT_FACTION(gActiveUnit) != FACTION_BLUE
+        || (gActiveUnit->state & US_DEAD) != 0
+        || (gActiveUnit->pClassData != NULL && gActiveUnit->pClassData->number == CLASS_PHANTOM))
+    {
+        ClearFlag(EVFLAG_TMP(13));
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH00_OMEN, CHAPTER_L_PROLOGUE, &seen)
+        == GRADO_STATE_VALUE_VALID && seen != 0)
+    {
+        SetFlag(EVFLAG_TMP(13));
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    SetFlag(EVFLAG_TMP(13));
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
 static CONST_DATA EventScr EventScr_GradoCh00_OmenAltar[] = {
+    ASMC(GradoCh00_CanTriggerOmenAltar)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh00_RecordOmenFlag)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_OMEN_FLAG)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

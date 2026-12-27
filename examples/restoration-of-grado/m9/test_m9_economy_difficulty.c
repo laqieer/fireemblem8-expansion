@@ -971,6 +971,24 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             gEventSlots[EVT_SLOT_C] = 0;
             p += words;
         }
+        else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_EXISTS)
+        {
+            gEventSlots[EVT_SLOT_C] = (GetUnitFromCharId((int)arg0) != NULL) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_CHANGESTATE && sub == EVSUBCMD_DISA)
+        {
+            struct Unit * u = GetUnitFromCharId((int)arg0);
+            if (u != NULL)
+                ClearUnit(u);
+            p += words;
+        }
+        else if (op == EV_CMD_MOVEUNIT || op == EV_CMD_ENUN
+                 || op == EV_CMD_DISPLAYCURSOR || op == EV_CMD_MOVE_CURSOR
+                 || op == EV_CMD_STALL)
+        {
+            p += words;
+        }
         else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)
         {
             if (tr != NULL)
@@ -2298,7 +2316,7 @@ static void RunTestEconomyAndTradeoffs(u32 outAnchorGold[8])
         GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, GRADO_DIR_FOREIGN);
         memset(&trL, 0, sizeof(trL)); RunEventScr(gGradoChFinalEvents.endingSceneEvents, &trL);
 
-        /* MED REFUSE: 0G, Vendor CLOSED (MENU_NOTSHOWN), CH-16 HP 16 w/ MEDNET_WEAK, Med NPC CANCELLED, MED_REFUSE endings */
+        /* MED REFUSE: 0G, Vendor CLOSED (MENU_DISABLED w/ closed help), CH-16 HP 16 w/ MEDNET_WEAK, Med NPC CANCELLED, MED_REFUSE endings */
         ResetWorld(GRADO_CHAPTER_CH15, 0, 1);
         GradoCh15_InitOpeningState();
         GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
@@ -2308,7 +2326,7 @@ static void RunTestEconomyAndTradeoffs(u32 outAnchorGold[8])
             struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
             am->xPos = 4; am->yPos = 2; am->state &= ~US_HAS_MOVED; gActiveUnit = am;
             sTestBmMapTerrainRows[2][4] = TERRAIN_VENDOR;
-            EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+            EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
         }
         GradoState_WriteSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH09, GRADO_MEDNET_WEAK);
         hpRef = GradoCh16_ComputeEvacueeHp();
@@ -4069,8 +4087,9 @@ static void SimChapterPhase1_OpenAndSpawn(int chIdx, int simFlags, struct NoGrin
             gPlaySt.chapterTurnNumber = 4; GradoCh01_SpawnReinforceWave2();
             break;
         case CHAPTER_L_2:
-            /* Turn 2 in-map Legitimacy choice + Turn 3 wave + Turn 4 Armory unlock */
+            /* Turn 2 in-map Legitimacy choice + Roderich north withdrawal + Turn 3 wave + Turn 4 Armory unlock */
             GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+            GradoCh02_WithdrawRoderichAndGuards();
             GradoCh02_SpawnReinforceWave1();
             GradoCh02_TryOpenShopForTurn(4);
             break;
@@ -9655,6 +9674,15 @@ static int LegalActEnemyUnit(
     if (staffRes > 0)
         return 1;
 
+    /* 0b. Production AI_A_06 (src/cp_data.c::gAiScript_DoNothing): non-combat looter/escaper
+     *     never initiates weapon attacks in Phase A (e.g. CH-02 chest thief X7). */
+    if (foe->ai1 == AI_A_06)
+    {
+        foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+        rep->enemyPhaseActions++;
+        return 1;
+    }
+
     if ((UNIT_CATTRIBUTES(foe) & CA_BALLISTAE) != 0 && GetBallistaItemAt(oldX, oldY) != 0)
         hasBallista = 1;
 
@@ -10199,7 +10227,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x1341);
+    InitRN(0x1346);
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -11783,14 +11811,16 @@ static void RunTestShops(void)
     EXPECT(GetItemCost(MakeNewItem(ITEM_STAFF_PHYSIC)) == 3750);
     EXPECT(GetItemCost(MakeNewItem(ITEM_MASTERSEAL)) == 20000);
 
-    /* 1. CH-02 Capital Armory (1, 10): gated by GRADO_FLAG_CH02_SHOP_OPEN (T1/2 CENTRAL, T4 COUNCIL, T5 LOCAL) */
+    /* 1. CH-02 Capital Armory (1, 10): gated by GRADO_FLAG_CH02_SHOP_OPEN (T2 CENTRAL, T4 COUNCIL, T5 LOCAL) */
     ResetWorld(CHAPTER_L_2, 0, 1);
     GradoCh02_InitOpeningState();
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    amelia->xPos = 1; amelia->yPos = 10; amelia->state &= ~US_HAS_MOVED;
+    amelia->xPos = 2; amelia->yPos = 10; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control: non-armory tile */
+    amelia->xPos = 1; amelia->yPos = 10;
     sTestBmMapTerrainRows[10][1] = TERRAIN_ARMORY;
-    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control: closed before choice */
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with closed help before choice */
     GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_CENTRAL);
     GradoCh02_TryOpenShopForTurn(2);
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
@@ -11837,7 +11867,7 @@ static void RunTestShops(void)
     amelia->xPos = 13; amelia->yPos = 3; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
     sTestBmMapTerrainRows[3][13] = TERRAIN_VENDOR;
-    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control */
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with Visit-first help */
     GradoCh09_VisitReliefStation();
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
     list = FindShopListAt(&gGradoCh09Events, 13, 3, &stype);
@@ -11867,7 +11897,7 @@ static void RunTestShops(void)
     sTestBmMapTerrainRows[2][4] = TERRAIN_VENDOR;
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
     GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
-    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control */
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with closed help */
     list = FindShopListAt(&gGradoCh15Events, 4, 2, &stype);
     EXPECT(stype == TILE_COMMAND_VENDOR);
     ValidateShopInventory(list, 8, &hasDoorKey, &hasChestKey, &hasMasterSeal);

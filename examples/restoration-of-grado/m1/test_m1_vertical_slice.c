@@ -488,6 +488,17 @@ struct MenuProc * StartMenu(const struct MenuDef * def, ProcPtr parent)
     return NULL;
 }
 
+static int sTestLastFrozenHelpMsgId = 0;
+static int sTestFrozenHelpBoxCount = 0;
+
+u8 MenuFrozenHelpBox(struct MenuProc * proc, int msgid)
+{
+    (void)proc;
+    sTestFrozenHelpBoxCount++;
+    sTestLastFrozenHelpMsgId = msgid;
+    return 0;
+}
+
 void StartArmoryScreen(struct Unit * unit, const u16 * list, ProcPtr parent)
 {
     (void)unit;
@@ -1096,7 +1107,7 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     struct Unit * amelia;
     int isEasy = (diff == GRADO_DIFF_EASY);
     int isHard = (diff == GRADO_DIFF_HARD);
-    int expectInitRed = isEasy ? 5 : 6; /* 2 wavering + (3 Easy or 4 Normal/Hard) */
+    int expectInitRed = isEasy ? 8 : 9; /* 2 wavering + (3 Easy or 4 Normal/Hard) + 3 Roderich group on Turn 1 */
     int expectR1Delta = (choice == GRADO_LEGITIMACY_CENTRAL || isEasy) ? 1 : (isHard ? 3 : 2);
     int expectR2T4Delta = (choice == GRADO_LEGITIMACY_LOCAL) ? (isHard ? 3 : 2) : 0;
     int expectR2T5Delta = (choice == GRADO_LEGITIMACY_LOCAL && !isEasy) ? (isHard ? 3 : 2) : 0;
@@ -1135,34 +1146,58 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     EXPECT((drus->state & US_DROP_ITEM) != 0);
     EXPECT(TestUnitLastItem(drus) == ITEM_LANCE_STEEL);
 
-    /* Regression (4929069485): Civic Hall (13,5) Visit works on interior floor; Armory (1,10) hidden while closed. */
+    /* Regression (#669): Roderich (13,2) & guards (12,2)/(14,2) appear on Turn 1; Thief X7 uses chest-loot + escape AI. */
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) != NULL);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH)->xPos == 13 && GetUnitFromCharId(GRADO_CHAR_RODERICH)->yPos == 2);
+    EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH02_RODERICH_GUARD) == 2);
+    {
+        struct Unit * thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
+        EXPECT(thief != NULL);
+        EXPECT(thief->ai1 == AI_A_06 && thief->ai2 == AI_B_05);
+    }
+
+    /* Regression (#669): Civic Hall moved from single-tile Visit (13,5) to one-shot blue-only AREA(9,5,15,8);
+     * Armory (1,10) shows greyed-out MENU_DISABLED with dynamic Turn 1/4/5 MenuFrozenHelpBox while closed. */
     {
         int x, y;
+        struct MenuItemProc fakeItem;
         for (y = 0; y < 16; y++)
         {
             sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
             for (x = 0; x < 16; x++)
                 sTestBmMapTerrainRows[y][x] = 0x17; /* TERRAIN_FLOOR_REGULAR */
         }
-        sTestBmMapTerrainRows[10][1] = 0x02; /* TERRAIN_ROAD */
+        sTestBmMapTerrainRows[10][1] = 0x06; /* TERRAIN_ARMORY */
+
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        gActiveUnit->xPos = 13;
+        gActiveUnit->yPos = 5;
+        EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        gActiveUnit->xPos = 2;
+        gActiveUnit->yPos = 10;
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        gActiveUnit->xPos = 1;
+        gActiveUnit->yPos = 10;
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_DISABLED);
+
+        memset(&fakeItem, 0, sizeof(fakeItem));
+        fakeItem.availability = MENU_DISABLED;
+        sTestFrozenHelpBoxCount = 0;
+        sTestLastFrozenHelpMsgId = 0;
+        EXPECT(ArmoryCommandEffect(NULL, &fakeItem) == MENU_ACT_SND6B);
+        EXPECT(sTestFrozenHelpBoxCount == 1);
+        EXPECT(sTestLastFrozenHelpMsgId == GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1);
     }
-    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    gActiveUnit->xPos = 13;
-    gActiveUnit->yPos = 5;
-    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
-    gActiveUnit->xPos = 1;
-    gActiveUnit->yPos = 10;
-    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
 
     /* Seize authority: Amelia AND active Duessel allowed, Natasha rejected */
     EXPECT(CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_AMELIA)));
     EXPECT(CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_DUESSEL)));
     EXPECT(!CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_NATASHA)));
 
-    /* Turn 2: Roderich challenge spawns Roderich + 2 guards (3 red units) */
+    /* Turn 2: Roderich challenge records flags without duplicating already-present Roderich + 2 guards */
     GradoCh02_RecordRoderichSeenAndOmen();
     EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) != NULL);
-    EXPECT(CountFactionUnits(FACTION_RED, 0) == expectInitRed + 3);
+    EXPECT(CountFactionUnits(FACTION_RED, 0) == expectInitRed);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_RODERICH_SEEN, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
     /* Regression (4929069345): selecting a pending choice then canceling leaves state, garrison, and shop untouched! */
@@ -1199,7 +1234,17 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     }
     else
     {
+        struct MenuItemProc fakeItem;
+        memset(&fakeItem, 0, sizeof(fakeItem));
+        fakeItem.availability = MENU_DISABLED;
+        sTestFrozenHelpBoxCount = 0;
+        sTestLastFrozenHelpMsgId = 0;
         EXPECT(GradoCh02_IsShopOpen() == 0);
+        EXPECT(ArmoryCommandEffect(NULL, &fakeItem) == MENU_ACT_SND6B);
+        EXPECT(sTestFrozenHelpBoxCount == 1);
+        EXPECT(sTestLastFrozenHelpMsgId == (choice == GRADO_LEGITIMACY_LOCAL
+            ? GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5
+            : GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4));
         GradoCh02_TryOpenShopForTurn(3);
         EXPECT(GradoCh02_IsShopOpen() == 0);
         GradoCh02_TryOpenShopForTurn(4);
@@ -1574,6 +1619,10 @@ static int CountConvoyItemId(int itemId)
 static int sTestGiveItemCount = 0;
 static int sTestGiveItemOverflowCount = 0;
 static u16 sTestLastMsgBeforeGiveItem = 0;
+static int sTestLastCamCount = 0;
+static int sTestLastCumoCount = 0;
+static int sTestLastMoveCount = 0;
+static int sTestLastDisaCount = 0;
 
 static void TestGiveItemToUnitOrConvoy(struct Unit * target, u16 item)
 {
@@ -1720,6 +1769,10 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
     int msgCount = 0;
 
     sTestLastMsgBeforeGiveItem = 0;
+    sTestLastCamCount = 0;
+    sTestLastCumoCount = 0;
+    sTestLastMoveCount = 0;
+    sTestLastDisaCount = 0;
 
     while (steps < 1024)
     {
@@ -1806,6 +1859,44 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
             {
                 pc += stride;
             }
+            continue;
+        }
+
+        if (cmd == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_EXISTS)
+        {
+            gEventSlots[EVT_SLOT_C] = (GetUnitFromCharId(arg0) != NULL) ? 1u : 0u;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_CAMERACONTROL)
+        {
+            sTestLastCamCount++;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_DISPLAYCURSOR && sub != EVSUBCMD_CURE)
+        {
+            sTestLastCumoCount++;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_MOVEUNIT)
+        {
+            sTestLastMoveCount++;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_CHANGESTATE && sub == EVSUBCMD_DISA)
+        {
+            struct Unit * u = GetUnitFromCharId(arg0);
+            if (u != NULL)
+                ClearUnit(u);
+            sTestLastDisaCount++;
+            pc += stride;
             continue;
         }
 
@@ -2439,11 +2530,11 @@ static void RunTestRound8Regressions(void)
         GradoCh00_SpawnReinforceWave1();
         EXPECT(CountFactionUnits(FACTION_RED, 0) == 10);
 
-        /* Same in CH-02: controller==1 + PLAY_FLAG_TUTORIAL -> Normal 6 initial red enemies. */
+        /* Same in CH-02: controller==1 + PLAY_FLAG_TUTORIAL -> Normal 9 initial red enemies (incl. Turn-1 Roderich group). */
         ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
         gPlaySt.chapterStateBits |= PLAY_FLAG_TUTORIAL;
         GradoCh02_InitOpeningState();
-        EXPECT(CountFactionUnits(FACTION_RED, 0) == 6);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == 9);
 
         /* Hard wins even if controller==0 (matching src/eventscr.c:LoadUnit_0). */
         ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_HARD);
@@ -3034,6 +3125,211 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
         EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 0);
         EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 1);
+
+        /* 2c. Red enemy Thief X7 opening chest (14,5): skips blue narration, grants Angelic Robe to X7 once. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
+        sTestGiveItemCount = 0;
+        sTestGiveItemOverflowCount = 0;
+        sTestCallEventCount = 0;
+        sTestLastCalledEvent = NULL;
+        sTestTileChangeCount = 0;
+        sTestLastTileChangeId = 0xFFFF;
+        GradoCh02_InitOpeningState();
+        thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
+        EXPECT(thief != NULL && thief->ai1 == AI_A_06 && thief->ai2 == AI_B_05);
+        thief->items[1] = 0; /* Simulate Chest Key consumed on open */
+        thief->xPos = 14;
+        thief->yPos = 5;
+        gActiveUnit = thief;
+        gPlaySt.faction = FACTION_RED;
+
+        sTestAutoRunCalledEvents = 1;
+        StartAvailableChestTileEvent(14, 5);
+        sTestAutoRunCalledEvents = 0;
+        EXPECT(CheckFlag(EVFLAG_TMP(21)));
+        EXPECT(sTestLastMsgBeforeGiveItem == 0);
+        EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
+        EXPECT(CountUnitItemId(thief, ITEM_BOOSTER_HP) == 1);
+        EXPECT((thief->state & US_DROP_ITEM) != 0);
+        EXPECT(TestUnitLastItem(thief) == ITEM_BOOSTER_HP);
+    }
+
+    /* 3. Regression (#669): CH-02 Civic Hall AREA(9,5,15,8), Turn 2 Roderich north withdrawal &
+     *    Turn 2/4/5 Armory camera/cursor/open-notice bytecode verification. */
+    {
+        const EventListScr * miscList = (const EventListScr *)gGradoCh02Events.miscBasedEvents;
+        const EventListScr * turnList = (const EventListScr *)gGradoCh02Events.turnBasedEvents;
+        const EventScr * civicScr = NULL;
+        const EventScr * turn2Scr = (const EventScr *)(uintptr_t)turnList[1];
+        const EventScr * turn4Scr = (const EventScr *)(uintptr_t)turnList[7];
+        const EventScr * turn5Scr = (const EventScr *)(uintptr_t)turnList[10];
+        u16 msgs[16];
+        int n, foundArea = 0;
+        int goldBefore;
+        struct Unit * thief;
+        struct Unit * ingrid;
+        struct Unit * amelia;
+
+        while ((miscList[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+        {
+            u16 cmd = (u16)(miscList[0] & 0xFFFFu);
+            if (cmd == EVT_LIST_CMD_AREA)
+            {
+                u32 rect = (u32)miscList[2];
+                if ((rect & 0xFFu) == 9u && ((rect >> 8) & 0xFFu) == 5u
+                    && ((rect >> 16) & 0xFFu) == 15u && ((rect >> 24) & 0xFFu) == 8u)
+                {
+                    foundArea = 1;
+                    civicScr = (const EventScr *)(uintptr_t)miscList[1];
+                    EXPECT(((miscList[0] >> 16) & 0xFFFFu) == EVFLAG_TMP(20));
+                    break;
+                }
+            }
+            miscList += 3;
+        }
+        EXPECT(foundArea == 1 && civicScr != NULL);
+
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        goldBefore = gPlaySt.partyGoldAmount;
+
+        /* Negative control 1: Red Thief X7 waiting inside (9,5)-(15,8) re-arms EVFLAG_TMP(20), 0 dialogue, 0G. */
+        thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
+        EXPECT(thief != NULL);
+        gPlaySt.faction = FACTION_RED;
+        gActiveUnit = thief;
+        SetFlag(EVFLAG_TMP(20)); /* Simulate StartEventFromInfo pre-setting AREA flag */
+        n = ExecuteTestEventScript(civicScr, msgs, 16);
+        EXPECT(n == 0);
+        EXPECT(!CheckFlag(EVFLAG_TMP(20)));
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+
+        /* Negative control 2: Green NPC waiting inside (9,5)-(15,8) also re-arms EVFLAG_TMP(20), 0 dialogue, 0G. */
+        ingrid = GetUnitFromCharId(GRADO_CHAR_INGRID);
+        EXPECT(ingrid != NULL);
+        gPlaySt.faction = FACTION_GREEN;
+        gActiveUnit = ingrid;
+        SetFlag(EVFLAG_TMP(20));
+        n = ExecuteTestEventScript(civicScr, msgs, 16);
+        EXPECT(n == 0);
+        EXPECT(!CheckFlag(EVFLAG_TMP(20)));
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+
+        /* Positive: First blue unit inside (9,5)-(15,8) plays SCN-CH02-VISIT-CIVIC, grants +500G, keeps flag set. */
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        gPlaySt.faction = FACTION_BLUE;
+        gActiveUnit = amelia;
+        SetFlag(EVFLAG_TMP(20));
+        n = ExecuteTestEventScript(civicScr, msgs, 16);
+        EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH02_VISIT_CIVIC);
+        EXPECT(CheckFlag(EVFLAG_TMP(20)));
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
+
+        /* Idempotency: Re-entering Civic Hall (even if chapter flag cleared on reload) grants 0 dialogue & 0G. */
+        ClearFlag(EVFLAG_TMP(20));
+        n = ExecuteTestEventScript(civicScr, msgs, 16);
+        EXPECT(n == 0);
+        EXPECT(CheckFlag(EVFLAG_TMP(20)));
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
+
+        /* Turn 2 CENTRAL: Roderich camera/cursor + Armory camera/cursor/open notice + 3 MOVEs & 3 DISAs north. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        sTestAutoMenuChoice = GRADO_LEGITIMACY_CENTRAL;
+        n = ExecuteTestEventScript(turn2Scr, msgs, 16);
+        sTestAutoMenuChoice = GRADO_LEGITIMACY_UNSET;
+        EXPECT(sTestLastCamCount >= 4);
+        EXPECT(sTestLastCumoCount >= 3);
+        EXPECT(sTestLastMoveCount == 3);
+        EXPECT(sTestLastDisaCount == 3);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL);
+        EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH02_RODERICH_GUARD) == 0);
+        EXPECT(msgs[n - 2] == GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN);
+
+        /* Turn 4 COUNCIL Armory unlock: camera/cursor on (1,10) + shopkeeper + open notice. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+        n = ExecuteTestEventScript(turn4Scr, msgs, 16);
+        EXPECT(n == 2 && msgs[0] == GRADO_MSG_SCN_CH02_SHOP_OPEN_PART1 && msgs[1] == GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN);
+        EXPECT(sTestLastCamCount == 1 && sTestLastCumoCount == 1);
+
+        /* Turn 5 LOCAL Armory unlock: camera/cursor on (1,10) + shopkeeper + open notice. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_LOCAL);
+        n = ExecuteTestEventScript(turn5Scr, msgs, 16);
+        EXPECT(n == 2 && msgs[0] == GRADO_MSG_SCN_CH02_SHOP_OPEN_LOCAL && msgs[1] == GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN);
+        EXPECT(sTestLastCamCount == 1 && sTestLastCumoCount == 1);
+
+        /* Sibling regressions (#669): CH-00 OmenAltar AREA blue-only guard & CH-09/CH-15 disabled Vendor help boxes. */
+        {
+            const EventListScr * ch00Misc = (const EventListScr *)gGradoCh00Events.miscBasedEvents;
+            const EventScr * altarScr = NULL;
+            struct MenuItemProc fakeItem;
+            struct Unit * enemy;
+
+            while ((ch00Misc[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+            {
+                if ((ch00Misc[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+                {
+                    altarScr = (const EventScr *)(uintptr_t)ch00Misc[1];
+                    break;
+                }
+                ch00Misc += 3;
+            }
+            EXPECT(altarScr != NULL);
+
+            ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+            GradoCh00_InitOpeningState();
+            enemy = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
+            EXPECT(enemy != NULL);
+            gPlaySt.faction = FACTION_RED;
+            gActiveUnit = enemy;
+            SetFlag(EVFLAG_TMP(13));
+            n = ExecuteTestEventScript(altarScr, msgs, 16);
+            EXPECT(n == 0 && !CheckFlag(EVFLAG_TMP(13)));
+
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            gPlaySt.faction = FACTION_BLUE;
+            gActiveUnit = amelia;
+            SetFlag(EVFLAG_TMP(13));
+            n = ExecuteTestEventScript(altarScr, msgs, 16);
+            EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH00_OMEN_FLAG && CheckFlag(EVFLAG_TMP(13)));
+
+            /* CH-09 pre-Visit Vendor (13,3) -> MENU_DISABLED + GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED */
+            ResetTestWorld(GRADO_CHAPTER_CH09, GRADO_DIFF_NORMAL);
+            GradoCh09_InitOpeningState();
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            amelia->xPos = 13;
+            amelia->yPos = 3;
+            amelia->state &= ~US_HAS_MOVED;
+            gActiveUnit = amelia;
+            EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
+            memset(&fakeItem, 0, sizeof(fakeItem));
+            fakeItem.availability = MENU_DISABLED;
+            sTestFrozenHelpBoxCount = 0;
+            sTestLastFrozenHelpMsgId = 0;
+            EXPECT(VendorCommandEffect(NULL, &fakeItem) == MENU_ACT_SND6B);
+            EXPECT(sTestFrozenHelpBoxCount == 1 && sTestLastFrozenHelpMsgId == GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED);
+
+            /* CH-15 MED=REFUSE Vendor (4,2) -> MENU_DISABLED + GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED */
+            ResetTestWorld(GRADO_CHAPTER_CH15, GRADO_DIFF_NORMAL);
+            GradoCh15_InitOpeningState();
+            GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            amelia->xPos = 4;
+            amelia->yPos = 2;
+            amelia->state &= ~US_HAS_MOVED;
+            gActiveUnit = amelia;
+            EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
+            sTestFrozenHelpBoxCount = 0;
+            sTestLastFrozenHelpMsgId = 0;
+            EXPECT(VendorCommandEffect(NULL, &fakeItem) == MENU_ACT_SND6B);
+            EXPECT(sTestFrozenHelpBoxCount == 1 && sTestLastFrozenHelpMsgId == GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED);
+        }
     }
 }
 

@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1011,
+  "segment_count": 1017,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1015,6 +1015,12 @@
     "SCN-CH04-END-01.REWARD_HIGH": "[OpenMidRight][LoadFace][FID_VillagerWoman]待ってください！ おかげで大勢が[NL]無事に西の峠を越えられました！[A][NL2]最初は兵隊さんが怖かったけれど、[NL]命がけで守ってくれたんですね。[A][NL2]村で大事にしていた[NL]とっこうやくです。お礼にどうぞ！[A][OpenMidLeft][LoadFace][FID_Amelia]ありがとうございます！[NL]どうか無事でいてくださいね。[A][X]",
     "SCN-CH04-END-01.REWARD_MID": "[OpenMidRight][LoadFace][FID_VillagerWoman]あの、ご自分を責めすぎないで。[NL]私たちが生き延びられたのは、[A][NL2]あなた方が守ってくれたからです。[NL]本当にありがとうございました。[A][NL2]持ち出せたのはこれだけですが……[NL]このきずぐすり、お礼にどうぞ。[A][OpenMidLeft][LoadFace][FID_Amelia]ありがとうございます……[NL]救えた命も、失った命も忘れません。[A][X]",
     "SCN-CH01-VISIT-HOUSE": "[OpenMidRight][LoadFace][FID_VillagerOldMan]待ってくれ、兵士どの！[NL]本当に山賊から村を守ってくれるのか？[A][NL2]昔、国境の守備にいた頃に[NL]使っていたてやりをしまってあるんだ。[A][NL2]受け取ってくれ。遠くから斧の連中を[NL]狙えるはずだ！[A][OpenMidLeft][LoadFace][FID_Active]ありがとうございます。[NL]この槍で必ず村を守り抜きます。[A][X]",
-    "SCN-CH02-CHEST": "議事堂の宝箱から[NL]天使の衣を見つけた。[A][X]"
+    "SCN-CH02-CHEST": "議事堂の宝箱から[NL]天使の衣を見つけた。[A][X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T1": "帝都武器屋はまだ閉まっています。[NL]2ターン目の選択後に開きます。[X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T4": "帝都武器屋はまだ閉まっています。[NL]4ターン目に開きます。[X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T5": "帝都武器屋はまだ閉まっています。[NL]5ターン目に開きます。[X]",
+    "UI-NOTICE-CH02-ARMORY-OPEN": "南西の帝都武器屋が開きました！[NL]ユニットを向かわせて利用できます。[A][X]",
+    "UI-DESC-CH09-VENDOR-CLOSED": "先に救護所を訪問すると、[NL]道具屋が再開します。[X]",
+    "UI-DESC-CH15-VENDOR-CLOSED": "医療協力を断ったため、[NL]道具屋は閉まっています。[X]"
   }
 }

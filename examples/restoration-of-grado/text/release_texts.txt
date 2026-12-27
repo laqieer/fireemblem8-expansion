@@ -3034,3 +3034,21 @@ The continent of Magvel.[A][NL2][NL]Six months ago, the War of the Stones[NL]tor
 
 ## GRADO_MSG_SCN_CH02_CHEST
 Recovered an Angelic Robe from[NL]the council hall vault.[A][X]
+
+## GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1
+The armory is not open yet.[NL]Opens after Turn 2's decree.[X]
+
+## GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4
+The armory is not open yet.[NL]It will open on Turn 4.[X]
+
+## GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5
+The armory is not open yet.[NL]It will open on Turn 5.[X]
+
+## GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN
+Capital Armory (SW) is now open![NL]Send a unit there to buy gear.[A][X]
+
+## GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED
+Visit the relief station first[NL]to reopen this vendor.[X]
+
+## GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED
+This vendor closed after[NL]refusing medical cooperation.[X]

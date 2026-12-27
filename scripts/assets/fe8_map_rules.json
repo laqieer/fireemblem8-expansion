@@ -67,8 +67,8 @@
     },
     "5": {
       "name": "Palace / Castle Courtyard",
-      "object_type_png": "graphics/map/ObjectType5.png",
-      "tile_config_asm": "graphics/map/TileConfiguration5.S",
+      "object_type_png": "graphics/map/grado/ObjectType5.png",
+      "tile_config_asm": "graphics/map/grado/TileConfiguration5.S",
       "palette_pal": "graphics/map/MapPalette15.pal",
       "anim_png": null,
       "open_ground_groups": {

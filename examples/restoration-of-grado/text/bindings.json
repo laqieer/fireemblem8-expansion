@@ -1419,9 +1419,51 @@
       "graphic_carrier": false,
       "note": "M6 CH-17 fallen-general phantom description.",
       "msg_id": "0x0233"
+    },
+    {
+      "segment_id": "UI-DESC-CH02-ARMORY-CLOSED-T1",
+      "owner": "CH-02",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Closed CH-02 Capital Armory MenuFrozenHelpBox text before Turn 2 legitimacy choice."
+    },
+    {
+      "segment_id": "UI-DESC-CH02-ARMORY-CLOSED-T4",
+      "owner": "CH-02",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Closed CH-02 Capital Armory MenuFrozenHelpBox text for COUNCIL (opens Turn 4)."
+    },
+    {
+      "segment_id": "UI-DESC-CH02-ARMORY-CLOSED-T5",
+      "owner": "CH-02",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Closed CH-02 Capital Armory MenuFrozenHelpBox text for LOCAL (opens Turn 5)."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH02-ARMORY-OPEN",
+      "owner": "CH-02",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Reminder popup notice when CH-02 Capital Armory (1,10) unlocks."
+    },
+    {
+      "segment_id": "UI-DESC-CH09-VENDOR-CLOSED",
+      "owner": "CH-09",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Closed CH-09 Relief Station Vendor MenuFrozenHelpBox text before Visit."
+    },
+    {
+      "segment_id": "UI-DESC-CH15-VENDOR-CLOSED",
+      "owner": "CH-15",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Closed CH-15 Rausten Temple Vendor MenuFrozenHelpBox text after MED=REFUSE."
     }
   ],
-  "target_count": 1012,
+  "target_count": 1018,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -19683,6 +19725,102 @@
       "source_ref": "laqieer/fireemblem8-expansion#657:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_OpenChest",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": null
+    },
+    {
+      "segment_id": "UI-DESC-CH02-ARMORY-CLOSED-T1",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x03F4",
+      "macro": "GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#ArmoryCommandEffect",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CH02-ARMORY-CLOSED-T4",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x03F5",
+      "macro": "GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#ArmoryCommandEffect",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CH02-ARMORY-CLOSED-T5",
+      "kind": "ui_desc",
+      "chapter": "CH-02",
+      "msg_id": "0x03F6",
+      "macro": "GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#ArmoryCommandEffect",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH02-ARMORY-OPEN",
+      "kind": "ui_notice",
+      "chapter": "CH-02",
+      "msg_id": "0x03F7",
+      "macro": "GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_Turn4Events",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "UI-DESC-CH09-VENDOR-CLOSED",
+      "kind": "ui_desc",
+      "chapter": "CH-09",
+      "msg_id": "0x03F8",
+      "macro": "GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#VendorCommandEffect",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-CH15-VENDOR-CLOSED",
+      "kind": "ui_desc",
+      "chapter": "CH-15",
+      "msg_id": "0x03F9",
+      "macro": "GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#VendorCommandEffect",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
     }
   ]
 }

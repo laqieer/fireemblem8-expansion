@@ -87,6 +87,9 @@ $(MAPDIR)/ObjectType4.4bpp: %.4bpp: %.png
 $(MAPDIR)/ObjectType5.4bpp: %.4bpp: %.png
 	$(GBAGFX) $< $@ -num_tiles 632
 
+$(MAPDIR)/grado/ObjectType5.4bpp: %.4bpp: %.png
+	$(GBAGFX) $< $@ -num_tiles 636
+
 $(MAPDIR)/ObjectType6.4bpp: %.4bpp: %.png
 	$(GBAGFX) $< $@ -num_tiles 1024
 
