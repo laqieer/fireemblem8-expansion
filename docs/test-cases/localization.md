@@ -1327,7 +1327,68 @@ Automated checks verify portrait palette color, validator fail-closed rules,
 compiled `EventScr` alive/dead camera-cursor sequencing across all 6 mid-map
 enemy speeches, and live ARM7TDMI CH-01 cursor coordinates and loaded face IDs.
 
+## TC-CORE-CHOICE-BOX-FIT-001: Size Yes/No dialogue boxes for localized choices and bound labels within visible box width
 
+- **Feature / originating issue:** `modern-framework-build` /
+  [#658](https://github.com/laqieer/fireemblem8-expansion/issues/658).
+- **Supported configuration or artifact:** modern host-native text-consumer
+  profile (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u`), localization width
+  contract tests, and modern multi-locale ROMs (`zh-Hans`, `ja`, `en`, EU).
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler.
 
+### Actions
 
+1. Run the host-native text-consumer regression covering real `src/helpbox.c`,
+   `src/cgtext.c`, and `src/scene.c`:
 
+   ```sh
+   python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_dialogue_cg_and_help_consumers -v
+   ```
+
+2. Run the width-contract unit tests verifying the mirrored
+   `yes_no_choice_post_cursor` layout model:
+
+   ```sh
+   python3 -m unittest scripts.localization.game_catalog.tests.test_width_contract.WidthContractTests.test_review_6373607771_cg_and_box_yes_no_choice_post_cursor -v
+   ```
+
+### Expected result
+
+`GetBoxDialogueSize()` (`src/helpbox.c`) and `GetCgTextBoxDimensions()`
+(`src/cgtext.c`) account for `GetYesNoChoiceRequiredWidth()` on `[Yes]`/`[No]`
+without clobbering `sMsgString`, so Chinese `丢弃「投枪」[NL][No]` (`是的` /
+`不要`), Japanese (`はい` / `いいえ`), and short English/EU prompts size the box
+wide enough for both labels plus 18px animated pointing-hand clearance
+(`secondX - 18 >= firstX + firstWidth`). `StartYesNoChoiceWithLimit()` bounds
+`BoxDialogue` and `CgText` choices to the rendered sprite-box width instead of
+`th->tile_width * 8` (`256px`), and `StartTalkChoice()` bounds talk-bubble
+choices to `(sTalkState->activeWidth - 2) * 8`, keeping `secondX + secondWidth`
+strictly within the visible box even inside tight fixed-width boxes.
+
+### Negative control
+
+Pre-fix `GetBoxDialogueSize()` returned only the prompt line's width (`64px` ->
+`72px` rendered text width) while `StartYesNoChoice()` passed `limit = 256px`,
+placing Chinese `不要` at `x = 56..82` so `要` clipped against the right border
+at `x = 72` and the pointing hand at `x = 38` overlapped `的`.
+
+### Interactions and save compatibility
+
+Uses existing `GetStringFromIndexInBufferWithLimit` (`include/functions.h`) and
+preserves `StartYesNoChoice()` binary/API compatibility, vanilla English `Yes`/
+`No` placement (`firstX = 16`, `step = 40`, `secondX = 56`), archival builds,
+and save compatibility.
+
+### Automation
+
+- `python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_dialogue_cg_and_help_consumers -v`
+  — `scripts/texttools/tests/text_consumer_host_test.c`.
+- `python3 -m unittest scripts.localization.game_catalog.tests.test_width_contract.WidthContractTests.test_review_6373607771_cg_and_box_yes_no_choice_post_cursor -v`
+  — `scripts/localization/game_catalog/tests/test_width_contract.py`.
+
+### Cleanup and limitations
+
+The host unittest deletes its transient build directory automatically. Host
+assertions verify exact C box sizing, visible sprite width, label coordinates,
+and hand clearance across `BoxDialogue`, `CgText`, and `TalkChoice`.

@@ -701,7 +701,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/377",
         "https://github.com/laqieer/fireemblem8-expansion/issues/374",
         "https://github.com/laqieer/fireemblem8-expansion/issues/411",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/658"
       ],
       "reference": "docs/quickstart.md",
       "status": "current",
@@ -717,7 +718,8 @@
         "TC-CORE-UDF-001",
         "TC-CORE-UDF-002",
         "TC-CORE-CJK-CLASSREEL-001",
-        "TC-CORE-CJK-SUPPORT-001"
+        "TC-CORE-CJK-SUPPORT-001",
+        "TC-CORE-CHOICE-BOX-FIT-001"
       ]
     },
     {
@@ -7534,6 +7536,39 @@
         {
           "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_support_remaining_count_ordering_per_active_locale -v",
           "evidence": "scripts/texttools/tests/support_remaining_host_test.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CHOICE-BOX-FIT-001",
+      "title": "Size Yes/No dialogue boxes for localized choices and bound labels within visible box width",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/658"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-core-choice-box-fit-001-size-yesno-dialogue-boxes-for-localized-choices-and-bound-labels-within-visible-box-width",
+      "profiles": [
+        "Modern host-native text-consumer profile with FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+        "Localization width-contract unit suite and modern multi-locale ROMs (zh-Hans, ja, en, EU)"
+      ],
+      "purpose": "Verify GetBoxDialogueSize, GetCgTextBoxDimensions, StartYesNoChoiceWithLimit, and StartTalkChoice size choice boxes for localized labels, leave 18px animated-hand clearance, and keep the second option inside the visible box width.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the dialogue/CG/helpbox host-native unittest and the width-contract yes_no_choice_post_cursor unittest.",
+      "expected_result": "Chinese 是的/不要, Japanese はい/いいえ, and short English/EU prompts size BoxDialogue and CgText wide enough for both labels with zero right-border clipping and zero hand overlap, and tight fixed boxes clamp choice positions inside the visible box width.",
+      "negative_control": "Pre-fix GetBoxDialogueSize ignored [Yes]/[No] widths and StartYesNoChoice passed th->tile_width * 8 (256px), clipping Chinese 不要 at the right border and overlapping the hand cursor over 的.",
+      "interactions": "Uses GetStringFromIndexInBufferWithLimit without clobbering sMsgString; preserves StartYesNoChoice API compatibility, vanilla English Yes/No spacing, and archival builds.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host assertions verify real src/helpbox.c, src/cgtext.c, and src/scene.c measurements and coordinates alongside mirrored width_contract.py math.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_dialogue_cg_and_help_consumers -v",
+          "evidence": "scripts/texttools/tests/text_consumer_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_width_contract.WidthContractTests.test_review_6373607771_cg_and_box_yes_no_choice_post_cursor -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_width_contract.py"
         }
       ]
     },

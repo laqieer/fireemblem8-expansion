@@ -651,6 +651,13 @@ char *GetStringFromIndex(int idx)
     (void)idx;
     return "";
 }
+char *GetStringFromIndexInBufferWithLimit(int idx, char *buf, u32 cap)
+{
+    (void)idx;
+    if (buf != NULL && cap > 0)
+        buf[0] = '\0';
+    return buf;
+}
 char *GetTacticianName(void)
 {
     return "Tact";

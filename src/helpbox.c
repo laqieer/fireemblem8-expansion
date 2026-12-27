@@ -1342,8 +1342,21 @@ void GetBoxDialogueSize(const char* str, int* wOut, int* hOut) {
 
             case CHFE_L_Yes:
             case CHFE_L_No:
+            {
+#ifdef MODERN
+                int choiceWidth;
+#endif
+
+                if (*wOut < w)
+                    *wOut = w;
+#ifdef MODERN
+                choiceWidth = GetYesNoChoiceRequiredWidth(gHelpbox_2);
+                if (*wOut < choiceWidth)
+                    *wOut = choiceWidth;
+#endif
                 w = 0;
                 break;
+            }
 
             case CHFE_L_2NL:
                 if (*hOut < h)
@@ -1412,6 +1425,19 @@ void GetBoxDialogueSize(const char* str, int* wOut, int* hOut) {
 
             case 0x18: // [Yes]
             case 0x19: // [No]
+#ifdef MODERN
+            {
+                int choiceWidth;
+
+                if (*wOut < w) {
+                    *wOut = w;
+                }
+                choiceWidth = GetYesNoChoiceRequiredWidth(gHelpbox_2);
+                if (*wOut < choiceWidth) {
+                    *wOut = choiceWidth;
+                }
+            }
+#endif
                 w = 0;
                 str++;
 
@@ -1774,6 +1800,42 @@ void BoxDialogue_ClearTextLines(struct ProcBoxDialogueDrawTextExt* proc) {
     return;
 }
 
+static int GetBoxDialogueVisibleTextWidth(const struct HelpBoxProc * proc) {
+    int width;
+
+    if (proc == NULL) {
+        return 0;
+    }
+
+    width = proc->wBoxFinal;
+    if (width < 0x20) {
+        width = 0x20;
+    }
+    if (width > 0xC0) {
+        width = 0xC0;
+    }
+
+    if (!(GetDialogueBoxConfig() & 1)) {
+        return (((width + 7) / 8) + 1) * 8;
+    }
+
+    return ((width + 0x1F) / 0x20) * 32;
+}
+
+#ifdef FE8_TEXT_CONSUMER_HOST_TEST
+int HelpBox_TestGetBoxDialogueVisibleTextWidth(int wBoxFinal, u16 config) {
+    struct HelpBoxProc proc;
+    u16 prevConfig = GetDialogueBoxConfig();
+    int visibleWidth;
+
+    proc.wBoxFinal = (s16)wBoxFinal;
+    SetDialogueBoxConfig(config);
+    visibleWidth = GetBoxDialogueVisibleTextWidth(&proc);
+    SetDialogueBoxConfig(prevConfig);
+    return visibleWidth;
+}
+#endif
+
 //! FE8U = 0x0808B178
 void BoxDialogueInterpreter_Main(struct ProcBoxDialogueDrawTextExt* proc) {
     int iVar5;
@@ -1849,7 +1911,15 @@ void BoxDialogueInterpreter_Main(struct ProcBoxDialogueDrawTextExt* proc) {
 
                 r3 = Proc_Find(ProcScr_MergeBoxDialogue);
 
-                StartYesNoChoice(gHelpbox_2, proc->texts[proc->current_line], r3->xBoxFinal, r3->yBoxFinal + proc->current_line * 16, 6, 1, proc);
+                StartYesNoChoiceWithLimit(
+                    gHelpbox_2,
+                    proc->texts[proc->current_line],
+                    r3->xBoxFinal,
+                    r3->yBoxFinal + proc->current_line * 16,
+                    GetBoxDialogueVisibleTextWidth(r3),
+                    6,
+                    1,
+                    proc);
 
                 proc->str++;
                 goto _0808B772;
@@ -1859,7 +1929,15 @@ void BoxDialogueInterpreter_Main(struct ProcBoxDialogueDrawTextExt* proc) {
 
                 r3 = Proc_Find(ProcScr_MergeBoxDialogue);
 
-                StartYesNoChoice(gHelpbox_2, proc->texts[proc->current_line], r3->xBoxFinal, r3->yBoxFinal + proc->current_line * 16, 6, 2, proc);
+                StartYesNoChoiceWithLimit(
+                    gHelpbox_2,
+                    proc->texts[proc->current_line],
+                    r3->xBoxFinal,
+                    r3->yBoxFinal + proc->current_line * 16,
+                    GetBoxDialogueVisibleTextWidth(r3),
+                    6,
+                    2,
+                    proc);
 
                 proc->str++;
                 goto _0808B772;
