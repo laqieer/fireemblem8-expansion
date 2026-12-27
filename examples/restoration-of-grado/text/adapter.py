@@ -1630,8 +1630,13 @@ def _check_payload_controls(
             def _check_retained_cursor(advance_px: int, *, temporary_px: int = 0) -> None:
                 nonlocal line_cursor_px
                 line_cursor_px += advance_px
-                if rt_speaking is not None and rt_speaking_w > 2:
-                    inner_limit_px = (rt_speaking_w - 2) * 8
+                effective_w = (
+                    rt_speaking_w
+                    if (rt_speaking is not None and rt_speaking_w > 2)
+                    else min(28, rt_active_w)
+                )
+                if effective_w > 2:
+                    inner_limit_px = (effective_w - 2) * 8
                     if line_cursor_px + temporary_px > inner_limit_px:
                         raise GradoNarrativeError(
                             f"{locale}:{seg_id}: map talk-bubble width {line_cursor_px + temporary_px}px exceeds "
@@ -1685,10 +1690,10 @@ def _check_payload_controls(
                         choice_right = _talk_choice_label_layout_right(
                             layout_limit, line_cursor_px, first_w, second_w
                         )
-                        if choice_right > bubble_inner:
+                        if choice_right > layout_limit:
                             raise GradoNarrativeError(
                                 f"{locale}:{seg_id}: map talk-bubble width {choice_right}px choice labels exceeds "
-                                f"{bubble_inner}px open bubble inner width "
+                                f"{layout_limit}px open bubble inner width "
                                 f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
                             )
                         line_cursor_px = choice_right

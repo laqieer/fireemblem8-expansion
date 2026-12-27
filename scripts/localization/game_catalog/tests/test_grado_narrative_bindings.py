@@ -1691,6 +1691,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "choice_after_nl2_nl_keeps_cursor": ("en", "[OpenMidLeft][LoadFace][FID_Active]Hi.[NL2][Yes][NL]MMMMMMMMMMMMM[A][X]"),
             "en_tab_14x_renders_210px": ("en", "[OpenMidLeft][LoadFace][FID_Active]A" + "[TAB]" * 14 + "[A][X]"),
             "en_tab_23m_overflows_208px": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMMMMMMMMMMM[TAB][A][X]"),
+            "choice_after_recalc_exceeds_layout_limit": (
+                "en",
+                "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMMMMMMMMMM[NL]MMMMMMMMMMMMMM[A][NormalPrint][Yes][X]",
+            ),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():
@@ -1704,7 +1708,11 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 expected_re = (
                     r"choice labels exceeds 40px open bubble inner width"
                     if case_name.startswith("choice_retains_open_narrow_gold_")
-                    else r"map talk-bubble width .*exceeds.*208px"
+                    else (
+                        r"choice labels exceeds 128px open bubble inner width"
+                        if case_name == "choice_after_recalc_exceeds_layout_limit"
+                        else r"map talk-bubble width .*exceeds.*208px"
+                    )
                 )
                 with self.assertRaisesRegex(
                     self.adapter.GradoNarrativeError,
@@ -1712,6 +1720,31 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     msg=case_name,
                 ):
                     self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
+
+            # Negative control (Review 6522316286): narrator/speakerless talk_dialogue_240
+            # (speakers=["NARRATION"], declared_pids=empty) still enforces rendered-width bounds.
+            sp_dir = Path(td_s) / "speakerless_en_tab_overflow"
+            shutil.copytree(text_dir, sp_dir)
+            bp = sp_dir / "bindings.json"
+            bdoc = json.loads(bp.read_text(encoding="utf-8"))
+            for seg in bdoc["segments"]:
+                if seg["segment_id"] == "SCN-CH01-VISIT-HOUSE":
+                    seg["speakers"] = ["NARRATION"]
+                    break
+            bp.write_text(json.dumps(bdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                cp = sp_dir / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = (
+                    "A" + "[TAB]" * 14 + "[A][X]" if loc == "en" else "はい。[A][X]"
+                )
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(
+                self.adapter.GradoNarrativeError,
+                r"map talk-bubble width .*exceeds.*208px",
+                msg="speakerless_en_tab_overflow",
+            ):
+                self.adapter.validate_grado_bindings(sp_dir, repo_root=ROOT)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
