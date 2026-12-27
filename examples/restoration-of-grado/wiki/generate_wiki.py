@@ -1766,10 +1766,30 @@ def validate_pages(
         choices_fn = f"{page_name(loc, 'Choices-Endings')}.md"
         choices_body = pages.get(choices_fn)
         if choices_body is not None:
-            for key_name, coord in _chfinal_consequence_coords(g).items():
-                if f"`{coord}`" not in choices_body:
+            chfinal_coords = _chfinal_consequence_coords(g)
+            row_specs = (
+                ("TRUTH = SEALED", "witness_coord"),
+                ("RATION = CAPITAL", "abandon_coord"),
+                ("RAUSTEN-DATA = RETAIN", "data_coord"),
+                ("RODERICH = KILLED", "martyr_coord"),
+                ("RAUSTEN-MED = REFUSE", "med_npc_coord"),
+            )
+            table_rows = [
+                ln.strip() for ln in choices_body.splitlines() if ln.strip().startswith("|")
+            ]
+            for flag_token, key_name in row_specs:
+                expected = f"`{chfinal_coords[key_name]}`"
+                matching = [r for r in table_rows if f"`{flag_token}`" in r]
+                if not matching:
                     errors.append(
-                        f"{choices_fn}: missing live CHFINAL {key_name} coordinate `{coord}`"
+                        f"{choices_fn}: missing CHFINAL consequence row for `{flag_token}`"
+                    )
+                    continue
+                row_cells = [c.strip() for c in matching[0].strip("|").split("|")]
+                conseq_cell = row_cells[1] if len(row_cells) >= 2 else ""
+                if expected not in conseq_cell:
+                    errors.append(
+                        f"{choices_fn}: CHFINAL `{flag_token}` row ({key_name}) expected {expected} in consequence cell"
                     )
 
     # 5. Cross-locale leakage guard: English pages must not leak CJK outside the language switcher

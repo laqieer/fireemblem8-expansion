@@ -651,8 +651,19 @@ class TestGradoTrilingualWiki(unittest.TestCase):
 
             # Choices-Endings CH-FINAL consequence coordinates match live chfinal_events.c spawns
             choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
-            for coord in ("(4, 2)", "(14, 5)", "(10, 4)", "(15, 5)", "(7, 11)"):
-                self.assertIn(f"`{coord}`", choices_md)
+            live_coords = generate_wiki._chfinal_consequence_coords(self.game)
+            for flag_token, key_name in (
+                ("TRUTH = SEALED", "witness_coord"),
+                ("RATION = CAPITAL", "abandon_coord"),
+                ("RAUSTEN-DATA = RETAIN", "data_coord"),
+                ("RODERICH = KILLED", "martyr_coord"),
+                ("RAUSTEN-MED = REFUSE", "med_npc_coord"),
+            ):
+                row = next(
+                    (ln for ln in choices_md.splitlines() if ln.strip().startswith("|") and f"`{flag_token}`" in ln),
+                    "",
+                )
+                self.assertIn(f"`{live_coords[key_name]}`", row)
             for stale_coord in ("(5, 5)", "(14, 9)"):
                 self.assertNotIn(f"`{stale_coord}`", choices_md)
 
@@ -664,6 +675,44 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("(4, 4)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
             self.assertIn("(4, 2)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
             self.assertIn("(15, 5)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
+
+    def test_chfinal_consequence_coords_sync_dynamically_when_source_units_move(self) -> None:
+        import copy
+
+        moved_game = copy.deepcopy(self.game)
+        ch_final = moved_game.chapters_by_key["CHFINAL"]
+        moved_wave_coords = {
+            "sGradoChFinalWitnessWave": (1, 9),
+            "sGradoChFinalAbandonWave": (2, 8),
+            "sGradoChFinalDataNode": (3, 7),
+            "sGradoChFinalMartyrWave": (4, 6),
+        }
+        for wave in ch_final.reinforcement_waves:
+            if wave.array_name in moved_wave_coords:
+                nx, ny = moved_wave_coords[wave.array_name]
+                wave.units[0].x = nx
+                wave.units[0].y = ny
+        for npc in ch_final.npc_units:
+            if npc.char_index == "GRADO_CHAR_CHFINAL_MED_NPC":
+                npc.x, npc.y = 5, 4
+
+        expected_rows = (
+            ("TRUTH = SEALED", "(1, 9)"),
+            ("RATION = CAPITAL", "(2, 8)"),
+            ("RAUSTEN-DATA = RETAIN", "(3, 7)"),
+            ("RODERICH = KILLED", "(4, 6)"),
+            ("RAUSTEN-MED = REFUSE", "(5, 4)"),
+        )
+        for loc in generate_wiki.LOCALES:
+            rendered = generate_wiki.render_choices_endings(moved_game, loc)
+            for flag_token, coord in expected_rows:
+                row = next(
+                    (ln for ln in rendered.splitlines() if ln.strip().startswith("|") and f"`{flag_token}`" in ln),
+                    "",
+                )
+                self.assertIn(f"`{coord}`", row, f"{loc} `{flag_token}` row did not sync to `{coord}`")
+            self.assertNotIn("`(4, 2)`", rendered)
+            self.assertNotIn("`(15, 5)`", rendered)
 
     def test_negative_controls_fail_loudly(self) -> None:
         # 1. Broken internal wiki links AND broken same-page / cross-page fragment links
@@ -707,13 +756,21 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             errs = generate_wiki.validate_pages(mut_leak, self.game)
             self.assertTrue(any("unexpected CJK text" in e for e in errs), f"Expected leakage error on {target_fn}")
 
-        # 3b. Stale CH-FINAL consequence coordinate in Choices-Endings must fail loudly
+        # 3b. Stale or swapped CH-FINAL consequence coordinates in Choices-Endings must fail loudly
         mut_stale = dict(self.pages)
         mut_stale["Restoration-of-Grado-EN-Choices-Endings.md"] = mut_stale[
             "Restoration-of-Grado-EN-Choices-Endings.md"
         ].replace("`(4, 2)`", "`(5, 5)`")
         errs = generate_wiki.validate_pages(mut_stale, self.game)
-        self.assertTrue(any("witness_coord" in e and "`(4, 2)`" in e for e in errs), errs)
+        self.assertTrue(any("TRUTH = SEALED" in e and "`(4, 2)`" in e for e in errs), errs)
+
+        mut_swapped = dict(self.pages)
+        swapped_body = mut_swapped["Restoration-of-Grado-EN-Choices-Endings.md"]
+        swapped_body = swapped_body.replace("`(4, 2)`", "`__TMP_COORD__`").replace("`(15, 5)`", "`(4, 2)`").replace("`__TMP_COORD__`", "`(15, 5)`")
+        mut_swapped["Restoration-of-Grado-EN-Choices-Endings.md"] = swapped_body
+        errs = generate_wiki.validate_pages(mut_swapped, self.game)
+        self.assertTrue(any("TRUTH = SEALED" in e and "`(4, 2)`" in e for e in errs), errs)
+        self.assertTrue(any("RODERICH = KILLED" in e and "`(15, 5)`" in e for e in errs), errs)
 
         # 5. Unexpected / missing map or portrait image link fails validation
         mut_img = dict(self.pages)
