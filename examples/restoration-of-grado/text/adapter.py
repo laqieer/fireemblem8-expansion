@@ -1339,11 +1339,16 @@ def _check_payload_controls(
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: talk font metrics unavailable for {_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px map bubble width check"
             )
-        # Run a literal 1:1 translation of src/scene.c::GetStrTalkLenUtf8 at every
-        # runtime TalkPrepNextChar bubble-open boundary (initial text, after
-        # [CloseSpeechSlow]/[ClearFace], and at the first rendered token after any
-        # speaker change) so overlapping scans across [Open*]/[Move*] + [Yes..ShopContinue]/
-        # [G]/[Tact] are bounded identically to the GBA engine.
+        # Exact runtime state machine mirroring src/scene.c::StartTalkExt,
+        # TalkPrepNextChar, TalkInterpret (0x12..0x14), and GetStrTalkLenUtf8:
+        # tracks (active_face, speaking_face, active_width, speaking_width,
+        # line_cursor_px) so:
+        # - Every bubble opening checks measured width <= 208px (28 tiles).
+        # - 0x12..0x14 recalculates active_width using TalkHasCorrectBubble();
+        #   if speaking_face == active_face and speaking_width == active_width
+        #   the bubble is retained (preserving line_cursor_px so appended text
+        #   cannot overflow (speaking_width - 2) * 8), whereas a speaker switch
+        #   or width change reopens cleanly without combining separate speakers.
         loc_cjk = talk_cjk_metrics.get(locale, {})
         max_gold_px, max_tact_px = _compute_talk_substitution_bounds(
             locale=locale,
@@ -1412,42 +1417,87 @@ def _check_payload_controls(
                     cur_len += w
             return max(max_len, cur_len)
 
-        max_px = _get_str_talk_len_utf8(0, None, None)
+        def _px_to_tiles(px: int) -> int:
+            return max(3, 2 + (px + 7) // 8)
+
+        init_px = _get_str_talk_len_utf8(0, None, None, init_open=False)
+        max_px = init_px
         rt_active: int | None = None
         rt_speaking: int | None = None
+        rt_active_w = _px_to_tiles(init_px)
+        rt_speaking_w = 0
+        line_cursor_px = 0
+
+        def _has_correct_bubble() -> bool:
+            return (
+                rt_speaking is not None
+                and rt_speaking == rt_active
+                and rt_speaking_w == rt_active_w
+            )
+
+        def _prep_rendered_token(tok_idx: int) -> None:
+            nonlocal max_px, rt_speaking, rt_active_w, rt_speaking_w, line_cursor_px
+            if not _has_correct_bubble() and rt_active is not None:
+                px = _get_str_talk_len_utf8(tok_idx, rt_active, rt_speaking, init_open=False)
+                if px > max_px:
+                    max_px = px
+                rt_active_w = _px_to_tiles(px)
+                rt_speaking = rt_active
+                rt_speaking_w = rt_active_w
+                line_cursor_px = 0
+
+        def _check_retained_cursor(advance_px: int) -> None:
+            nonlocal line_cursor_px
+            line_cursor_px += advance_px
+            if rt_speaking is not None and rt_speaking_w > 2:
+                inner_limit_px = (rt_speaking_w - 2) * 8
+                if line_cursor_px > inner_limit_px:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: map talk-bubble width {line_cursor_px}px exceeds "
+                        f"{inner_limit_px}px retained bubble inner width "
+                        f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
+                    )
+
         for idx, tok in enumerate(tokens):
             if tok.kind == "control" and tok.control is not None:
                 c = tok.control
-                if 0x08 <= c <= 0x0F:
+                if c in (0x01, 0x02):  # [NL], [NL2]
+                    line_cursor_px = 0
+                elif 0x08 <= c <= 0x0F:
                     rt_active = c - 0x08
                 elif c == 0x15 or (c == 0x11 and rt_active == rt_speaking):
                     rt_speaking = None
+                    rt_speaking_w = 0
+                    line_cursor_px = 0
                 elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
-                    # src/scene.c::TalkInterpret recalculates activeWidth from idx + 1 with
-                    # TalkHasCorrectBubble(); check both open and fresh-bubble scans (r5066648604).
-                    is_open_here = rt_speaking is not None and rt_active == rt_speaking
-                    max_px = max(
-                        max_px,
-                        _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here),
-                        _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=False),
-                    )
-                    rt_speaking = None
+                    is_open_here = _has_correct_bubble()
+                    px = _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here)
+                    if px > max_px:
+                        max_px = px
+                    rt_active_w = _px_to_tiles(px)
                 elif c in (0x18, 0x19, 0x1A, 0x1B):
-                    if rt_active != rt_speaking or rt_speaking is None:
-                        max_px = max(max_px, _get_str_talk_len_utf8(idx, rt_active, rt_speaking))
-                        rt_speaking = rt_active
+                    _prep_rendered_token(idx)
+                    _check_retained_cursor(128)
             elif tok.kind == "extended" and tok.scalar is not None:
                 ext = tok.scalar
                 if 0x0A <= ext <= 0x11:
                     rt_active = ext - 0x0A
-                elif ext in (0x05, 0x20):
-                    if rt_active != rt_speaking or rt_speaking is None:
-                        max_px = max(max_px, _get_str_talk_len_utf8(idx, rt_active, rt_speaking))
-                        rt_speaking = rt_active
+                elif ext == 0x05:  # [G]
+                    _prep_rendered_token(idx)
+                    _check_retained_cursor(max_gold_px)
+                elif ext == 0x20:  # [Tact]
+                    _prep_rendered_token(idx)
+                    _check_retained_cursor(max_tact_px)
             elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
-                if rt_active != rt_speaking or rt_speaking is None:
-                    max_px = max(max_px, _get_str_talk_len_utf8(idx, rt_active, rt_speaking))
-                    rt_speaking = rt_active
+                _prep_rendered_token(idx)
+                w, _ = _talk_scalar_advance_and_ink(
+                    tok.scalar,
+                    locale=locale,
+                    seg_id=seg_id,
+                    ascii_metrics=talk_ascii_metrics,
+                    loc_cjk=loc_cjk,
+                )
+                _check_retained_cursor(w)
         bubble_tiles = 2 + (max_px + 7) // 8
         if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
             raise GradoNarrativeError(

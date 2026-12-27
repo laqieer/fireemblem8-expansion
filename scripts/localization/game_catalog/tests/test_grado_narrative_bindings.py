@@ -1481,8 +1481,11 @@ class GradoNarrativeNativeTests(unittest.TestCase):
         text_dir = ROOT / "examples/restoration-of-grado/text"
         self.adapter.validate_grado_bindings(text_dir, repo_root=ROOT)
 
-        # Positive control (r5066489423): U+3000 full-width spacing (16px synthesized by
-        # LocalizedFont_Lookup) is accepted on short Japanese and Chinese map dialogues.
+        # Positive controls:
+        # 1) U+3000 full-width spacing (16px synthesized by LocalizedFont_Lookup) is accepted
+        #    on short Japanese and Chinese map dialogues (r5066489423).
+        # 2) Unchanged-width speaker switch across [NormalPrint], [FastPrint], and
+        #    [CloseSpeechFast] keeps both fitting speakers valid without combining lines (r5066757402).
         with tempfile.TemporaryDirectory() as td_s:
             ok_dir = Path(td_s) / "u3000_ok"
             shutil.copytree(text_dir, ok_dir)
@@ -1495,6 +1498,21 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample
                 cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
             self.adapter.validate_grado_bindings(ok_dir, repo_root=ROOT)
+
+            for ctrl_name in ("NormalPrint", "FastPrint", "CloseSpeechFast"):
+                ok_sw = Path(td_s) / f"ok_switch_{ctrl_name}"
+                shutil.copytree(text_dir, ok_sw)
+                # Both speakers have identical 128px lines (18 tiles), separated by ctrl + speaker switch.
+                sample = (
+                    f"[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMM[A][{ctrl_name}]"
+                    "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMM[A][X]"
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    cp = ok_sw / f"catalog.{loc}.json"
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample
+                    cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                self.adapter.validate_grado_bindings(ok_sw, repo_root=ROOT)
 
         # Negative controls:
         # 1) Plain oversized lines (>= 29 tiles / > 208px) in en, ja, zh-Hans fail closed.
@@ -1519,6 +1537,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "recalc_normal_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][NormalPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
             "recalc_fast_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][FastPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
             "recalc_close_speech_fast": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][CloseSpeechFast]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "retained_cursor_tact_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][NormalPrint][Tact][Tact][A][X]"),
+            "retained_cursor_tact_fast_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][FastPrint][Tact][Tact][A][X]"),
+            "retained_cursor_tact_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][CloseSpeechFast][Tact][Tact][A][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():
@@ -1530,7 +1551,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
                 with self.assertRaisesRegex(
                     self.adapter.GradoNarrativeError,
-                    r"map talk-bubble width .* exceeds 208px",
+                    r"map talk-bubble width .* exceeds .*208px",
                     msg=case_name,
                 ):
                     self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
