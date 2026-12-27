@@ -506,11 +506,5 @@
     }
   ],
   "format_version": 2,
-  "rom": {
-    "game_code": "BE8E",
-    "sha1": "87e7fa22994f663ea6d4d24120099464bae8c927",
-    "size": 33554432,
-    "title": "GRADO RESTOR"
-  },
   "scenario": "grado-m3-ch06-choice-renais"
 }
