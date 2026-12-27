@@ -186,6 +186,57 @@ char *GetTacticianName(void)
     return "Amelia";
 }
 
+char *GetStringFromIndexInBufferWithLimit(int index, char *buffer, u32 bufferCapacity)
+{
+    const char *text = "";
+
+    if (buffer == NULL || bufferCapacity == 0)
+        return buffer;
+
+    if (sActiveLocale == GRADO_LOCALE_ZH_HANS)
+    {
+        switch (index)
+        {
+        case 0x0843: text = "\xE6\x98\xAF\xE7\x9A\x84"; break;
+        case 0x0844: text = "\xE4\xB8\x8D\xE8\xA6\x81"; break;
+        case 0x0845: text = "\xE8\xB4\xAD\xE4\xB9\xB0"; break;
+        case 0x0846: text = "\xE5\x8D\x96\xE5\x87\xBA"; break;
+        case 0x0847: text = "\xE5\x90\xAC"; break;
+        case 0x0848: text = "\xE9\x80\x80\xE5\x87\xBA"; break;
+        default: break;
+        }
+    }
+    else if (sActiveLocale == GRADO_LOCALE_JA)
+    {
+        switch (index)
+        {
+        case 0x0843: text = "\xE3\x81\xAF\xE3\x81\x84"; break;
+        case 0x0844: text = "\xE3\x81\x84\xE3\x81\x84\xE3\x81\x88"; break;
+        case 0x0845: text = "\xE8\xB2\xB7\xE3\x81\x86"; break;
+        case 0x0846: text = "\xE5\xA3\xB2\xE3\x82\x8B"; break;
+        case 0x0847: text = "\xE8\x81\x9E\xE3\x81\x8F"; break;
+        case 0x0848: text = "\xE3\x82\x84\xE3\x82\x81\xE3\x82\x8B"; break;
+        default: break;
+        }
+    }
+    else
+    {
+        switch (index)
+        {
+        case 0x0843: text = "Yes"; break;
+        case 0x0844: text = "No"; break;
+        case 0x0845: text = "Buy"; break;
+        case 0x0846: text = "Sell"; break;
+        case 0x0847: text = "Ask"; break;
+        case 0x0848: text = "Exit"; break;
+        default: break;
+        }
+    }
+
+    snprintf(buffer, bufferCapacity, "%s", text);
+    return buffer;
+}
+
 void SetTextFontGlyphs(int glyphSet)
 {
     sActiveStyle = (glyphSet == TEXT_GLYPHS_TALK)

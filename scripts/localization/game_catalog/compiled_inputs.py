@@ -17350,6 +17350,7 @@ def _parse_tree_original(
             cg_viewport_unresolved: str | None = None
             cg_auto_size: bool = False
             cg_box_height: int | None = None
+            cg_box_width: int | None = None
             cg_call_context: dict[str, Any] | None = None
             box_max_rows: int | None = None
             box_config_unresolved: str | None = None
@@ -17366,6 +17367,13 @@ def _parse_tree_original(
                 )
                 cg_auto_size = bool(_cg_spec_call.get("auto_size", False))
                 cg_box_height = _cg_spec_call.get("box_height")
+                _cg_fixed_ws = _cg_spec_call.get("fixed_widths") or ()
+                if (
+                    not cg_auto_size
+                    and _cg_fixed_ws
+                    and all(isinstance(w, int) and w > 0 for w in _cg_fixed_ws)
+                ):
+                    cg_box_width = max(int(w) * 8 for w in _cg_fixed_ws)
                 cg_call_context = _cg_context_at(call_pos, self_site_pos=call_pos)
                 cg_call_context["spec"] = _cg_spec_call
                 _cg_site_nids = _cg_site_node.get(("cg_start", call_pos))
@@ -17799,6 +17807,8 @@ def _parse_tree_original(
                         entry["cg_auto_size"] = True
                     if cg_box_height is not None and "cg_box_height" not in entry:
                         entry["cg_box_height"] = cg_box_height
+                    if cg_box_width is not None and "cg_box_width" not in entry:
+                        entry["cg_box_width"] = cg_box_width
                 if box_max_rows is not None and "box_max_rows" not in entry:
                     entry["box_max_rows"] = box_max_rows
                 if box_config_unresolved is not None and "box_config_unresolved" not in entry:
@@ -17897,6 +17907,8 @@ def _parse_tree_original(
                             call_entry["cg_auto_size"] = True
                         if cg_box_height is not None:
                             call_entry["cg_box_height"] = cg_box_height
+                        if cg_box_width is not None:
+                            call_entry["cg_box_width"] = cg_box_width
                         if helpbox_items is not None:
                             call_entry["helpbox_items"] = helpbox_items
                             call_entry["helpbox_item"] = helpbox_items[0]
@@ -17983,6 +17995,8 @@ def _parse_tree_original(
                             ref_entry["cg_auto_size"] = True
                         if cg_box_height is not None:
                             ref_entry["cg_box_height"] = cg_box_height
+                        if cg_box_width is not None:
+                            ref_entry["cg_box_width"] = cg_box_width
                         if helpbox_items is not None:
                             ref_entry["helpbox_items"] = helpbox_items
                             ref_entry["helpbox_item"] = helpbox_items[0]
@@ -18028,6 +18042,8 @@ def _parse_tree_original(
                                 gref["cg_auto_size"] = True
                             if cg_box_height is not None:
                                 gref["cg_box_height"] = cg_box_height
+                            if cg_box_width is not None:
+                                gref["cg_box_width"] = cg_box_width
                             if helpbox_items is not None:
                                 gref["helpbox_items"] = helpbox_items
                                 gref["helpbox_item"] = helpbox_items[0]
@@ -18109,6 +18125,8 @@ def _parse_tree_original(
                                 ref_entry["cg_auto_size"] = True
                             if cg_box_height is not None:
                                 ref_entry["cg_box_height"] = cg_box_height
+                            if cg_box_width is not None:
+                                ref_entry["cg_box_width"] = cg_box_width
                             if helpbox_items is not None:
                                 ref_entry["helpbox_items"] = helpbox_items
                                 ref_entry["helpbox_item"] = helpbox_items[0]
@@ -18182,6 +18200,8 @@ def _parse_tree_original(
                                     sc_call_entry["cg_auto_size"] = True
                                 if cg_box_height is not None:
                                     sc_call_entry["cg_box_height"] = cg_box_height
+                                if cg_box_width is not None:
+                                    sc_call_entry["cg_box_width"] = cg_box_width
                                 if helpbox_items is not None:
                                     sc_call_entry["helpbox_items"] = helpbox_items
                                     sc_call_entry["helpbox_item"] = helpbox_items[0]
@@ -18229,6 +18249,8 @@ def _parse_tree_original(
                                 sg_c_ref["cg_auto_size"] = True
                             if cg_box_height is not None:
                                 sg_c_ref["cg_box_height"] = cg_box_height
+                            if cg_box_width is not None:
+                                sg_c_ref["cg_box_width"] = cg_box_width
                             if helpbox_items is not None:
                                 sg_c_ref["helpbox_items"] = helpbox_items
                                 sg_c_ref["helpbox_item"] = helpbox_items[0]
@@ -18287,6 +18309,8 @@ def _parse_tree_original(
                                     sg_c_ref2["cg_auto_size"] = True
                                 if cg_box_height is not None:
                                     sg_c_ref2["cg_box_height"] = cg_box_height
+                                if cg_box_width is not None:
+                                    sg_c_ref2["cg_box_width"] = cg_box_width
                                 if helpbox_items is not None:
                                     sg_c_ref2["helpbox_items"] = helpbox_items
                                     sg_c_ref2["helpbox_item"] = helpbox_items[0]
@@ -18380,6 +18404,8 @@ def _parse_tree_original(
                             sg_ref["cg_auto_size"] = True
                         if cg_box_height is not None:
                             sg_ref["cg_box_height"] = cg_box_height
+                        if cg_box_width is not None:
+                            sg_ref["cg_box_width"] = cg_box_width
                         if helpbox_items is not None:
                             sg_ref["helpbox_items"] = helpbox_items
                             sg_ref["helpbox_item"] = helpbox_items[0]
@@ -25458,6 +25484,11 @@ def extract_renderer_observations(
             for ew in eff_widths:
                 prev_w = direct_cg_widths.get(tid)
                 direct_cg_widths[tid] = ew if prev_w is None else min(prev_w, ew)
+            _record_cg_box_width(
+                tid,
+                int(p_box_w) * 8 if isinstance(p_box_w, int) and p_box_w > 0 else None,
+                bool(p_auto),
+            )
             if isinstance(p_h, int) and p_h >= 0:
                 prev_h = direct_cg_heights.get(tid)
                 direct_cg_heights[tid] = p_h if prev_h is None else min(prev_h, p_h)
@@ -25904,6 +25935,8 @@ def extract_renderer_observations(
     direct_talk_single_line: dict[int, set[str]] = {}
     direct_talk_single_line_widths: dict[int, int] = {}
     choice_entry_pairs: set[tuple[int, int]] = set()
+    talk_yes_no_choice_pairs: set[tuple[int, int]] = set()
+    talk_buy_sell_choice_pairs: set[tuple[int, int]] = set()
     direct_box: dict[int, set[str]] = {}
     direct_box_max_rows: dict[int, int] = {}
     direct_box_configs: dict[int, set[tuple[int, int, int]]] = {}
@@ -25911,10 +25944,23 @@ def extract_renderer_observations(
     direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
     direct_cg_widths: dict[int, int] = {}
+    direct_cg_box_widths: dict[int, int] = {}
+    direct_cg_box_width_unbounded: set[int] = set()
     direct_cg_auto_size: set[int] = set()
     direct_cg_auto_right_anchors: dict[int, set[tuple[int, int]]] = {}
     direct_cg_heights: dict[int, int] = {}
     direct_subtitle: dict[int, set[str]] = {}
+
+    def _record_cg_box_width(
+        tid: int, box_w_px: int | None, is_auto: bool
+    ) -> None:
+        if is_auto or not isinstance(box_w_px, int) or box_w_px <= 0:
+            direct_cg_box_width_unbounded.add(tid)
+            return
+        prev_bw = direct_cg_box_widths.get(tid)
+        direct_cg_box_widths[tid] = (
+            box_w_px if prev_bw is None else max(prev_bw, box_w_px)
+        )
 
     struct_to_surface = {
         "CharacterData": "character_name_40",
@@ -25934,6 +25980,7 @@ def extract_renderer_observations(
         viewport_unresolved: str | None = None,
         cg_auto_size: bool = False,
         cg_box_height: int | None = None,
+        cg_box_width: int | None = None,
         cg_context: Mapping[str, Any] | None = None,
         box_max_rows: int | None = None,
         box_config_unresolved: str | None = None,
@@ -26286,7 +26333,7 @@ def extract_renderer_observations(
                         )
                         for fg in fresh_geoms:
                             fg_w, fg_h, fg_auto, fg_u = fg[0], fg[1], fg[2], fg[3]
-                            fg_adj_x, fg_fidx, fg_bgoff = fg[4], fg[6], fg[7]
+                            fg_adj_x, fg_box_w, fg_fidx, fg_bgoff = fg[4], fg[5], fg[6], fg[7]
                             if fg_u:
                                 raise CompiledInputError(
                                     f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
@@ -26295,6 +26342,13 @@ def extract_renderer_observations(
                             if isinstance(fg_w, int) and fg_w >= 0:
                                 prev = direct_cg_widths.get(tid)
                                 direct_cg_widths[tid] = fg_w if prev is None else min(prev, fg_w)
+                            _record_cg_box_width(
+                                tid,
+                                int(fg_box_w) * 8
+                                if isinstance(fg_box_w, int) and fg_box_w > 0
+                                else None,
+                                bool(fg_auto),
+                            )
                             if fg_auto:
                                 direct_cg_auto_size.add(tid)
                                 if fg_adj_x is not None and fg_fidx is not None:
@@ -26325,6 +26379,17 @@ def extract_renderer_observations(
                             direct_cg_widths[tid] = (
                                 viewport_px if prev is None else min(prev, viewport_px)
                             )
+                        _record_cg_box_width(
+                            tid,
+                            160
+                            if (
+                                cg_box_width is None
+                                and not cg_auto_size
+                                and fn == "EventText_StartCgTextMsg"
+                            )
+                            else cg_box_width,
+                            bool(cg_auto_size),
+                        )
                         if cg_auto_size:
                             direct_cg_auto_size.add(tid)
                         eff_cg_h = cg_box_height
@@ -26372,6 +26437,17 @@ def extract_renderer_observations(
                     direct_cg_widths[tid] = (
                         viewport_px if prev is None else min(prev, viewport_px)
                     )
+                _record_cg_box_width(
+                    tid,
+                    160
+                    if (
+                        cg_box_width is None
+                        and not cg_auto_size
+                        and fn == "EventText_StartCgTextMsg"
+                    )
+                    else cg_box_width,
+                    bool(cg_auto_size),
+                )
                 if cg_auto_size:
                     direct_cg_auto_size.add(tid)
                 eff_cg_h = cg_box_height
@@ -26652,6 +26728,7 @@ def extract_renderer_observations(
                 viewport_unresolved=call.get("viewport_unresolved"),
                 cg_auto_size=bool(call.get("cg_auto_size", False)),
                 cg_box_height=call.get("cg_box_height"),
+                cg_box_width=call.get("cg_box_width"),
                 cg_context=call.get("cg_context"),
                 box_max_rows=call.get("box_max_rows"),
                 box_config_unresolved=call.get("box_config_unresolved"),
@@ -26741,6 +26818,7 @@ def extract_renderer_observations(
                         viewport_unresolved=ref.get("viewport_unresolved"),
                         cg_auto_size=bool(ref.get("cg_auto_size", False)),
                         cg_box_height=ref.get("cg_box_height"),
+                        cg_box_width=ref.get("cg_box_width"),
                         cg_context=ref.get("cg_context"),
                         box_max_rows=ref.get("box_max_rows"),
                         box_config_unresolved=ref.get("box_config_unresolved"),
@@ -26810,6 +26888,7 @@ def extract_renderer_observations(
                         viewport_unresolved=gref.get("viewport_unresolved"),
                         cg_auto_size=bool(gref.get("cg_auto_size", False)),
                         cg_box_height=gref.get("cg_box_height"),
+                        cg_box_width=gref.get("cg_box_width"),
                         cg_context=gref.get("cg_context"),
                         box_max_rows=gref.get("box_max_rows"),
                         box_config_unresolved=gref.get("box_config_unresolved"),
@@ -26870,23 +26949,30 @@ def extract_renderer_observations(
                     if w_re.fullmatch(str(c_val)):
                         for wi, wvals in w_map.items():
                             c_map.setdefault(wi, set()).update(wvals)
-    for idx_map in choice_by_sym.values():
+    for (_scope_k, sym_name, _grp_k), idx_map in choice_by_sym.items():
         wild_vals = idx_map.get("*", set())
         int_indices = sorted(k for k in idx_map if isinstance(k, int))
         seen_even_bases: set[int] = set()
         for k in int_indices:
             seen_even_bases.add(k - (k % 2))
+        sym_pairs: list[tuple[int, int]] = []
         for even_i in sorted(seen_even_bases):
             left_vals = idx_map.get(even_i, set()) | wild_vals
             right_vals = idx_map.get(even_i + 1, set()) | wild_vals
             if left_vals and right_vals:
                 for v0 in left_vals:
                     for v1 in right_vals:
-                        choice_entry_pairs.add((v0, v1))
+                        sym_pairs.append((v0, v1))
         if not seen_even_bases and wild_vals:
             for v0 in wild_vals:
                 for v1 in wild_vals:
-                    choice_entry_pairs.add((v0, v1))
+                    sym_pairs.append((v0, v1))
+        for pair in sym_pairs:
+            choice_entry_pairs.add(pair)
+            if sym_name == "gYesNoTalkChoice":
+                talk_yes_no_choice_pairs.add(pair)
+            elif sym_name == "gBuySellTalkChoice":
+                talk_buy_sell_choice_pairs.add(pair)
 
     cg_yes_no_choice_pairs: set[tuple[int, int]] = set()
     box_yes_no_choice_pairs: set[tuple[int, int]] = set()
@@ -27004,6 +27090,7 @@ def extract_renderer_observations(
             direct_cg.setdefault(tid, set()).add(reason)
             prev_w = direct_cg_widths.get(tid)
             direct_cg_widths[tid] = 160 if prev_w is None else min(prev_w, 160)
+            _record_cg_box_width(tid, 160, False)
             prev_h = direct_cg_heights.get(tid)
             direct_cg_heights[tid] = 4 if prev_h is None else min(prev_h, 4)
             if global_escaped_cg_geoms:
@@ -27222,6 +27309,8 @@ def extract_renderer_observations(
         },
         "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
         "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
+        "talk_yes_no_choice_pairs": tuple(sorted(talk_yes_no_choice_pairs)),
+        "talk_buy_sell_choice_pairs": tuple(sorted(talk_buy_sell_choice_pairs)),
         "cg_yes_no_choice_pairs": tuple(sorted(cg_yes_no_choice_pairs)),
         "box_yes_no_choice_pairs": tuple(sorted(box_yes_no_choice_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
@@ -27241,6 +27330,11 @@ def extract_renderer_observations(
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
         "direct_cg_widths": dict(sorted(direct_cg_widths.items())),
+        "direct_cg_box_widths": {
+            k: v
+            for k, v in sorted(direct_cg_box_widths.items())
+            if k not in direct_cg_auto_size and k not in direct_cg_box_width_unbounded
+        },
         "direct_cg_auto_size": frozenset(direct_cg_auto_size),
         "direct_cg_auto_right_anchors": {
             k: tuple(sorted(v)) for k, v in sorted(direct_cg_auto_right_anchors.items())

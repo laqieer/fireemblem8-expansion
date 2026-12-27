@@ -127,6 +127,10 @@ void RestartCgTextInterpreter(struct CgTextMainProc * parent);
 void EndCgTextInterpreter(void);
 s8 IsCgTextBlocking(void);
 void YesNoChoice_Loop_KeyHandler(struct YesNoChoiceProc * proc);
+#ifdef MODERN
+int GetYesNoChoiceRequiredWidth(const int * choiceTextIds);
+#endif
+void StartYesNoChoiceWithLimit(int * choiceTextIds, struct Text * th, int x, int y, int limit, int color, int defaultChoice, ProcPtr parent);
 void StartYesNoChoice(int * choiceTextIds, struct Text * th, int x, int y, int color, int defaultChoice, ProcPtr parent);
 
 #endif // GUARD_CG_TEXT_H

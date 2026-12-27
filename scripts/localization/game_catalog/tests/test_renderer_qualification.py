@@ -12571,6 +12571,93 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*194px.*192px"):
                 _apply(b"Q\x00", b"Q\x01\x18" + b"A" * 19 + b"\x00")
 
+            # Issue #658 / finding 5066192752: real compiled StartCgText extracts
+            # logical direct_cg_box_widths separately from visible direct_cg_widths.
+            # On-screen fixed 80px box (width=10, x=0) compacts 26px/26px labels to 80px
+            # (ADMITTED), whereas screen-clipped 160px box (width=20, x=18 -> 80px viewport)
+            # leaves labels unshifted at 86px (REJECTED).
+            src_clip = work / "cg_fixed_vs_clipped.c"
+            src_clip.write_text(
+                '#include "global.h"\n'
+                '#include "cgtext.h"\n'
+                "int CONST_DATA gTextIds_YesNo[] = { 1, 2 };\n"
+                "int CONST_DATA gTextIds_AskExit[] = { 1, 2 };\n"
+                "void ShowFixed80(void) {\n"
+                "    StartCgText(0, 4, 10, 4, 3, (void *)0x06011000, -1, 0);\n"
+                "    EndCgText();\n"
+                "}\n"
+                "void ShowClipped160(void) {\n"
+                "    StartCgText(18, 4, 20, 4, 4, (void *)0x06011000, -1, 0);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx_clip = _write_context(
+                work / "ctx_clip.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/cg_fixed_vs_clipped.c",
+                        source_path=src_clip,
+                        object_path=work / "cg_fixed_vs_clipped.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs_clip = validate_compiled_references(
+                ctx_clip, target_count=5, return_renderer_observations=True
+            )
+            self.assertEqual(robs_clip["direct_cg_widths"].get(3), 80)
+            self.assertEqual(robs_clip["direct_cg_box_widths"].get(3), 80)
+            self.assertEqual(robs_clip["direct_cg_widths"].get(4), 80)
+            self.assertEqual(robs_clip["direct_cg_box_widths"].get(4), 160)
+
+            ascii_26 = dict(ascii_w)
+            ascii_26[ord("i")] = 4
+            fonts_26 = {
+                "ascii": {"system": ascii_26, "talk": ascii_26},
+                "localized": {},
+                "inputs": {"source": "test"},
+            }
+            lbl_26 = b"AAAii\x00"  # 26px -> unclamped 86px, compacted at 80px -> 80px
+
+            def _apply_clip(msg3: bytes, msg4: bytes):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", lbl_26, lbl_26, msg3, msg4),
+                    fallback_payloads=(b"\x00", lbl_26, lbl_26, msg3, msg4),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_cg_choice_pairs=robs_clip["cg_yes_no_choice_pairs"],
+                    compiled_box_choice_pairs=(),
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg=robs_clip["direct_cg"],
+                    compiled_direct_cg_widths=robs_clip["direct_cg_widths"],
+                    compiled_direct_cg_box_widths=robs_clip["direct_cg_box_widths"],
+                    compiled_direct_cg_auto_size=robs_clip["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs_clip["direct_cg_heights"],
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fonts_26,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            _apply_clip(b"Q\x18\x00", b"Q\x00")
+            with self.assertRaisesRegex(TextWidthContractError, r"0x0004.*86px.*80px"):
+                _apply_clip(b"Q\x18\x00", b"Q\x18\x00")
+
     def test_review_6385186415_cg_viewport_position_flags_bgoffset_and_reuse(self):
         """PR #531 Review 6385186415 finding 4957310385: derive StartCgText /
         EventText_StartCgTextMsg available horizontal viewport from selected x,
