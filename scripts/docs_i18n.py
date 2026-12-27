@@ -64,6 +64,7 @@ DEFAULT_LOCALE_LABELS = {
 
 DOC_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 SAFE_WIKI_SLUG_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+SAFE_WIKI_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 ROOT_TRANSLATED_README_RE = re.compile(r"^README\.([A-Za-z0-9-]+)\.md$")
 TABLE_DELIM_RE = re.compile(
     r"^\s*\|?\s*:-*:?\s*(?:\|\s*:-*:?\s*)*\|?\s*$"
@@ -78,6 +79,7 @@ PLACEHOLDER_RE = re.compile(
 )
 REQUIRED_HOME_COPY_KEYS = (
     "title",
+    "banner_alt",
     "welcome",
     "policy",
     "grado_heading",
@@ -401,12 +403,29 @@ def load_wiki_portal(root: str):
             WIKI_PORTAL_PATH, 0,
             f"wiki portal schema_version must be {SCHEMA_VERSION}",
         ))
-    for field in ("repo_url", "branch", "template_doc", "template_command", "quickstart_command"):
+    for field in ("repo_url", "branch", "social_preview_image", "template_doc", "template_command", "quickstart_command"):
         val = data.get(field)
         if not isinstance(val, str) or not val.strip():
             findings.append(Finding(
                 WIKI_PORTAL_PATH, 0,
                 f"wiki portal field {field!r} must be a non-empty string",
+            ))
+
+    sp_img = data.get("social_preview_image")
+    if isinstance(sp_img, str) and sp_img.strip():
+        norm_sp = _normalize_repo_rel(posixpath.normpath(sp_img))
+        if (
+            norm_sp != sp_img
+            or norm_sp.startswith("../")
+            or norm_sp.startswith("/")
+            or any(ord(ch) < 32 or ch.isspace() for ch in sp_img)
+            or "#" in sp_img
+            or "?" in sp_img
+            or os.path.splitext(norm_sp)[1].casefold() not in SAFE_WIKI_IMAGE_EXTS
+        ):
+            findings.append(Finding(
+                WIKI_PORTAL_PATH, 0,
+                f"wiki portal social_preview_image {sp_img!r} must be a normalized repo-relative image path",
             ))
 
     grado_slugs_cf = {s.casefold() for s in _load_grado_wiki_slugs(root)}
@@ -637,6 +656,16 @@ def load_wiki_portal(root: str):
                 elif key == "contributor_headers":
                     if not isinstance(val, list) or len(val) != 2 or not all(isinstance(x, str) and x.strip() for x in val):
                         findings.append(Finding(WIKI_PORTAL_PATH, 0, f"home_copy[{loc!r}].contributor_headers must be 2 non-empty strings"))
+                elif key == "banner_alt":
+                    if (
+                        not isinstance(val, str)
+                        or not val.strip()
+                        or any(ord(ch) < 32 or ch in ("[", "]") for ch in val)
+                    ):
+                        findings.append(Finding(
+                            WIKI_PORTAL_PATH, 0,
+                            f"home_copy[{loc!r}].banner_alt must be a single-line non-empty string without '[' or ']'",
+                        ))
                 else:
                     if not isinstance(val, str) or not val.strip():
                         findings.append(Finding(WIKI_PORTAL_PATH, 0, f"home_copy[{loc!r}].{key} must be a non-empty string"))
@@ -1630,6 +1659,11 @@ def _check_orphan_translations(
 # Single-source Trilingual Wiki Framework Portal Generator & Validator
 # ---------------------------------------------------------------------------
 
+def _quote_repo_url_path(rel_path: str) -> str:
+    """Percent-encode a repo-relative path or ref for safe Markdown/URL embedding while preserving '/'."""
+    return urllib.parse.quote(rel_path, safe="/")
+
+
 def _wiki_doc_url(
     canonical_doc: str,
     locale: str,
@@ -1638,10 +1672,22 @@ def _wiki_doc_url(
     branch: str,
 ) -> tuple[str, bool]:
     """Return ``(blob_url, is_translated_in_locale)`` for a repository doc."""
+    encoded_branch = _quote_repo_url_path(branch)
     loc_map = canonical_to_locales.get(canonical_doc)
     if loc_map and locale in loc_map:
-        return f"{repo_url.rstrip('/')}/blob/{branch}/{loc_map[locale]}", True
-    return f"{repo_url.rstrip('/')}/blob/{branch}/{canonical_doc}", locale == CANONICAL_LOCALE
+        return (
+            f"{repo_url.rstrip('/')}/blob/{encoded_branch}/{_quote_repo_url_path(loc_map[locale])}",
+            True,
+        )
+    return (
+        f"{repo_url.rstrip('/')}/blob/{encoded_branch}/{_quote_repo_url_path(canonical_doc)}",
+        locale == CANONICAL_LOCALE,
+    )
+
+
+def _esc_md_alt(text: str) -> str:
+    """Escape literal backslashes in validated single-line image alt text so trailing '\\' cannot escape ']'."""
+    return text.replace("\\", "\\\\")
 
 
 def _esc_md_cell(text: str) -> str:
@@ -1682,6 +1728,10 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
     en_suffix = portal.get("english_only_suffix", {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"})
     issues_url = f"{repo_url}/issues/new/choose"
     template_url = f"{repo_url}/generate"
+    banner_url = (
+        f"{repo_url}/raw/{_quote_repo_url_path(branch)}/"
+        f"{_quote_repo_url_path(portal['social_preview_image'])}"
+    )
 
     pages: dict[str, str] = {}
 
@@ -1695,6 +1745,8 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             f"# {c['title']}",
             "",
             switcher,
+            "",
+            f"![{_esc_md_alt(c['banner_alt'])}]({banner_url})",
             "",
             c["welcome"].format(repo_url=repo_url, template_url=template_url),
             "",
@@ -1943,8 +1995,9 @@ def _check_wiki_portal(
     findings: list[Finding] = []
     canonical_to_locales, path_to_canonical, _ = build_locale_maps(manifest)
     repo_url = portal["repo_url"].rstrip("/")
-    branch = portal["branch"]
-    blob_prefix = f"{repo_url}/blob/{branch}/"
+    encoded_branch = _quote_repo_url_path(portal["branch"])
+    blob_prefix = f"{repo_url}/blob/{encoded_branch}/"
+    raw_prefix = f"{repo_url}/raw/{encoded_branch}/"
     home_pages = portal["home_pages"]
     projects_pages = portal["projects_pages"]
 
@@ -1976,6 +2029,13 @@ def _check_wiki_portal(
     heading_index_cache: dict[str, dict[str, int]] = {}
 
     def _canonicalize_wiki_blob_url(url: str) -> str:
+        if url.startswith(raw_prefix):
+            raw_path, has_hash, frag_part = url[len(raw_prefix):].partition("#")
+            rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(raw_path)))
+            canonical = path_to_canonical.get(rel, rel)
+            if not has_hash or not frag_part:
+                return f"raw:{canonical}"
+            return f"raw:{canonical}#{frag_part}"
         if not url.startswith(blob_prefix):
             return url
         raw_path, has_hash, frag_part = url[len(blob_prefix):].partition("#")
@@ -2033,8 +2093,10 @@ def _check_wiki_portal(
         content = pages[page_fn]
         cur_slug = page_fn[:-3] if page_fn.endswith(".md") else page_fn
         for lineno, url in cd.extract_external_urls(stripped):
-            if url.startswith(blob_prefix):
-                raw_path, has_hash, frag_part = url[len(blob_prefix):].partition("#")
+            if url.startswith(blob_prefix) or url.startswith(raw_prefix):
+                is_blob = url.startswith(blob_prefix)
+                prefix = blob_prefix if is_blob else raw_prefix
+                raw_path, has_hash, frag_part = url[len(prefix):].partition("#")
                 rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(raw_path)))
                 abs_p = _safe_resolve_under_root(root, rel)
                 if abs_p is None or not os.path.isfile(abs_p):
@@ -2046,9 +2108,9 @@ def _check_wiki_portal(
                     if not frag_part.strip():
                         findings.append(Finding(
                             WIKI_PORTAL_PATH, 0,
-                            f"generated wiki page {page_fn}:{lineno} has empty fragment on repo blob link {url!r}",
+                            f"generated wiki page {page_fn}:{lineno} has empty fragment on repo {'blob' if is_blob else 'raw'} link {url!r}",
                         ))
-                    elif cd.is_recognized_markdown_path(rel):
+                    elif is_blob and cd.is_recognized_markdown_path(rel):
                         if frag_part not in _heading_index_by_slug(root, rel, heading_index_cache):
                             findings.append(Finding(
                                 WIKI_PORTAL_PATH, 0,
@@ -2249,8 +2311,9 @@ def _check_wiki_portal(
                         f"generated wiki {tr_fn} section #{en_s.index} external/repo URLs diverge from {en_fn}",
                     ))
                 for _ln, url in tr_wext:
-                    if url.startswith(blob_prefix):
-                        rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])))
+                    if url.startswith(blob_prefix) or url.startswith(raw_prefix):
+                        prefix = blob_prefix if url.startswith(blob_prefix) else raw_prefix
+                        rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(prefix):].split("#", 1)[0])))
                         canonical = path_to_canonical.get(rel, rel)
                         expected_mirror = canonical_to_locales.get(canonical, {}).get(loc)
                         if expected_mirror and rel != expected_mirror:

@@ -43,7 +43,7 @@
 | リンクおよび URL パリティ | 各セクションの正規内部リンク・外部 URL が一致し、翻訳版が存在する場合は同言語ミラーを優先（`ja` → `docs/ja/...`、`zh-Hans` → `docs/zh-Hans/...`、言語別 Wiki Home リンク） | 壊れた相互参照や英語ページへの意図しない戻り |
 | Issue / テストケース ID パリティ | 各セクションの `#NNN` および `TC-...` 参照多重集合が一致 | Issue やテストケース参照の未同期 |
 | ロケール文字衛生 | `ja` に仮名必須、`zh-Hans` に漢字必須かつ不要な仮名禁止、`en` に不要な CJK 禁止、`TODO`/`TBD`/`FIXME` プレースホルダ禁止 | 未翻訳コピペや異言語文字の混入 |
-| Wiki ポータル実パス検証 | 生成される `Home.md`/`Home-JA.md`/`Home-ZH.md`/`_Sidebar.md` 内の全 `blob/master/...` リンクと `make TARGET` が実リポジトリで解決可能 | リンク切れ Wiki や翻訳ポータル経路の欠落 |
+| Wiki ポータル実パス検証 | 生成される `Home.md`/`Home-JA.md`/`Home-ZH.md`/`_Sidebar.md` 内の全 `blob/master/...` リンク、`raw/master/...` アセット、および `make TARGET` が実リポジトリで解決可能 | リンク切れ Wiki、プレビューアセット欠落、または翻訳ポータル経路の欠落 |
 
 ## コントリビューターの手順とコマンド
 

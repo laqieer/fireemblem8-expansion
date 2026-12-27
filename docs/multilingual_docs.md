@@ -45,7 +45,7 @@ on every Build CI run and fails closed if any of these invariants break:
 | Link & URL parity | Matching canonical internal links and external URLs per section, plus locale-preferred internal linking (`ja` → `docs/ja/...`, `zh-Hans` → `docs/zh-Hans/...`, localized Wiki Home links) | Broken cross-references or accidental jumps back to English |
 | Issue / case ID parity | Matching `#NNN` and `TC-...` reference multisets per section | Unsynchronized issue or tester-case citations |
 | Locale hygiene | Kana required in `ja`, Han required and no stray kana in `zh-Hans`, no stray CJK in `en`, no `TODO`/`TBD`/`FIXME` placeholders | Untranslated copy-pastes or mixed-script leakage |
-| Wiki portal live-path check | Every `blob/master/...` link and `make TARGET` in rendered `Home.md`/`Home-JA.md`/`Home-ZH.md`/`_Sidebar.md` resolves against the real repo | Stale Wiki links or missing localized portal routes |
+| Wiki portal live-path check | Every `blob/master/...` link, `raw/master/...` asset, and `make TARGET` in rendered `Home.md`/`Home-JA.md`/`Home-ZH.md`/`_Sidebar.md` resolves against the real repo | Stale Wiki links, missing preview assets, or missing localized portal routes |
 
 ## Contributor workflow and commands
 

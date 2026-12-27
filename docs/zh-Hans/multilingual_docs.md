@@ -38,7 +38,7 @@
 | 链接与 URL 一致性 | 每个章节规范化后的内部链接与外部 URL 完全一致，并强制译文优先链接同语种镜像（`ja` → `docs/ja/...`、`zh-Hans` → `docs/zh-Hans/...` 及对应语言的 Wiki 首页） | 失效交叉引用或意外跳回英文页 |
 | Issue / 用例编号一致性 | 每个章节中的 `#NNN` 与 `TC-...` 引用多重集完全一致 | Issue 或测试用例引用不同步 |
 | 语种字符规范 | `ja` 必须包含假名、`zh-Hans` 必须包含汉字且禁混入假名、`en` 禁混入异常 CJK 字符、禁用 `TODO`/`TBD`/`FIXME` 占位符 | 未翻译直接复制或混语污染 |
-| Wiki 门户真实路径校验 | 渲染出的 `Home.md`/`Home-JA.md`/`Home-ZH.md`/`_Sidebar.md` 中所有 `blob/master/...` 链接与 `make TARGET` 均能在真实仓库解析 | Wiki 死链或缺失多语言入口 |
+| Wiki 门户真实路径校验 | 渲染出的 `Home.md`/`Home-JA.md`/`Home-ZH.md`/`_Sidebar.md` 中所有 `blob/master/...` 链接、`raw/master/...` 资源与 `make TARGET` 均能在真实仓库解析 | Wiki 死链、缺失预览资源或缺失多语言入口 |
 
 ## 贡献者工作流与命令
 
