@@ -670,13 +670,31 @@ void m4aSongNumStart(u16 n)
 {
     (void)n;
 }
+static int sFillRectCalls;
+static int sMaxFillRectWidth;
+static int sFillRectRowOverflow;
+
 void SetDialogueSkipEvBit(void) {}
 void TileMap_FillRect(u16 *tm, int w, int h, int fill)
 {
-    (void)tm;
-    (void)w;
-    (void)h;
-    (void)fill;
+    int x, y;
+    sFillRectCalls++;
+    if (w > sMaxFillRectWidth)
+        sMaxFillRectWidth = w;
+    if (tm >= gBG0TilemapBuffer && tm < gBG0TilemapBuffer + (32 * 32))
+    {
+        int idx = (int)(tm - gBG0TilemapBuffer);
+        int col = idx & 31;
+        int row = idx >> 5;
+        if (w < 0 || h < 0 || col + w > 32 || row + h > 32)
+        {
+            sFillRectRowOverflow++;
+            return;
+        }
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                tm[y * 32 + x] = (u16)fill;
+    }
 }
 void DisplayUiHand(int x, int y)
 {
@@ -1383,6 +1401,57 @@ static void TestMapTalkBubbleBoundsAndWin0Clamp(void)
     CHECK(sTalkState->xText == 2);
     CHECK(gLCDControlBuffer.win0_left == 16);
     CHECK(gLCDControlBuffer.win0_right == 224);
+
+    /* Control-recalculation shift/clear regression (r5067561836):
+     * 0x12 (NormalPrint), 0x13 (FastPrint), and 0x14 (CloseSpeechFast) followed by a
+     * >28-tile suffix must keep sTalkState->activeWidth clamped to <= 28 so subsequent
+     * TalkShiftClearAll_OnInit ([NL2]) and TalkShiftClear_OnInit (line 3 [NL]) never
+     * write past the 32-column BG0 tilemap row. */
+    {
+        static const unsigned char recalcCtrls[3] = { 0x12, 0x13, 0x14 };
+        int cIdx;
+        for (cIdx = 0; cIdx < 3; cIdx++)
+        {
+            char script[160];
+            int pos = 0;
+            /* OpenMidRight + LoadFace + short line + [A] + ctrl + 40 'M's + [NL2] + 3 lines */
+            script[pos++] = 0x0C; script[pos++] = 0x10; script[pos++] = 0x02; script[pos++] = 0x01;
+            script[pos++] = 'H'; script[pos++] = 'i'; script[pos++] = 0x03;
+            script[pos++] = (char)recalcCtrls[cIdx];
+            memset(script + pos, 'M', 40); pos += 40;
+            script[pos++] = 0x02; /* [NL2] -> TalkShiftClearAll_OnInit */
+            script[pos++] = 'A'; script[pos++] = 0x01; /* [NL] */
+            script[pos++] = 'B'; script[pos++] = 0x01; /* [NL] -> lineActive==2 */
+            script[pos++] = 'C'; /* triggers TalkShiftClear_OnInit & OnLoop */
+            script[pos++] = 0x03;
+            script[pos++] = 0x00;
+
+            ResetProcPool();
+            sBanimActive = 0;
+            sUseLocalizedFont = 0;
+            sFillRectCalls = 0;
+            sMaxFillRectWidth = 0;
+            sFillRectRowOverflow = 0;
+            memset(gBG0TilemapBuffer, 0x5A, sizeof(gBG0TilemapBuffer));
+            memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+            ResetFaces();
+            InitTalk(0x80, 2, 0);
+            StartTalk(1, 1, script);
+            for (f = 0; f < 40; f++)
+                StepFrame(0);
+            StepFrame(A_BUTTON);
+            for (f = 0; f < 160; f++)
+                StepFrame(0);
+            CHECK(sTalkState->activeWidth == 28);
+            CHECK(sTalkState->speakingWidth == 28);
+            CHECK(sTalkState->xText == 2);
+            CHECK(sFillRectCalls >= 2);
+            CHECK(sMaxFillRectWidth <= 26);
+            CHECK(sFillRectRowOverflow == 0);
+            CHECK(gLCDControlBuffer.win0_left == 16);
+            CHECK(gLCDControlBuffer.win0_right == 224);
+        }
+    }
 }
 #endif
 

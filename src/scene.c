@@ -595,14 +595,18 @@ static s8 RewindForBanimFaceReload(ProcPtr proc)
     return 1;
 }
 
-static u8 MeasureClampedTalkBubbleWidth(const char *str, s8 isBubbleOpen, int maxWidth) {
+static EWRAM_DATA u32 sTalkUncappedActiveWidth;
+static EWRAM_DATA u32 sTalkUncappedSpeakingWidth;
+
+static u8 MeasureClampedTalkBubbleWidth(const char *str, s8 isBubbleOpen) {
     int width = 2 + Div(GetStrTalkLen(str, isBubbleOpen) + 7, 8);
 
     if (width < 3) {
         width = 3;
     }
-    if (width > maxWidth) {
-        width = maxWidth;
+    sTalkUncappedActiveWidth = (u32)width;
+    if (width > 28) {
+        width = 28;
     }
     return (u8)width;
 }
@@ -637,7 +641,8 @@ ProcPtr StartTalkExt(int x, int y, const char* str, ProcPtr parent) {
     sTalkState->invertedFlags = 0;
 
 #ifndef FE8_ARCHIVAL_BUILD
-    sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->str, 0, 28);
+    sTalkUncappedSpeakingWidth = 0;
+    sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->str, 0);
 #else
     sTalkState->activeWidth = Div(GetStrTalkLen(sTalkState->str, 0) + 7, 8) + 2;
 #endif
@@ -897,9 +902,9 @@ s8 TalkPrepNextChar(ProcPtr proc) {
 
 #ifndef FE8_ARCHIVAL_BUILD
         if (sTalkState->strBackup == NULL) {
-            sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->str, 0, 28);
+            sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->str, 0);
         } else {
-            sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->strBackup, 0, 28);
+            sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->strBackup, 0);
         }
 #else
         if (sTalkState->strBackup == NULL) {
@@ -1032,7 +1037,7 @@ int TalkInterpret(ProcPtr proc) {
             sTalkState->str = next;
 #ifndef FE8_ARCHIVAL_BUILD
             sTalkState->activeWidth =
-                MeasureClampedTalkBubbleWidth(sTalkState->str, TalkHasCorrectBubble(), 255);
+                MeasureClampedTalkBubbleWidth(sTalkState->str, TalkHasCorrectBubble());
 #else
             sTalkState->activeWidth =
                 2 + Div(
@@ -1049,7 +1054,7 @@ int TalkInterpret(ProcPtr proc) {
             case CHFE_L_CloseSpeechFast:
                 sTalkState->str++;
 #ifndef FE8_ARCHIVAL_BUILD
-                sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->str, TalkHasCorrectBubble(), 255);
+                sTalkState->activeWidth = MeasureClampedTalkBubbleWidth(sTalkState->str, TalkHasCorrectBubble());
 #else
                 sTalkState->activeWidth = 2 + Div(GetStrTalkLen(sTalkState->str, TalkHasCorrectBubble()) + 7, 8);
 #endif
@@ -2313,6 +2318,9 @@ int GetTalkPauseCmdDuration(int cmd) {
 //! FE8U = 0x080081A8
 void ClearTalkBubble(void) {
     sTalkState->speakingFaceSlot = (s8)0xff;
+#ifndef FE8_ARCHIVAL_BUILD
+    sTalkUncappedSpeakingWidth = 0;
+#endif
 
     BG_Fill(gBG1TilemapBuffer, 0);
     TalkBgSync(2);
@@ -2688,6 +2696,9 @@ void StartTalkOpen(int talkFace, ProcPtr parent) {
 
     sTalkState->speakingFaceSlot = talkFace;
     sTalkState->speakingWidth = sTalkState->activeWidth;
+#ifndef FE8_ARCHIVAL_BUILD
+    sTalkUncappedSpeakingWidth = sTalkUncappedActiveWidth;
+#endif
 
     return;
 }
@@ -2695,7 +2706,12 @@ void StartTalkOpen(int talkFace, ProcPtr parent) {
 //! FE8U = 0x0800890C
 s8 TalkHasCorrectBubble(void) {
 
-    if ((sTalkState->speakingFaceSlot == sTalkState->activeFaceSlot) && (sTalkState->speakingWidth == sTalkState->activeWidth)) {
+    if ((sTalkState->speakingFaceSlot == sTalkState->activeFaceSlot)
+        && (sTalkState->speakingWidth == sTalkState->activeWidth)
+#ifndef FE8_ARCHIVAL_BUILD
+        && (sTalkUncappedSpeakingWidth == sTalkUncappedActiveWidth)
+#endif
+    ) {
         return 1;
     }
 

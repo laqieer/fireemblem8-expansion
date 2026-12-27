@@ -1673,7 +1673,7 @@ def _check_payload_controls(
                         px = _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here)
                         if px > max_px:
                             max_px = px
-                        rt_active_w = min(255, _px_to_tiles(px))
+                        rt_active_w = min(28, _px_to_tiles(px))
                     elif c in (0x18, 0x19, 0x1A, 0x1B):
                         # src/scene.c:1294-1354 & StartTalkChoice: choice controls draw directly
                         # into the currently open bubble without calling TalkPrepNextChar.
