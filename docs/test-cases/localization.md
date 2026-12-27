@@ -1148,7 +1148,7 @@ checks verify exact `FaceProc` occupancy, `xPos`/flip flags, OBJ palette 3, and
 
 ## TC-CORE-CHOICE-BOX-FIT-001: Size Yes/No dialogue boxes for localized choices and bound labels within visible box width
 
-- **Feature / originating issue:** `localized-text-input-ui` /
+- **Feature / originating issue:** `modern-framework-build` /
   [#658](https://github.com/laqieer/fireemblem8-expansion/issues/658).
 - **Supported configuration or artifact:** modern host-native text-consumer
   profile (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u`), localization width

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 TEST_DIR = Path(__file__).resolve().parent
 BUILD_DIR = TEST_DIR / ".text_consumer_host_build"
 DATA_SOURCE = ROOT / "src" / "data" / "localized_font_data.c"

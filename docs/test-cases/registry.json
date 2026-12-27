@@ -694,7 +694,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/377",
         "https://github.com/laqieer/fireemblem8-expansion/issues/374",
         "https://github.com/laqieer/fireemblem8-expansion/issues/411",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/658"
       ],
       "reference": "docs/quickstart.md",
       "status": "current",
@@ -710,7 +711,8 @@
         "TC-CORE-UDF-001",
         "TC-CORE-UDF-002",
         "TC-CORE-CJK-CLASSREEL-001",
-        "TC-CORE-CJK-SUPPORT-001"
+        "TC-CORE-CJK-SUPPORT-001",
+        "TC-CORE-CHOICE-BOX-FIT-001"
       ]
     },
     {
@@ -1096,8 +1098,7 @@
       "title": "Localized text consumers, input, and static UI graphics",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/18",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/56",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/658"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/56"
       ],
       "reference": "docs/localization.md",
       "status": "current",
@@ -1105,8 +1106,7 @@
         "TC-LOCALIZATION-005",
         "TC-LOCALIZATION-006",
         "TC-LOCALIZATION-007",
-        "TC-CI-POPUP-EVIDENCE-001",
-        "TC-CORE-CHOICE-BOX-FIT-001"
+        "TC-CI-POPUP-EVIDENCE-001"
       ]
     },
     {
@@ -7523,7 +7523,7 @@
     {
       "id": "TC-CORE-CHOICE-BOX-FIT-001",
       "title": "Size Yes/No dialogue boxes for localized choices and bound labels within visible box width",
-      "feature_id": "localized-text-input-ui",
+      "feature_id": "modern-framework-build",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/658"
       ],
