@@ -701,13 +701,14 @@ void TileMap_FillRect(u16 *tm, int w, int h, int fill)
         int idx = (int)(tm - gBG0TilemapBuffer);
         int col = idx & 31;
         int row = idx >> 5;
-        if (w < 0 || h < 0 || col + w > 32 || row + h > 32)
+        /* Mirror asm/arm.s::TmFillRect inclusive (w + 1) x (h + 1) bounds. */
+        if (w < 0 || h < 0 || col + w >= 32 || row + h >= 32)
         {
             sFillRectRowOverflow++;
             return;
         }
-        for (y = 0; y < h; y++)
-            for (x = 0; x < w; x++)
+        for (y = 0; y <= h; y++)
+            for (x = 0; x <= w; x++)
                 tm[y * 32 + x] = (u16)fill;
     }
 }
@@ -1508,6 +1509,49 @@ static void TestMapTalkBubbleBoundsAndWin0Clamp(void)
             CHECK(gLCDControlBuffer.win0_left == 16);
             CHECK(gLCDControlBuffer.win0_right == 224);
         }
+    }
+
+    /* Narrow-bubble -> wider no-bubble scrolling regression (r5067961685, r5067961700, r5067961712):
+     * After a narrow displayed bubble leaves stale speakingWidth=6, starting a wider no-bubble
+     * dialogue at xText=8 with activeWidth=28 and [NL2] must:
+     * 1) ignore stale speakingWidth (clearing > 4 columns, not 4), and
+     * 2) cap inclusive TmFillRect width at 31 - xText = 23 so column 0 of the next BG0 row
+     *    remains untouched (0x5A5A) with zero row overflow. */
+    {
+        static const char narrowBubble[] = "\x0C\x10\x02\x01" "Hi" "\x03\x00";
+        char wideNoBubble[64];
+        int pos = 0;
+        memset(wideNoBubble + pos, 'M', 28); pos += 28;
+        wideNoBubble[pos++] = 0x02; /* [NL2] -> TalkShiftClearAll_OnInit */
+        wideNoBubble[pos++] = 'Z';
+        wideNoBubble[pos++] = 0x03;
+        wideNoBubble[pos++] = 0x00;
+
+        ResetProcPool();
+        sBanimActive = 0;
+        sUseLocalizedFont = 0;
+        ResetFaces();
+        InitTalk(0x80, 2, 0);
+        StartTalk(1, 1, narrowBubble);
+        for (f = 0; f < 40; f++)
+            StepFrame(0);
+        CHECK(sTalkState->speakingWidth == 6);
+        EndTalk();
+
+        sFillRectCalls = 0;
+        sMaxFillRectWidth = 0;
+        sFillRectRowOverflow = 0;
+        memset(gBG0TilemapBuffer, 0x5A, sizeof(gBG0TilemapBuffer));
+        InitTalk(0x80, 2, 0);
+        StartTalkExt(8, 8, wideNoBubble, NULL);
+        SetTalkFlag(TALK_FLAG_NOBUBBLE);
+        for (f = 0; f < 100; f++)
+            StepFrame(0);
+        CHECK(sFillRectCalls >= 1);
+        CHECK(sFillRectRowOverflow == 0);
+        CHECK(sMaxFillRectWidth == 23);
+        /* Row yText+4+1 = 13 column 0 must not be clobbered by inclusive row spill. */
+        CHECK(gBG0TilemapBuffer[13 * 32 + 0] == 0x5A5A);
     }
 }
 #endif

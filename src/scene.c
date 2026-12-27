@@ -598,10 +598,13 @@ static s8 RewindForBanimFaceReload(ProcPtr proc)
 #define TALK_FLAG_RECALC_WIDTH_CLAMPED (1 << 9)
 
 static int GetDisplayedTalkTextClearWidth(void) {
-    int width = (sTalkState->speakingWidth > 2)
+    int hasDisplayedBubble = (!CheckTalkFlag(TALK_FLAG_NOBUBBLE)
+        && sTalkState->speakingFaceSlot != (s8)0xff
+        && sTalkState->speakingWidth > 2);
+    int width = hasDisplayedBubble
         ? (int)sTalkState->speakingWidth - 2
         : (int)sTalkState->activeWidth - 2;
-    int maxCols = 32 - (int)sTalkState->xText;
+    int maxCols = 31 - (int)sTalkState->xText;
 
     if (width < 0) {
         width = 0;
