@@ -56,6 +56,28 @@ class MapQualityLintTests(unittest.TestCase):
             any(f.x == 1 and f.y == 10 and f.metatile == 1020 for f in rep02_vanilla.final_findings),
             f"Vanilla fe8_map_rules.json must reject Grado TC5 metatile 1020: {rep02_vanilla.final_findings}",
         )
+        # CLI --grado-all auto-selects Restoration of Grado's project ruleset and passes all 22 maps,
+        # while standalone CLI check on CH02 without --grado-all / --rules stays on vanilla fe8_map_rules.json.
+        cp_grado = subprocess.run(
+            [sys.executable, "-m", "scripts.assets.map_lint", "--grado-all", "--check", "--json"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cp_grado.returncode, 0, cp_grado.stderr + cp_grado.stdout)
+        grado_payload = json.loads(cp_grado.stdout)
+        self.assertEqual(Path(grado_payload["rules_path"]).resolve(), self.grado_rules_path.resolve())
+        self.assertEqual(grado_payload["summary"]["maps_checked"], 22)
+        self.assertEqual(grado_payload["summary"]["final_errors"], 0)
+        cp_standalone = subprocess.run(
+            [sys.executable, "-m", "scripts.assets.map_lint", str(ch02), "--check"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cp_standalone.returncode, 1, "Standalone CLI must default to vanilla fe8_map_rules.json")
         self.assertEqual(
             [f for f in rep_van2.final_findings if f.rule_id == "subtile-edge-compatibility"],
             [],
