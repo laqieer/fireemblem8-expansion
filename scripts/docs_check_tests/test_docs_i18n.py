@@ -53,6 +53,13 @@ def _build_valid_fixture_repo(root: str) -> None:
     _git(root, "config", "user.name", "Test")
 
     _write(root, "Makefile", ".PHONY: all clean\nall:\n\t@true\nclean:\n\t@true\n")
+    os.makedirs(os.path.join(root, "preview"), exist_ok=True)
+    with open(os.path.join(root, "preview/social-preview.png"), "wb") as img_fh:
+        img_fh.write(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
 
     manifest = {
         "schema_version": 1,
@@ -157,6 +164,7 @@ def _build_valid_fixture_repo(root: str) -> None:
             },
         },
         "english_only_suffix": {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"},
+        "social_preview_image": "preview/social-preview.png",
         "template_doc": "docs/guide.md",
         "template_command": "gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone",
         "quickstart_command": "./scripts/quickstart.sh",
@@ -199,6 +207,7 @@ def _build_valid_fixture_repo(root: str) -> None:
         "home_copy": {
             "en": {
                 "title": "FE8",
+                "banner_alt": "FE8 Expansion Banner",
                 "welcome": "Welcome to [`repo`]({repo_url}).",
                 "policy": "Policy text.",
                 "grado_heading": "Grado",
@@ -224,6 +233,7 @@ def _build_valid_fixture_repo(root: str) -> None:
             },
             "ja": {
                 "title": "FE8",
+                "banner_alt": "FE8 拡張バナー",
                 "welcome": "[`repo`]({repo_url}) へようこそ。",
                 "policy": "方針テキスト。",
                 "grado_heading": "グラド",
@@ -249,6 +259,7 @@ def _build_valid_fixture_repo(root: str) -> None:
             },
             "zh-Hans": {
                 "title": "FE8",
+                "banner_alt": "FE8 扩展横幅",
                 "welcome": "欢迎访问 [`repo`]({repo_url})。",
                 "policy": "策略说明。",
                 "grado_heading": "古拉德",
@@ -396,6 +407,11 @@ class MultilingualDocsRealRepoTests(unittest.TestCase):
         self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["Home.md"])
         self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["Home-JA.md"])
         self.assertIn("https://github.com/laqieer/fireemblem8-expansion/generate", pages["Home-ZH.md"])
+        expected_banner_url = "https://github.com/laqieer/fireemblem8-expansion/raw/master/preview/social-preview.png"
+        for home_fn in ("Home.md", "Home-JA.md", "Home-ZH.md"):
+            self.assertIn(f"]({expected_banner_url})", pages[home_fn])
+        for readme_fn in ("README.md", "README.ja.md", "README.zh-Hans.md"):
+            self.assertIn("](preview/social-preview.png)", _read(REAL_REPO_ROOT, readme_fn))
         self.assertIn("blob/master/docs/quickstart.md", pages["Home.md"])
         self.assertIn("gh repo create my-fe8-project --template laqieer/fireemblem8-expansion", pages["Home.md"])
         self.assertIn("gh repo create my-fe8-project --template laqieer/fireemblem8-expansion", pages["Home-JA.md"])
@@ -1222,6 +1238,87 @@ class MultilingualDocsMutationTests(unittest.TestCase):
         self.assertTrue(
             any("English document leaks unexpected CJK" in f.message for f in self._run_check()),
         )
+
+    def test_social_preview_banner_enforces_readme_and_wiki_portal_contracts(self) -> None:
+        orig = _read_json(self.root, docs_i18n.WIKI_PORTAL_PATH)
+
+        # 1. Missing social_preview_image key or missing target file on disk fails closed.
+        mut_missing_key = json.loads(json.dumps(orig))
+        del mut_missing_key["social_preview_image"]
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_missing_key, indent=2) + "\n")
+        self.assertTrue(
+            any("social_preview_image" in f.message for f in self._run_check()),
+        )
+
+        mut_missing_file = json.loads(json.dumps(orig))
+        mut_missing_file["social_preview_image"] = "preview/does-not-exist.png"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_missing_file, indent=2) + "\n")
+        self.assertTrue(
+            any("links to missing repo file 'preview/does-not-exist.png'" in f.message for f in self._run_check()),
+        )
+
+        # 2. Traversal, non-image extension, or query/fragment in social_preview_image fails closed.
+        for bad_img in ("../escape.png", "/abs/banner.png", "docs/guide.md", "preview/social-preview.png?raw=1"):
+            mut_bad = json.loads(json.dumps(orig))
+            mut_bad["social_preview_image"] = bad_img
+            _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_bad, indent=2) + "\n")
+            self.assertTrue(
+                any("must be a normalized repo-relative image path" in f.message for f in self._run_check()),
+                bad_img,
+            )
+
+        # 3. Bracket/newline injection or English CJK leakage in banner_alt fails closed.
+        for bad_alt in ("Broken [alt]", "Line1\nLine2"):
+            mut_alt = json.loads(json.dumps(orig))
+            mut_alt["home_copy"]["en"]["banner_alt"] = bad_alt
+            _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_alt, indent=2) + "\n")
+            self.assertTrue(
+                any("banner_alt must be a single-line non-empty string" in f.message for f in self._run_check()),
+                bad_alt,
+            )
+
+        mut_alt_cjk = json.loads(json.dumps(orig))
+        mut_alt_cjk["home_copy"]["en"]["banner_alt"] = "FE8 バナー"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_alt_cjk, indent=2) + "\n")
+        self.assertTrue(
+            any("English document leaks unexpected CJK" in f.message for f in self._run_check()),
+        )
+
+        # Restore valid portal and verify README image-link trilingual parity fails if one locale omits banner.
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(orig, indent=2) + "\n")
+        _write(
+            self.root,
+            "README.md",
+            _read(self.root, "README.md").replace(
+                "🌐 **English** | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md)\n\n",
+                "🌐 **English** | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md)\n\n"
+                "![Banner](preview/social-preview.png)\n\n",
+            ),
+        )
+        _write(
+            self.root,
+            "README.zh-Hans.md",
+            _read(self.root, "README.zh-Hans.md").replace(
+                "🌐 [English](README.md) | [日本語](README.ja.md) | **简体中文**\n\n",
+                "🌐 [English](README.md) | [日本語](README.ja.md) | **简体中文**\n\n"
+                "![横幅](preview/social-preview.png)\n\n",
+            ),
+        )
+        readme_findings = self._run_check()
+        self.assertTrue(
+            any(f.file == "README.ja.md" and "internal link targets" in f.message for f in readme_findings),
+            readme_findings,
+        )
+        _write(
+            self.root,
+            "README.ja.md",
+            _read(self.root, "README.ja.md").replace(
+                "🌐 [English](README.md) | **日本語** | [简体中文](README.zh-Hans.md)\n\n",
+                "🌐 [English](README.md) | **日本語** | [简体中文](README.zh-Hans.md)\n\n"
+                "![バナー](preview/social-preview.png)\n\n",
+            ),
+        )
+        self.assertEqual(self._run_check(), [])
 
 
 if __name__ == "__main__":

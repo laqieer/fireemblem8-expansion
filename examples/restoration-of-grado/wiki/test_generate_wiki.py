@@ -191,6 +191,8 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             for proj in portal["projects_list"]:
                 if proj.get("source_doc"):
                     needed_paths.add(proj["source_doc"])
+            if portal.get("social_preview_image"):
+                needed_paths.add(portal["social_preview_image"])
             for rel in needed_paths:
                 dst = fake_root / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)

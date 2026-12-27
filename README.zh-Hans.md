@@ -4,6 +4,8 @@
 
 [![Build CI](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml/badge.svg)](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml)
 
+![Fire Emblem 8 Expansion — 现代 GCC/AAPCS 引擎与扩展开发框架](preview/social-preview.png)
+
 基于现代 `arm-none-eabi` GCC/AAPCS 工具链构建与发布的
 **《火焰之纹章：圣魔之光石》(GBA) 扩展开发框架**。本仓库已配置为
 **GitHub 模板仓库（Template Repository）**，便于你直接以干净的提交历史

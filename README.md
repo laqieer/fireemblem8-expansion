@@ -4,6 +4,8 @@
 
 [![Build CI](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml/badge.svg)](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml)
 
+![Fire Emblem 8 Expansion — Modern GCC/AAPCS Engine & Expansion Framework](preview/social-preview.png)
+
 A **Fire Emblem: The Sacred Stones (GBA) expansion framework**, built and
 released with a modern `arm-none-eabi` GCC/AAPCS toolchain. This repository is
 set up as a **GitHub template repository** so you can start your own ROM-hack

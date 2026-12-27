@@ -186,7 +186,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/Banim_AnimScr_Decompilation_Report.md | laqieer | historical | Battle-animation script decompilation report
 - docs/Banim_TSA_Preservation_Report.md | laqieer | historical | Battle-animation TSA preservation report
 - githooks/README.md | laqieer | subsystem-reference | Local git-hook build/shiftability gates
-- preview/README.md | laqieer | subsystem-reference | TSA preview-image generation, preview-only, not part of the ROM build
+- preview/README.md | laqieer | subsystem-reference | Repository social-preview banner and TSA preview images (preview-only, not part of the ROM build)
 - reports/baseline/README.md | laqieer | subsystem-reference | baseline.json machine-readable matching-build evidence contract
 - reports/modernize/inventory.md | laqieer | generated | Auto-generated modern-compiler blocker inventory (scripts/modernize/audit.py)
 - reports/blob_extraction_classification.md | laqieer | generated | Auto-generated blob extraction classification (scripts/classify_blob.py)

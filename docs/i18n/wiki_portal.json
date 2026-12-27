@@ -94,6 +94,7 @@
     "ja": "（英語）",
     "zh-Hans": "（英文）"
   },
+  "social_preview_image": "preview/social-preview.png",
   "template_doc": "docs/quickstart.md",
   "template_command": "gh repo create my-fe8-project --template laqieer/fireemblem8-expansion --public --clone\ncd my-fe8-project\ngit submodule update --init --recursive\n./scripts/quickstart.sh",
   "quickstart_command": "./scripts/quickstart.sh",
@@ -403,6 +404,7 @@
   "home_copy": {
     "en": {
       "title": "Fire Emblem 8 Expansion",
+      "banner_alt": "Fire Emblem 8 Expansion — Modern GCC/AAPCS Engine & Expansion Framework",
       "welcome": "Welcome to the project wiki for [`fireemblem8-expansion`]({repo_url}), a **GitHub template repository** and modern GCC/AAPCS framework for building your own Fire Emblem: The Sacred Stones expansion projects.",
       "policy": "**Documentation policy:** for the core framework, the versioned Markdown files in the repository (`docs/`, `docs/ja/`, `docs/zh-Hans/`) remain the authoritative technical documentation and are checked by CI across **English**, **Japanese**, and **Simplified Chinese**. For the playable example campaign (**Restoration of Grado**), this wiki also hosts complete trilingual player walkthroughs and game data generated directly from the repository's live game sources.",
       "grado_heading": "Example Project Player Wiki — Restoration of Grado",
@@ -428,6 +430,7 @@
     },
     "ja": {
       "title": "Fire Emblem 8 Expansion",
+      "banner_alt": "Fire Emblem 8 Expansion — モダン GCC/AAPCS エンジン＆拡張フレームワーク",
       "welcome": "[`fireemblem8-expansion`]({repo_url}) のプロジェクト Wiki へようこそ。現代的な GCC/AAPCS ツールチェインで独自の『ファイアーエムブレム 聖魔の光石』拡張プロジェクトを構築するための **GitHub テンプレートリポジトリ**兼フレームワークです。",
       "policy": "**ドキュメント方針:** コアフレームワークの権威ある技術ドキュメントはリポジトリ内のバージョン管理された Markdown ファイル（`docs/`・`docs/ja/`・`docs/zh-Hans/`）であり、CI により**英語・日本語・簡体字中国語**の同期整合性が検証されます。同梱のプレイアブル作品（**『グラド復興記』 / Restoration of Grado**）については、リポジトリのソースデータから直接生成された3言語完全攻略＆データベース Wiki も公開しています。",
       "grado_heading": "サンプル作品プレイヤー Wiki — 『グラド復興記』(Restoration of Grado)",
@@ -453,6 +456,7 @@
     },
     "zh-Hans": {
       "title": "Fire Emblem 8 Expansion",
+      "banner_alt": "Fire Emblem 8 Expansion — 现代 GCC/AAPCS 引擎与扩展开发框架",
       "welcome": "欢迎访问 [`fireemblem8-expansion`]({repo_url}) 项目 Wiki。这是一个 **GitHub 模板仓库**与现代 GCC/AAPCS 开发框架，可用于构建你自己的《火焰之纹章：圣魔之光石》扩展作品。",
       "policy": "**文档策略：** 对于核心框架，仓库中受版本控制的 Markdown 文件（`docs/`、`docs/ja/`、`docs/zh-Hans/`）始终是权威技术文档，并由 CI 强制校验**英文、日文与简体中文**内容同步。对于内置可游玩示例战役（**《古拉德复兴录》 / Restoration of Grado**），本 Wiki 同时托管直接从仓库源码数据生成的完整三语玩家攻略与资料库。",
       "grado_heading": "示例作品玩家 Wiki — 《古拉德复兴录》(Restoration of Grado)",

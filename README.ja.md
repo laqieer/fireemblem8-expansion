@@ -4,6 +4,8 @@
 
 [![Build CI](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml/badge.svg)](https://github.com/laqieer/fireemblem8-expansion/actions/workflows/build.yml)
 
+![Fire Emblem 8 Expansion — モダン GCC/AAPCS エンジン＆拡張フレームワーク](preview/social-preview.png)
+
 モダンな `arm-none-eabi` GCC/AAPCS ツールチェインで構築・リリースされる
 **『ファイアーエムブレム 聖魔の光石』(GBA) 拡張フレームワーク**です。
 このリポジトリは **GitHub テンプレートリポジトリ**として設定されており、

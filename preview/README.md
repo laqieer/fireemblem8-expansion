@@ -1,4 +1,9 @@
-# TSA previews (preview-only, NOT part of the ROM build)
+# Repository & TSA previews (preview-only, NOT part of the ROM build)
+
+- `preview/social-preview.png` — 1280×640 repository social preview banner embedded
+  at the top of `README.md`, `README.ja.md`, `README.zh-Hans.md`, and the trilingual
+  GitHub Wiki Home pages (`docs/i18n/wiki_portal.json`). Downstream template
+  repositories can replace this file with their own project banner.
 
 `preview/tsa/**/*.png` are rendered previews of the game's TSA / tilemap data
 (`graphics/**/*.tsa.bin` headered and `*.map.bin` headerless), so the arrangements
