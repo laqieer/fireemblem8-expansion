@@ -1,0 +1,26 @@
+{
+  "font": {
+    "byte_length": 1620798,
+    "commit": "59e79de047d344c7675944424e56bb9a1ab5503c",
+    "embedded_copyright": "Copyright (C) 2015-2021 Num Kadoma, 2022-2024 diaowinner, 2024 farter, ChenhaoNeko, ItMarki",
+    "em_ascent": 10,
+    "em_descent": 2,
+    "family": "MuzaiPixel",
+    "format": "BitsNPicas-kbitx-xml-v1",
+    "license_id": "OFL-1.1",
+    "repository": "https://github.com/DWNfonts/MuzaiPixel",
+    "sha256": "a0c3e472657c7c987475a70476b3a169cdc427894196bc18598bba3e91bb5b55",
+    "source_url": "https://raw.githubusercontent.com/DWNfonts/MuzaiPixel/59e79de047d344c7675944424e56bb9a1ab5503c/MuzaiPixel.kbitx",
+    "staging_path": "build/tmp/cjk-fonts/MuzaiPixel.kbitx",
+    "version": "Lifelong Term Support (2.0.20241013)"
+  },
+  "license": {
+    "byte_count": 4467,
+    "license_id": "OFL-1.1",
+    "path": "fonts/muzaipixel/licenses/MuzaiPixel-OFL-1.1.txt",
+    "sha256": "cc482aac0176398913f63f115e296db6535a75cb467db3972fde3a7b8f5d192a",
+    "source_url": "https://raw.githubusercontent.com/DWNfonts/MuzaiPixel/59e79de047d344c7675944424e56bb9a1ab5503c/LICENSE.md"
+  },
+  "normal_build_dependency": "committed compact 2bpp override subsets only; no network, .NET, or system font lookup",
+  "schema_version": 1
+}

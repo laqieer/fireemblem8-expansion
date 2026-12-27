@@ -628,6 +628,7 @@ FE8_CFG_PSEUDO_LOCALE
 FE8_CFG_BGM_CONTINUATION_POLICY
 FE8_AUTOTOOLS_DEFAULT_GOAL
 FE8_CFG_MODERN_CONFIG
+FE8_CFG_MUZAIPIXEL_FALLBACK
 FE8_CFG_UNIT_STAT_DEBUG_MENU
 FE8_CFG_EZFLASH_OMEGA
 FE8_CFG_FLASHCART_SAFE_HEADER
@@ -709,6 +710,7 @@ enable_disable_autosave
 enable_flashcart_safe_header
 enable_ezflash_omega
 enable_unit_stat_debug_menu
+enable_muzaipixel_fallback
 with_bgm_continuation_policy
 enable_pseudo_locale
 with_enabled_locales
@@ -1378,6 +1380,9 @@ Optional Features:
   --enable-unit-stat-debug-menu
                           enable map-phase in-RAM unit stat balance debug menu
                           for Blue/Red/Green/4P units
+  --disable-muzaipixel-fallback
+                          use FEBuilderGBA Noto fallback instead of default
+                          MuzaiPixel for FEHRR-missing CJK glyphs
   --enable-pseudo-locale  enable qps-ploc (also include it in
                           --with-enabled-locales)
 
@@ -2213,6 +2218,22 @@ else $as_nop
 fi
 
 
+# Check whether --enable-muzaipixel-fallback was given.
+if test ${enable_muzaipixel_fallback+y}
+then :
+  enableval=$enable_muzaipixel_fallback; case $enableval in #(
+  yes) :
+    fe8_muzaipixel_fallback=1 ;; #(
+  no) :
+    fe8_muzaipixel_fallback=0 ;; #(
+  *) :
+    as_fn_error $? "--enable-muzaipixel-fallback accepts only yes or no" "$LINENO" 5 ;;
+esac
+else $as_nop
+  fe8_muzaipixel_fallback=
+fi
+
+
 
 # Check whether --with-bgm-continuation-policy was given.
 if test ${with_bgm_continuation_policy+y}
@@ -2442,6 +2463,13 @@ FE8_AUTOTOOLS_UNIT_STAT_DEBUG_MENU_EXPLICIT := 1"
 else $as_nop
   FE8_CFG_UNIT_STAT_DEBUG_MENU=
 fi
+if test -n "$fe8_muzaipixel_fallback"
+then :
+  FE8_CFG_MUZAIPIXEL_FALLBACK="EXPANSION_MUZAIPIXEL_FALLBACK := $fe8_muzaipixel_fallback
+FE8_AUTOTOOLS_MUZAIPIXEL_FALLBACK_EXPLICIT := 1"
+else $as_nop
+  FE8_CFG_MUZAIPIXEL_FALLBACK=
+fi
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 if test -n "$fe8_bgm_continuation_policy"
@@ -2582,6 +2610,7 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --flashcart-safe-header "$fe8_flashcart_safe_header" \
     --ezflash-omega "$fe8_ezflash_omega" \
     --unit-stat-debug-menu "$fe8_unit_stat_debug_menu" \
+    --muzaipixel-fallback "$fe8_muzaipixel_fallback" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

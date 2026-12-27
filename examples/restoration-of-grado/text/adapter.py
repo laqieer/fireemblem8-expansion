@@ -487,6 +487,20 @@ def _load_grado_system_font_metrics(
         for i, (cp, w) in enumerate(zip(cps, w_raw)):
             rows = struct.unpack_from("<16I", tile_raw, i * 64)
             loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
+        from scripts.fonttools.muzaipixel import (
+            default_muzaipixel_fallback_enabled,
+            load_muzaipixel_override_blobs,
+        )
+        if default_muzaipixel_fallback_enabled(repo_root):
+            override = load_muzaipixel_override_blobs(repo_root, target="grado").get(
+                f"{locale}.system"
+            )
+            if override is not None:
+                m_cp_raw, m_w_raw, m_tile_raw = override
+                m_cps = struct.unpack(f"<{len(m_w_raw)}I", m_cp_raw)
+                for i, (cp, w) in enumerate(zip(m_cps, m_w_raw)):
+                    rows = struct.unpack_from("<16I", m_tile_raw, i * 64)
+                    loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
         cjk_metrics[locale] = loc_map
     return ascii_metrics, cjk_metrics
 
@@ -659,6 +673,20 @@ def _load_grado_talk_font_metrics(
         for i, (cp, w) in enumerate(zip(cps, w_raw)):
             rows = struct.unpack_from("<16I", tile_raw, i * 64)
             loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
+        from scripts.fonttools.muzaipixel import (
+            default_muzaipixel_fallback_enabled,
+            load_muzaipixel_override_blobs,
+        )
+        if default_muzaipixel_fallback_enabled(repo_root):
+            override = load_muzaipixel_override_blobs(repo_root, target="grado").get(
+                f"{locale}.talk"
+            )
+            if override is not None:
+                m_cp_raw, m_w_raw, m_tile_raw = override
+                m_cps = struct.unpack(f"<{len(m_w_raw)}I", m_cp_raw)
+                for i, (cp, w) in enumerate(zip(m_cps, m_w_raw)):
+                    rows = struct.unpack_from("<16I", m_tile_raw, i * 64)
+                    loc_map[cp] = (int(w), _glyph_2bpp_ink_right_px(rows))
         cjk_metrics[locale] = loc_map
     return ascii_metrics, cjk_metrics
 

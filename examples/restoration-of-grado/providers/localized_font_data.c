@@ -143,3 +143,7 @@ const u32 gLocalizedFontZhHansTalkGlyphCount =
         / sizeof(gLocalizedFontZhHansTalkWidths[0]);
 
 #endif
+
+#if defined(MODERN) && FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+#include "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h"
+#endif

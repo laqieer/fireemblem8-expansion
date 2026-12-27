@@ -347,13 +347,28 @@ def _load_width_tables(repo_root: pathlib.Path) -> tuple[dict[str, dict[int, int
         "system": dict(load_width_metrics(en_root, locale="en", style="system").ascii_widths),
         "talk": dict(load_width_metrics(en_root, locale="en", style="talk").ascii_widths),
     }
+    from scripts.fonttools.muzaipixel import (
+        default_muzaipixel_fallback_enabled,
+        load_muzaipixel_override_blobs,
+    )
+    muzai_blobs = (
+        load_muzaipixel_override_blobs(cjk_root, target="grado")
+        if default_muzaipixel_fallback_enabled(cjk_root)
+        else {}
+    )
     cjk_w: dict[tuple[str, str], dict[int, int]] = {}
     for loc in ("ja", "zh-Hans"):
         for st in ("system", "talk"):
             cp_raw = (cjk_root / f"graphics/fonts/grado/{loc}.{st}.codepoints.u32le").read_bytes()
             w_raw = (cjk_root / f"graphics/fonts/grado/{loc}.{st}.widths.u8").read_bytes()
             cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
-            cjk_w[(loc, st)] = {cp: int(w) for cp, w in zip(cps, w_raw)}
+            w_map = {cp: int(w) for cp, w in zip(cps, w_raw)}
+            override = muzai_blobs.get(f"{loc}.{st}")
+            if override is not None:
+                m_cp, m_w, _m_bm = override
+                m_scalars = struct.unpack(f"<{len(m_w)}I", m_cp)
+                w_map.update({cp: int(w) for cp, w in zip(m_scalars, m_w)})
+            cjk_w[(loc, st)] = w_map
     return en_w, cjk_w
 
 

@@ -192,6 +192,7 @@ GCC/AAPCS 发布框架**；原有基于 agbcc 的反编译工作流作为显式�
 | [`../test-cases/flashcart.md`](../test-cases/flashcart.md) | Current | 已索引烧录卡安全与 EZ-FLASH OMEGA 测试步骤（issue #558） |
 | [`../unit_stat_debug_menu.md`](../unit_stat_debug_menu.md) | Current | 按开关启用的地图单位属性调试菜单，支持在 RAM 调整蓝/红/绿/第4势力数值（issue #578） |
 | [`../test-cases/unit-stat-debug-menu.md`](../test-cases/unit-stat-debug-menu.md) | Current | 已索引地图单位属性调试菜单测试步骤 `TC-UNITSTAT-001`（issue #578） |
+| [`../test-cases/muzaipixel-fallback.md`](../test-cases/muzaipixel-fallback.md) | Current | 已索引 MuzaiPixel CJK 缺字回退测试步骤 `TC-FONTS-MUZAIPIXEL-001`（issue #655） |
 | [`../game_localization_catalog.md`](../game_localization_catalog.md) | Current | 全游戏 FE8U 索引 CJK 目录生成、运行时界限与合成链接门禁 |
 | [`../documentation-inventory.md`](../documentation-inventory.md) | Current | 受识别 Markdown 文件精确覆盖清单 |
 | [`../external-link-registry.md`](../external-link-registry.md) | Current | 离线外部 URL 归属与状态覆盖台账 |

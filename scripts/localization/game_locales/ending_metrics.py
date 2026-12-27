@@ -169,7 +169,18 @@ def _cjk_widths(
     if len(codepoint_bytes) != len(width_bytes) * 4:
         raise EndingLayoutError(f"{codepoint_path}: codepoint/width count mismatch")
     codepoints = struct.unpack(f"<{len(width_bytes)}I", codepoint_bytes)
-    return dict(zip(codepoints, width_bytes)), {
+    width_map = dict(zip(codepoints, width_bytes))
+    from scripts.fonttools.muzaipixel import (
+        default_muzaipixel_fallback_enabled,
+        load_muzaipixel_override_blobs,
+    )
+    if default_muzaipixel_fallback_enabled(repo_root):
+        override = load_muzaipixel_override_blobs(repo_root, target="cjk").get(f"{locale}.{style}")
+        if override is not None:
+            m_cp, m_w, _m_bm = override
+            m_scalars = struct.unpack(f"<{len(m_w)}I", m_cp)
+            width_map.update(zip(m_scalars, m_w))
+    return width_map, {
         "codepoints_path": codepoint_path.relative_to(repo_root).as_posix(),
         "codepoints_sha256": _sha256(codepoint_bytes),
         "widths_path": width_path.relative_to(repo_root).as_posix(),

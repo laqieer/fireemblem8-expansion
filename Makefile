@@ -81,12 +81,18 @@ endif
 ifneq ($(or $(strip $(EXPANSION_UNIT_STAT_DEBUG_MENU)),0),0)
 $(error EXPANSION_UNIT_STAT_DEBUG_MENU=$(EXPANSION_UNIT_STAT_DEBUG_MENU) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_UNIT_STAT_DEBUG_MENU=0)
 endif
+ifneq ($(filter command line environment environment override,$(origin EXPANSION_MUZAIPIXEL_FALLBACK))$(FE8_AUTOTOOLS_MUZAIPIXEL_FALLBACK_EXPLICIT),)
+ifneq ($(or $(strip $(EXPANSION_MUZAIPIXEL_FALLBACK)),0),0)
+$(error EXPANSION_MUZAIPIXEL_FALLBACK=$(EXPANSION_MUZAIPIXEL_FALLBACK) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_MUZAIPIXEL_FALLBACK=0)
+endif
+endif
 endif
 
 # A command-line FE8_ITEM_ID_CAP already reaches recipe subprocesses; a value
 # loaded from config.autotools.mk must have identical behavior so every Python
 # generator and the compiler observe one cap.
 export FE8_ITEM_ID_CAP
+export AUTOTOOLS_CONFIG_MK
 
 ifeq ($(UNAME),Darwin)
 	SED := sed -i ''

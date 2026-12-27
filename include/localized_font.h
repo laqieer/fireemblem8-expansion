@@ -35,6 +35,16 @@ extern const u8 gLocalizedFontJaTalkWidths[];
 extern const u8 gLocalizedFontJaTalkBitmaps[];
 extern const u32 gLocalizedFontJaSystemGlyphCount;
 extern const u32 gLocalizedFontJaTalkGlyphCount;
+#if FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+extern const u8 gLocalizedFontJaSystemMuzaiCodepoints[] __attribute__((weak));
+extern const u8 gLocalizedFontJaSystemMuzaiWidths[] __attribute__((weak));
+extern const u8 gLocalizedFontJaSystemMuzaiBitmaps[] __attribute__((weak));
+extern const u8 gLocalizedFontJaTalkMuzaiCodepoints[] __attribute__((weak));
+extern const u8 gLocalizedFontJaTalkMuzaiWidths[] __attribute__((weak));
+extern const u8 gLocalizedFontJaTalkMuzaiBitmaps[] __attribute__((weak));
+extern const u32 gLocalizedFontJaSystemMuzaiGlyphCount __attribute__((weak));
+extern const u32 gLocalizedFontJaTalkMuzaiGlyphCount __attribute__((weak));
+#endif
 #endif
 
 #if (FE8_EXPANSION_ENABLED_LOCALE_MASK & 0x04u) != 0
@@ -46,6 +56,16 @@ extern const u8 gLocalizedFontZhHansTalkWidths[];
 extern const u8 gLocalizedFontZhHansTalkBitmaps[];
 extern const u32 gLocalizedFontZhHansSystemGlyphCount;
 extern const u32 gLocalizedFontZhHansTalkGlyphCount;
+#if FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+extern const u8 gLocalizedFontZhHansSystemMuzaiCodepoints[] __attribute__((weak));
+extern const u8 gLocalizedFontZhHansSystemMuzaiWidths[] __attribute__((weak));
+extern const u8 gLocalizedFontZhHansSystemMuzaiBitmaps[] __attribute__((weak));
+extern const u8 gLocalizedFontZhHansTalkMuzaiCodepoints[] __attribute__((weak));
+extern const u8 gLocalizedFontZhHansTalkMuzaiWidths[] __attribute__((weak));
+extern const u8 gLocalizedFontZhHansTalkMuzaiBitmaps[] __attribute__((weak));
+extern const u32 gLocalizedFontZhHansSystemMuzaiGlyphCount __attribute__((weak));
+extern const u32 gLocalizedFontZhHansTalkMuzaiGlyphCount __attribute__((weak));
+#endif
 #endif
 
 #if (FE8_EXPANSION_ENABLED_LOCALE_MASK & 0x78u) != 0

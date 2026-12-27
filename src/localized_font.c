@@ -22,12 +22,118 @@ struct LocalizedFontDescriptor
 static EWRAM_DATA u16 sLocalizedFontMissingGlyphCount;
 static EWRAM_DATA u32 sLocalizedFontLastMissingScalar;
 
+#if FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+static bool8 LocalizedFont_FillMuzaiDescriptor(
+    const u32 *countPtr,
+    const u8 *codepoints,
+    const u8 *widths,
+    const u8 *bitmaps,
+    struct LocalizedFontDescriptor *out)
+{
+    if (countPtr == 0 || codepoints == 0 || widths == 0 || bitmaps == 0)
+        return FALSE;
+    if (*countPtr == 0)
+        return FALSE;
+    out->glyphCount = *countPtr;
+    out->codepoints = codepoints;
+    out->widths = widths;
+    out->bitmaps = bitmaps;
+    return TRUE;
+}
+
+static bool8 LocalizedFont_GetMuzaiDescriptor(
+    ExpansionLocaleId locale,
+    enum LocalizedFontStyle style,
+    struct LocalizedFontDescriptor *out)
+{
+    if (out == 0)
+        return FALSE;
+
+#if (FE8_EXPANSION_ENABLED_LOCALE_MASK & 0x02u) != 0
+    if (locale == EXPANSION_LOCALE_JA)
+    {
+        if (style == LOCALIZED_FONT_STYLE_SYSTEM)
+            return LocalizedFont_FillMuzaiDescriptor(
+                &gLocalizedFontJaSystemMuzaiGlyphCount,
+                gLocalizedFontJaSystemMuzaiCodepoints,
+                gLocalizedFontJaSystemMuzaiWidths,
+                gLocalizedFontJaSystemMuzaiBitmaps,
+                out);
+        if (style == LOCALIZED_FONT_STYLE_TALK)
+            return LocalizedFont_FillMuzaiDescriptor(
+                &gLocalizedFontJaTalkMuzaiGlyphCount,
+                gLocalizedFontJaTalkMuzaiCodepoints,
+                gLocalizedFontJaTalkMuzaiWidths,
+                gLocalizedFontJaTalkMuzaiBitmaps,
+                out);
+        return FALSE;
+    }
+#endif
+
+#if (FE8_EXPANSION_ENABLED_LOCALE_MASK & 0x04u) != 0
+    if (locale == EXPANSION_LOCALE_ZH_HANS)
+    {
+        if (style == LOCALIZED_FONT_STYLE_SYSTEM)
+            return LocalizedFont_FillMuzaiDescriptor(
+                &gLocalizedFontZhHansSystemMuzaiGlyphCount,
+                gLocalizedFontZhHansSystemMuzaiCodepoints,
+                gLocalizedFontZhHansSystemMuzaiWidths,
+                gLocalizedFontZhHansSystemMuzaiBitmaps,
+                out);
+        if (style == LOCALIZED_FONT_STYLE_TALK)
+            return LocalizedFont_FillMuzaiDescriptor(
+                &gLocalizedFontZhHansTalkMuzaiGlyphCount,
+                gLocalizedFontZhHansTalkMuzaiCodepoints,
+                gLocalizedFontZhHansTalkMuzaiWidths,
+                gLocalizedFontZhHansTalkMuzaiBitmaps,
+                out);
+        return FALSE;
+    }
+#endif
+
+    return FALSE;
+}
+#endif /* FE8_EXPANSION_MUZAIPIXEL_FALLBACK */
+
 static u32 LocalizedFont_ReadScalar(const u8 *data)
 {
     return (u32)data[0]
         | ((u32)data[1] << 8)
         | ((u32)data[2] << 16)
         | ((u32)data[3] << 24);
+}
+
+static bool8 LocalizedFont_BinarySearch(
+    const struct LocalizedFontDescriptor *descriptor,
+    u32 scalar,
+    struct LocalizedFontGlyph *out)
+{
+    u32 low;
+    u32 high;
+    u32 middle;
+    u32 candidate;
+
+    low = 0;
+    high = descriptor->glyphCount;
+    while (low < high)
+    {
+        middle = low + (high - low) / 2;
+        candidate = LocalizedFont_ReadScalar(descriptor->codepoints + middle * 4);
+        if (candidate < scalar)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+
+    if (low >= descriptor->glyphCount)
+        return FALSE;
+    if (LocalizedFont_ReadScalar(descriptor->codepoints + low * 4) != scalar)
+        return FALSE;
+
+    out->bitmap = descriptor->bitmaps + low * LOCALIZED_FONT_BITMAP_STRIDE;
+    out->scalar = scalar;
+    out->width = descriptor->widths[low];
+    return TRUE;
 }
 
 static bool8 LocalizedFont_GetDescriptor(
@@ -140,10 +246,6 @@ bool8 LocalizedFont_Lookup(
     struct LocalizedFontGlyph *out)
 {
     struct LocalizedFontDescriptor descriptor;
-    u32 low;
-    u32 high;
-    u32 middle;
-    u32 candidate;
 
     if (out == 0 || !LocalizedFont_IsLocale(locale))
         return FALSE;
@@ -167,30 +269,17 @@ bool8 LocalizedFont_Lookup(
     if (scalar < 0x80)
         return FALSE;
 
+#if FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+    if (LocalizedFont_GetMuzaiDescriptor(locale, style, &descriptor)
+        && descriptor.glyphCount > 0
+        && LocalizedFont_BinarySearch(&descriptor, scalar, out))
+        return TRUE;
+#endif
+
     if (!LocalizedFont_GetDescriptor(locale, style, &descriptor))
         return FALSE;
 
-    low = 0;
-    high = descriptor.glyphCount;
-    while (low < high)
-    {
-        middle = low + (high - low) / 2;
-        candidate = LocalizedFont_ReadScalar(descriptor.codepoints + middle * 4);
-        if (candidate < scalar)
-            low = middle + 1;
-        else
-            high = middle;
-    }
-
-    if (low >= descriptor.glyphCount)
-        return FALSE;
-    if (LocalizedFont_ReadScalar(descriptor.codepoints + low * 4) != scalar)
-        return FALSE;
-
-    out->bitmap = descriptor.bitmaps + low * LOCALIZED_FONT_BITMAP_STRIDE;
-    out->scalar = scalar;
-    out->width = descriptor.widths[low];
-    return TRUE;
+    return LocalizedFont_BinarySearch(&descriptor, scalar, out);
 }
 
 void LocalizedFont_RecordMissing(u32 scalar)
