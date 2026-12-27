@@ -614,6 +614,85 @@ int main(void)
         res_off = qualify.check_native_render_probe(ROOT, custom_records=rec_21, muzaipixel_fallback=False)
         self.assertEqual(res_off["probed_records"], 1)
 
+        # Autoconf regression (no EXPANSION_MUZAIPIXEL_FALLBACK env override):
+        # 1) Out-of-tree ./configure --disable-muzaipixel-fallback honored by standalone tools and Make recipes.
+        # 2) In-tree config.autotools.mk with inline '#' comment overrides config.mk '?= 1'.
+        # 3) Empty/malformed assignment fails closed without crossing newlines.
+        from scripts.fonttools.muzaipixel import default_muzaipixel_fallback_enabled
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            bdir = troot / "oot-build"
+            bdir.mkdir()
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("EXPANSION_MUZAIPIXEL_FALLBACK", "AUTOTOOLS_CONFIG_MK", "AUTOTOOLS_BUILD_DIR")
+            }
+            cfg_res = subprocess.run(
+                [str(ROOT / "configure"), "--disable-muzaipixel-fallback"],
+                cwd=bdir,
+                env=clean_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cfg_res.returncode, 0, cfg_res.stdout + cfg_res.stderr)
+
+            # Standalone Python run from out-of-tree build dir without env override sees disabled (8px).
+            py_oot = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import importlib.util, pathlib, sys; "
+                    f"root = pathlib.Path({str(ROOT)!r}); sys.path.insert(0, str(root)); "
+                    "from scripts.fonttools.muzaipixel import default_muzaipixel_fallback_enabled; "
+                    "spec = importlib.util.spec_from_file_location('a', root / 'examples/restoration-of-grado/text/adapter.py'); "
+                    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                    "_, talk = m._load_grado_talk_font_metrics(root); "
+                    "print(default_muzaipixel_fallback_enabled(root), talk['ja'][0x5FBD][0])",
+                ],
+                cwd=bdir,
+                env=clean_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(py_oot.returncode, 0, py_oot.stdout + py_oot.stderr)
+            self.assertEqual(py_oot.stdout.strip(), "False 8")
+
+            # Make recipe invoked through generated out-of-tree GNUmakefile propagates AUTOTOOLS_CONFIG_MK/flag.
+            mk_oot = subprocess.run(
+                ["make", "--no-print-directory", "game-localization-width-check", "FE8_PROJECT=default"],
+                cwd=bdir,
+                env=clean_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(mk_oot.returncode, 0, mk_oot.stdout + mk_oot.stderr)
+
+            # In-tree config.autotools.mk with inline '#' comment overrides config.mk '?= 1'.
+            in_tree = troot / "in-tree"
+            in_tree.mkdir()
+            (in_tree / "config.mk").write_text("EXPANSION_MUZAIPIXEL_FALLBACK ?= 1\n", encoding="utf-8")
+            (in_tree / "config.autotools.mk").write_text(
+                "EXPANSION_MUZAIPIXEL_FALLBACK := 0# disable via configure\n",
+                encoding="utf-8",
+            )
+            old_mz = os.environ.pop("EXPANSION_MUZAIPIXEL_FALLBACK", None)
+            old_ac = os.environ.pop("AUTOTOOLS_CONFIG_MK", None)
+            try:
+                self.assertFalse(default_muzaipixel_fallback_enabled(in_tree))
+                (in_tree / "config.autotools.mk").write_text(
+                    "EXPANSION_MUZAIPIXEL_FALLBACK :=\nOTHER_VAR := 1\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(MuzaiPixelError, "must be 0 or 1"):
+                    default_muzaipixel_fallback_enabled(in_tree)
+            finally:
+                if old_mz is not None:
+                    os.environ["EXPANSION_MUZAIPIXEL_FALLBACK"] = old_mz
+                if old_ac is not None:
+                    os.environ["AUTOTOOLS_CONFIG_MK"] = old_ac
+
 
 if __name__ == "__main__":
     unittest.main()

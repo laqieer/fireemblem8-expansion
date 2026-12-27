@@ -16,7 +16,7 @@ GAME_LOCALIZATION_NO_TRANSLATION_PROJECT := $(if $(and \
 	$(filter-out default,$(FE8_PROJECT)),$(strip $(FE8_PROJECT_OUTPUT_DIR))),\
 	$(if $(strip $(GAME_LOCALIZATION_ENABLED_LOCALES) $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),,1))
 PYTHON3 ?= python3
-PYTEST_ENV := PYTHONDONTWRITEBYTECODE=1
+PYTEST_ENV := PYTHONDONTWRITEBYTECODE=1 EXPANSION_MUZAIPIXEL_FALLBACK="$(EXPANSION_MUZAIPIXEL_FALLBACK)"
 
 .PHONY: game-localization-validate game-localization-generate \
 	game-localization-check game-localization-test game-localization-budget \

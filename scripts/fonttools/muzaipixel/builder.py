@@ -467,9 +467,11 @@ _C_COUNT_DECL_RE = re.compile(
     r"const\s+u32\s+gLocalizedFont([A-Za-z0-9_]+)MuzaiGlyphCount\s*=\s*([^;]+);",
     re.S,
 )
-_CONFIG_MK_FLAG_RE = re.compile(
-    r"^\s*EXPANSION_MUZAIPIXEL_FALLBACK\s*\??:?=\s*(\S+)",
-    re.M,
+_CONFIG_MK_ASSIGN_RE = re.compile(
+    r"^EXPANSION_MUZAIPIXEL_FALLBACK\s*(\?=|::=|:?=)\s*(.*)$"
+)
+_GNUMAKEFILE_SRC_RE = re.compile(
+    r"^AUTOTOOLS_SOURCE_DIR\s*:?=\s*(.+)$"
 )
 _HEX_BYTE_RE = re.compile(r"0x([0-9A-Fa-f]{2})u")
 
@@ -606,27 +608,91 @@ def _render_override_header(
     return "\n".join(h_lines).encode("utf-8")
 
 
+def _parse_make_muzaipixel_flag(path: Path, *, current: str | None = None) -> str | None:
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = _CONFIG_MK_ASSIGN_RE.match(line)
+        if m is None:
+            continue
+        op, rhs = m.group(1), m.group(2).strip()
+        if op == "?=" and current is not None:
+            continue
+        if rhs not in ("0", "1"):
+            raise MuzaiPixelError(
+                f"{path}: EXPANSION_MUZAIPIXEL_FALLBACK must be 0 or 1 (got {rhs!r})"
+            )
+        current = rhs
+    return current
+
+
+def _discover_autotools_config_mk(root: Path | None) -> Path | None:
+    resolved_root = Path(root).resolve() if root is not None else None
+    if "AUTOTOOLS_CONFIG_MK" in os.environ:
+        ac_raw = os.environ["AUTOTOOLS_CONFIG_MK"].strip()
+        if not ac_raw:
+            return None
+        cand = Path(ac_raw)
+        if not cand.is_absolute() and resolved_root is not None:
+            cand = resolved_root / cand
+        return cand if cand.is_file() else None
+    if "AUTOTOOLS_BUILD_DIR" in os.environ:
+        bd_raw = os.environ["AUTOTOOLS_BUILD_DIR"].strip()
+        if bd_raw:
+            bd = Path(bd_raw)
+            if not bd.is_absolute() and resolved_root is not None:
+                bd = resolved_root / bd
+            cand = bd / "config.autotools.mk"
+            if cand.is_file():
+                return cand
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        cwd = None
+    if cwd is not None:
+        for d in (cwd, *cwd.parents):
+            ac_cand = d / "config.autotools.mk"
+            gnumk = d / "GNUmakefile"
+            if not (ac_cand.is_file() and gnumk.is_file()):
+                continue
+            if resolved_root is None:
+                return ac_cand
+            for raw_line in gnumk.read_text(encoding="utf-8").splitlines():
+                line = raw_line.split("#", 1)[0].strip()
+                m = _GNUMAKEFILE_SRC_RE.match(line)
+                if m is not None:
+                    src_dir = Path(m.group(1).strip().strip('"')).resolve()
+                    if src_dir == resolved_root:
+                        return ac_cand
+                    break
+    if resolved_root is not None:
+        in_tree = resolved_root / "config.autotools.mk"
+        if in_tree.is_file():
+            return in_tree
+    return None
+
+
 def default_muzaipixel_fallback_enabled(root: Path | None = None) -> bool:
-    """Resolve active EXPANSION_MUZAIPIXEL_FALLBACK (env override, else config.mk, default True)."""
+    """Resolve active EXPANSION_MUZAIPIXEL_FALLBACK (env > config.autotools.mk > config.mk > True)."""
     env_val = os.environ.get("EXPANSION_MUZAIPIXEL_FALLBACK")
-    if env_val is not None and env_val.strip() != "":
+    if env_val is not None and env_val != "":
         raw = env_val.strip()
         if raw not in ("0", "1"):
             raise MuzaiPixelError(
                 f"EXPANSION_MUZAIPIXEL_FALLBACK must be 0 or 1 (got {env_val!r})"
             )
         return raw == "1"
+    resolved: str | None = None
+    ac_path = _discover_autotools_config_mk(root)
+    if ac_path is not None:
+        resolved = _parse_make_muzaipixel_flag(ac_path, current=resolved)
     if root is not None:
         cfg = Path(root) / "config.mk"
         if cfg.is_file():
-            m = _CONFIG_MK_FLAG_RE.search(cfg.read_text(encoding="utf-8"))
-            if m is not None:
-                val = m.group(1).strip()
-                if val not in ("0", "1"):
-                    raise MuzaiPixelError(
-                        f"{cfg}: EXPANSION_MUZAIPIXEL_FALLBACK must be 0 or 1 (got {val!r})"
-                    )
-                return val == "1"
+            resolved = _parse_make_muzaipixel_flag(cfg, current=resolved)
+    if resolved is not None:
+        return resolved == "1"
     return True
 
 

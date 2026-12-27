@@ -92,6 +92,7 @@ endif
 # loaded from config.autotools.mk must have identical behavior so every Python
 # generator and the compiler observe one cap.
 export FE8_ITEM_ID_CAP
+export AUTOTOOLS_CONFIG_MK
 
 ifeq ($(UNAME),Darwin)
 	SED := sed -i ''
