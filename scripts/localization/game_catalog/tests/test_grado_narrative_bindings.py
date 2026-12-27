@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1010)
-        self.assertEqual(info["segment_count"], 1009)
+        self.assertEqual(info["target_count"], 1012)
+        self.assertEqual(info["segment_count"], 1011)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1010
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1012
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1010
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1012
             )
-            self.assertEqual(len(ret_entries), 1010)
+            self.assertEqual(len(ret_entries), 1012)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x03F2", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x03F4", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -385,7 +385,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
                 cat = json.loads(p.read_text(encoding="utf-8"))
-                cat["strings"]["SCN-WM-CH00.PART1"] = "[G][X]"
+                cat["strings"]["SCN-WM-CH00.PART1"] = "[G][A][X]"
                 p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1010)
+            self.assertEqual(len(parsed_msgs), 1012)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -977,10 +977,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1010)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 352)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 352)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 468)
+            self.assertEqual(en_report["target_count"], 1012)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 353)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 353)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 469)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 48)
             goal_target_ids = {
                 seg["msg_id"].upper().replace("0X", "0x")
@@ -1043,10 +1043,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1010)
+            self.assertEqual(build.target_count, 1012)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1010)
+                self.assertEqual(len(bundle.entries), 1012)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1062,7 +1062,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1010)
+            self.assertEqual(rep_json["target_count"], 1012)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently
@@ -1267,7 +1267,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
                 ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
                 ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
-                ("ja_reva_drift", "ja", "UI-NOTICE-SCN-CH01-TALK-REVA", "レヴァが仲間になった。[X]", "inconsistent translation 'レヴァ'"),
+                ("ja_reva_drift", "ja", "UI-NOTICE-SCN-CH01-TALK-REVA", "レヴァが仲間になった。[A][X]", "inconsistent translation 'レヴァ'"),
                 ("ja_roderich_drift", "ja", "SCN-CH17-END-01", "五将の幻影は霧散した。[NL]ロデリヒは制憲議場へ向かう。[A][X]", "inconsistent translation 'ロデリヒ'"),
                 ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリック：降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
                 ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", "[OpenMidLeft][LoadFace][FID_Knoll]サレハとユアンも裂け目の調査に[NL]駆けつけてくれたか。[A][OpenRight][LoadFace][FID_Saleh]あの影はリオン王子ではない。[NL]本体を討ち、召喚を断つのだ！[A][X]", "inconsistent translation 'サレハ'"),
@@ -1348,6 +1348,130 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             en_path.write_text(json.dumps(en_doc, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(self.adapter.GradoNarrativeError, "portrait sequence"):
                 self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
+
+    def test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract(self):
+        """Regression #657 / TC-GRADO-REWARD-UX-001:
+        - All 6 ui_notice segments bind to box_dialogue_192 and end with [A][X] in en/ja/zh-Hans.
+        - All 6 Ch.6/Ch.8 choice_confirm prompts end with [A][X] in en/ja/zh-Hans.
+        - SCN-CH01-VISIT-HOUSE (Javelin house) and SCN-CH02-CHEST (vault chest) exist and validate.
+        - Negative controls: omitting [A] before [X] on ui_notice, choice_confirm, box_dialogue_192,
+          or talk_dialogue_240 fails adapter.py validate closed; reverting event_popup_notice to
+          system_default_240 fails closed.
+        - All 22 Grado chapter scripts route all 38 non-initial gold rewards through GIVEITEMTOMAIN
+          with zero EventScr calling a gold-adding ASMC directly, and every House/Village/Chest
+          GIVEITEMTO displays a preceding TEXTSHOW."""
+        import re
+
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        segs_by_id = {s["segment_id"]: s for s in info["bindings"]["segments"]}
+        catalogs = info["catalogs"]
+
+        notice_ids = (
+            "UI-NOTICE-SCN-CH01-TALK-REVA",
+            "UI-NOTICE-SCN-CH02-TALK-ODO",
+            "UI-NOTICE-SCN-CH02-TALK-PERRIN",
+            "UI-NOTICE-SCN-CH02-END-KNOLL",
+            "UI-NOTICE-SCN-CH04-TALK-REIN",
+            "UI-NOTICE-CH05X-UNLOCKED",
+        )
+        for sid in notice_ids:
+            self.assertEqual(segs_by_id[sid]["renderer"], "box_dialogue_192", sid)
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertTrue(catalogs[loc][sid].endswith("[A][X]"), f"{loc}:{sid}")
+
+        confirm_ids = (
+            "CHOICE-CH06-RENAIS-FULL-CONFIRM",
+            "CHOICE-CH06-RENAIS-LIMITED-CONFIRM",
+            "CHOICE-CH06-RENAIS-DECLINE-CONFIRM",
+            "CHOICE-CH08-SALTROAD-SUPPRESS-CONFIRM",
+            "CHOICE-CH08-SALTROAD-CONCEDE-CONFIRM",
+            "CHOICE-CH08-SALTROAD-AUTONOMY-CONFIRM",
+        )
+        for sid in confirm_ids:
+            self.assertEqual(segs_by_id[sid]["renderer"], "box_dialogue_192", sid)
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertTrue(catalogs[loc][sid].endswith("[A][X]"), f"{loc}:{sid}")
+
+        self.assertEqual(segs_by_id["SCN-CH01-VISIT-HOUSE"]["renderer"], "talk_dialogue_240")
+        self.assertEqual(segs_by_id["SCN-CH01-VISIT-HOUSE"]["speakers"], ["NPC-HERALD", "NPC-VISITOR"])
+        self.assertEqual(segs_by_id["SCN-CH02-CHEST"]["renderer"], "box_dialogue_192")
+        for sid in ("SCN-CH01-VISIT-HOUSE", "SCN-CH02-CHEST"):
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertTrue(catalogs[loc][sid].endswith("[A][X]"), f"{loc}:{sid}")
+
+        # Negative controls: removing [A] before [X] fails closed across all interactive kinds.
+        with tempfile.TemporaryDirectory(prefix="grado-terminal-a-neg-") as tmp:
+            root_tmp = Path(tmp)
+            for case_name, loc, sid in (
+                ("notice_no_a_en", "en", "UI-NOTICE-SCN-CH01-TALK-REVA"),
+                ("notice_no_a_ja", "ja", "UI-NOTICE-SCN-CH04-TALK-REIN"),
+                ("notice_no_a_zh", "zh-Hans", "UI-NOTICE-CH05X-UNLOCKED"),
+                ("confirm_no_a_ch06", "en", "CHOICE-CH06-RENAIS-FULL-CONFIRM"),
+                ("confirm_no_a_ch08", "zh-Hans", "CHOICE-CH08-SALTROAD-AUTONOMY-CONFIRM"),
+                ("house_no_a_en", "en", "SCN-CH01-VISIT-HOUSE"),
+                ("chest_no_a_ja", "ja", "SCN-CH02-CHEST"),
+                ("ending_box_no_a_en", "en", "SCN-ENDING-CENTRAL-OPEN"),
+            ):
+                bad_dir = _copy_text_dir(root_tmp / case_name)
+                cat_path = bad_dir / f"catalog.{loc}.json"
+                doc = json.loads(cat_path.read_text(encoding="utf-8"))
+                self.assertTrue(doc["strings"][sid].endswith("[A][X]"))
+                doc["strings"][sid] = doc["strings"][sid][:-6] + "[X]"
+                cat_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    self.adapter.GradoNarrativeError,
+                    r"must end with \[A\] wait before \[X\]",
+                    msg=case_name,
+                ):
+                    self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
+
+            # Negative control: reverting ui_notice to system_default_240 fails closed.
+            bad_surface = _copy_text_dir(root_tmp / "notice_system_renderer")
+            b_doc = json.loads((bad_surface / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b_doc["segments"]:
+                if seg["segment_id"] == "UI-NOTICE-SCN-CH01-TALK-REVA":
+                    seg["renderer"] = "system_default_240"
+                    break
+            (bad_surface / "bindings.json").write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(
+                self.adapter.GradoNarrativeError,
+                r"requires kind='ui_notice', renderer='box_dialogue_192'",
+            ):
+                self.adapter.validate_grado_bindings(bad_surface, repo_root=ROOT)
+
+        # Structural + compiled EventScr behavioral contract across all 22 chapters:
+        # 1) Exact 38 GIVEITEMTOMAIN sites in ch*_events.c and every non-desert
+        #    House/Village/Chest GIVEITEMTO preceded by TEXTSHOW;
+        # 2) Compile and execute all 22 real ch*_events.c files through M10's
+        #    native EventScr interpreter, asserting exact gold delta == popup
+        #    total == expected gold, exact popup count, replay idempotency
+        #    (including post-ResetChapterFlags and Prep-reload controls), and
+        #    the transitive double-payment negative control across all 38 sites.
+        src_dir = ROOT / "examples/restoration-of-grado/src"
+        total_give_gold = 0
+        for ch_path in sorted(src_dir.glob("ch*_events.c")):
+            txt = ch_path.read_text(encoding="utf-8")
+            for m in re.finditer(
+                r"(?:static\s+)?CONST_DATA\s+EventScr\s+(EventScr_\w+)\[\]\s*=\s*\{(.*?)\};",
+                txt,
+                re.S,
+            ):
+                ev_name, body = m.group(1), m.group(2)
+                total_give_gold += len(re.findall(r"GIVEITEMTOMAIN\(", body))
+                if "GIVEITEMTO(" in body and "DesertTreasure" not in ev_name:
+                    self.assertIn("TEXTSHOW(", body, f"{ch_path.name}:{ev_name} missing TEXTSHOW before GIVEITEMTO")
+        self.assertEqual(total_give_gold, 38)
+
+        m10_spec = importlib.util.spec_from_file_location(
+            "grado_m10_verify_slice",
+            ROOT / "examples/restoration-of-grado/m10/verify_m10_slice.py",
+        )
+        assert m10_spec is not None and m10_spec.loader is not None
+        m10_mod = importlib.util.module_from_spec(m10_spec)
+        m10_spec.loader.exec_module(m10_mod)
+        m10_res = m10_mod.check_m10_native(ROOT)
+        self.assertEqual(m10_res.get("compiled_gold_reward_paths_verified"), total_give_gold)
+        self.assertIs(m10_res.get("transitive_double_pay_neg_control_passed"), True)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
@@ -2446,6 +2570,508 @@ class GradoNarrativeLiveBattleFaceTests(unittest.TestCase):
                 out_path = Path(screenshot_out)
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 Image.frombytes("RGB", (240, 160), bytes(rgb)).save(out_path)
+
+
+_LIVE_CH01_REWARD_UX_LIBMGBA_PROBE_C = r"""
+#include <mgba/core/core.h>
+#include <mgba/core/interface.h>
+#include <mgba/core/log.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void NullLog(struct mLogger *l, int c, enum mLogLevel lv, const char *f, va_list a) {
+    (void)l; (void)c; (void)lv; (void)f; (void)a;
+}
+static struct mLogger gNullLogger = { .log = NullLog };
+static uint32_t gFB[240 * 160];
+
+enum {
+    KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3,
+    KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5, KEY_UP = 1 << 6, KEY_DOWN = 1 << 7,
+};
+
+static uint8_t rd8(struct mCore *c, uint32_t a) { return (uint8_t)c->busRead8(c, a); }
+static uint16_t rd16(struct mCore *c, uint32_t a) { return (uint16_t)c->busRead16(c, a); }
+static uint32_t rd32(struct mCore *c, uint32_t a) { return (uint32_t)c->busRead32(c, a); }
+static void wr8(struct mCore *c, uint32_t a, uint8_t v) { c->busWrite8(c, a, v); }
+static void wr16(struct mCore *c, uint32_t a, uint16_t v) { c->busWrite16(c, a, v); }
+static void wr32(struct mCore *c, uint32_t a, uint32_t v) { c->busWrite32(c, a, v); }
+
+static uint32_t find_proc(struct mCore *c, uint32_t proc_array, uint32_t scr) {
+    for (int i = 0; i < 64; i++) {
+        uint32_t p = proc_array + (uint32_t)(i * 0x6C);
+        if (rd32(c, p) == scr) return p;
+    }
+    return 0;
+}
+
+static void step(struct mCore *c, uint32_t k, int n) {
+    c->setKeys(c, k);
+    for (int i = 0; i < n; i++) c->runFrame(c);
+    c->setKeys(c, 0);
+}
+
+static void move_cursor_to(struct mCore *c, uint32_t gBmSt, int tx, int ty) {
+    for (int guard = 0; guard < 80; guard++) {
+        int cx = (int)(int16_t)rd16(c, gBmSt + 0x14u);
+        int cy = (int)(int16_t)rd16(c, gBmSt + 0x16u);
+        if (cx == tx && cy == ty) break;
+        if (cx < tx) { step(c, KEY_RIGHT, 2); step(c, 0, 5); }
+        else if (cx > tx) { step(c, KEY_LEFT, 2); step(c, 0, 5); }
+        else if (cy < ty) { step(c, KEY_DOWN, 2); step(c, 0, 5); }
+        else if (cy > ty) { step(c, KEY_UP, 2); step(c, 0, 5); }
+    }
+    step(c, 0, 12);
+}
+
+static void place_amelia(struct mCore *c, uint32_t unit_blue, uint32_t bm_map_unit, int nx, int ny) {
+    uint32_t map_rows = rd32(c, bm_map_unit);
+    int ox = (int)rd8(c, unit_blue + 0x10u);
+    int oy = (int)rd8(c, unit_blue + 0x11u);
+    wr8(c, rd32(c, map_rows + (uint32_t)(oy * 4)) + (uint32_t)ox, 0);
+    wr32(c, unit_blue + 0x0Cu, rd32(c, unit_blue + 0x0Cu) & ~0x42u); /* clear US_UNSELECTABLE | US_HAS_MOVED */
+    wr8(c, unit_blue + 0x10u, (uint8_t)nx);
+    wr8(c, unit_blue + 0x11u, (uint8_t)ny);
+    wr8(c, rd32(c, map_rows + (uint32_t)(ny * 4)) + (uint32_t)nx, rd8(c, unit_blue + 0x0Bu));
+}
+
+static int count_amelia_item(struct mCore *c, uint32_t unit_blue, uint8_t item_id) {
+    int cnt = 0;
+    for (int k = 0; k < 5; k++) {
+        uint16_t it = rd16(c, unit_blue + 0x1Eu + (uint32_t)(k * 2));
+        if ((it & 0xFFu) == item_id) cnt++;
+    }
+    return cnt;
+}
+
+static int find_blue_char(struct mCore *c, uint32_t unit_blue, uint8_t char_id) {
+    for (int i = 0; i < 62; i++) {
+        uint32_t u = unit_blue + (uint32_t)(i * 0x48);
+        uint32_t pchar = rd32(c, u);
+        if (pchar != 0 && rd8(c, pchar + 4u) == char_id)
+            return 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 21) return 2;
+    const char *rom_path = argv[1];
+    uint32_t proc_array = strtoul(argv[2], NULL, 0);
+    uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
+    uint32_t gBmSt = strtoul(argv[4], NULL, 0);
+    uint32_t player_phase_scr = strtoul(argv[5], NULL, 0);
+    uint32_t talk_scr = strtoul(argv[6], NULL, 0);
+    uint32_t box_scr = strtoul(argv[7], NULL, 0);
+    uint32_t box_draw_scr = strtoul(argv[8], NULL, 0);
+    uint32_t wait_input_scr = strtoul(argv[9], NULL, 0);
+    uint32_t popup_scr = strtoul(argv[10], NULL, 0);
+    uint32_t popup_got_gold = strtoul(argv[11], NULL, 0);
+    uint32_t popup_got_item = strtoul(argv[12], NULL, 0);
+    uint32_t gPopupNumber = strtoul(argv[13], NULL, 0);
+    uint32_t gPopupItem = strtoul(argv[14], NULL, 0);
+    uint32_t unit_blue = strtoul(argv[15], NULL, 0);
+    uint32_t unit_red = strtoul(argv[16], NULL, 0);
+    uint32_t bm_map_unit = strtoul(argv[17], NULL, 0);
+    uint32_t gFaces = strtoul(argv[18], NULL, 0);
+    uint32_t cur_locale_addr = strtoul(argv[19], NULL, 0);
+    uint32_t cur_locale_valid_addr = strtoul(argv[20], NULL, 0);
+    int locale_downs = (argc >= 22) ? atoi(argv[21]) : 0;
+
+    mLogSetDefaultLogger(&gNullLogger);
+    struct mCore *core = mCoreFind(rom_path);
+    if (!core) return 3;
+    core->init(core);
+    mCoreInitConfig(core, NULL);
+    core->setVideoBuffer(core, gFB, 240);
+    if (!mCoreLoadFile(core, rom_path)) return 4;
+    core->reset(core);
+
+    /* Boot CH-00 in selected locale (0=en, 1=ja, 2=zh-Hans). */
+    static const struct { int s, e; uint32_t k; } boot[] = {
+        { 90, 95, KEY_A }, { 155, 160, KEY_START }, { 220, 225, KEY_A },
+        { 285, 290, KEY_START }, { 700, 706, KEY_A }, { 950, 956, KEY_START },
+        { 1080, 1086, KEY_A }, { 1200, 1206, KEY_A }, { 1300, 1306, KEY_DOWN },
+        { 1340, 1346, KEY_A }, { 1450, 1456, KEY_A }, { 1850, 1856, KEY_START },
+        { 1990, 1996, KEY_START },
+    };
+    for (int f = 0; f < 2350; f++) {
+        uint32_t k = 0;
+        if (locale_downs >= 1 && f >= 650 && f <= 656) k |= KEY_DOWN;
+        if (locale_downs >= 2 && f >= 675 && f <= 681) k |= KEY_DOWN;
+        for (size_t i = 0; i < sizeof(boot)/sizeof(boot[0]); i++)
+            if (f >= boot[i].s && f <= boot[i].e) k |= boot[i].k;
+        core->setKeys(core, k);
+        core->runFrame(core);
+    }
+    core->setKeys(core, 0);
+
+    for (int s = 0; s < 60; s++) {
+        if (rd8(core, gPlaySt + 0x0Eu) == 0 && rd16(core, gPlaySt + 0x10u) >= 1 &&
+            find_proc(core, proc_array, player_phase_scr) != 0) break;
+        step(core, KEY_A, 5);
+        step(core, 0, 65);
+    }
+    step(core, 0, 20);
+
+    /* Fast-clear CH-00: disable combat anims (animationType=1 at gPlaySt+0x42 bits 1..2),
+     * isolate Boss Raider at 1 HP, kill in 1 hit, then skip ending & CH-01 Prep to Turn 1. */
+    wr8(core, gPlaySt + 0x42u, (rd8(core, gPlaySt + 0x42u) & ~0x06u) | 0x02u);
+    int boss_x = -1, boss_y = -1;
+    uint32_t map_rows = rd32(core, bm_map_unit);
+    for (int i = 0; i < 50; i++) {
+        uint32_t u = unit_red + (uint32_t)(i * 0x48);
+        uint32_t pchar = rd32(core, u);
+        if (pchar == 0) continue;
+        uint8_t ux = rd8(core, u + 0x10u);
+        uint8_t uy = rd8(core, u + 0x11u);
+        if (rd8(core, pchar + 4u) == 0x68) {
+            boss_x = ux; boss_y = uy;
+            wr8(core, u + 0x13u, 1);
+        } else {
+            wr8(core, rd32(core, map_rows + (uint32_t)(uy * 4)) + ux, 0);
+            wr32(core, u + 0x0Cu, rd32(core, u + 0x0Cu) | 0x05u);
+        }
+    }
+    if (boss_x < 0) return 10;
+    wr8(core, unit_blue + 0x14u, 30);
+    wr8(core, unit_blue + 0x15u, 30);
+    place_amelia(core, unit_blue, bm_map_unit, boss_x, boss_y + 2);
+    move_cursor_to(core, gBmSt, boss_x, boss_y + 2);
+    step(core, KEY_A, 4); step(core, 0, 18);
+    step(core, KEY_UP, 4); step(core, 0, 18);
+    step(core, KEY_A, 4); step(core, 0, 20);
+    step(core, KEY_A, 4); step(core, 0, 20);
+    step(core, KEY_A, 4); step(core, 0, 20);
+    step(core, KEY_A, 4);
+
+    /* Advance through CH-00 ending, Save prompt (B/A), CH-01 opening, and CH-01 Prep into Turn 1. */
+    int ch01_ready = 0;
+    for (int s = 0; s < 420; s++) {
+        uint8_t ch = rd8(core, gPlaySt + 0x0Eu);
+        uint16_t turn = rd16(core, gPlaySt + 0x10u);
+        uint8_t bits = rd8(core, gPlaySt + 0x14u);
+        if (ch == 1 && (bits & 0x10u) == 0 && turn >= 1 &&
+            find_proc(core, proc_array, player_phase_scr) != 0) {
+            ch01_ready = 1;
+            break;
+        }
+        /* In Prep screen (bits & 0x10), START starts battle; on Save/dialogs alternate START/A/B. */
+        if (ch == 1 && (bits & 0x10u) != 0) {
+            step(core, KEY_START, 4); step(core, 0, 35);
+            step(core, KEY_A, 4); step(core, 0, 45);
+        } else {
+            step(core, (s % 2 == 0) ? KEY_START : KEY_A, 4);
+            step(core, 0, 35);
+        }
+    }
+    if (!ch01_ready) {
+        fprintf(stderr, "ch01_not_ready: ch=%u turn=%u bits=0x%02X pp=0x%08X\n",
+                (unsigned)rd8(core, gPlaySt + 0x0Eu),
+                (unsigned)rd16(core, gPlaySt + 0x10u),
+                (unsigned)rd8(core, gPlaySt + 0x14u),
+                (unsigned)find_proc(core, proc_array, player_phase_scr));
+        return 11;
+    }
+    step(core, 0, 20);
+
+    /* Set FASTEST / INSTANT text speed in config (PlaySt_OptionBits.textSpeed is bits 5..6 of gPlaySt+0x40). */
+    wr8(core, gPlaySt + 0x40u, (rd8(core, gPlaySt + 0x40u) & ~0x60u) | 0x60u);
+    uint8_t text_speed_cfg = (rd8(core, gPlaySt + 0x40u) >> 5) & 3u;
+    uint8_t rom_locale_id = rd8(core, cur_locale_addr);
+    uint8_t rom_locale_valid = rd8(core, cur_locale_valid_addr);
+    uint32_t gold_initial = rd32(core, gPlaySt + 0x08u);
+
+    /* 1. CH-01 Village 1 (5,4): must show SCN-CH01-VISIT-V1 talk then PopupScr_GotGold(1000). */
+    place_amelia(core, unit_blue, bm_map_unit, 5, 5);
+    move_cursor_to(core, gBmSt, 5, 5);
+    step(core, KEY_A, 4); step(core, 0, 18);
+    step(core, KEY_UP, 4); step(core, 0, 18);
+    step(core, KEY_A, 4); step(core, 0, 22); /* opens Unit Menu with Visit at top */
+    step(core, KEY_A, 4);                   /* selects Visit */
+
+    int v1_talk_seen = 0, v1_popup_seen = 0;
+    uint32_t v1_popup_def = 0, v1_popup_num = 0;
+    for (int f = 0; f < 900; f++) {
+        step(core, 0, 1);
+        if (find_proc(core, proc_array, talk_scr) != 0) {
+            v1_talk_seen = 1;
+            if (find_proc(core, proc_array, wait_input_scr) != 0) {
+                step(core, KEY_A, 3);
+                step(core, 0, 10);
+            }
+        }
+        uint32_t pp = find_proc(core, proc_array, popup_scr);
+        if (pp != 0) {
+            v1_popup_seen = 1;
+            v1_popup_def = rd32(core, pp + 0x2Cu);
+            v1_popup_num = rd32(core, gPopupNumber);
+        }
+        if (v1_popup_seen && find_proc(core, proc_array, popup_scr) == 0 &&
+            find_proc(core, proc_array, player_phase_scr) != 0)
+            break;
+    }
+    step(core, 0, 50);
+    uint32_t gold_after_v1 = rd32(core, gPlaySt + 0x08u);
+
+    /* 2. CH-01 Central House (8,5): must show SCN-CH01-VISIT-HOUSE talk (VillagerOldMan 89 + Active Amelia 25)
+     *    BEFORE PopupScr_GotItem(ITEM_LANCE_JAVELIN == 0x1C). Clear slots 3..4 so Amelia always has room. */
+    wr16(core, unit_blue + 0x1Eu + 6u, 0);
+    wr16(core, unit_blue + 0x1Eu + 8u, 0);
+    int jav_before = count_amelia_item(core, unit_blue, 0x1Cu);
+    place_amelia(core, unit_blue, bm_map_unit, 8, 6);
+    move_cursor_to(core, gBmSt, 8, 6);
+    step(core, KEY_A, 4); step(core, 0, 18);
+    step(core, KEY_UP, 4); step(core, 0, 18);
+    step(core, KEY_A, 4); step(core, 0, 22);
+    step(core, KEY_A, 4);
+
+    int house_talk_before_popup = 0, house_saw_villager = 0, house_saw_amelia = 0;
+    int house_popup_seen = 0;
+    uint32_t house_popup_def = 0;
+    uint16_t house_popup_item = 0;
+    for (int f = 0; f < 1600; f++) {
+        step(core, 0, 1);
+        if (find_proc(core, proc_array, talk_scr) != 0) {
+            if (!house_popup_seen) house_talk_before_popup = 1;
+            for (int slot = 0; slot < 4; slot++) {
+                uint32_t fp = rd32(core, gFaces + (uint32_t)(slot * 4));
+                if (fp != 0) {
+                    uint16_t fid = rd16(core, fp + 0x3Eu);
+                    if (fid == 89) house_saw_villager = 1;
+                    if (fid == 25) house_saw_amelia = 1;
+                }
+            }
+            if (find_proc(core, proc_array, wait_input_scr) != 0) {
+                step(core, KEY_A, 3);
+                step(core, 0, 10);
+            }
+        }
+        uint32_t pp = find_proc(core, proc_array, popup_scr);
+        if (pp != 0) {
+            house_popup_seen = 1;
+            house_popup_def = rd32(core, pp + 0x2Cu);
+            house_popup_item = rd16(core, gPopupItem);
+        }
+        if (house_popup_seen && find_proc(core, proc_array, popup_scr) == 0 &&
+            find_proc(core, proc_array, talk_scr) == 0 &&
+            find_proc(core, proc_array, player_phase_scr) != 0)
+            break;
+    }
+    step(core, 0, 50);
+    int jav_after = count_amelia_item(core, unit_blue, 0x1Cu);
+
+    /* 3. CH-01 Village 2 (11,7) at INSTANT text speed (textSpeed==3):
+     *    SCN-CH01-TALK-REVA -> UI-NOTICE-SCN-CH01-TALK-REVA MUST STAY OPEN waiting for A
+     *    for 120 full idle frames (2.0s), then on KEY_A close and show PopupScr_GotGold(500)! */
+    int reva_before = find_blue_char(core, unit_blue, 0x07u); /* CHARACTER_ROSS == GRADO_CHAR_REVA */
+    place_amelia(core, unit_blue, bm_map_unit, 11, 8);
+    move_cursor_to(core, gBmSt, 11, 8);
+    step(core, KEY_A, 4); step(core, 0, 18);
+    step(core, KEY_UP, 4); step(core, 0, 18);
+    step(core, KEY_A, 4); step(core, 0, 22);
+    step(core, KEY_A, 4);
+
+    int v2_talk_seen = 0, reva_box_appeared = 0;
+    for (int f = 0; f < 1400; f++) {
+        step(core, 0, 1);
+        if (find_proc(core, proc_array, talk_scr) != 0) {
+            v2_talk_seen = 1;
+            if (find_proc(core, proc_array, wait_input_scr) != 0) {
+                step(core, KEY_A, 3);
+                step(core, 0, 10);
+            }
+        } else if (v2_talk_seen && find_proc(core, proc_array, box_scr) != 0) {
+            reva_box_appeared = 1;
+            break;
+        }
+    }
+    /* Hold ZERO keys for 120 frames (2 full seconds) at INSTANT text speed! */
+    step(core, 0, 120);
+    int reva_box_still_open_after_120f = (find_proc(core, proc_array, box_scr) != 0) ? 1 : 0;
+    uint32_t reva_draw_proc = find_proc(core, proc_array, box_draw_scr);
+    int reva_box_draw_delay = reva_draw_proc ? (int)(int16_t)rd16(core, reva_draw_proc + 0x4Cu) : -1;
+    int reva_box_draw_chars = reva_draw_proc ? (int)(int16_t)rd16(core, reva_draw_proc + 0x4Eu) : -1;
+    int reva_wait_input_after_120f = (find_proc(core, proc_array, wait_input_scr) != 0) ? 1 : 0;
+    int v2_popup_premature = (find_proc(core, proc_array, popup_scr) != 0) ? 1 : 0;
+    uint32_t gold_while_notice_open = rd32(core, gPlaySt + 0x08u);
+
+    /* Now press A once to dismiss Reva's join notice and observe PopupScr_GotGold(500). */
+    step(core, KEY_A, 4);
+    int v2_popup_seen = 0;
+    uint32_t v2_popup_def = 0, v2_popup_num = 0;
+    for (int f = 0; f < 600; f++) {
+        step(core, 0, 1);
+        uint32_t pp = find_proc(core, proc_array, popup_scr);
+        if (pp != 0) {
+            v2_popup_seen = 1;
+            v2_popup_def = rd32(core, pp + 0x2Cu);
+            v2_popup_num = rd32(core, gPopupNumber);
+        }
+        if (v2_popup_seen && find_proc(core, proc_array, popup_scr) == 0 &&
+            find_proc(core, proc_array, player_phase_scr) != 0)
+            break;
+    }
+    step(core, 0, 15);
+    uint32_t gold_after_v2 = rd32(core, gPlaySt + 0x08u);
+    int reva_after = find_blue_char(core, unit_blue, 0x07u);
+
+    printf("{\"locale_downs\": %d, \"rom_locale_id\": %u, \"rom_locale_valid\": %u, \"text_speed_cfg\": %u, "
+           "\"gold_initial\": %u, \"gold_after_v1\": %u, \"gold_while_notice_open\": %u, \"gold_after_v2\": %u, "
+           "\"v1_talk_seen\": %d, \"v1_popup_seen\": %d, \"v1_popup_is_gold\": %d, \"v1_popup_num\": %u, "
+           "\"house_talk_before_popup\": %d, \"house_saw_villager\": %d, \"house_saw_amelia\": %d, "
+           "\"house_popup_seen\": %d, \"house_popup_is_item\": %d, \"house_popup_item\": %u, "
+           "\"jav_before\": %d, \"jav_after\": %d, "
+           "\"v2_talk_seen\": %d, \"reva_box_appeared\": %d, "
+           "\"reva_box_still_open_after_120f\": %d, \"reva_box_draw_delay\": %d, \"reva_box_draw_chars\": %d, "
+           "\"reva_wait_input_after_120f\": %d, "
+           "\"v2_popup_premature\": %d, \"v2_popup_seen\": %d, \"v2_popup_is_gold\": %d, \"v2_popup_num\": %u, "
+           "\"reva_before\": %d, \"reva_after\": %d}\n",
+           locale_downs, (unsigned)rom_locale_id, (unsigned)rom_locale_valid, (unsigned)text_speed_cfg,
+           gold_initial, gold_after_v1, gold_while_notice_open, gold_after_v2,
+           v1_talk_seen, v1_popup_seen, (v1_popup_def == popup_got_gold) ? 1 : 0, v1_popup_num,
+           house_talk_before_popup, house_saw_villager, house_saw_amelia,
+           house_popup_seen, (house_popup_def == popup_got_item) ? 1 : 0, (unsigned)house_popup_item,
+           jav_before, jav_after,
+           v2_talk_seen, reva_box_appeared,
+           reva_box_still_open_after_120f, reva_box_draw_delay, reva_box_draw_chars,
+           reva_wait_input_after_120f,
+           v2_popup_premature, v2_popup_seen, (v2_popup_def == popup_got_gold) ? 1 : 0, v2_popup_num,
+           reva_before, reva_after);
+    core->deinit(core);
+    return 0;
+}
+"""
+
+
+class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
+    """Live headless libmGBA verification of CH-01 gold popups, house scene, and Reva notice [A] wait (#657)."""
+
+    def test_ch01_gold_popups_house_scene_and_reva_notice_instant_speed_wait_all_locales(self):
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM", "0") == "1"
+        if not _DEFAULT_PRIMARY_ROM.is_file() or not _DEFAULT_PRIMARY_ELF.is_file():
+            if require_live:
+                self.fail(
+                    f"GRADO_REQUIRE_LIVE_ROM=1 but primary ROM/ELF missing: {_DEFAULT_PRIMARY_ROM}"
+                )
+            self.skipTest("primary Restoration of Grado release ROM/ELF not built")
+        if shutil.which("gcc") is None or shutil.which("arm-none-eabi-nm") is None:
+            if require_live:
+                self.fail("gcc and arm-none-eabi-nm are required for live CH-01 reward probe")
+            self.skipTest("gcc or arm-none-eabi-nm unavailable")
+
+        nm_out = subprocess.check_output(
+            ["arm-none-eabi-nm", str(_DEFAULT_PRIMARY_ELF)],
+            text=True,
+        )
+        syms: dict[str, int] = {}
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                syms[parts[2]] = int(parts[0], 16)
+        required = (
+            "sProcArray",
+            "gPlaySt",
+            "gBmSt",
+            "gProcScr_PlayerPhase",
+            "gProcScr_Talk",
+            "gProcScr_BoxDialogue",
+            "ProcScr_BoxDialogueDrawTextExt",
+            "gProcScr_TalkWaitForInput",
+            "ProcScr_Popup",
+            "PopupScr_GotGold",
+            "PopupScr_GotItem",
+            "gPopupNumber",
+            "gPopupItem",
+            "gUnitArrayBlue",
+            "gUnitArrayRed",
+            "gBmMapUnit",
+            "gFaces",
+            "sCurrentLocale",
+            "sCurrentLocaleValid",
+        )
+        for sym in required:
+            self.assertIn(sym, syms, f"missing ELF symbol {sym}")
+
+        work_root = ROOT / "build"
+        work_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work_root, prefix="grado-ch01-reward-mgba-") as td_s:
+            td = Path(td_s)
+            src_c = td / "ch01_reward_probe.c"
+            exe = td / "ch01_reward_probe"
+            src_c.write_text(_LIVE_CH01_REWARD_UX_LIBMGBA_PROBE_C, encoding="utf-8")
+            cc = subprocess.run(
+                ["gcc", "-O2", str(src_c), "-lmgba", "-o", str(exe)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cc.returncode != 0:
+                if require_live:
+                    self.fail(f"failed to compile libmGBA CH-01 reward probe:\n{cc.stderr}")
+                self.skipTest(f"libmGBA unavailable: {cc.stderr.strip()}")
+
+            for locale_name, locale_downs, expected_locale_id in (
+                ("en", 0, 0),
+                ("ja", 1, 1),
+                ("zh-Hans", 2, 2),
+            ):
+                with self.subTest(locale=locale_name):
+                    res = subprocess.run(
+                        [
+                            str(exe),
+                            str(_DEFAULT_PRIMARY_ROM),
+                            *(hex(syms[s]) for s in required),
+                            str(locale_downs),
+                        ],
+                        cwd=ROOT,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(
+                        res.returncode,
+                        0,
+                        f"{locale_name} probe failed (rc={res.returncode}):\n{res.stderr}\n{res.stdout}",
+                    )
+                    rep = json.loads(res.stdout)
+                    dbg = f"{locale_name}: {rep}"
+                    self.assertEqual(rep["rom_locale_valid"], 1, dbg)
+                    self.assertEqual(rep["rom_locale_id"], expected_locale_id, dbg)
+                    self.assertEqual(rep["text_speed_cfg"], 3, dbg)
+                    # 1. Village 1: talk + Got 1000 gold popup + exact +1000G delta.
+                    self.assertEqual(rep["v1_talk_seen"], 1, dbg)
+                    self.assertEqual(rep["v1_popup_seen"], 1, dbg)
+                    self.assertEqual(rep["v1_popup_is_gold"], 1, dbg)
+                    self.assertEqual(rep["v1_popup_num"], 1000, dbg)
+                    self.assertEqual(rep["gold_after_v1"], rep["gold_initial"] + 1000, dbg)
+                    # 2. Central House: VillagerOldMan + Active Amelia talk BEFORE Got Javelin popup.
+                    self.assertEqual(rep["house_talk_before_popup"], 1, dbg)
+                    self.assertEqual(rep["house_saw_villager"], 1, dbg)
+                    self.assertEqual(rep["house_saw_amelia"], 1, dbg)
+                    self.assertEqual(rep["house_popup_seen"], 1, dbg)
+                    self.assertEqual(rep["house_popup_is_item"], 1, dbg)
+                    self.assertEqual(rep["house_popup_item"], 0x1C, dbg)
+                    self.assertEqual(rep["jav_after"], rep["jav_before"] + 1, dbg)
+                    # 3. Village 2 at INSTANT text speed (delay=0, 128 chars/frame): Reva join notice holds
+                    #    open for 120 idle frames waiting in gProcScr_TalkWaitForInput, then A closes it
+                    #    and triggers Got 500 gold!
+                    self.assertEqual(rep["v2_talk_seen"], 1, dbg)
+                    self.assertEqual(rep["reva_box_appeared"], 1, dbg)
+                    self.assertEqual(rep["reva_box_still_open_after_120f"], 1, dbg)
+                    self.assertEqual(rep["reva_box_draw_delay"], 0, dbg)
+                    self.assertEqual(rep["reva_box_draw_chars"], 0x80, dbg)
+                    self.assertEqual(rep["reva_wait_input_after_120f"], 1, dbg)
+                    self.assertEqual(rep["v2_popup_premature"], 0, dbg)
+                    self.assertEqual(rep["gold_while_notice_open"], rep["gold_after_v1"], dbg)
+                    self.assertEqual(rep["v2_popup_seen"], 1, dbg)
+                    self.assertEqual(rep["v2_popup_is_gold"], 1, dbg)
+                    self.assertEqual(rep["v2_popup_num"], 500, dbg)
+                    self.assertEqual(rep["gold_after_v2"], rep["gold_after_v1"] + 500, dbg)
+                    self.assertEqual(rep["reva_before"], 0, dbg)
+                    self.assertEqual(rep["reva_after"], 1, dbg)
 
 
 if __name__ == "__main__":

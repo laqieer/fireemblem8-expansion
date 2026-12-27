@@ -592,6 +592,22 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             tr->textEndCount++;
             p += words;
         }
+        else if (op == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTOMAIN)
+        {
+            s16 pid = (s16)arg0;
+            struct Unit * tgt = (pid == CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(pid);
+            EXPECT(tgt != NULL && UNIT_FACTION(tgt) == FACTION_BLUE);
+            gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+            p += words;
+        }
+        else if (op == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTO)
+        {
+            s16 pid = (s16)arg0;
+            struct Unit * tgt = (pid == CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(pid);
+            EXPECT(tgt != NULL);
+            EXPECT(UnitAddItem(tgt, MakeNewItem((int)gEventSlots[EVT_SLOT_3])));
+            p += words;
+        }
         else if (op == EV_CMD_CHANGECHAPTER && (sub == EVSUBCMD_MNC2 || sub == EVSUBCMD_MNC4))
         {
             if (sub == EVSUBCMD_MNC2) tr->nextChapter = (int)arg0;

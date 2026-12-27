@@ -670,20 +670,37 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     SetFlag(waveFlag);
 }
 
-void GradoCh03_RecordClear(void)
+static int GradoCh03_RecordClearCore(int payGoldNow)
 {
     u16 cleared = 0;
+    int gold = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH03_CLEAR, CHAPTER_L_3, &cleared)
         != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 1500;
+        gold = 1500;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH03_CLEAR, CHAPTER_L_3, 1);
     }
 
     gGMData.nodes[NODE_BORGO_RIDGE].state = GM_NODE_STATE_VALID;
     gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
     gGMData.units[0].location = NODE_ZAHA_WOODS;
+    return gold;
+}
+
+static void GradoCh03_RecordClearForEvent(void)
+{
+    int gold = GradoCh03_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh03_RecordClear(void)
+{
+    (void)GradoCh03_RecordClearCore(TRUE);
 }
 
 static void GradoCh03_SlotCIsLocal(void)
@@ -851,7 +868,6 @@ LABEL(0x0)
 
 static CONST_DATA EventScr EventScr_GradoCh03_Ending[] = {
     MUSC(SONG_VICTORY)
-    ASMC(GradoCh03_RecordClear)
     ASMC(GradoCh03_SlotCWyvernsHigh)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
@@ -867,6 +883,10 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    ASMC(GradoCh03_RecordClearForEvent)
+    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x3)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_END_01_CLOSE)
     TEXTEND

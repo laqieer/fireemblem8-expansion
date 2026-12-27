@@ -218,17 +218,30 @@ void GradoCh05_RecruitVera(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH05_VERA, GRADO_CHAPTER_CH05, 1);
 }
 
-void GradoCh05_VisitSteward(void)
+static int GradoCh05_ClaimStewardGoldCore(void)
 {
     u16 done = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH05_STEWARD, GRADO_CHAPTER_CH05, &done)
         == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 1000;
     GradoState_WriteSymbol(GRADO_FLAG_CH05_STEWARD, GRADO_CHAPTER_CH05, 1);
     GradoState_RecordRescue(GRADO_RESCUE_TREASURY_LOGISTICS);
+    return 1000;
+}
+
+static void GradoCh05_ClaimStewardGold(void)
+{
+    int gold = GradoCh05_ClaimStewardGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh05_VisitSteward(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh05_ClaimStewardGoldCore();
 }
 
 void GradoCh05_SalvageLyonBox(void)
@@ -256,17 +269,30 @@ void GradoCh05_OpenChestElfire(void)
     GradoState_RecordRescue(GRADO_RESCUE_MILITARY_ORDERS);
 }
 
-void GradoCh05_OpenChestGold(void)
+static int GradoCh05_ClaimChestGoldCore(void)
 {
     u16 done = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH05_CHEST, GRADO_CHAPTER_CH05, &done)
         == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 1500;
     GradoState_WriteSymbol(GRADO_FLAG_CH05_CHEST, GRADO_CHAPTER_CH05, 1);
     GradoState_RecordRescue(GRADO_RESCUE_CIVILIAN_RELIEF);
+    return 1500;
+}
+
+static void GradoCh05_ClaimChestGold(void)
+{
+    int gold = GradoCh05_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh05_OpenChestGold(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh05_ClaimChestGoldCore();
 }
 
 void GradoCh05_RecordOmenFlag(void)
@@ -397,7 +423,10 @@ static CONST_DATA EventScr EventScr_GradoCh05_VisitSteward[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH05_VISIT_STEWARD)
     TEXTEND
     REMA
-    ASMC(GradoCh05_VisitSteward)
+    ASMC(GradoCh05_ClaimStewardGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -436,7 +465,10 @@ CONST_DATA EventScr EventScr_GradoCh05_OpenChestGold[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH05_CHEST_GOLD)
     TEXTEND
     REMA
-    ASMC(GradoCh05_OpenChestGold)
+    ASMC(GradoCh05_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

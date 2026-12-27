@@ -165,6 +165,8 @@ static int sVillageClosureNegControlsPassed = 0;
 static int sBwlSramRoundtripVerified = 0;
 static int sBwlSramZeroNegControl = 0;
 static int sDefeatTalkNonLordNegControl = 0;
+static int sCompiledGoldRewardPathsVerified = 0;
+static int sTransitiveDoublePayNegControlPassed = 0;
 static u32 sEvBits = 0u;
 static int sForcedTileCmd = 0;
 
@@ -819,6 +821,8 @@ struct ExecTrace
     int hitCredits;
     int gameOverHit;
     int itemsGiven;
+    int goldPopupCount;
+    u32 goldPopupTotal;
 };
 
 static struct ExecTrace * sActiveTrace = NULL;
@@ -944,6 +948,10 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 tr->gameOverHit = 1;
                 SetFlag(EVFLAG_GAMEOVER);
             }
+            else if (target == (const EventScr *)EventScr_CommonPrep)
+            {
+                /* Prep-screen placeholder in host harness (no-op). */
+            }
             else
             {
                 RunEventScr(target, tr);
@@ -1005,9 +1013,19 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         else if (op == EV_CMD_GIVEITEM)
         {
             struct Unit * recipient = (arg0 == (u16)CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(arg0);
-            if (recipient != NULL && gEventSlots[EVT_SLOT_3] != 0)
-                UnitAddItem(recipient, (int)MakeNewItem((int)gEventSlots[EVT_SLOT_3]));
-            tr->itemsGiven++;
+            if (sub == EVSUBCMD_GIVEITEMTOMAIN)
+            {
+                EXPECT(recipient != NULL && UNIT_FACTION(recipient) == FACTION_BLUE);
+                gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+                tr->goldPopupCount++;
+                tr->goldPopupTotal += gEventSlots[EVT_SLOT_3];
+            }
+            else if (sub == EVSUBCMD_GIVEITEMTO)
+            {
+                if (recipient != NULL && gEventSlots[EVT_SLOT_3] != 0)
+                    UnitAddItem(recipient, (int)MakeNewItem((int)gEventSlots[EVT_SLOT_3]));
+                tr->itemsGiven++;
+            }
             p += words;
         }
         else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)
@@ -3272,6 +3290,419 @@ static void RunArmoryShoppingPlanRegressions(void)
     sArmoryShopPlanVerified = 1;
 }
 
+/* =========================================================================
+ * Compiled EventScr Gold Reward & Transitive Double-Pay Regression (#657)
+ * Executes all 38 real compiled GIVEITEMTOMAIN gold-reward scripts across
+ * CH-01..CH-18X, verifying exact gold delta == popup total == expected gold,
+ * exact popup count, replay idempotency (including post-ResetChapterFlags
+ * replays and Prep-reload controls), and a transitive double-payment negative
+ * control where an ASMC calls a helper that mutates partyGoldAmount before
+ * GIVEITEMTOMAIN.
+ * ========================================================================= */
+static const EventScr * FindChapterLocEventScr(u8 chapterIndex, s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(chapterIndex);
+    const EventListScr * p;
+    int guard = 0;
+
+    EXPECT(grp != NULL && grp->locationBasedEvents != NULL);
+    p = grp->locationBasedEvents;
+    while (guard++ < 256)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (cmdId == EVT_LIST_CMD_LOCA || cmdId == EVT_LIST_CMD_VILL)
+        {
+            u32 arg = (u32)p[2];
+            s8 ex = (s8)(arg & 0xFFu);
+            s8 ey = (s8)((arg >> 8) & 0xFFu);
+            if (ex == x && ey == y)
+            {
+                EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                return (const EventScr *)(uintptr_t)p[1];
+            }
+        }
+        p += wlen;
+    }
+    FailTest("FindChapterLocEventScr: coordinate not found in locationBasedEvents", __LINE__);
+    return NULL;
+}
+
+static void EnsureBlueUnitAlive(u8 charId)
+{
+    struct Unit * u = GetUnitFromCharId(charId);
+    if (u == NULL)
+    {
+        struct UnitDefinition d;
+        memset(&d, 0, sizeof(d));
+        d.charIndex = charId;
+        d.allegiance = FACTION_ID_BLUE;
+        d.level = 1;
+        u = LoadUnit(&d);
+    }
+    EXPECT(u != NULL && UNIT_FACTION(u) == FACTION_BLUE);
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+}
+
+static int EvalCompiledGoldRewardRun(
+    const EventScr * scr,
+    u32 expectedGold,
+    int expectedPopups,
+    const int * menuActs,
+    int menuCount,
+    u32 * outDelta,
+    int * outPopups,
+    u32 * outPopupTotal)
+{
+    struct ExecTrace tr;
+    u32 goldBefore = gPlaySt.partyGoldAmount;
+    u32 delta;
+
+    memset(&tr, 0, sizeof(tr));
+    tr.mnc2Target = -1;
+    if (menuActs != NULL && menuCount > 0)
+        QueueMenus(menuActs, menuCount);
+    else
+        QueueMenus(NULL, 0);
+
+    RunEventScr(scr, &tr);
+    delta = gPlaySt.partyGoldAmount - goldBefore;
+    if (outDelta != NULL) *outDelta = delta;
+    if (outPopups != NULL) *outPopups = tr.goldPopupCount;
+    if (outPopupTotal != NULL) *outPopupTotal = tr.goldPopupTotal;
+
+    return (delta == expectedGold
+            && tr.goldPopupCount == expectedPopups
+            && tr.goldPopupTotal == expectedGold) ? 1 : 0;
+}
+
+static void VerifyCompiledGoldRewardOnceAndReplay(
+    const char * label,
+    const EventScr * scr,
+    u32 expectedGold,
+    int expectedPopups,
+    const int * menuActs,
+    int menuCount,
+    int resetChapterFlagsBeforeReplay)
+{
+    u32 delta = 0u, popTotal = 0u;
+    int popups = 0;
+    u8 savedChapter = gPlaySt.chapterIndex;
+
+    if (EvalCompiledGoldRewardRun(
+        scr, expectedGold, expectedPopups, menuActs, menuCount,
+        &delta, &popups, &popTotal) != 1)
+    {
+        fprintf(stderr, "M10 GOLD CONTRACT FIRST-RUN FAIL [%s]: expGold=%u gotDelta=%u expPop=%d gotPop=%d popTotal=%u\n",
+                label, (unsigned)expectedGold, (unsigned)delta, expectedPopups, popups, (unsigned)popTotal);
+        FailTest(label, __LINE__);
+    }
+
+    gPlaySt.chapterIndex = savedChapter;
+    if (resetChapterFlagsBeforeReplay)
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+
+    if (EvalCompiledGoldRewardRun(
+        scr, 0u, 0, menuActs, menuCount,
+        &delta, &popups, &popTotal) != 1)
+    {
+        fprintf(stderr, "M10 GOLD CONTRACT REPLAY FAIL [%s]: gotDelta=%u gotPop=%d popTotal=%u\n",
+                label, (unsigned)delta, popups, (unsigned)popTotal);
+        FailTest(label, __LINE__);
+    }
+}
+
+static void SetupIsolatedChapterForGoldAudit(u8 chapterIndex)
+{
+    ResetCampaignStart();
+    EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+    gPlaySt.chapterIndex = chapterIndex;
+    gPlaySt.partyGoldAmount = 1000u;
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(gActiveUnit != NULL && UNIT_FACTION(gActiveUnit) == FACTION_BLUE);
+}
+
+/* Negative control matching the exact transitive double-payment hazard:
+ * the ASMC body has NO direct reference to gPlaySt.partyGoldAmount, instead
+ * calling a helper with payGoldNow=TRUE before GIVEITEMTOMAIN credits again. */
+static int NegCtrl_TransitiveDoublePayCore(int payGoldNow)
+{
+    int gold = 2000;
+    if (payGoldNow)
+        gPlaySt.partyGoldAmount += (u32)gold;
+    return gold;
+}
+
+static void NegCtrl_TransitiveDoublePayAsmc(ProcPtr proc)
+{
+    int gold = NegCtrl_TransitiveDoublePayCore(TRUE);
+    (void)proc;
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+static CONST_DATA EventScr EventScr_NegCtrl_TransitiveDoublePay[] = {
+    ASMC(NegCtrl_TransitiveDoublePayAsmc)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x1)
+    ENDA
+};
+
+static void RunCompiledAllChaptersGoldRewardContract(void)
+{
+    int sitesVerified = 0;
+    u32 delta = 0u, popTotal = 0u;
+    int popups = 0;
+
+    /* 1-2. CH-01: Village1 (+1000) & Village2 (+500) */
+    SetupIsolatedChapterForGoldAudit(CHAPTER_L_1);
+    VerifyCompiledGoldRewardOnceAndReplay("CH01_V1", FindChapterLocEventScr(CHAPTER_L_1, 5, 4), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH01_V2", FindChapterLocEventScr(CHAPTER_L_1, 11, 7), 500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 3-4. CH-02: OpeningStipend (+1500 + Prep-reload negative control) & Civic House (+500) */
+    SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+    VerifyCompiledGoldRewardOnceAndReplay("CH02_OPEN", GetChapterEventDataPointer(CHAPTER_L_2)->beginningSceneEvents, 1500u, 1, NULL, 0, 0);
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+    EXPECT(EvalCompiledGoldRewardRun(
+        GetChapterEventDataPointer(CHAPTER_L_2)->beginningSceneEvents, 0u, 0, NULL, 0,
+        &delta, &popups, &popTotal) == 1);
+    sitesVerified++;
+    SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+    VerifyCompiledGoldRewardOnceAndReplay("CH02_CIVIC", FindChapterLocEventScr(CHAPTER_L_2, 13, 5), 500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 5. CH-03: Ending clear (+1500) */
+    SetupIsolatedChapterForGoldAudit(CHAPTER_L_3);
+    VerifyCompiledGoldRewardOnceAndReplay("CH03_END", GetChapterEventDataPointer(CHAPTER_L_3)->endingSceneEvents, 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 6-8. CH-04: Village (+1000), House (+200), Chest (+800) */
+    SetupIsolatedChapterForGoldAudit(CHAPTER_L_4);
+    VerifyCompiledGoldRewardOnceAndReplay("CH04_VILLAGE", FindChapterLocEventScr(CHAPTER_L_4, 9, 5), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH04_HOUSE", FindChapterLocEventScr(CHAPTER_L_4, 5, 10), 200u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH04_CHEST", FindChapterLocEventScr(CHAPTER_L_4, 14, 3), 800u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 9-10. CH-05: Steward Village (+1000) & Gold Chest (+1500) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH05);
+    VerifyCompiledGoldRewardOnceAndReplay("CH05_STEWARD", FindChapterLocEventScr(GRADO_CHAPTER_CH05, 3, 2), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH05_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH05, 13, 10), 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 11. CH-05X: Chest (+1000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH05X);
+    VerifyCompiledGoldRewardOnceAndReplay("CH05X_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH05X, 10, 9), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 12-13. CH-06: North Village (+1000) & Ending ChoiceRenais (FULL=+2000, LIMITED=+1000, DECLINE=0;
+     * replay verified after ResetChapterFlags to prove persistent + arming guards!) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH06);
+    VerifyCompiledGoldRewardOnceAndReplay("CH06_NORTH", FindChapterLocEventScr(GRADO_CHAPTER_CH06, 5, 2), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mFull[2] = { 0, 0 };
+        const int mLim[2] = { 1, 0 };
+        const int mDec[2] = { 2, 0 };
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH06);
+        VerifyCompiledGoldRewardOnceAndReplay("CH06_END_FULL", GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->endingSceneEvents, 2000u, 1, mFull, 2, 1);
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH06);
+        VerifyCompiledGoldRewardOnceAndReplay("CH06_END_LIM", GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->endingSceneEvents, 1000u, 1, mLim, 2, 1);
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH06);
+        VerifyCompiledGoldRewardOnceAndReplay("CH06_END_DEC", GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->endingSceneEvents, 0u, 0, mDec, 2, 1);
+        sitesVerified++;
+    }
+
+    /* 14. CH-07: Ending clear (+2000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH07);
+    VerifyCompiledGoldRewardOnceAndReplay("CH07_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH07)->endingSceneEvents, 2000u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 15-17. CH-08: Village (+800), Chest (+1000), Ending TaxPost (+2000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH08);
+    VerifyCompiledGoldRewardOnceAndReplay("CH08_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH08, 8, 10), 800u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH08_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH08, 16, 3), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mSalt[2] = { 0, 0 };
+        VerifyCompiledGoldRewardOnceAndReplay("CH08_END_TAX", GetChapterEventDataPointer(GRADO_CHAPTER_CH08)->endingSceneEvents, 2000u, 1, mSalt, 2, 0);
+        sitesVerified++;
+    }
+
+    /* 18-19. CH-09: Village (+1000) & Relief Station (+500) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+    VerifyCompiledGoldRewardOnceAndReplay("CH09_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH09, 2, 3), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH09_RELIEF", FindChapterLocEventScr(GRADO_CHAPTER_CH09, 13, 3), 500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 20-21. CH-10: ChestGold (+1500) & Ending clear (+500) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH10);
+    VerifyCompiledGoldRewardOnceAndReplay("CH10_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH10, 14, 1), 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mTruth[2] = { 0, 0 };
+        VerifyCompiledGoldRewardOnceAndReplay("CH10_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH10)->endingSceneEvents, 500u, 1, mTruth, 2, 0);
+        sitesVerified++;
+    }
+
+    /* 22-23. CH-11: Opening PostPrepSubsidy (+1000 with RENAIS_FULL; 0 with RENAIS_LIMITED) & Ending clear (+2000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH11);
+    GradoState_WriteSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, GRADO_RENAIS_FULL);
+    VerifyCompiledGoldRewardOnceAndReplay("CH11_OPEN_FULL", GetChapterEventDataPointer(GRADO_CHAPTER_CH11)->beginningSceneEvents, 1000u, 1, NULL, 0, 0);
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH11);
+    GradoState_WriteSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, GRADO_RENAIS_LIMITED);
+    VerifyCompiledGoldRewardOnceAndReplay("CH11_OPEN_LIM", GetChapterEventDataPointer(GRADO_CHAPTER_CH11)->beginningSceneEvents, 0u, 0, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mRation[2] = { 0, 0 };
+        struct Unit * wagon;
+        struct ExecTrace sub;
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH11);
+        GradoCh11_InitOpeningState();
+        wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
+        EXPECT(wagon != NULL);
+        wagon->xPos = 18; wagon->yPos = 6; gActiveUnit = wagon;
+        BeginTrace(&sub); HostRunWaitEvents(); EndTrace();
+        EXPECT(GradoCh11_IsGrainDelivered() == 1);
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VerifyCompiledGoldRewardOnceAndReplay("CH11_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH11)->endingSceneEvents, 2000u, 1, mRation, 2, 0);
+        sitesVerified++;
+    }
+
+    /* 24-25. CH-12: ChestGold (+1500) & Ending clear (+1000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH12);
+    VerifyCompiledGoldRewardOnceAndReplay("CH12_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH12, 15, 10), 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+    VerifyCompiledGoldRewardOnceAndReplay("CH12_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->endingSceneEvents, 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 26-27. CH-13: Village (+1000) & Ending clear (+1000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH13);
+    VerifyCompiledGoldRewardOnceAndReplay("CH13_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH13, 2, 2), 1000u, 1, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mWyv[2] = { 0, 0 };
+        VerifyCompiledGoldRewardOnceAndReplay("CH13_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->endingSceneEvents, 1000u, 1, mWyv, 2, 0);
+        sitesVerified++;
+    }
+
+    /* 28-29. CH-14: Village (+800) & Ending clear (+1700) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH14);
+    VerifyCompiledGoldRewardOnceAndReplay("CH14_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH14, 2, 10), 800u, 1, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mVil[2] = { 0, 0 };
+        VerifyCompiledGoldRewardOnceAndReplay("CH14_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH14)->endingSceneEvents, 1700u, 1, mVil, 2, 0);
+        sitesVerified++;
+    }
+
+    /* 30-32. CH-15: ChestPhysic (+1200) & Ending (DualChoice FULL=+1500 + Clear=+800 => +2300/2 popups;
+     * REFUSE => +800/1 popup; replay verified after ResetChapterFlags!) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH15);
+    VerifyCompiledGoldRewardOnceAndReplay("CH15_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH15, 14, 2), 1200u, 1, NULL, 0, 0);
+    sitesVerified++;
+    {
+        const int mFullShare[4] = { 0, 0, 0, 0 };
+        const int mRefuseDestroy[4] = { 2, 0, 2, 0 };
+        struct Unit * envoy;
+        extern CONST_DATA EventScr EventScr_GradoCh15_DualChoice[];
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH15);
+        EnsureBlueUnitAlive(GRADO_CHAR_NATASHA);
+        EnsureBlueUnitAlive(GRADO_CHAR_KNOLL);
+        GradoCh15_InitOpeningState();
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(envoy != NULL);
+        envoy->xPos = 15; envoy->yPos = 5;
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VerifyCompiledGoldRewardOnceAndReplay("CH15_END_FULL", GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, 2300u, 2, mFullShare, 4, 1);
+
+        /* Also verify mid-chapter DualChoice (+1500, 1 popup) followed by Ending (+800 clear only, 1 popup). */
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH15);
+        EnsureBlueUnitAlive(GRADO_CHAR_NATASHA);
+        EnsureBlueUnitAlive(GRADO_CHAR_KNOLL);
+        GradoCh15_InitOpeningState();
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(envoy != NULL);
+        envoy->xPos = 15; envoy->yPos = 5;
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VerifyCompiledGoldRewardOnceAndReplay("CH15_MID_DUAL_FULL", EventScr_GradoCh15_DualChoice, 1500u, 1, mFullShare, 4, 0);
+        VerifyCompiledGoldRewardOnceAndReplay("CH15_END_AFTER_MID_DUAL", GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, 800u, 1, NULL, 0, 1);
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH15);
+        EnsureBlueUnitAlive(GRADO_CHAR_NATASHA);
+        EnsureBlueUnitAlive(GRADO_CHAR_KNOLL);
+        GradoCh15_InitOpeningState();
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(envoy != NULL);
+        envoy->xPos = 15; envoy->yPos = 5;
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VerifyCompiledGoldRewardOnceAndReplay("CH15_END_REFUSE", GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, 800u, 1, mRefuseDestroy, 4, 1);
+        sitesVerified += 2; /* DualChoice GIVEITEMTOMAIN + Ending Clear GIVEITEMTOMAIN */
+    }
+
+    /* 33-35. CH-16: OpeningBonus (+500 with WYVERN_SHIELD + Prep-reload negative control),
+     * ChestVault (+1500), Ending clear (+1500) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH16);
+    GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH13, GRADO_WYVERN_SHIELD);
+    VerifyCompiledGoldRewardOnceAndReplay("CH16_OPEN", GetChapterEventDataPointer(GRADO_CHAPTER_CH16)->beginningSceneEvents, 500u, 1, NULL, 0, 0);
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+    EXPECT(EvalCompiledGoldRewardRun(
+        GetChapterEventDataPointer(GRADO_CHAPTER_CH16)->beginningSceneEvents, 0u, 0, NULL, 0,
+        &delta, &popups, &popTotal) == 1);
+    sitesVerified++;
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH16);
+    VerifyCompiledGoldRewardOnceAndReplay("CH16_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH16, 16, 10), 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH16);
+    VerifyCompiledGoldRewardOnceAndReplay("CH16_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH16)->endingSceneEvents, 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 36. CH-17: ChestRelic (+3000) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH17);
+    VerifyCompiledGoldRewardOnceAndReplay("CH17_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH17, 16, 11), 3000u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    /* 37. CH-18: Ending clear (+2000) */
+    {
+        const int mDir[2] = { 0, 0 };
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18);
+        VerifyCompiledGoldRewardOnceAndReplay("CH18_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH18)->endingSceneEvents, 2000u, 1, mDir, 2, 0);
+        sitesVerified++;
+    }
+
+    /* 38. CH-18X: Chest (+1500) */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18X);
+    VerifyCompiledGoldRewardOnceAndReplay("CH18X_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH18X, 9, 10), 1500u, 1, NULL, 0, 0);
+    sitesVerified++;
+
+    EXPECT(sitesVerified == 38);
+    sCompiledGoldRewardPathsVerified = sitesVerified;
+
+    /* Negative control: transitive double payment (ASMC -> helper(TRUE) + GIVEITEMTOMAIN)
+     * MUST fail EvalCompiledGoldRewardRun with delta == 4000 != expected 2000 and delta != popupTotal. */
+    SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18);
+    EXPECT(EvalCompiledGoldRewardRun(
+        EventScr_NegCtrl_TransitiveDoublePay, 2000u, 1, NULL, 0,
+        &delta, &popups, &popTotal) == 0);
+    EXPECT(delta == 4000u);
+    EXPECT(popups == 1);
+    EXPECT(popTotal == 2000u);
+    EXPECT(delta != popTotal);
+    sTransitiveDoublePayNegControlPassed = 1;
+}
+
 int main(void)
 {
     int i;
@@ -3280,6 +3711,7 @@ int main(void)
     RunPathB_20ChaptersRetreatMatrix();
     RunPathC_FourDirectionsAndFullTables();
     RunArmoryShoppingPlanRegressions();
+    RunCompiledAllChaptersGoldRewardContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -3326,6 +3758,8 @@ int main(void)
     printf("  \"armory_shop_plan_verified\": %s,\n", sArmoryShopPlanVerified ? "true" : "false");
     printf("  \"armory_zero_owned_final_elixirs\": %d,\n", sArmoryZeroOwnedFinalElixirs);
     printf("  \"armory_one_owned_final_elixirs\": %d,\n", sArmoryOneOwnedFinalElixirs);
+    printf("  \"compiled_gold_reward_paths_verified\": %d,\n", sCompiledGoldRewardPathsVerified);
+    printf("  \"transitive_double_pay_neg_control_passed\": %s,\n", sTransitiveDoublePayNegControlPassed ? "true" : "false");
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

@@ -110,13 +110,27 @@ void GradoCh12_OpenChestSeal(void)
     SetFlag(EVFLAG_TMP(25));
 }
 
-void GradoCh12_OpenChestGold(void)
+static int GradoCh12_ClaimChestGoldCore(void)
 {
     if (!CheckFlag(EVFLAG_TMP(26)))
     {
-        gPlaySt.partyGoldAmount += 1500;
         SetFlag(EVFLAG_TMP(26));
+        return 1500;
     }
+    return 0;
+}
+
+static void GradoCh12_ClaimChestGold(void)
+{
+    int gold = GradoCh12_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh12_OpenChestGold(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh12_ClaimChestGoldCore();
 }
 
 int GradoCh12_CountActiveCoreAxes(void)
@@ -135,19 +149,37 @@ int GradoCh12_CountActiveCoreAxes(void)
     return active;
 }
 
-void GradoCh12_RecordClear(void)
+static int GradoCh12_RecordClearCore(int payGoldNow)
 {
     u16 cleared = 0;
     int cores = GradoCh12_CountActiveCoreAxes();
+    int gold = 0;
+
     GradoState_WriteSymbol(GRADO_FLAG_CH12_CORES, GRADO_CHAPTER_CH12, (u16)cores);
     GradoState_WriteSymbol(GRADO_FLAG_CH12_DENY, GRADO_CHAPTER_CH12, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH12_NEWLYON_DENIED, GRADO_CHAPTER_CH12, 1);
     if (GradoState_ReadSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_CHAPTER_CH12, &cleared)
         != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 1000;
+        gold = 1000;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_CHAPTER_CH12, 1);
     }
+    return gold;
+}
+
+static void GradoCh12_RecordClearForEvent(void)
+{
+    int gold = GradoCh12_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh12_RecordClear(void)
+{
+    (void)GradoCh12_RecordClearCore(TRUE);
 }
 
 static void GradoCh12_SummonT3(void) { GradoCh12_SummonPhantomWave(3); }
@@ -194,14 +226,20 @@ CONST_DATA EventScr EventScr_GradoCh12_ChestSeal[] = {
 
 CONST_DATA EventScr EventScr_GradoCh12_ChestGold[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH12_CHEST_GOLD) TEXTEND REMA
-    ASMC(GradoCh12_OpenChestGold)
+    ASMC(GradoCh12_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 
 static CONST_DATA EventScr EventScr_GradoCh12_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
-    ASMC(GradoCh12_RecordClear)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH12_END_01) TEXTEND REMA
+    ASMC(GradoCh12_RecordClearForEvent)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x1)
     MNC2(CHAPTER_E_14)
     ENDA
 };

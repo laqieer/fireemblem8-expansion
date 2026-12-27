@@ -76,13 +76,27 @@ void GradoCh10_OpenChestRing(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH10_CHEST, GRADO_CHAPTER_CH10, 1);
 }
 
-void GradoCh10_OpenChestGold(void)
+static int GradoCh10_ClaimChestGoldCore(void)
 {
     if (!CheckFlag(EVFLAG_TMP(26)))
     {
-        gPlaySt.partyGoldAmount += 1500;
         SetFlag(EVFLAG_TMP(26));
+        return 1500;
     }
+    return 0;
+}
+
+static void GradoCh10_ClaimChestGold(void)
+{
+    int gold = GradoCh10_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh10_OpenChestGold(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh10_ClaimChestGoldCore();
 }
 
 void GradoCh10_NamePhantom(void)
@@ -145,10 +159,11 @@ void GradoCh10_ApplyTruthChoice(u16 choice)
     gEventSlots[EVT_SLOT_C] = choice;
 }
 
-void GradoCh10_RecordClear(void)
+static int GradoCh10_RecordClearCore(int payGoldNow)
 {
     u16 existing = GRADO_TRUTH_UNSET;
     u16 alreadyClear = 0;
+    int gold = 0;
 
     if (!CheckFlag(EVFLAG_TMP(19)))
         GradoCh10_WithdrawWeiss();
@@ -158,9 +173,25 @@ void GradoCh10_RecordClear(void)
     if (GradoState_ReadSymbol(GRADO_FLAG_CH10_CLEAR, GRADO_CHAPTER_CH10, &alreadyClear)
         != GRADO_STATE_VALUE_VALID || alreadyClear == 0)
     {
-        gPlaySt.partyGoldAmount += 500;
+        gold = 500;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH10_CLEAR, GRADO_CHAPTER_CH10, 1);
     }
+    return gold;
+}
+
+static void GradoCh10_RecordClearForEvent(void)
+{
+    int gold = GradoCh10_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh10_RecordClear(void)
+{
+    (void)GradoCh10_RecordClearCore(TRUE);
 }
 
 void GradoCh10_SelectPendingTruth(u16 choice)
@@ -244,7 +275,10 @@ CONST_DATA EventScr EventScr_GradoCh10_ChestRing[] = {
 
 CONST_DATA EventScr EventScr_GradoCh10_ChestGold[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHEST_GOLD) TEXTEND REMA
-    ASMC(GradoCh10_OpenChestGold)
+    ASMC(GradoCh10_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 
@@ -322,7 +356,10 @@ LABEL(0x1)
 LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHOICE_TRUTH_LIMITED) TEXTEND REMA
 LABEL(0x3)
-    ASMC(GradoCh10_RecordClear)
+    ASMC(GradoCh10_RecordClearForEvent)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x30)
     MNC2(GRADO_CHAPTER_CH11)
     ENDA
 };

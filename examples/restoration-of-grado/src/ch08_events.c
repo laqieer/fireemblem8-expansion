@@ -244,31 +244,63 @@ void GradoCh08_RecruitHalric(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH08_HALRIC, GRADO_CHAPTER_CH08, 1);
 }
 
-void GradoCh08_VisitVillage(void)
+enum {
+    GRADO_CH08_VILLAGE_GOLD = 800,
+    GRADO_CH08_CHEST_GOLD   = 1000,
+    GRADO_CH08_TAXPOST_GOLD = 2000,
+};
+
+static int GradoCh08_ClaimVillageGoldCore(void)
 {
     u16 done = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH08_VILLAGE, GRADO_CHAPTER_CH08, &done)
         == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 800;
     GradoState_WriteSymbol(GRADO_FLAG_CH08_VILLAGE, GRADO_CHAPTER_CH08, 1);
+    return GRADO_CH08_VILLAGE_GOLD;
 }
 
-void GradoCh08_OpenChest(void)
+static void GradoCh08_ClaimVillageGold(void)
+{
+    int gold = GradoCh08_ClaimVillageGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh08_VisitVillage(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh08_ClaimVillageGoldCore();
+}
+
+static int GradoCh08_ClaimChestGoldCore(void)
 {
     u16 done = 0;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH08_CHEST, GRADO_CHAPTER_CH08, &done)
         == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
+        return 0;
 
-    gPlaySt.partyGoldAmount += 1000;
     GradoState_WriteSymbol(GRADO_FLAG_CH08_CHEST, GRADO_CHAPTER_CH08, 1);
+    return GRADO_CH08_CHEST_GOLD;
 }
 
-void GradoCh08_SeizeTaxPost(void)
+static void GradoCh08_ClaimChestGold(void)
+{
+    int gold = GradoCh08_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh08_OpenChest(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh08_ClaimChestGoldCore();
+}
+
+static int GradoCh08_SeizeTaxPostCore(void)
 {
     u16 done = 0;
     u16 cleared = 0;
@@ -277,14 +309,25 @@ void GradoCh08_SeizeTaxPost(void)
             == GRADO_STATE_VALUE_VALID && done != 0)
         || (GradoState_ReadSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, &cleared)
             == GRADO_STATE_VALUE_VALID && cleared != 0))
-    {
-        gEventSlots[EVT_SLOT_C] = 0;
-        return;
-    }
+        return 0;
 
-    gPlaySt.partyGoldAmount += 2000;
     GradoState_WriteSymbol(GRADO_FLAG_CH08_TAXPOST, GRADO_CHAPTER_CH08, 1);
-    gEventSlots[EVT_SLOT_C] = 1;
+    return GRADO_CH08_TAXPOST_GOLD;
+}
+
+static void GradoCh08_SeizeTaxPostForEvent(void)
+{
+    int gold = GradoCh08_SeizeTaxPostCore();
+
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh08_SeizeTaxPost(void)
+{
+    int gold = GradoCh08_SeizeTaxPostCore();
+
+    gPlaySt.partyGoldAmount += (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
 }
 
 void GradoCh08_RecordOmenFlag(void)
@@ -595,7 +638,10 @@ static CONST_DATA EventScr EventScr_GradoCh08_VisitVillage[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH08_VILLAGE)
     TEXTEND
     REMA
-    ASMC(GradoCh08_VisitVillage)
+    ASMC(GradoCh08_ClaimVillageGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -606,7 +652,10 @@ CONST_DATA EventScr EventScr_GradoCh08_OpenChest[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH08_CHEST)
     TEXTEND
     REMA
-    ASMC(GradoCh08_OpenChest)
+    ASMC(GradoCh08_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -649,13 +698,15 @@ static CONST_DATA EventScr EventScr_GradoCh08_Turn4[] = { ASMC(GradoCh08_SpawnT4
 
 static CONST_DATA EventScr EventScr_GradoCh08_Ending[] = {
     MUSC(SONG_VICTORY)
-    ASMC(GradoCh08_SeizeTaxPost)
+    ASMC(GradoCh08_SeizeTaxPostForEvent)
     BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH08_TAXPOST)
     TEXTEND
     REMA
+    SVAL(EVT_SLOT_3, GRADO_CH08_TAXPOST_GOLD)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
     SVAL(EVT_SLOT_3, ITEM_MASTERSEAL)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
 LABEL(0x10)

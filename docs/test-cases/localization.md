@@ -1146,6 +1146,107 @@ Temporary build and unittest directories are deleted on teardown. Automated
 checks verify exact `FaceProc` occupancy, `xPos`/flip flags, OBJ palette 3, and
 2D OBJ VRAM mouth tile bytes across live ARM7TDMI emulation.
 
+## TC-GRADO-REWARD-UX-001: Show Got Gold popups, play house/chest scenes before item handovers, and enforce `[A]` waits on all notice/confirm textboxes
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#657](https://github.com/laqieer/fireemblem8-expansion/issues/657).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM verification.
+
+### Actions
+
+1. Validate Restoration of Grado bindings, release provider sync, terminal
+   `[A]` wait enforcement, and the 22-chapter `GIVEITEMTOMAIN` / `TEXTSHOW`
+   structural contract across `en`, `ja`, and `zh-Hans`:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract -v
+   ```
+
+2. Run the native compiled `EventScr` suites covering M1–M6, M9, and M10
+   (including CH-01 Village 1/2 `GIVEITEMTOMAIN` popups, CH-01 Central House
+   `SCN-CH01-VISIT-HOUSE` before Javelin `GIVEITEMTO`, and CH-02 Chest
+   `SCN-CH02-CHEST` before Angelic Robe `GIVEITEMTO`):
+
+   ```sh
+   python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native
+   python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native
+   ```
+
+3. Build the primary Restoration of Grado 32 MiB release ROM and run the
+   headless `libmGBA` CH-01 live verification across `en`, `ja`, and `zh-Hans`
+   with `gPlaySt.config.textSpeed == 3` (fastest/instant text speed):
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v
+   ```
+
+### Expected result
+
+- All 38 non-initial gold rewards across Restoration of Grado chapters
+  `CH-01`..`CH-18X` route through FE8's native `GIVEITEMTOMAIN` (`Event37_GiveItem`
+  -> `NewPopup_GoldGot` -> `PopupScr_GotGold`), displaying the localized
+  `"Got <N> gold."` / `"入手：<N> ゴールド。"` / `"获得：<N> 金币。"` popup and
+  crediting gold exactly once (zero double-crediting across replays or
+  non-Amelia-first / Amelia-second CH-01 Village 2 visits).
+- CH-01 Central House `(8,5)` plays `SCN-CH01-VISIT-HOUSE` (`FID_VillagerOldMan`
+  + `FID_Active`) before `GIVEITEMTO(ITEM_LANCE_JAVELIN)`, and CH-02 Council
+  Hall Chest `(14,5)` plays `SCN-CH02-CHEST` before `GIVEITEMTO(ITEM_BOOSTER_HP)`,
+  using zero new CJK glyphs (`1,011` Grado segments / `4,425` release slots).
+- All 6 `ui_notice` segments bind to `box_dialogue_192` and all 12 updated
+  `ui_notice` + CH-06/CH-08 `choice_confirm` segments end with `[A][X]` across
+  `en`, `ja`, and `zh-Hans`.
+- On live headless `libmGBA` across `en`, `ja`, and `zh-Hans` at fastest text
+  speed (`textSpeed == 3`), CH-01 Village 1 triggers `PopupScr_GotGold(1000)`
+  (`+1,000G`), CH-01 Central House renders `FID_VillagerOldMan` and
+  `FID_Amelia` before `PopupScr_GotItem(ITEM_LANCE_JAVELIN)`, and CH-01 Village
+  2 keeps `UI-NOTICE-SCN-CH01-TALK-REVA` open in `gProcScr_TalkWaitForInput`
+  across 120 idle frames until `A` is pressed, then closes cleanly and triggers
+  `PopupScr_GotGold(500)` (`+500G`) while recruiting Reva.
+
+### Negative control
+
+- Omitting `[A]` before `[X]` on any `ui_notice`, `choice_confirm`,
+  `box_dialogue_192` (non-`ui_desc`/`ending`), or `talk_dialogue_240` segment
+  in any locale, or rebinding `event_popup_notice` back to `system_default_240`,
+  fails `adapter.py validate` closed.
+- Replaying visited CH-01 Village 1, CH-01 Village 2 (including Amelia visiting
+  after another ally already claimed 500G), or CH-01 Central House grants zero
+  duplicate gold or items.
+- `FE8_PROJECT=default` and archival `fireemblem8.gba` are untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` with zero new CJK glyphs,
+no compile-time flag, and no save-format or compatibility-epoch change (Grado
+remains epoch 256; default remains epoch 2).
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native` and
+  `python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native` —
+  `examples/restoration-of-grado/m1/test_m1_vertical_slice.c`,
+  `examples/restoration-of-grado/m2/test_m2_early_campaign.c`.
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v`
+  — live headless `libmGBA` CH-01 `en`/`ja`/`zh-Hans` instant-speed probe.
+
+### Cleanup and limitations
+
+Temporary build and unittest sandboxes are removed automatically on teardown.
+Automated checks cover all 38 `GIVEITEMTOMAIN` gold paths, all `ui_notice` and
+`choice_confirm` `[A]` waits, CH-01/CH-02 handover scenes, and live ARM7TDMI
+CH-01 execution at `textSpeed == 3`; subjective literary polish across human
+playthroughs remains separate.
+
 
 
 

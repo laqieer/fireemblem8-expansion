@@ -2662,6 +2662,13 @@ CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH04_END_01_REWARD_MID[] = {
     REMA
     ENDA
 };
+CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH01_VISIT_HOUSE[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH01_VISIT_HOUSE)
+    TEXTEND
+    REMA
+    ENDA
+};
 
 void GradoNarrative_ReferenceConsumers(void)
 {
@@ -2757,9 +2764,9 @@ void GradoNarrative_ReferenceConsumers(void)
     }
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_00);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_02);
-    (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_ODO);
-    (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_PERRIN);
-    (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH02_END_KNOLL);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_ODO, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_PERRIN, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_SCN_CH02_END_KNOLL, 0);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_LABEL);
     StartBoxDialogue(0, 0, GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_CONFIRM, 0);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH02_LEGITIMACY_COUNCIL_LABEL);
@@ -2799,8 +2806,8 @@ void GradoNarrative_ReferenceConsumers(void)
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_01);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_03);
     (void)GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_04);
-    (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA);
-    (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH01_OPEN_01_NARRATION, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH01_REINFORCE_WARN, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH01_END_01_DUESSEL_RETIRED, 0);
@@ -2834,7 +2841,7 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_CONFIRM, 0);
     (void)GetStringFromIndex(GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_LABEL);
     StartBoxDialogue(0, 0, GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_CONFIRM, 0);
-    (void)GetStringFromIndex(GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH05_OPEN_01_NARRATION, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH05_VISIT_STEWARD, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH05_CHEST_ELFIRE, 0);
@@ -3179,4 +3186,5 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_ENDING_CH18X_ABSENT, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_ENDING_RETREAT_KNOLL, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_ENDING_RETREAT_CORMAG, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH02_CHEST, 0);
 }

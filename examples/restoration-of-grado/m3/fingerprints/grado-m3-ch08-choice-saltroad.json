@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 1620,
-      "framebuffer_hash": "fnv1a64-rgb24:d26329758f49702b",
+      "framebuffer_hash": "fnv1a64-rgb24:537f3c3858d2c5e7",
       "name": "ch08_resumed_on_customs",
       "probes": [
         {
@@ -78,8 +78,8 @@
       ]
     },
     {
-      "frame": 2210,
-      "framebuffer_hash": "fnv1a64-rgb24:f2fc57bf330d4515",
+      "frame": 2330,
+      "framebuffer_hash": "fnv1a64-rgb24:bf8044f24070f093",
       "name": "ch08_held_a_start_no_commit",
       "probes": [
         {
@@ -155,8 +155,8 @@
       ]
     },
     {
-      "frame": 2290,
-      "framebuffer_hash": "fnv1a64-rgb24:20e3fe4b728d6f96",
+      "frame": 2410,
+      "framebuffer_hash": "fnv1a64-rgb24:6da26e15c894adc4",
       "name": "ch08_b_blocked_on_choice",
       "probes": [
         {
@@ -232,8 +232,8 @@
       ]
     },
     {
-      "frame": 2850,
-      "framebuffer_hash": "fnv1a64-rgb24:b2d9471b31ca8de2",
+      "frame": 3060,
+      "framebuffer_hash": "fnv1a64-rgb24:656d8b643d075a1f",
       "name": "ch08_pending_held_a_confirm_no_commit",
       "probes": [
         {
@@ -309,8 +309,8 @@
       ]
     },
     {
-      "frame": 2980,
-      "framebuffer_hash": "fnv1a64-rgb24:78dae7e2601db553",
+      "frame": 3190,
+      "framebuffer_hash": "fnv1a64-rgb24:6163bf275577a5f5",
       "name": "ch08_after_b_cancel_back",
       "probes": [
         {
@@ -386,8 +386,8 @@
       ]
     },
     {
-      "frame": 3180,
-      "framebuffer_hash": "fnv1a64-rgb24:a399f46a9a764e7b",
+      "frame": 3390,
+      "framebuffer_hash": "fnv1a64-rgb24:823ba2a604a36eef",
       "name": "ch08_pending_autonomy",
       "probes": [
         {
@@ -463,8 +463,8 @@
       ]
     },
     {
-      "frame": 4420,
-      "framebuffer_hash": "fnv1a64-rgb24:b5e8a45b0610c40a",
+      "frame": 5150,
+      "framebuffer_hash": "fnv1a64-rgb24:700d70c592ea11a0",
       "name": "ch08_confirmed_autonomy_to_ch09",
       "probes": [
         {
@@ -480,12 +480,12 @@
         {
           "address": "gBG1TilemapBuffer+0x14C",
           "size": 4,
-          "value": "0xe0a7e0a6"
+          "value": "0x00000000"
         },
         {
           "address": "gBG1TilemapBuffer+0x1D4",
           "size": 4,
-          "value": "0xf0ebf0ea"
+          "value": "0x00000000"
         },
         {
           "address": "gBmMapSize",
@@ -515,7 +515,7 @@
         {
           "address": "0x03003080",
           "size": 2,
-          "value": "0x3001"
+          "value": "0x1f00"
         },
         {
           "address": "0x030030c6",
