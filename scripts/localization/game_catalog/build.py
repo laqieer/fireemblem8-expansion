@@ -2227,6 +2227,16 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_talk_yes_no_choice_pairs = (
+            renderer_observations.get("talk_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_talk_buy_sell_choice_pairs = (
+            renderer_observations.get("talk_buy_sell_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
         compiled_cg_choice_pairs = (
             renderer_observations.get("cg_yes_no_choice_pairs")
             if renderer_observations is not None
@@ -2273,6 +2283,8 @@ def build_game_catalog(
             compiled_direct_talk_single_line=compiled_direct_talk_single_line,
             compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
             compiled_choice_pairs=compiled_choice_pairs,
+            compiled_talk_yes_no_choice_pairs=compiled_talk_yes_no_choice_pairs,
+            compiled_talk_buy_sell_choice_pairs=compiled_talk_buy_sell_choice_pairs,
             compiled_cg_choice_pairs=compiled_cg_choice_pairs,
             compiled_box_choice_pairs=compiled_box_choice_pairs,
             compiled_direct_box=compiled_direct_box,
@@ -2322,6 +2334,8 @@ def build_game_catalog(
                 compiled_direct_talk_single_line=compiled_direct_talk_single_line,
                 compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
                 compiled_choice_pairs=compiled_choice_pairs,
+                compiled_talk_yes_no_choice_pairs=compiled_talk_yes_no_choice_pairs,
+                compiled_talk_buy_sell_choice_pairs=compiled_talk_buy_sell_choice_pairs,
                 compiled_cg_choice_pairs=compiled_cg_choice_pairs,
                 compiled_box_choice_pairs=compiled_box_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
@@ -3137,6 +3151,16 @@ def admit_english_catalog(
             ),
             compiled_choice_pairs=(
                 renderer_observations.get("choice_entry_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_talk_yes_no_choice_pairs=(
+                renderer_observations.get("talk_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_talk_buy_sell_choice_pairs=(
+                renderer_observations.get("talk_buy_sell_choice_pairs")
                 if renderer_observations is not None
                 else None
             ),

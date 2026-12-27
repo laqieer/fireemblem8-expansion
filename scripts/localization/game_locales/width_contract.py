@@ -563,14 +563,18 @@ def _inline_control_advance(
     renderer: TextRenderer,
     *,
     talk_choice_advance: int = 0x80,
+    talk_yes_no_advance: int | None = None,
+    talk_buy_sell_advance: int | None = None,
 ) -> int:
     """Return permanent line-width advance added by engine controls (src/scene.c:GetStrTalkLenUtf8)."""
     if renderer != TextRenderer.TALK or token.kind != "control" or token.control is None:
         return 0
     if token.control == 0x03:  # [A]
         return 12
-    if token.control in (0x18, 0x19, 0x1A, 0x1B):  # [Yes]/[No]/[BuySell]/[ShopContinue]
-        return max(0x80, talk_choice_advance)
+    if token.control in (0x18, 0x19):  # [Yes]/[No]
+        return max(0x80, talk_choice_advance if talk_yes_no_advance is None else talk_yes_no_advance)
+    if token.control in (0x1A, 0x1B):  # [BuySell]/[ShopContinue]
+        return max(0x80, talk_choice_advance if talk_buy_sell_advance is None else talk_buy_sell_advance)
     return 0
 
 
@@ -1502,6 +1506,8 @@ def insert_safe_line_breaks(
     substitution_bounds: SubstitutionBounds | None = None,
     choice_post_cursor: int | None = None,
     talk_choice_advance: int = 0x80,
+    talk_yes_no_advance: int | None = None,
+    talk_buy_sell_advance: int | None = None,
 ) -> Tuple[bytes, int]:
     """Wrap every physical rendering line in O(N) without modifying authored controls."""
 
@@ -1519,6 +1525,8 @@ def insert_safe_line_breaks(
             source_name=source_name,
             substitution_bounds=substitution_bounds,
             talk_choice_advance=talk_choice_advance,
+            talk_yes_no_advance=talk_yes_no_advance,
+            talk_buy_sell_advance=talk_buy_sell_advance,
         )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
@@ -1627,6 +1635,8 @@ def _insert_safe_talk_line_breaks(
     source_name: str,
     substitution_bounds: SubstitutionBounds | None = None,
     talk_choice_advance: int = 0x80,
+    talk_yes_no_advance: int | None = None,
+    talk_buy_sell_advance: int | None = None,
 ) -> Tuple[bytes, int]:
     """Wrap Talk lines across all reachable (bubble_open, bubble_speaker) substitution states."""
     insert_offsets: list[int] = []
@@ -1734,7 +1744,11 @@ def _insert_safe_talk_line_breaks(
                     _merge_wrap(next_states, (b_open, b_spk), w, prev_v, safe)
         else:
             inline_adv = _inline_control_advance(
-                token, TextRenderer.TALK, talk_choice_advance=talk_choice_advance
+                token,
+                TextRenderer.TALK,
+                talk_choice_advance=talk_choice_advance,
+                talk_yes_no_advance=talk_yes_no_advance,
+                talk_buy_sell_advance=talk_buy_sell_advance,
             )
             if inline_adv:
                 next_states = {
@@ -1816,6 +1830,8 @@ def _validate_talk_token_widths(
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
     talk_choice_advance: int = 0x80,
+    talk_yes_no_advance: int | None = None,
+    talk_buy_sell_advance: int | None = None,
 ) -> Dict[str, int]:
     """Validate Talk streams across all reachable (bubble_open, bubble_speaker) states.
 
@@ -1901,7 +1917,11 @@ def _validate_talk_token_widths(
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
         inline_adv = _inline_control_advance(
-            token, TextRenderer.TALK, talk_choice_advance=talk_choice_advance
+            token,
+            TextRenderer.TALK,
+            talk_choice_advance=talk_choice_advance,
+            talk_yes_no_advance=talk_yes_no_advance,
+            talk_buy_sell_advance=talk_buy_sell_advance,
         )
         if inline_adv:
             next_states = {}
@@ -2364,6 +2384,8 @@ def validate_token_widths(
     bytewise_ascii: bool = False,
     choice_post_cursor: int | None = None,
     talk_choice_advance: int = 0x80,
+    talk_yes_no_advance: int | None = None,
+    talk_buy_sell_advance: int | None = None,
 ) -> Dict[str, int]:
     use_bytewise_ascii = _uses_bytewise_ascii_system_renderer(
         metrics, renderer, bytewise_ascii=bytewise_ascii
@@ -2405,6 +2427,8 @@ def validate_token_widths(
             substitution_bounds=substitution_bounds,
             max_lines=max_lines,
             talk_choice_advance=talk_choice_advance,
+            talk_yes_no_advance=talk_yes_no_advance,
+            talk_buy_sell_advance=talk_buy_sell_advance,
         )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     eff_choice_cursor = _effective_choice_post_cursor(choice_post_cursor)
@@ -2882,7 +2906,10 @@ def validate_payload_width(
     box_nl2_clear_rows: int | None = None,
     box_initial_page_rows: int | None = None,
     choice_post_cursor: int | None = None,
+    choice_measure_width: int | None = None,
     talk_choice_advance: int = 0x80,
+    talk_yes_no_advance: int | None = None,
+    talk_buy_sell_advance: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -3174,7 +3201,11 @@ def validate_payload_width(
                             raw_payload=payload,
                             strict_ascii_glyphs=strict_ascii_glyphs,
                             bytewise_ascii=bytewise_ascii,
-                            choice_post_cursor=choice_post_cursor,
+                            choice_post_cursor=(
+                                choice_post_cursor
+                                if choice_measure_width is None
+                                else choice_measure_width
+                            ),
                         )
                         st_meas = st_meas_res["max_line_width"]
                         min_meas_seen = st_meas if min_meas_seen is None else min(min_meas_seen, st_meas)
@@ -3236,8 +3267,17 @@ def validate_payload_width(
         raw_payload=payload,
         strict_ascii_glyphs=strict_ascii_glyphs,
         bytewise_ascii=bytewise_ascii,
-        choice_post_cursor=choice_post_cursor,
+        choice_post_cursor=(
+            choice_measure_width
+            if (
+                choice_measure_width is not None
+                and renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE)
+            )
+            else choice_post_cursor
+        ),
         talk_choice_advance=talk_choice_advance,
+        talk_yes_no_advance=talk_yes_no_advance,
+        talk_buy_sell_advance=talk_buy_sell_advance,
     )
 
 
@@ -4528,6 +4568,8 @@ def apply_width_contract(
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
+    compiled_talk_yes_no_choice_pairs: Sequence[Tuple[int, int]] | None = None,
+    compiled_talk_buy_sell_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_cg_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_box_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
@@ -4716,35 +4758,57 @@ def apply_width_contract(
         if compiled_choice_pairs is not None
         else (((0x843, 0x844), (0x845, 0x846)) if len(target_payloads) == 3414 else ())
     )
+    effective_talk_yes_no_pairs: Sequence[Tuple[int, int]] = (
+        tuple(compiled_talk_yes_no_choice_pairs)
+        if compiled_talk_yes_no_choice_pairs is not None
+        else (
+            ((0x843, 0x844),)
+            if compiled_choice_pairs is None and len(target_payloads) == 3414
+            else tuple(effective_choice_pairs)
+        )
+    )
+    effective_talk_buy_sell_pairs: Sequence[Tuple[int, int]] = (
+        tuple(compiled_talk_buy_sell_choice_pairs)
+        if compiled_talk_buy_sell_choice_pairs is not None
+        else (
+            ((0x845, 0x846),)
+            if compiled_choice_pairs is None and len(target_payloads) == 3414
+            else tuple(effective_choice_pairs)
+        )
+    )
 
-    def _compute_talk_choice_advance(payloads_src: Sequence[bytes]) -> int:
+    def _compute_talk_choice_advances(payloads_src: Sequence[bytes]) -> Tuple[int, int]:
         talk_metrics = metrics_by_style["talk"]
         talk_sub = sub_bounds_by_style["talk"]
-        best = 0x80
-        for id0, id1 in effective_choice_pairs:
-            if not (0 <= id0 < len(payloads_src) and 0 <= id1 < len(payloads_src)):
-                continue
-            w0 = _measure_yes_no_label_width(
-                payloads_src[id0],
-                f"{locale} Talk choice pair (0x{id0:04X}, 0x{id1:04X}) label[0]",
-                talk_metrics,
-                talk_sub,
-            )
-            w1 = _measure_yes_no_label_width(
-                payloads_src[id1],
-                f"{locale} Talk choice pair (0x{id0:04X}, 0x{id1:04X}) label[1]",
-                talk_metrics,
-                talk_sub,
-            )
-            req = 16 + max(40, w0 + 18) + w1
-            if req > best:
-                best = req
-        return best
+
+        def _best_for(pairs: Sequence[Tuple[int, int]]) -> int:
+            best = 0x80
+            for id0, id1 in pairs:
+                if not (0 <= id0 < len(payloads_src) and 0 <= id1 < len(payloads_src)):
+                    continue
+                w0 = _measure_yes_no_label_width(
+                    payloads_src[id0],
+                    f"{locale} Talk choice pair (0x{id0:04X}, 0x{id1:04X}) label[0]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                w1 = _measure_yes_no_label_width(
+                    payloads_src[id1],
+                    f"{locale} Talk choice pair (0x{id0:04X}, 0x{id1:04X}) label[1]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                req = 16 + max(40, w0 + 18) + w1
+                if req > best:
+                    best = req
+            return best
+
+        return _best_for(effective_talk_yes_no_pairs), _best_for(effective_talk_buy_sell_pairs)
 
     def _make_choice_cursor_resolver(
         payloads_src: Sequence[bytes],
     ):
-        cache: Dict[Tuple[TextRenderer, int], int | None] = {}
+        cache: Dict[Tuple[TextRenderer, int | None], int | None] = {}
 
         def _resolve(
             renderer: TextRenderer,
@@ -4753,19 +4817,31 @@ def apply_width_contract(
             *,
             limit: int | None = None,
         ) -> int | None:
-            if renderer not in (TextRenderer.CG, TextRenderer.BOX):
+            if renderer not in (
+                TextRenderer.CG,
+                TextRenderer.BOX,
+                TextRenderer.CG_MEASURE,
+                TextRenderer.BOX_MEASURE,
+            ):
                 return None
             if not _payload_has_yes_no_choice(raw_p, label):
                 return None
-            eff_limit = _SPRITE_TEXT_TILE_WIDTH_PX if limit is None else min(
-                limit, _SPRITE_TEXT_TILE_WIDTH_PX
+            is_measure = renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE)
+            eff_limit = (
+                None
+                if is_measure
+                else (
+                    _SPRITE_TEXT_TILE_WIDTH_PX
+                    if limit is None
+                    else min(limit, _SPRITE_TEXT_TILE_WIDTH_PX)
+                )
             )
             key = (renderer, eff_limit)
             if key in cache:
                 return cache[key]
             pairs = (
                 effective_cg_choice_pairs
-                if renderer == TextRenderer.CG
+                if renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE)
                 else effective_box_choice_pairs
             )
             talk_metrics = metrics_by_style["talk"]
@@ -4786,7 +4862,14 @@ def apply_width_contract(
                     talk_metrics,
                     talk_sub,
                 )
-                cursor = yes_no_choice_post_cursor(w0, w1, limit=eff_limit)
+                if is_measure:
+                    cursor = 16 + max(40, w0 + 18) + w1
+                else:
+                    cursor = yes_no_choice_post_cursor(
+                        w0,
+                        w1,
+                        limit=_SPRITE_TEXT_TILE_WIDTH_PX if eff_limit is None else eff_limit,
+                    )
                 best = cursor if best is None else max(best, cursor)
             cache[key] = best
             return best
@@ -4794,7 +4877,7 @@ def apply_width_contract(
         return _resolve
 
     resolve_wrap_choice_cursor = _make_choice_cursor_resolver(effective)
-    wrap_talk_choice_advance = _compute_talk_choice_advance(effective)
+    wrap_talk_yes_no_advance, wrap_talk_buy_sell_advance = _compute_talk_choice_advances(effective)
     wrapped_effective: list[bytes] = []
     output: list[bytes | None] = []
     inserted_by_target: list[int] = []
@@ -4840,7 +4923,8 @@ def apply_width_contract(
                                     wrap_source,
                                     limit=None if item.cg_auto_size else req_max_pixels,
                                 ),
-                                talk_choice_advance=wrap_talk_choice_advance,
+                                talk_yes_no_advance=wrap_talk_yes_no_advance,
+                                talk_buy_sell_advance=wrap_talk_buy_sell_advance,
                             )
                             rewritten = cg_prefix + wrapped_body
                             inserted += added
@@ -4858,7 +4942,8 @@ def apply_width_contract(
                             wrap_source,
                             limit=None if item.cg_auto_size else req_max_pixels,
                         ),
-                        talk_choice_advance=wrap_talk_choice_advance,
+                        talk_yes_no_advance=wrap_talk_yes_no_advance,
+                        talk_buy_sell_advance=wrap_talk_buy_sell_advance,
                     )
                     inserted += added
             except TextWidthContractError as err:
@@ -4888,7 +4973,9 @@ def apply_width_contract(
         }
 
     resolve_final_choice_cursor = _make_choice_cursor_resolver(wrapped_effective)
-    final_talk_choice_advance = _compute_talk_choice_advance(wrapped_effective)
+    final_talk_yes_no_advance, final_talk_buy_sell_advance = _compute_talk_choice_advances(
+        wrapped_effective
+    )
     inserted_total = 0
     max_width = 0
     line_total = 0
@@ -5334,7 +5421,25 @@ def apply_width_contract(
                     final_source,
                     limit=None if item.cg_auto_size else eff_max_pixels,
                 ),
-                talk_choice_advance=final_talk_choice_advance,
+                choice_measure_width=(
+                    resolve_final_choice_cursor(
+                        TextRenderer.CG_MEASURE
+                        if item.renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE)
+                        else TextRenderer.BOX_MEASURE,
+                        eval_payload,
+                        final_source,
+                    )
+                    if item.renderer
+                    in (
+                        TextRenderer.CG,
+                        TextRenderer.BOX,
+                        TextRenderer.CG_MEASURE,
+                        TextRenderer.BOX_MEASURE,
+                    )
+                    else None
+                ),
+                talk_yes_no_advance=final_talk_yes_no_advance,
+                talk_buy_sell_advance=final_talk_buy_sell_advance,
             )
             observations.append({
                 "context": item.context,

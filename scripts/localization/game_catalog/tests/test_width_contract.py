@@ -2084,16 +2084,40 @@ class WidthContractTests(unittest.TestCase):
                         cg_auto_size=True,
                         choice_post_cursor=en_cursor,
                     )
-                # 4b. Talk choice advance > 0x80 rejects overflow when wide localized choices exceed 128px.
-                with self.assertRaisesRegex(TextWidthContractError, r"256px.*240px"):
+                # 4b. Talk choice advances are tracked per pair: wide Buy/Sell (178px)
+                #     does NOT reject a valid 96px + [Yes] (224px <= 240px) line, while
+                #     a 96px + [BuySell] (274px > 240px) line IS rejected!
+                validate_payload_width(
+                    b"A" * 16 + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=240,
+                    source_name=f"talk-yesno-not-inflated-by-buysell-{label}",
+                    renderer=TextRenderer.TALK,
+                    talk_yes_no_advance=128,
+                    talk_buy_sell_advance=178,
+                )
+                with self.assertRaisesRegex(TextWidthContractError, r"274px.*240px"):
                     validate_payload_width(
-                        b"A" * 16 + choice_byte + b"\x00",
+                        b"A" * 16 + b"\x1A\x00",
                         metrics=cg_metrics,
                         max_pixels=240,
-                        source_name=f"talk-wide-choice-{label}-overflow",
+                        source_name=f"talk-wide-buysell-overflow-{label}",
                         renderer=TextRenderer.TALK,
-                        talk_choice_advance=160,
+                        talk_yes_no_advance=128,
+                        talk_buy_sell_advance=178,
                     )
+                # 4c. Measurement renderers (CG_MEASURE / BOX_MEASURE) report unbounded
+                #     choice required width rather than only the narrow prompt width.
+                for meas_renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE):
+                    meas = validate_payload_width(
+                        b"A" + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=None,
+                        source_name=f"measure-choice-width-{meas_renderer.value}-{label}",
+                        renderer=meas_renderer,
+                        choice_measure_width=zh_cursor,
+                    )
+                    self.assertEqual(meas["max_line_width"], zh_cursor)
 
         # 5. [A] continuation: GetCgTextBoxDimensions resets w=0 after [A] (+8), sizing box to 48px,
         #    while CgText continues drawing on the same row (6 + 48 = 54px > 48px) -> REJECTED!

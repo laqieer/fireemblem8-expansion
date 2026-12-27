@@ -17,6 +17,7 @@ int CgText_TestCopyName(char *buffer, u32 capacity, const char **source);
 void GetBoxDialogueSize(const char *str, int *wOut, int *hOut);
 void DialogBoxGetGlyphLen(const char *str, u8 *xOut);
 int HelpBox_TestGetBoxDialogueVisibleTextWidth(int wBoxFinal, u16 config);
+void BoxDialogueInterpreter_Main(struct ProcBoxDialogueDrawTextExt *proc);
 extern struct TalkState *sTalkState;
 extern int gHelpbox_2[];
 extern struct ChoiceEntryInfo gYesNoTalkChoice[2];
@@ -33,6 +34,10 @@ static union {
     struct YesNoChoiceProc yesNo;
     struct TalkChoiceProc talkChoice;
 } sLastStartedChoiceProc;
+static struct HelpBoxProc sFakeMergeBoxProc;
+static struct KeyStatusBuffer sKeyStatus;
+struct KeyStatusBuffer * CONST_DATA gKeyStatusPtr = &sKeyStatus;
+s8 gUnk_80 = 0;
 u16 gBG0TilemapBuffer[0x400];
 struct LCDControlBuffer gLCDControlBuffer;
 
@@ -204,6 +209,36 @@ void BG_EnableSyncByMask(int mask)
 int Text_GetCursor(struct Text *th)
 {
     return th->x;
+}
+
+void SetTextFont(struct Font *font)
+{
+    (void)font;
+}
+
+ProcPtr Proc_Find(const struct ProcCmd *script)
+{
+    if (script == ProcScr_MergeBoxDialogue)
+        return (ProcPtr)&sFakeMergeBoxProc;
+    return NULL;
+}
+
+u32 GetFaceDisplayBitsById(int slot)
+{
+    (void)slot;
+    return 0;
+}
+
+void SetFaceDisplayBitsById(int slot, int disp)
+{
+    (void)slot;
+    (void)disp;
+}
+
+void SetFaceBlinkControlById(int slot, int control)
+{
+    (void)slot;
+    (void)control;
 }
 
 void Text_InsertDrawNumberOrBlank(struct Text *text, int x, int colorId, int number)
@@ -598,6 +633,96 @@ static void TestBoxCgAndTalkChoiceSizingAndClipping(void)
         CHECK(GetStrTalkLen(talkYes, FALSE) == 178);
         CHECK(GetStrTalkLen(talkBuySell, FALSE) == 178);
         CHECK(GetStrTalkLen(talkShopCont, FALSE) == 178);
+    }
+
+    /* 6. Exercise BOTH real interpreter call sites (BoxDialogueInterpreter_Main and
+     *    CgTextInterpreter_Loop_Main) on a 72px visible box while th.tile_width == 32 (256px).
+     *    Reverting either interpreter back to StartYesNoChoice(256px) draws 不要 at x=58..82 > 72! */
+    {
+        static const char choiceNoStr[] = { CHFE_L_No, CHFE_L_X };
+        static const char choiceYesStr[] = { CHFE_L_Yes, CHFE_L_X };
+        struct ProcBoxDialogueDrawTextExt boxInterp;
+        struct CgTextMainProc cgMain;
+        struct CgTextInterpreterProc cgInterp;
+        struct Text rowTexts[2];
+
+        sChoiceLocale = 1;
+        memset(&sKeyStatus, 0, sizeof(sKeyStatus));
+        memset(rowTexts, 0, sizeof(rowTexts));
+        rowTexts[0].tile_width = 32;
+        rowTexts[1].tile_width = 32;
+
+        /* BoxDialogueInterpreter_Main: wBoxFinal=64 -> visible width = 72px. */
+        SetDialogueBoxConfig(0);
+        memset(&sFakeMergeBoxProc, 0, sizeof(sFakeMergeBoxProc));
+        sFakeMergeBoxProc.xBoxFinal = 16;
+        sFakeMergeBoxProc.yBoxFinal = 104;
+        sFakeMergeBoxProc.wBoxFinal = 64;
+        memset(&boxInterp, 0, sizeof(boxInterp));
+        boxInterp.texts[0] = &rowTexts[0];
+        boxInterp.texts[1] = &rowTexts[1];
+        boxInterp.current_line = 1;
+        boxInterp.unk_4a = 1;
+        boxInterp.unk_4c = 1;
+        boxInterp.unk_4e = 1;
+
+        boxInterp.str = choiceNoStr;
+        sHelpBoxDrawCallCount = 0;
+        BoxDialogueInterpreter_Main(&boxInterp);
+        CHECK(sHelpBoxDrawCallCount == 2);
+        CHECK(sHelpBoxDrawCallX[0] == 6);
+        CHECK(sHelpBoxDrawCallX[1] == 48);
+        CHECK(sHelpBoxDrawCallX[1] + 24 <= 72);
+        CHECK(sLastStartedChoiceProc.yesNo.x == 16 + 6);
+        CHECK(sLastStartedChoiceProc.yesNo.y == 104 + 16);
+        CHECK(sLastStartedChoiceProc.yesNo.currentChoice == TALK_CHOICE_NO);
+
+        boxInterp.str = choiceYesStr;
+        sHelpBoxDrawCallCount = 0;
+        BoxDialogueInterpreter_Main(&boxInterp);
+        CHECK(sHelpBoxDrawCallCount == 2);
+        CHECK(sHelpBoxDrawCallX[0] == 6);
+        CHECK(sHelpBoxDrawCallX[1] == 48);
+        CHECK(sHelpBoxDrawCallX[1] + 24 <= 72);
+        CHECK(sLastStartedChoiceProc.yesNo.currentChoice == TALK_CHOICE_YES);
+
+        /* CgTextInterpreter_Loop_Main: boxWidth=9 tiles -> 72px visible width. */
+        ClearCgTextFlag(CG_TEXT_FLAG_9);
+        memset(&cgMain, 0, sizeof(cgMain));
+        memset(&cgInterp, 0, sizeof(cgInterp));
+        cgMain.x = 2;
+        cgMain.y = 10;
+        cgMain.boxWidth = 9;
+        cgMain.boxHeight = 4;
+        cgMain.displaySpeed = 1;
+        cgMain.pauseTimer = 1;
+        cgMain.numCharsVisible = 1;
+        cgMain.pTexts[0] = &rowTexts[0];
+        cgMain.pTexts[1] = &rowTexts[1];
+        cgInterp.proc_parent = &cgMain;
+
+        cgMain.thIndex = 0;
+        cgMain.str = choiceNoStr;
+        sHelpBoxDrawCallCount = 0;
+        CgTextInterpreter_Loop_Main(&cgInterp);
+        CHECK(sHelpBoxDrawCallCount == 2);
+        CHECK(sHelpBoxDrawCallX[0] == 6);
+        CHECK(sHelpBoxDrawCallX[1] == 48);
+        CHECK(sHelpBoxDrawCallX[1] + 24 <= 72);
+        CHECK(sLastStartedChoiceProc.yesNo.x == 2 * 8 + 6);
+        CHECK(sLastStartedChoiceProc.yesNo.y == (1 * 2 + 10) * 8);
+        CHECK(sLastStartedChoiceProc.yesNo.currentChoice == TALK_CHOICE_NO);
+
+        cgMain.thIndex = 0;
+        cgMain.pauseTimer = 1;
+        cgMain.str = choiceYesStr;
+        sHelpBoxDrawCallCount = 0;
+        CgTextInterpreter_Loop_Main(&cgInterp);
+        CHECK(sHelpBoxDrawCallCount == 2);
+        CHECK(sHelpBoxDrawCallX[0] == 6);
+        CHECK(sHelpBoxDrawCallX[1] == 48);
+        CHECK(sHelpBoxDrawCallX[1] + 24 <= 72);
+        CHECK(sLastStartedChoiceProc.yesNo.currentChoice == TALK_CHOICE_YES);
     }
 
     /* None of the MODERN choice sizing/drawing paths clobber sMsgString via GetStringFromIndex(). */

@@ -25904,6 +25904,8 @@ def extract_renderer_observations(
     direct_talk_single_line: dict[int, set[str]] = {}
     direct_talk_single_line_widths: dict[int, int] = {}
     choice_entry_pairs: set[tuple[int, int]] = set()
+    talk_yes_no_choice_pairs: set[tuple[int, int]] = set()
+    talk_buy_sell_choice_pairs: set[tuple[int, int]] = set()
     direct_box: dict[int, set[str]] = {}
     direct_box_max_rows: dict[int, int] = {}
     direct_box_configs: dict[int, set[tuple[int, int, int]]] = {}
@@ -26870,23 +26872,30 @@ def extract_renderer_observations(
                     if w_re.fullmatch(str(c_val)):
                         for wi, wvals in w_map.items():
                             c_map.setdefault(wi, set()).update(wvals)
-    for idx_map in choice_by_sym.values():
+    for (_scope_k, sym_name, _grp_k), idx_map in choice_by_sym.items():
         wild_vals = idx_map.get("*", set())
         int_indices = sorted(k for k in idx_map if isinstance(k, int))
         seen_even_bases: set[int] = set()
         for k in int_indices:
             seen_even_bases.add(k - (k % 2))
+        sym_pairs: list[tuple[int, int]] = []
         for even_i in sorted(seen_even_bases):
             left_vals = idx_map.get(even_i, set()) | wild_vals
             right_vals = idx_map.get(even_i + 1, set()) | wild_vals
             if left_vals and right_vals:
                 for v0 in left_vals:
                     for v1 in right_vals:
-                        choice_entry_pairs.add((v0, v1))
+                        sym_pairs.append((v0, v1))
         if not seen_even_bases and wild_vals:
             for v0 in wild_vals:
                 for v1 in wild_vals:
-                    choice_entry_pairs.add((v0, v1))
+                    sym_pairs.append((v0, v1))
+        for pair in sym_pairs:
+            choice_entry_pairs.add(pair)
+            if sym_name == "gYesNoTalkChoice":
+                talk_yes_no_choice_pairs.add(pair)
+            elif sym_name == "gBuySellTalkChoice":
+                talk_buy_sell_choice_pairs.add(pair)
 
     cg_yes_no_choice_pairs: set[tuple[int, int]] = set()
     box_yes_no_choice_pairs: set[tuple[int, int]] = set()
@@ -27222,6 +27231,8 @@ def extract_renderer_observations(
         },
         "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
         "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
+        "talk_yes_no_choice_pairs": tuple(sorted(talk_yes_no_choice_pairs)),
+        "talk_buy_sell_choice_pairs": tuple(sorted(talk_buy_sell_choice_pairs)),
         "cg_yes_no_choice_pairs": tuple(sorted(cg_yes_no_choice_pairs)),
         "box_yes_no_choice_pairs": tuple(sorted(box_yes_no_choice_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
