@@ -899,11 +899,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(_audit_landmark_grid("CH17", 3, bad_ch17, map_changes.get("CH17", [])))
 
         # 5. Terrain-preserving broken directional transitions (same terrain, walkability, and >=15 diversity):
-        # 5a. Swapping left riverbank (9,4) with right riverbank (10,4) on CH11 (both TERRAIN_RIVER)
+        # 5a. Swapping left riverbank (8,1) with right riverbank (9,1) on CH11 (both TERRAIN_RIVER)
         bad_ch11_river = [r[:] for r in load_map_metatiles("CH11")]
-        self.assertEqual(self.tile_configs[1][bad_ch11_river[4][9]], "TERRAIN_RIVER")
-        self.assertEqual(self.tile_configs[1][bad_ch11_river[4][10]], "TERRAIN_RIVER")
-        bad_ch11_river[4][9], bad_ch11_river[4][10] = bad_ch11_river[4][10], bad_ch11_river[4][9]
+        self.assertEqual(self.tile_configs[1][bad_ch11_river[1][8]], "TERRAIN_RIVER")
+        self.assertEqual(self.tile_configs[1][bad_ch11_river[1][9]], "TERRAIN_RIVER")
+        bad_ch11_river[1][8], bad_ch11_river[1][9] = bad_ch11_river[1][9], bad_ch11_river[1][8]
         self.assertTrue(
             any("broken" in e for e in _audit_landmark_grid("CH11", 1, bad_ch11_river, map_changes.get("CH11", [])))
         )
@@ -1744,6 +1744,79 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             if mt == 580:
                                 if not (y + 1 < h and tc2[s_mt] in {"TERRAIN_FENCE_REGULAR", "TERRAIN_TILE_2E", "TERRAIN_STAIRS"}):
                                     errs.append(f"{ch_tc2} ({x},{y}) unbacked bottom-shadow road 580")
+                        if terr == "TERRAIN_PLAINS":
+                            card_terrs = [
+                                tc2[g[y + dy][x + dx]]
+                                for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0))
+                                if 0 <= x + dx < w and 0 <= y + dy < h
+                            ]
+                            if len(card_terrs) == 4 and all(t == "TERRAIN_ROAD" for t in card_terrs):
+                                errs.append(f"{ch_tc2} ({x},{y}) isolated 1x1 TERRAIN_PLAINS pothole inside road")
+                        if mt == 129:
+                            if not (
+                                y > 0
+                                and y + 1 < h
+                                and x + 1 < w
+                                and g[y - 1][x] == 98
+                                and g[y - 1][x + 1] == 981
+                                and g[y][x + 1] == 527
+                                and g[y + 1][x] in (528, 559)
+                                and g[y + 1][x + 1] == 525
+                            ):
+                                errs.append(f"{ch_tc2} ({x},{y}) incomplete TC2 throne dais framing around 129")
+
+                # Every TC2 indoor TERRAIN_FLOOR_REGULAR cell must connect to outdoor road/plains via stairs/doors (#670).
+                outdoor_seeds = [
+                    (x, y)
+                    for y in range(h)
+                    for x in range(w)
+                    if tc2[g[y][x]] in {"TERRAIN_ROAD", "TERRAIN_PLAINS"}
+                ]
+                passable_hall = {
+                    "TERRAIN_ROAD", "TERRAIN_PLAINS", "TERRAIN_STAIRS", "TERRAIN_DOOR",
+                    "TERRAIN_FLOOR_REGULAR", "TERRAIN_THRONE", "TERRAIN_PILLAR",
+                    "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY",
+                }
+                reached_hall = set(outdoor_seeds)
+                q_hall = deque(outdoor_seeds)
+                while q_hall:
+                    hx, hy = q_hall.popleft()
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        nx, ny = hx + dx, hy + dy
+                        if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in reached_hall:
+                            if tc2[g[ny][nx]] in passable_hall:
+                                reached_hall.add((nx, ny))
+                                q_hall.append((nx, ny))
+                for y in range(h):
+                    for x in range(w):
+                        if tc2[g[y][x]] == "TERRAIN_FLOOR_REGULAR" and (x, y) not in reached_hall:
+                            errs.append(f"{ch_tc2} ({x},{y}) unreachable sealed indoor floor cell {g[y][x]}")
+
+            # TC1 river continuity, bridge alignment & clean CH11 corner framing (#670)
+            tc1 = self.tile_configs[1]
+            for ch_tc1 in ("CH01", "CH03", "CH04", "CH11", "CH13", "CH16"):
+                g1 = grids[ch_tc1]
+                h1, w1 = len(g1), len(g1[0])
+                for y in range(h1):
+                    for x in range(w1):
+                        if g1[y][x] == 2:
+                            if y > 0 and tc1[g1[y - 1][x]] != "TERRAIN_RIVER":
+                                errs.append(f"{ch_tc1} ({x},{y}) bridge 2 lacks north TERRAIN_RIVER")
+                            if y + 1 < h1 and tc1[g1[y + 1][x]] != "TERRAIN_RIVER":
+                                errs.append(f"{ch_tc1} ({x},{y}) bridge 2 lacks south TERRAIN_RIVER")
+                        if (
+                            y + 1 < h1
+                            and g1[y][x] in (628, 629)
+                            and g1[y + 1][x] in (596, 597, 599, 600, 601)
+                        ):
+                            errs.append(
+                                f"{ch_tc1} ({x},{y})->({x},{y+1}) pinched south-closed river elbow {g1[y][x]}->{g1[y+1][x]}"
+                            )
+                    if y == h1 - 1 and g1[y][x] == 629:
+                        errs.append(f"{ch_tc1} ({x},{y}) south-closed river elbow 629 on south map border")
+            for cx11, cy11 in ((0, 0), (1, 0), (18, 12), (19, 12)):
+                if tc1[grids["CH11"][cy11][cx11]] in {"TERRAIN_CLIFF", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK"}:
+                    errs.append(f"CH11 ({cx11},{cy11}) severed 1-row corner scrap {grids['CH11'][cy11][cx11]}")
 
             # Observed directional 8x8 subtile compatibility across ALL 22 maps and ALL continuous terrains
             # (with zero `< 192` cutoff), plus strict 16-bit (tile|flip|palette) meadow continuity on TC1/TC4.
@@ -2002,6 +2075,26 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_ch08_antiphase["CH08"][3][15] = 199
         ap_errs = _audit_maps_004(bad_ch08_antiphase)
         self.assertTrue(any("CH08 (15,1)->(15,2) green-to-sand cut 232->303" in e for e in ap_errs))
+
+        # 10. Pre-fix #670 regressions: sealed TC2 closet, clipped TC2 throne dais, 1x1 road pothole, & CH11 river overhang/scraps
+        bad_670 = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_670["CH06"][0][17] = 981
+        bad_670["CH06"][1][16] = 687
+        bad_670["CH06"][1][17] = 527  # walled-off unreachable indoor floor cell above East Station Hall
+        bad_670["CH06"][1][18] = 687
+        bad_670["CH06"][2][17] = 622
+        bad_670["CH06"][5][18] = 622  # clipped CH06 throne dais right-top wall
+        bad_670["CH15"][5][16] = 528  # clipped CH15 throne dais right floor
+        bad_670["CH06"][6][11] = 128  # isolated 1x1 128:PLAINS pothole inside road
+        bad_670["CH11"][4][9] = 628  # pinched 2-row south-closed river elbow directly above (9,5)=596
+        bad_670["CH11"][12][18] = 685  # severed 1-row corner mountain scrap below (17,11) house
+        e670 = _audit_maps_004(bad_670)
+        self.assertTrue(any("CH06 (17,1) unreachable sealed indoor floor" in e for e in e670))
+        self.assertTrue(any("CH06 (17,6) incomplete TC2 throne dais" in e for e in e670))
+        self.assertTrue(any("CH15 (15,5) incomplete TC2 throne dais" in e for e in e670))
+        self.assertTrue(any("CH06 (11,6) isolated 1x1 TERRAIN_PLAINS pothole" in e for e in e670))
+        self.assertTrue(any("CH11 (9,4)->(9,5) pinched south-closed river elbow" in e for e in e670))
+        self.assertTrue(any("CH11 (18,12) severed 1-row corner scrap" in e for e in e670))
 
     def test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival(self) -> None:
         """TC-GRADO-CHAPTER-FEASIBILITY-001 (#647): verify zero impossible village races,
