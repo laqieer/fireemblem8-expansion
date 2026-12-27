@@ -1958,7 +1958,7 @@ void TalkShiftClearAll_OnIdle(struct Proc* proc) {
     return;
 }
 
-#ifdef FE8_TEXT_UTF8_ENABLED
+#if defined(FE8_TEXT_UTF8_ENABLED) || defined(MODERN)
 static int GetTalkChoiceRequiredWidth(const struct ChoiceEntryInfo * choices)
 {
     char choiceBuf[FE8_LOCALIZED_GAME_TEXT_TRANSFORM_INSERTION_BYTES];
@@ -3111,6 +3111,25 @@ int GetStrTalkLen(const char* str, s8 isBubbleOpen) {
 
                 break;
 
+#ifdef MODERN
+            case 0x18:
+            case 0x19:
+            {
+                int choiceWidth = GetTalkChoiceRequiredWidth(gYesNoTalkChoice);
+                currentLineLen += (choiceWidth > 0x80) ? choiceWidth : 0x80;
+                str++;
+                break;
+            }
+
+            case 0x1A:
+            case 0x1B:
+            {
+                int choiceWidth = GetTalkChoiceRequiredWidth(gBuySellTalkChoice);
+                currentLineLen += (choiceWidth > 0x80) ? choiceWidth : 0x80;
+                str++;
+                break;
+            }
+#else
             case 0x18:
             case 0x19:
             case 0x1A:
@@ -3119,6 +3138,7 @@ int GetStrTalkLen(const char* str, s8 isBubbleOpen) {
                 currentLineLen += 0x80;
                 str++;
                 break;
+#endif
 
             case 0x80:
                 // _08008DDA

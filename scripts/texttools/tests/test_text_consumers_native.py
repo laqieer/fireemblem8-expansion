@@ -96,6 +96,88 @@ class TextConsumerNativeTests(unittest.TestCase):
         result = self._run([binary])
         self.assertEqual(result.stdout.strip(), "text_consumer_host_test: ok")
 
+        # Also verify modern English-only (raw-byte GetStrTalkLen, without FE8_TEXT_UTF8_ENABLED)
+        # and archival non-MODERN control for choice sizing in src/scene.c.
+        for mode_name, extra_defs, expect_wide in (
+            ("modern_en_only", ["-DMODERN=1", "-DNONMATCHING=1", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"], 178),
+            ("archival_en_only", ["-DNONMATCHING=1", "-DFE8_ARCHIVAL_BUILD=1"], 0x80),
+        ):
+            en_common = [
+                "cc",
+                "-std=gnu89",
+                "-Wall",
+                "-Wextra",
+                "-Werror=implicit-function-declaration",
+                "-Werror=declaration-after-statement",
+                "-Wno-int-to-pointer-cast",
+                "-Wno-pointer-to-int-cast",
+                "-Wno-address-of-packed-member",
+                "-Wno-unused-parameter",
+                "-no-pie",
+                "-funsigned-char",
+                "-ffunction-sections",
+                "-fdata-sections",
+                *extra_defs,
+                "-I",
+                ROOT / "include",
+            ]
+            scene_obj = BUILD_DIR / f"scene.{mode_name}.o"
+            self._run(en_common + ["-c", ROOT / "src" / "scene.c", "-o", scene_obj])
+            en_driver = BUILD_DIR / f"talk_choice_en_{mode_name}.c"
+            en_driver.write_text(
+                '#include "global.h"\n'
+                "#include <stdio.h>\n"
+                "#include <string.h>\n"
+                '#include "scene.h"\n'
+                "extern struct TalkState *sTalkState;\n"
+                "static int sWide = 0;\n"
+                "const char *GetCharTextLen(const char *s, u32 *w) { *w = 8; return s + 1; }\n"
+                "int GetStringTextLen(const char *s) { return (int)strlen(s) * 8; }\n"
+                "#ifdef MODERN\n"
+                "char *GetStringFromIndexInBufferWithLimit(int idx, char *buf, u32 cap) {\n"
+                "    const char *t = \"\";\n"
+                "    if (sWide) {\n"
+                "        if (idx == 0x0843 || idx == 0x0845) t = \"Confirm!\";\n"
+                "        else if (idx == 0x0844 || idx == 0x0846) t = \"CancelNow!\";\n"
+                "    } else {\n"
+                "        if (idx == 0x0843) t = \"Yes\";\n"
+                "        else if (idx == 0x0844) t = \"No\";\n"
+                "        else if (idx == 0x0845) t = \"Buy\";\n"
+                "        else if (idx == 0x0846) t = \"Sell\";\n"
+                "    }\n"
+                "    snprintf(buf, cap, \"%s\", t);\n"
+                "    return buf;\n"
+                "}\n"
+                "#endif\n"
+                "void NumberToStringAscii(int n, char *b) { sprintf(b, \"%d\", n); }\n"
+                "char *GetTacticianName(void) { return \"Tact\"; }\n"
+                "int main(void) {\n"
+                "    static const char sYes[] = { 0x18, 0x00 };\n"
+                "    static const char sNo[] = { 0x19, 0x00 };\n"
+                "    static const char sBuySell[] = { 0x1A, 0x00 };\n"
+                "    static const char sShopCont[] = { 0x1B, 0x00 };\n"
+                "    sTalkState->speakingFaceSlot = 0xFF;\n"
+                "    sTalkState->activeFaceSlot = 0xFF;\n"
+                "    sWide = 0;\n"
+                "    if (GetStrTalkLen(sYes, 0) != 0x80 || GetStrTalkLen(sBuySell, 0) != 0x80) return 1;\n"
+                "    sWide = 1;\n"
+                f"    if (GetStrTalkLen(sYes, 0) != {expect_wide}) return 2;\n"
+                f"    if (GetStrTalkLen(sNo, 0) != {expect_wide}) return 3;\n"
+                f"    if (GetStrTalkLen(sBuySell, 0) != {expect_wide}) return 4;\n"
+                f"    if (GetStrTalkLen(sShopCont, 0) != {expect_wide}) return 5;\n"
+                '    puts("talk_choice_en: ok");\n'
+                "    return 0;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            en_bin = BUILD_DIR / f"talk_choice_en_{mode_name}"
+            self._run(
+                en_common
+                + [en_driver, scene_obj, "-Wl,--gc-sections", "-Wl,--unresolved-symbols=ignore-all", "-o", en_bin]
+            )
+            en_res = self._run([en_bin])
+            self.assertEqual(en_res.stdout.strip(), "talk_choice_en: ok")
+
     def test_reviewed_consumer_functions(self):
         common = [
             "cc",
