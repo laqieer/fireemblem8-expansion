@@ -8272,6 +8272,14 @@
         {
           "command": "python3 -B -m unittest scripts.assets.tests.test_grado_visuals.GradoVisualAssetTests.test_original_early_portrait_packages_generate_complete_valid_components -v",
           "evidence": "scripts/assets/tests/test_grado_visuals.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op.GradoTitleOpeningOpTests.test_grado_uncut_op_movie_graphics_and_lord_names_invariants -v",
+          "evidence": "scripts/assets/tests/test_grado_title_opening_op.py"
+        },
+        {
+          "command": "python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     }

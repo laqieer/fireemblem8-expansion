@@ -659,24 +659,20 @@ class GradoVisualAssetTests(unittest.TestCase):
             self.assertTrue(all(ch % 8 == 0 for ch in odo_pal[idx]), f"non-RGB555 entry {idx}: {odo_pal[idx]}")
 
         # Dedicated warm FE8 peach skin ramp (13=light, 10=midtone, 9=shadow)
-        # strictly distinct from yellow-gold armor trim (14=bright gold, 12=mid gold).
+        # strictly distinct from yellow-gold armor trim (14=bright gold, 12=mid gold, 8=dark gold).
         skin_light = odo_pal[13]
         skin_mid = odo_pal[10]
         skin_shadow = odo_pal[9]
         gold_bright = odo_pal[14]
         gold_mid = odo_pal[12]
+        gold_shadow = odo_pal[8]
 
-        self.assertGreaterEqual(skin_light[0], 224)
-        self.assertGreaterEqual(skin_light[0] - skin_light[1], 32, f"skin light too yellow/green: {skin_light}")
-        self.assertGreaterEqual(skin_light[2], 128, f"skin light blue too low (jaundiced): {skin_light}")
-        self.assertGreaterEqual(skin_mid[0], 208)
-        self.assertGreaterEqual(skin_mid[0] - skin_mid[1], 48, f"skin midtone too yellow/green: {skin_mid}")
-        self.assertGreaterEqual(skin_mid[2], 96, f"skin midtone blue too low: {skin_mid}")
-        self.assertGreater(skin_shadow[0], skin_shadow[1])
-        self.assertGreater(skin_shadow[1], skin_shadow[2])
-        # Gold trim stays metallic gold (high R and G, low B).
-        self.assertGreaterEqual(gold_bright[0] - gold_bright[2], 120)
-        self.assertGreaterEqual(gold_mid[0] - gold_mid[2], 100)
+        self.assertEqual(skin_light, (248, 208, 152))
+        self.assertEqual(skin_mid, (232, 168, 112))
+        self.assertEqual(skin_shadow, (192, 120, 72))
+        self.assertEqual(gold_bright, (248, 224, 96))
+        self.assertEqual(gold_mid, (200, 176, 88))
+        self.assertEqual(gold_shadow, (152, 128, 80))
 
         with Image.open(odo_dir / "odo.png") as odo, Image.open(op_dir / "OpAnimFaceOdo.png") as op:
             self.assertEqual(odo.mode, "P")
@@ -686,8 +682,8 @@ class GradoVisualAssetTests(unittest.TestCase):
             self.assertEqual(odo_png_pal, odo_pal)
             self.assertEqual(op_png_pal, op_pal)
 
-            # Face, neck, chibi face, blink frames, and mouth frames must never use
-            # gold armor trim indices (12, 14) on skin pixels.
+            # Face, neck, chibi face, blink frames, and mouth frames must use warm skin
+            # indices (13, 10, 9) and never leak gold armor trim indices (8, 12, 14).
             skin_boxes = (
                 ("main_face", (28, 18, 52, 44)),
                 ("main_neck", (33, 50, 39, 57)),
@@ -702,10 +698,12 @@ class GradoVisualAssetTests(unittest.TestCase):
                 vals = [odo.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
                 self.assertIn(13, vals, f"{label} missing warm skin light index 13")
                 self.assertIn(10, vals, f"{label} missing warm skin midtone index 10")
+                self.assertIn(9, vals, f"{label} missing warm skin shadow index 9")
                 self.assertNotIn(14, vals, f"{label} leaked yellow gold index 14 onto skin")
                 self.assertNotIn(12, vals, f"{label} leaked mustard gold index 12 onto skin")
+                self.assertNotIn(8, vals, f"{label} leaked olive gold shadow index 8 onto skin")
 
-            # Armor gold trim regions must keep metallic gold indices (12, 14) and zero skin light (13).
+            # Armor gold trim regions must keep metallic gold indices (8, 12, 14) and zero skin light (13).
             armor_gold_boxes = (
                 ("gorget_trim", (32, 59, 46, 69)),
                 ("right_pauldron_trim", (66, 66, 78, 78)),
@@ -714,6 +712,7 @@ class GradoVisualAssetTests(unittest.TestCase):
                 vals = [odo.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
                 self.assertIn(14, vals, f"{label} lost bright gold index 14")
                 self.assertIn(12, vals, f"{label} lost mid gold index 12")
+                self.assertIn(8, vals, f"{label} lost dark gold shadow index 8")
                 self.assertNotIn(13, vals, f"{label} leaked skin light index 13 onto armor trim")
 
             # OpAnimFaceOdo top 64x64 non-zero pixels match odo.png (dx=-6, dy=0) 100%.

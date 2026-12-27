@@ -1309,7 +1309,8 @@ Project-scoped Restoration of Grado graphic assets only (`0`-byte impact on defa
 
 - `python3 -B -m unittest scripts.assets.tests.test_grado_visuals.GradoVisualAssetTests.test_odo_skin_palette_is_warm_peach_and_synced_with_opanim -v`
 - `python3 -B -m unittest scripts.assets.tests.test_grado_visuals.GradoVisualAssetTests.test_original_early_portrait_packages_generate_complete_valid_components -v`
-- `python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v`
+- `python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op.GradoTitleOpeningOpTests.test_grado_uncut_op_movie_graphics_and_lord_names_invariants -v`
+- `python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v`
 
 ### Cleanup and limitations
 
