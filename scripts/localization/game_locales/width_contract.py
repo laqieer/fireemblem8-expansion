@@ -2587,10 +2587,20 @@ def validate_token_widths(
         ):
             if saw_visible:
                 max_width = max(max_width, width)
+                if max_pixels is not None and width > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {width}px, exceeding "
+                        f"{max_pixels}px"
+                    )
                 line_count += 1
             if choice_post_cursor is not None:
                 max_width = max(max_width, choice_post_cursor)
                 saw_visible = True
+                if max_pixels is not None and choice_post_cursor > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {choice_post_cursor}px, exceeding "
+                        f"{max_pixels}px"
+                    )
             width = 0
             continue
         if (
@@ -5470,8 +5480,8 @@ def apply_width_contract(
 
     # Validate paired ChoiceEntryInfo[2] combined layout (src/scene.c:
     # GetTalkChoiceLabelLayout computes step = max(40, w0 + 18) and compacts down to
-    # minStep = w0 + 8 when squeezed; at origin == 0, combined fit inside 240px requires
-    # max(40, w0 + 8) + w1 <= 240).
+    # minStep = w0 + 8 when squeezed; at origin == 0, combined fit inside talk_limit
+    # matches yes_no_choice_post_cursor(w0, w1, limit=talk_limit) <= talk_limit).
     talk_limit = min(
         registry.contexts[registry.talk_context].max_pixels,
         _RENDERER_NATIVE_MAX_PIXELS[TextRenderer.TALK],
@@ -5499,7 +5509,9 @@ def apply_width_contract(
             substitution_bounds=sub_bounds_by_style["talk"],
             max_lines=1,
         )
-        combined_right = max(40, s0["max_line_width"] + 8) + s1["max_line_width"]
+        combined_right = yes_no_choice_post_cursor(
+            s0["max_line_width"], s1["max_line_width"], limit=talk_limit
+        )
         if combined_right > talk_limit:
             raise TextWidthContractError(
                 f"{locale} choice pair (0x{id0:04X}, 0x{id1:04X}): combined Talk choice "

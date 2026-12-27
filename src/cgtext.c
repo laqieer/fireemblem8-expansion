@@ -14,6 +14,7 @@
 #include "sysutil.h"
 #include "cgtext.h"
 #include "localized_game_text.h"
+#include "localized_game_text.h"
 #include "text_utf8.h"
 #include "constants/songs.h"
 
@@ -1628,7 +1629,7 @@ void RestartCgTextInterpreter(struct CgTextMainProc * parent)
 #ifdef MODERN
 int GetYesNoChoiceRequiredWidth(const int * choiceTextIds)
 {
-    char choiceBuf[64];
+    char choiceBuf[FE8_LOCALIZED_GAME_TEXT_TRANSFORM_INSERTION_BYTES];
     int firstWidth;
     int secondWidth;
     int step;
@@ -1638,10 +1639,10 @@ int GetYesNoChoiceRequiredWidth(const int * choiceTextIds)
 
     firstWidth = GetStringTextLen(
         GetStringFromIndexInBufferWithLimit(
-            choiceTextIds[0], choiceBuf, sizeof(choiceBuf)));
+            choiceTextIds[0], choiceBuf, (u32)sizeof(choiceBuf)));
     secondWidth = GetStringTextLen(
         GetStringFromIndexInBufferWithLimit(
-            choiceTextIds[1], choiceBuf, sizeof(choiceBuf)));
+            choiceTextIds[1], choiceBuf, (u32)sizeof(choiceBuf)));
 
     step = 40;
     if (step < firstWidth + 18)
@@ -1769,10 +1770,7 @@ void StartYesNoChoiceWithLimit(
 {
     struct YesNoChoiceProc * proc;
 #if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    char firstBuf[64];
-    char secondBuf[64];
-    const char * firstStr;
-    const char * secondStr;
+    char choiceBuf[FE8_LOCALIZED_GAME_TEXT_TRANSFORM_INSERTION_BYTES];
 #endif
     int firstX;
     int secondX;
@@ -1786,12 +1784,12 @@ void StartYesNoChoiceWithLimit(
         limit = maxLimit;
 
 #if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    firstStr = GetStringFromIndexInBufferWithLimit(
-        choiceTextIds[0], firstBuf, sizeof(firstBuf));
-    secondStr = GetStringFromIndexInBufferWithLimit(
-        choiceTextIds[1], secondBuf, sizeof(secondBuf));
-    firstWidth = GetStringTextLen(firstStr);
-    secondWidth = GetStringTextLen(secondStr);
+    firstWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[0], choiceBuf, (u32)sizeof(choiceBuf)));
+    secondWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[1], choiceBuf, (u32)sizeof(choiceBuf)));
 #else
     firstWidth = GetStringTextLen(GetStringFromIndex(choiceTextIds[0]));
     secondWidth = GetStringTextLen(GetStringFromIndex(choiceTextIds[1]));
@@ -1805,8 +1803,18 @@ void StartYesNoChoiceWithLimit(
         &step);
 
 #if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    Text_InsertDrawString(th, firstX, color, firstStr);
-    Text_InsertDrawString(th, secondX, color, secondStr);
+    Text_InsertDrawString(
+        th,
+        firstX,
+        color,
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[0], choiceBuf, (u32)sizeof(choiceBuf)));
+    Text_InsertDrawString(
+        th,
+        secondX,
+        color,
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[1], choiceBuf, (u32)sizeof(choiceBuf)));
 #else
     Text_InsertDrawString(th, firstX, color, GetStringFromIndex(choiceTextIds[0]));
     Text_InsertDrawString(th, secondX, color, GetStringFromIndex(choiceTextIds[1]));
