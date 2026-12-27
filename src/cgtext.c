@@ -859,6 +859,9 @@ void CgText_AdjustBoxPosition(struct CgTextMainProc * proc)
     return;
 }
 
+extern int gTextIds_AskExit[];
+extern int gTextIds_YesNo[];
+
 //! FE8U = 0x0808F428
 void GetCgTextBoxDimensions(const char * str, int * wOut, int * hOut)
 {
@@ -901,6 +904,17 @@ void GetCgTextBoxDimensions(const char * str, int * wOut, int * hOut)
                 w += 8;
             if (*wOut < w)
                 *wOut = w;
+#ifdef MODERN
+            if (token.control == CHFE_L_Yes || token.control == CHFE_L_No)
+            {
+                int choiceWidth = GetYesNoChoiceRequiredWidth(
+                    (GetCgTextFlags() & CG_TEXT_FLAG_9)
+                        ? gTextIds_AskExit
+                        : gTextIds_YesNo);
+                if (*wOut < choiceWidth)
+                    *wOut = choiceWidth;
+            }
+#endif
             w = 0;
         }
 
@@ -948,6 +962,20 @@ void GetCgTextBoxDimensions(const char * str, int * wOut, int * hOut)
                 {
                     *wOut = w;
                 }
+
+#ifdef MODERN
+                if (*str == 0x18 || *str == 0x19)
+                {
+                    int choiceWidth = GetYesNoChoiceRequiredWidth(
+                        (GetCgTextFlags() & CG_TEXT_FLAG_9)
+                            ? gTextIds_AskExit
+                            : gTextIds_YesNo);
+                    if (*wOut < choiceWidth)
+                    {
+                        *wOut = choiceWidth;
+                    }
+                }
+#endif
 
                 w = 0;
 
@@ -1258,13 +1286,14 @@ void CgTextInterpreter_Loop_Main(struct CgTextInterpreterProc * proc)
             case 0x18: // [Yes]
                 parent->thIndex++;
 
-                StartYesNoChoice(
+                StartYesNoChoiceWithLimit(
                     (GetCgTextFlags() & CG_TEXT_FLAG_9)
                         ? gTextIds_AskExit
                         : gTextIds_YesNo,
                     parent->pTexts[parent->thIndex],
                     parent->x * 8,
                     (parent->thIndex * 2 + parent->y) * 8,
+                    parent->boxWidth * 8,
                     0xb,
                     TALK_CHOICE_YES,
                     proc);
@@ -1277,13 +1306,14 @@ void CgTextInterpreter_Loop_Main(struct CgTextInterpreterProc * proc)
             case 0x19: // [No]
                 parent->thIndex++;
 
-                StartYesNoChoice(
+                StartYesNoChoiceWithLimit(
                     (GetCgTextFlags() & CG_TEXT_FLAG_9)
                         ? gTextIds_AskExit
                         : gTextIds_YesNo,
                     parent->pTexts[parent->thIndex],
                     parent->x * 8,
                     (parent->thIndex * 2 + parent->y) * 8,
+                    parent->boxWidth * 8,
                     0xb,
                     TALK_CHOICE_NO,
                     proc);
@@ -1595,6 +1625,32 @@ void RestartCgTextInterpreter(struct CgTextMainProc * parent)
     return;
 }
 
+#ifdef MODERN
+int GetYesNoChoiceRequiredWidth(const int * choiceTextIds)
+{
+    char choiceBuf[FE8_LOCALIZED_GAME_TEXT_TRANSFORM_INSERTION_BYTES];
+    int firstWidth;
+    int secondWidth;
+    int step;
+
+    if (choiceTextIds == NULL)
+        return 0;
+
+    firstWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[0], choiceBuf, (u32)sizeof(choiceBuf)));
+    secondWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[1], choiceBuf, (u32)sizeof(choiceBuf)));
+
+    step = 40;
+    if (step < firstWidth + 18)
+        step = firstWidth + 18;
+
+    return 16 + step + secondWidth;
+}
+#endif
+
 static void GetYesNoChoiceLabelLayout(
     int limit,
     int firstWidth,
@@ -1604,11 +1660,12 @@ static void GetYesNoChoiceLabelLayout(
     int *step)
 {
     int right;
+    int minStep;
 
     *firstX = 16;
     *step = 40;
-    if (*step < firstWidth + 8)
-        *step = firstWidth + 8;
+    if (*step < firstWidth + 18)
+        *step = firstWidth + 18;
     *secondX = *firstX + *step;
 
     right = *secondX + secondWidth;
@@ -1618,6 +1675,15 @@ static void GetYesNoChoiceLabelLayout(
         if (*firstX < 0)
             *firstX = 0;
         *secondX = *firstX + *step;
+        right = *secondX + secondWidth;
+        if (right > limit)
+        {
+            minStep = firstWidth + 8;
+            *step = limit - *firstX - secondWidth;
+            if (*step < minStep)
+                *step = minStep;
+            *secondX = *firstX + *step;
+        }
     }
 }
 
@@ -1691,30 +1757,67 @@ struct ProcCmd CONST_DATA gProcScr_YesNoChoice[] =
 
 // clang-format on
 
-//! FE8U = 0x080900EC
-void StartYesNoChoice(int * choiceTextIds, struct Text * th, int x, int y, int color, int defaultChoice, ProcPtr parent)
+void StartYesNoChoiceWithLimit(
+    int * choiceTextIds,
+    struct Text * th,
+    int x,
+    int y,
+    int limit,
+    int color,
+    int defaultChoice,
+    ProcPtr parent)
 {
     struct YesNoChoiceProc * proc;
+#if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    char choiceBuf[FE8_LOCALIZED_GAME_TEXT_TRANSFORM_INSERTION_BYTES];
+#endif
     int firstX;
     int secondX;
     int step;
     int firstWidth;
     int secondWidth;
+    int maxLimit;
 
+    maxLimit = th->tile_width * 8;
+    if (limit <= 0 || limit > maxLimit)
+        limit = maxLimit;
+
+#if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    firstWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[0], choiceBuf, (u32)sizeof(choiceBuf)));
+    secondWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[1], choiceBuf, (u32)sizeof(choiceBuf)));
+#else
     firstWidth = GetStringTextLen(GetStringFromIndex(choiceTextIds[0]));
     secondWidth = GetStringTextLen(GetStringFromIndex(choiceTextIds[1]));
+#endif
     GetYesNoChoiceLabelLayout(
-        th->tile_width * 8,
+        limit,
         firstWidth,
         secondWidth,
         &firstX,
         &secondX,
         &step);
 
+#if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     Text_InsertDrawString(
-        th, firstX, color, GetStringFromIndex(choiceTextIds[0]));
+        th,
+        firstX,
+        color,
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[0], choiceBuf, (u32)sizeof(choiceBuf)));
     Text_InsertDrawString(
-        th, secondX, color, GetStringFromIndex(choiceTextIds[1]));
+        th,
+        secondX,
+        color,
+        GetStringFromIndexInBufferWithLimit(
+            choiceTextIds[1], choiceBuf, (u32)sizeof(choiceBuf)));
+#else
+    Text_InsertDrawString(th, firstX, color, GetStringFromIndex(choiceTextIds[0]));
+    Text_InsertDrawString(th, secondX, color, GetStringFromIndex(choiceTextIds[1]));
+#endif
 
     proc = Proc_StartBlocking(gProcScr_YesNoChoice, parent);
     proc->currentChoice = defaultChoice;
@@ -1723,6 +1826,20 @@ void StartYesNoChoice(int * choiceTextIds, struct Text * th, int x, int y, int c
     proc->step = step;
 
     return;
+}
+
+//! FE8U = 0x080900EC
+void StartYesNoChoice(int * choiceTextIds, struct Text * th, int x, int y, int color, int defaultChoice, ProcPtr parent)
+{
+    StartYesNoChoiceWithLimit(
+        choiceTextIds,
+        th,
+        x,
+        y,
+        th->tile_width * 8,
+        color,
+        defaultChoice,
+        parent);
 }
 
 #ifdef FE8_TEXT_CONSUMER_HOST_TEST

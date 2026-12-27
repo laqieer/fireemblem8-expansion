@@ -1663,15 +1663,18 @@ class WidthContractTests(unittest.TestCase):
             yes_no_choice_post_cursor,
         )
 
-        # 1. Verify exact GetYesNoChoiceLabelLayout + StartYesNoChoice pixel arithmetic:
-        #    normal: firstX=16, step=max(40, w0+8), secondX=16+step, cursor=secondX+w1.
+        # 1. Verify exact GetYesNoChoiceLabelLayout + StartYesNoChoiceWithLimit pixel arithmetic:
+        #    normal: firstX=16, step=max(40, w0+18), secondX=16+step, cursor=secondX+w1.
         self.assertEqual(yes_no_choice_post_cursor(0, 0), 56)       # 16 + 40 + 0
         self.assertEqual(yes_no_choice_post_cursor(16, 11), 67)     # EN Yes(16)/No(11): 16 + 40 + 11
         self.assertEqual(yes_no_choice_post_cursor(16, 19), 75)     # EN Ask(16)/Exit(19): 16 + 40 + 19
         self.assertEqual(yes_no_choice_post_cursor(18, 27), 83)     # JA はい(18)/いいえ(27): 16 + 40 + 27
-        self.assertEqual(yes_no_choice_post_cursor(40, 20), 84)     # wide first: step=48, 16 + 48 + 20
-        self.assertEqual(yes_no_choice_post_cursor(120, 120), 256)  # right=264>256 -> shift firstX=8, cursor=256
-        self.assertEqual(yes_no_choice_post_cursor(160, 120), 288)  # right=304>256 -> clamp firstX=0, cursor=168+120
+        self.assertEqual(yes_no_choice_post_cursor(26, 26), 86)     # ZH 是的(26)/不要(26): step=44, 16 + 44 + 26
+        self.assertEqual(yes_no_choice_post_cursor(26, 26, limit=72), 72)  # tight 72px box shifts firstX=2, secondX=46
+        self.assertEqual(yes_no_choice_post_cursor(26, 26, limit=64), 64)  # ultra-tight 64px box compacts step=38
+        self.assertEqual(yes_no_choice_post_cursor(40, 20), 94)     # wide first: step=58, 16 + 58 + 20
+        self.assertEqual(yes_no_choice_post_cursor(120, 120), 256)  # right=274>256 -> shift/compact to 256
+        self.assertEqual(yes_no_choice_post_cursor(160, 120), 288)  # right=314>256 -> clamp firstX=0, step=168, cursor=288
 
         # 2. CG rendering in a 160px viewport with 6px 'A' glyphs (20 * 6px = 120px):
         ascii_w = {c: 6 for c in range(0x20, 0x7F)}
@@ -2024,17 +2027,30 @@ class WidthContractTests(unittest.TestCase):
 
         for choice_byte, label in ((b"\x18", "Yes"), (b"\x19", "No")):
             with self.subTest(choice=label):
-                # 1. Exact finding case: A[Yes]/[No][X] with 6px 'A' -> auto box width = ((6+7)//8)*8 = 8px,
-                #    so 67px choice labels MUST be rejected as clipped!
-                with self.assertRaisesRegex(TextWidthContractError, r"67px.*8px"):
+                # 1. With issue #658 GetCgTextBoxDimensions() sizing for choice labels,
+                #    A[Yes]/[No][X] expands auto box width to ((67+7)//8)*8 = 72px -> ADMITTED!
+                validate_payload_width(
+                    b"A" + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=224,
+                    source_name=f"cg-auto-short-{label}-sized",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                    choice_post_cursor=en_cursor,
+                )
+                # 1b. Right-aligned anchor at x=10 with 86px zh-Hans choices widens boxWidth
+                #     to 11 tiles (88px), wrapping past left edge (visible=0px) -> REJECTED!
+                zh_cursor = yes_no_choice_post_cursor(26, 26)  # 86px
+                with self.assertRaisesRegex(TextWidthContractError, r"24px.*exceeding 0px"):
                     validate_payload_width(
-                        b"A" + choice_byte + b"\x00",
+                        b"AAAA" + choice_byte + b"\x00",
                         metrics=cg_metrics,
                         max_pixels=224,
-                        source_name=f"cg-auto-short-{label}-clip",
+                        source_name=f"cg-auto-right-anchor-{label}-wrap",
                         renderer=TextRenderer.CG,
                         cg_auto_size=True,
-                        choice_post_cursor=en_cursor,
+                        cg_auto_right_anchors=((10, 0),),
+                        choice_post_cursor=zh_cursor,
                     )
                 # 2. Sufficiently wide prompt: 12 * 6px = 72px -> auto box width = 72px >= 67px -> ADMITTED!
                 validate_payload_width(
@@ -2057,27 +2073,377 @@ class WidthContractTests(unittest.TestCase):
                         cg_auto_size=True,
                         choice_post_cursor=en_cursor,
                     )
-                # 4. Rounding boundary: 11 * 6px = 66px -> ((66+7)//8)*8 = 72px >= 67px -> ADMITTED,
-                #    while 10 * 6px = 60px -> ((60+7)//8)*8 = 64px < 67px -> REJECTED!
-                validate_payload_width(
-                    b"A" * 11 + choice_byte + b"\x00",
-                    metrics=cg_metrics,
-                    max_pixels=224,
-                    source_name=f"cg-auto-round-up-{label}-ok",
-                    renderer=TextRenderer.CG,
-                    cg_auto_size=True,
-                    choice_post_cursor=en_cursor,
-                )
-                with self.assertRaisesRegex(TextWidthContractError, r"67px.*64px"):
+                # 4. Short prompt with choice suffix overflowing the choice-sized 72px box -> REJECTED!
+                with self.assertRaisesRegex(TextWidthContractError, r"79px.*72px"):
                     validate_payload_width(
-                        b"A" * 10 + choice_byte + b"\x00",
+                        b"A" * 10 + choice_byte + b"BB\x00",
                         metrics=cg_metrics,
                         max_pixels=224,
-                        source_name=f"cg-auto-round-64-{label}-clip",
+                        source_name=f"cg-auto-short-suffix-{label}-clip",
                         renderer=TextRenderer.CG,
                         cg_auto_size=True,
                         choice_post_cursor=en_cursor,
                     )
+                # 4b. Talk choice advances are tracked per pair: wide Buy/Sell (178px)
+                #     does NOT reject a valid 96px + [Yes] (224px <= 240px) line, while
+                #     a 96px + [BuySell] (274px > 240px) line IS rejected!
+                validate_payload_width(
+                    b"A" * 16 + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=240,
+                    source_name=f"talk-yesno-not-inflated-by-buysell-{label}",
+                    renderer=TextRenderer.TALK,
+                    talk_yes_no_advance=128,
+                    talk_buy_sell_advance=178,
+                )
+                with self.assertRaisesRegex(TextWidthContractError, r"274px.*240px"):
+                    validate_payload_width(
+                        b"A" * 16 + b"\x1A\x00",
+                        metrics=cg_metrics,
+                        max_pixels=240,
+                        source_name=f"talk-wide-buysell-overflow-{label}",
+                        renderer=TextRenderer.TALK,
+                        talk_yes_no_advance=128,
+                        talk_buy_sell_advance=178,
+                    )
+                # 4c. Measurement renderers (CG_MEASURE / BOX_MEASURE) report unbounded
+                #     choice required width when max_pixels is None AND enforce explicit
+                #     max_pixels limits when provided!
+                for meas_renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE):
+                    meas = validate_payload_width(
+                        b"A" + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=None,
+                        source_name=f"measure-choice-width-{meas_renderer.value}-{label}",
+                        renderer=meas_renderer,
+                        choice_measure_width=zh_cursor,
+                    )
+                    self.assertEqual(meas["max_line_width"], zh_cursor)
+                    with self.assertRaisesRegex(TextWidthContractError, r"86px.*72px"):
+                        validate_payload_width(
+                            b"A" + choice_byte + b"\x00",
+                            metrics=cg_metrics,
+                            max_pixels=72,
+                            source_name=f"measure-choice-limit-{meas_renderer.value}-{label}",
+                            renderer=meas_renderer,
+                            choice_measure_width=zh_cursor,
+                        )
+
+        # 4d. Compact paired Talk choice check in apply_width_contract:
+        #     16px (4 * 4px 'i') + 216px (36 * 6px 'A') compacts to step=24 -> 240px <= 240px (ADMITTED!),
+        #     while 16px + 220px (36 * 6px 'A' + 4px 'i') -> 244px > 240px (REJECTED!).
+        from scripts.localization.game_locales.width_contract import (
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compact_ascii = {c: 6 for c in range(0x20, 0x7F)}
+        compact_ascii[ord("i")] = 4
+        compact_fonts = {
+            "ascii": {"system": compact_ascii, "talk": compact_ascii},
+            "localized": {},
+            "inputs": {"source": "test"},
+        }
+        reg = load_width_registry()
+        apply_width_contract(
+            repo_root=ROOT,
+            locale="en",
+            target_payloads=(b"\x00", b"iiii\x00", (b"A" * 36) + b"\x00"),
+            registry=reg,
+            compiled_models={},
+            compiled_direct_system={},
+            compiled_direct_talk={},
+            compiled_choice_pairs=((1, 2),),
+            compiled_talk_yes_no_choice_pairs=((1, 2),),
+            compiled_talk_buy_sell_choice_pairs=(),
+            compiled_cg_choice_pairs=(),
+            compiled_box_choice_pairs=(),
+            compiled_direct_box={},
+            compiled_direct_helpbox={},
+            compiled_direct_cg={},
+            compiled_direct_subtitle={},
+            compiled_ending_targets=(),
+            fixed_label_ids=(),
+            description_target_ids=(),
+            character_name_targets=(),
+            item_name_targets=(),
+            font_metrics=compact_fonts,
+            rewrite=False,
+            native_english=False,
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"244px.*240px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"iiii\x00", (b"A" * 36) + b"i\x00"),
+                registry=reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=((1, 2),),
+                compiled_talk_yes_no_choice_pairs=((1, 2),),
+                compiled_talk_buy_sell_choice_pairs=(),
+                compiled_cg_choice_pairs=(),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+
+        # 4e. Correlated CG auto-size per choice pair: pair (74, 74) sizes an 80px box where
+        #     74 + 6 = 80px fits, while pair (67, 67) sizes a 72px box where 67 + 6 = 73px clips!
+        #     Taking max across pairs (80px box) would mask pair (67, 67)'s clip; correlated
+        #     per-pair validation MUST reject it (73px > 72px) while admitting valid prompts.
+        validate_payload_width(
+            b"A\x18\x00",
+            metrics=cg_metrics,
+            max_pixels=224,
+            source_name="cg-auto-correlated-pair-valid",
+            renderer=TextRenderer.CG,
+            cg_auto_size=True,
+            choice_pair_widths=((67, 67), (74, 74)),
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"73px.*72px"):
+            validate_payload_width(
+                b"A\x18B\x00",
+                metrics=cg_metrics,
+                max_pixels=224,
+                source_name="cg-auto-correlated-pair-masking",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+                choice_pair_widths=((67, 67), (74, 74)),
+            )
+
+        # 4f. Logical box width vs visible viewport / tighter registry policy cap:
+        #     Choice labels 26px + 26px have unclamped right=86px (compact min=60px <= 80px).
+        #     - A genuinely fixed on-screen 80px CG box (logical=80px, viewport=80px) shifts
+        #       labels in StartYesNoChoiceWithLimit to x=10 and x=54 (ending at 80px with
+        #       18px hand clearance) -> ADMITTED, while CG_MEASURE stays unbounded (86px).
+        #     - A screen-clipped fixed 160px CG box with an 80px visible viewport
+        #       (logical=160px, viewport=80px), a fixed 80px CG box under a 76px policy cap,
+        #       an unknown-logical-width 80px CG viewport, a tight 80px BOX cap, and a tight
+        #       80px paired TALK cap MUST all be REJECTED because C clamps only to the
+        #       logical box/buffer width, never to a clipped viewport or tighter policy cap.
+        from dataclasses import replace as dc_replace
+
+        lbl_26 = b"AAAii\x00"  # 3*6 + 2*4 = 26px -> unclamped 16 + 44 + 26 = 86px
+        _, fixed_80_report = apply_width_contract(
+            repo_root=ROOT,
+            locale="en",
+            target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+            registry=reg,
+            compiled_models={},
+            compiled_direct_system={},
+            compiled_direct_talk={},
+            compiled_choice_pairs=(),
+            compiled_cg_choice_pairs=((1, 2),),
+            compiled_box_choice_pairs=(),
+            compiled_direct_box={},
+            compiled_direct_helpbox={},
+            compiled_direct_cg={0: ("fixed on-screen CG box 80px",)},
+            compiled_direct_cg_widths={0: 80},
+            compiled_direct_cg_box_widths={0: 80},
+            compiled_direct_cg_auto_size=(),
+            compiled_direct_subtitle={},
+            compiled_ending_targets=(),
+            fixed_label_ids=(),
+            description_target_ids=(),
+            character_name_targets=(),
+            item_name_targets=(),
+            font_metrics=compact_fonts,
+            rewrite=False,
+            native_english=False,
+        )
+        fixed_80_reqs = {
+            req["renderer"]: req["max_line_width"]
+            for req in fixed_80_report["records"][0]["requirements"]
+        }
+        self.assertEqual(fixed_80_reqs[TextRenderer.CG.value], 80)
+        self.assertEqual(fixed_80_reqs[TextRenderer.CG_MEASURE.value], 86)
+
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=((1, 2),),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={0: ("screen-clipped fixed CG box 160px->80px",)},
+                compiled_direct_cg_widths={0: 80},
+                compiled_direct_cg_box_widths={0: 160},
+                compiled_direct_cg_auto_size=(),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=((1, 2),),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={0: ("unknown-logical-width CG viewport 80px",)},
+                compiled_direct_cg_widths={0: 80},
+                compiled_direct_cg_auto_size=(),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        tight_contexts = dict(reg.contexts)
+        tight_contexts[reg.cg_context] = dc_replace(
+            reg.contexts[reg.cg_context], max_pixels=76
+        )
+        tight_contexts[reg.box_context] = dc_replace(
+            reg.contexts[reg.box_context], max_pixels=80
+        )
+        tight_contexts[reg.talk_context] = dc_replace(
+            reg.contexts[reg.talk_context], max_pixels=80
+        )
+        tight_reg = dc_replace(reg, contexts=tight_contexts)
+        with self.assertRaisesRegex(TextWidthContractError, r"80px.*76px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=tight_reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=((1, 2),),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={0: ("fixed CG 80px under 76px policy cap",)},
+                compiled_direct_cg_widths={},
+                compiled_direct_cg_box_widths={0: 80},
+                compiled_direct_cg_auto_size=(),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, r"80px.*76px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=((1, 2),),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={0: ("fixed CG 80px scrolled to 76px viewport",)},
+                compiled_direct_cg_widths={0: 76},
+                compiled_direct_cg_box_widths={0: 80},
+                compiled_direct_cg_auto_size=(),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=tight_reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=(),
+                compiled_box_choice_pairs=((1, 2),),
+                compiled_direct_box={0: ("tight BOX cap 80px",)},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", lbl_26, lbl_26),
+                registry=tight_reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=((1, 2),),
+                compiled_talk_yes_no_choice_pairs=((1, 2),),
+                compiled_talk_buy_sell_choice_pairs=(),
+                compiled_cg_choice_pairs=(),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
 
         # 5. [A] continuation: GetCgTextBoxDimensions resets w=0 after [A] (+8), sizing box to 48px,
         #    while CgText continues drawing on the same row (6 + 48 = 54px > 48px) -> REJECTED!

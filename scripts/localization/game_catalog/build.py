@@ -2177,6 +2177,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_cg_box_widths = (
+            renderer_observations.get("direct_cg_box_widths")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_cg_auto_size = (
             renderer_observations.get("direct_cg_auto_size")
             if renderer_observations is not None
@@ -2227,6 +2232,16 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_talk_yes_no_choice_pairs = (
+            renderer_observations.get("talk_yes_no_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_talk_buy_sell_choice_pairs = (
+            renderer_observations.get("talk_buy_sell_choice_pairs")
+            if renderer_observations is not None
+            else None
+        )
         compiled_cg_choice_pairs = (
             renderer_observations.get("cg_yes_no_choice_pairs")
             if renderer_observations is not None
@@ -2273,6 +2288,8 @@ def build_game_catalog(
             compiled_direct_talk_single_line=compiled_direct_talk_single_line,
             compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
             compiled_choice_pairs=compiled_choice_pairs,
+            compiled_talk_yes_no_choice_pairs=compiled_talk_yes_no_choice_pairs,
+            compiled_talk_buy_sell_choice_pairs=compiled_talk_buy_sell_choice_pairs,
             compiled_cg_choice_pairs=compiled_cg_choice_pairs,
             compiled_box_choice_pairs=compiled_box_choice_pairs,
             compiled_direct_box=compiled_direct_box,
@@ -2282,6 +2299,7 @@ def build_game_catalog(
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
             compiled_direct_cg_widths=compiled_direct_cg_widths,
+            compiled_direct_cg_box_widths=compiled_direct_cg_box_widths,
             compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
             compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
             compiled_direct_cg_heights=compiled_direct_cg_heights,
@@ -2322,6 +2340,8 @@ def build_game_catalog(
                 compiled_direct_talk_single_line=compiled_direct_talk_single_line,
                 compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
                 compiled_choice_pairs=compiled_choice_pairs,
+                compiled_talk_yes_no_choice_pairs=compiled_talk_yes_no_choice_pairs,
+                compiled_talk_buy_sell_choice_pairs=compiled_talk_buy_sell_choice_pairs,
                 compiled_cg_choice_pairs=compiled_cg_choice_pairs,
                 compiled_box_choice_pairs=compiled_box_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
@@ -2331,6 +2351,7 @@ def build_game_catalog(
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
+                compiled_direct_cg_box_widths=compiled_direct_cg_box_widths,
                 compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
                 compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
                 compiled_direct_cg_heights=compiled_direct_cg_heights,
@@ -3140,6 +3161,16 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
+            compiled_talk_yes_no_choice_pairs=(
+                renderer_observations.get("talk_yes_no_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_talk_buy_sell_choice_pairs=(
+                renderer_observations.get("talk_buy_sell_choice_pairs")
+                if renderer_observations is not None
+                else None
+            ),
             compiled_cg_choice_pairs=(
                 renderer_observations.get("cg_yes_no_choice_pairs")
                 if renderer_observations is not None
@@ -3182,6 +3213,11 @@ def admit_english_catalog(
             ),
             compiled_direct_cg_widths=(
                 renderer_observations["direct_cg_widths"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_box_widths=(
+                renderer_observations.get("direct_cg_box_widths")
                 if renderer_observations is not None
                 else None
             ),
