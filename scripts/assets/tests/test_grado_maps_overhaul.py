@@ -755,7 +755,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     if terr in stamp_landmarks:
                         landmark_cells.add((x, y))
                     if terr == "TERRAIN_THRONE" and tc_num in (2, 3):
-                        for dy in range(-2, 1):
+                        for dy in range(-1 if tc_num == 2 else -2, 1):
                             for dx in range(-1, 2):
                                 landmark_cells.add((x + dx, y + dy))
                     if terr == "TERRAIN_ARENA_REGULAR" and tc_num == 2:
@@ -1762,38 +1762,24 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                                 and g[y][x + 1] == 527
                                 and g[y + 1][x] in (528, 559)
                                 and g[y + 1][x + 1] == 525
+                                and (y < 2 or tc2[g[y - 2][x]] != "TERRAIN_WALL_REGULAR")
+                                and (
+                                    x == 0
+                                    or tc2[g[y - 1][x - 1]] != "TERRAIN_WALL_REGULAR"
+                                    or g[y - 1][x - 1]
+                                    in ((718, 687) if (y - 1 == 0 or tc2[g[y - 2][x - 1]] == "TERRAIN_WALL_REGULAR") else (716,))
+                                )
+                                and (
+                                    x + 2 >= w
+                                    or tc2[g[y - 1][x + 2]] != "TERRAIN_WALL_REGULAR"
+                                    or g[y - 1][x + 2] == (717 if y - 1 == 0 else 749)
+                                )
                             ):
                                 errs.append(f"{ch_tc2} ({x},{y}) incomplete TC2 throne dais framing around 129")
 
-                # Every TC2 indoor TERRAIN_FLOOR_REGULAR cell must connect to outdoor road/plains via stairs/doors (#670).
-                outdoor_seeds = [
-                    (x, y)
-                    for y in range(h)
-                    for x in range(w)
-                    if tc2[g[y][x]] in {"TERRAIN_ROAD", "TERRAIN_PLAINS"}
-                ]
-                passable_hall = {
-                    "TERRAIN_ROAD", "TERRAIN_PLAINS", "TERRAIN_STAIRS", "TERRAIN_DOOR",
-                    "TERRAIN_FLOOR_REGULAR", "TERRAIN_THRONE", "TERRAIN_PILLAR",
-                    "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY",
-                }
-                reached_hall = set(outdoor_seeds)
-                q_hall = deque(outdoor_seeds)
-                while q_hall:
-                    hx, hy = q_hall.popleft()
-                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                        nx, ny = hx + dx, hy + dy
-                        if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in reached_hall:
-                            if tc2[g[ny][nx]] in passable_hall:
-                                reached_hall.add((nx, ny))
-                                q_hall.append((nx, ny))
-                for y in range(h):
-                    for x in range(w):
-                        if tc2[g[y][x]] == "TERRAIN_FLOOR_REGULAR" and (x, y) not in reached_hall:
-                            errs.append(f"{ch_tc2} ({x},{y}) unreachable sealed indoor floor cell {g[y][x]}")
-
-            # TC1 river continuity, bridge alignment & clean CH11 corner framing (#670)
+            # TC1 river continuity, bridge alignment & corner massif framing (#670)
             tc1 = self.tile_configs[1]
+            tc1_corner_elev = {"TERRAIN_CLIFF", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK", "TERRAIN_THICKET"}
             for ch_tc1 in ("CH01", "CH03", "CH04", "CH11", "CH13", "CH16"):
                 g1 = grids[ch_tc1]
                 h1, w1 = len(g1), len(g1[0])
@@ -1812,11 +1798,75 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             errs.append(
                                 f"{ch_tc1} ({x},{y})->({x},{y+1}) pinched south-closed river elbow {g1[y][x]}->{g1[y+1][x]}"
                             )
-                    if y == h1 - 1 and g1[y][x] == 629:
-                        errs.append(f"{ch_tc1} ({x},{y}) south-closed river elbow 629 on south map border")
-            for cx11, cy11 in ((0, 0), (1, 0), (18, 12), (19, 12)):
-                if tc1[grids["CH11"][cy11][cx11]] in {"TERRAIN_CLIFF", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK"}:
-                    errs.append(f"CH11 ({cx11},{cy11}) severed 1-row corner scrap {grids['CH11'][cy11][cx11]}")
+                        if y == h1 - 1 and g1[y][x] in (628, 629, 597, 598):
+                            errs.append(f"{ch_tc1} ({x},{y}) south-closed river elbow {g1[y][x]} on south map border")
+                        if y == 0 and g1[y][x] in (596, 630):
+                            errs.append(f"{ch_tc1} ({x},{y}) north-closed river elbow {g1[y][x]} on north map border")
+                for cx0, cy0 in ((0, 0), (w1 - 1, 0), (0, h1 - 1), (w1 - 1, h1 - 1)):
+                    if tc1[g1[cy0][cx0]] in {"TERRAIN_CLIFF", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK"}:
+                        comp = {(cx0, cy0)}
+                        q_elev = deque([(cx0, cy0)])
+                        while q_elev:
+                            px, py = q_elev.popleft()
+                            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                                nx, ny = px + dx, py + dy
+                                if 0 <= nx < w1 and 0 <= ny < h1 and (nx, ny) not in comp and tc1[g1[ny][nx]] in tc1_corner_elev:
+                                    comp.add((nx, ny))
+                                    q_elev.append((nx, ny))
+                        xs = {pt[0] for pt in comp}
+                        ys = {pt[1] for pt in comp}
+                        if len(xs) < 2 or len(ys) < 2:
+                            errs.append(f"{ch_tc1} ({cx0},{cy0}) severed corner scrap {g1[cy0][cx0]} (span {len(xs)}x{len(ys)})")
+
+            # Every indoor TERRAIN_FLOOR_REGULAR / TERRAIN_STAIRS cell across ALL 22 maps must belong to
+            # the chapter's main passable component (accounting for MapChange doors/bridges/walls) (#670).
+            all_mcs = parse_map_change_tiles()
+            passable_indoor_net = {
+                "TERRAIN_PLAINS", "TERRAIN_ROAD", "TERRAIN_SAND", "TERRAIN_DESERT",
+                "TERRAIN_FOREST", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK", "TERRAIN_BRIDGE_REGULAR",
+                "TERRAIN_STAIRS", "TERRAIN_DOOR", "TERRAIN_FLOOR_REGULAR", "TERRAIN_THRONE",
+                "TERRAIN_GATE_CASTLE", "TERRAIN_FORT", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_HOUSE",
+                "TERRAIN_VENDOR", "TERRAIN_ARMORY", "TERRAIN_ARENA_REGULAR", "TERRAIN_PILLAR",
+                "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY", "TERRAIN_WALL_DAMAGED", "TERRAIN_SNAG",
+                "TERRAIN_ROOF",
+            }
+            for ch_reach, tup_reach in EXPECTED_TILESETS.items():
+                tc_reach = self.tile_configs[TILE_CONFIG_ID_TO_NUM[tup_reach[3]]]
+                g_reach = grids[ch_reach]
+                hr, wr = len(g_reach), len(g_reach[0])
+                mc_pass = {
+                    (ox + idx % xs, oy + idx // xs)
+                    for ox, oy, xs, ys, _, vals in all_mcs.get(ch_reach, [])
+                    for idx, val in enumerate(vals)
+                    if val != 0 and tc_reach[val >> 2] in passable_indoor_net
+                }
+                walkable = {
+                    (x, y)
+                    for y in range(hr)
+                    for x in range(wr)
+                    if tc_reach[g_reach[y][x]] in passable_indoor_net or (x, y) in mc_pass
+                }
+                rem = set(walkable)
+                comps: list[set[tuple[int, int]]] = []
+                while rem:
+                    seed = next(iter(rem))
+                    rem.remove(seed)
+                    comp = {seed}
+                    q_r = deque([seed])
+                    while q_r:
+                        rx, ry = q_r.popleft()
+                        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                            nb = (rx + dx, ry + dy)
+                            if nb in rem:
+                                rem.remove(nb)
+                                comp.add(nb)
+                                q_r.append(nb)
+                    comps.append(comp)
+                main_comp = max(comps, key=len) if comps else set()
+                for y in range(hr):
+                    for x in range(wr):
+                        if tc_reach[g_reach[y][x]] in {"TERRAIN_FLOOR_REGULAR", "TERRAIN_STAIRS"} and (x, y) not in main_comp:
+                            errs.append(f"{ch_reach} ({x},{y}) unreachable sealed indoor cell {g_reach[y][x]}")
 
             # Observed directional 8x8 subtile compatibility across ALL 22 maps and ALL continuous terrains
             # (with zero `< 192` cutoff), plus strict 16-bit (tile|flip|palette) meadow continuity on TC1/TC4.
@@ -1835,7 +1885,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         if tr in stamp_landmarks:
                             lm_cells.add((x, y))
                         if tr == "TERRAIN_THRONE" and tc_num in (2, 3):
-                            for dy in range(-2, 1):
+                            for dy in range(-1 if tc_num == 2 else -2, 1):
                                 for dx in range(-1, 2):
                                     lm_cells.add((x + dx, y + dy))
                         if (
@@ -2076,25 +2126,31 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         ap_errs = _audit_maps_004(bad_ch08_antiphase)
         self.assertTrue(any("CH08 (15,1)->(15,2) green-to-sand cut 232->303" in e for e in ap_errs))
 
-        # 10. Pre-fix #670 regressions: sealed TC2 closet, clipped TC2 throne dais, 1x1 road pothole, & CH11 river overhang/scraps
+        # 10. Pre-fix #670 regressions: sealed indoor cells, TC2 throne junctions, 1x1 road pothole, & TC1 river/corner scraps
         bad_670 = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_670["CH06"][0][17] = 981
         bad_670["CH06"][1][16] = 687
         bad_670["CH06"][1][17] = 527  # walled-off unreachable indoor floor cell above East Station Hall
         bad_670["CH06"][1][18] = 687
         bad_670["CH06"][2][17] = 622
-        bad_670["CH06"][5][18] = 622  # clipped CH06 throne dais right-top wall
-        bad_670["CH15"][5][16] = 528  # clipped CH15 throne dais right floor
+        bad_670["CH17"][9][0] = 967   # walled-off unreachable TC3 indoor floor cell in CH17 SW corner
+        bad_670["CH06"][5][16] = 718  # uncapped NW T-junction exposed to outdoor road on CH06
+        bad_670["CH15"][4][17] = 687  # missing right T-junction 749 beside CH15 throne wall
         bad_670["CH06"][6][11] = 128  # isolated 1x1 128:PLAINS pothole inside road
-        bad_670["CH11"][4][9] = 628  # pinched 2-row south-closed river elbow directly above (9,5)=596
-        bad_670["CH11"][12][18] = 685  # severed 1-row corner mountain scrap below (17,11) house
+        bad_670["CH11"][4][9] = 628   # pinched 2-row south-closed river elbow directly above (9,5)=596
+        bad_670["CH11"][12][9] = 629  # interior-column south-closed river elbow on CH11 south map border
+        bad_670["CH11"][12][19] = 384 # severed corner peak scrap on CH11 SE corner
+        bad_670["CH04"][12][17] = 352 # severed 1x1 corner peak scrap on CH04 SE corner
         e670 = _audit_maps_004(bad_670)
-        self.assertTrue(any("CH06 (17,1) unreachable sealed indoor floor" in e for e in e670))
+        self.assertTrue(any("CH06 (17,1) unreachable sealed indoor cell" in e for e in e670))
+        self.assertTrue(any("CH17 (0,9) unreachable sealed indoor cell" in e for e in e670))
         self.assertTrue(any("CH06 (17,6) incomplete TC2 throne dais" in e for e in e670))
         self.assertTrue(any("CH15 (15,5) incomplete TC2 throne dais" in e for e in e670))
         self.assertTrue(any("CH06 (11,6) isolated 1x1 TERRAIN_PLAINS pothole" in e for e in e670))
         self.assertTrue(any("CH11 (9,4)->(9,5) pinched south-closed river elbow" in e for e in e670))
-        self.assertTrue(any("CH11 (18,12) severed 1-row corner scrap" in e for e in e670))
+        self.assertTrue(any("CH11 (9,12) south-closed river elbow 629 on south map border" in e for e in e670))
+        self.assertTrue(any("CH11 (19,12) severed corner scrap" in e for e in e670))
+        self.assertTrue(any("CH04 (17,12) severed corner scrap" in e for e in e670))
 
     def test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival(self) -> None:
         """TC-GRADO-CHAPTER-FEASIBILITY-001 (#647): verify zero impossible village races,
