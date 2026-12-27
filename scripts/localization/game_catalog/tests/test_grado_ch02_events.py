@@ -30,10 +30,9 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from typing import Any
-
-from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 GRADO_ROOT = REPO_ROOT / "examples/restoration-of-grado"
@@ -41,10 +40,78 @@ DEFAULT_PRIMARY_ROM = REPO_ROOT / "build/projects/restoration-of-grado/primary/r
 DEFAULT_PRIMARY_ELF = REPO_ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
 
 
-def _extract_8x8_tile(img: Image.Image, tile_idx: int) -> bytes:
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
+def _read_indexed_or_gray_png(path: Path) -> tuple[int, int, int, bytes]:
+    """Decode a 4-bit or 8-bit grayscale/indexed PNG into 1-byte-per-pixel 4bpp indices using stdlib only."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise AssertionError(f"{path}: invalid PNG signature")
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos < len(data):
+        length, ctype = struct.unpack_from(">I4s", data, pos)
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, comp, flt, interlace = struct.unpack(">IIBBBBB", chunk)
+            if bit_depth not in (4, 8) or (comp, flt, interlace) != (0, 0, 0) or color_type not in (0, 3):
+                raise AssertionError(f"{path}: unsupported PNG format {(bit_depth, color_type, interlace)}")
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    raw = zlib.decompress(bytes(idat))
+    stride = (width * bit_depth + 7) // 8
+    out = bytearray(width * height)
+    prev = bytes(stride)
+    for y in range(height):
+        row_off = y * (stride + 1)
+        ftype = raw[row_off]
+        src = raw[row_off + 1 : row_off + 1 + stride]
+        cur = bytearray(stride)
+        if ftype == 0:
+            cur[:] = src
+        elif ftype == 1:
+            for x in range(stride):
+                cur[x] = (src[x] + (cur[x - 1] if x else 0)) & 0xFF
+        elif ftype == 2:
+            for x in range(stride):
+                cur[x] = (src[x] + prev[x]) & 0xFF
+        elif ftype == 3:
+            for x in range(stride):
+                cur[x] = (src[x] + (((cur[x - 1] if x else 0) + prev[x]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for x in range(stride):
+                a = cur[x - 1] if x else 0
+                b = prev[x]
+                c = prev[x - 1] if x else 0
+                cur[x] = (src[x] + _paeth(a, b, c)) & 0xFF
+        else:
+            raise AssertionError(f"{path}: unsupported PNG filter {ftype}")
+        prev = bytes(cur)
+        base = y * width
+        if bit_depth == 8:
+            for x in range(width):
+                out[base + x] = (cur[x] >> 4) if color_type == 0 else (cur[x] & 0x0F)
+        else:
+            for x in range(width):
+                bval = cur[x >> 1]
+                out[base + x] = (bval >> 4) if (x & 1) == 0 else (bval & 0x0F)
+    return width, height, color_type, bytes(out)
+
+
+def _extract_8x8_tile(pixels: bytes, width: int, tile_idx: int) -> bytes:
     tx = (tile_idx % 32) * 8
     ty = (tile_idx // 32) * 8
-    return img.crop((tx, ty, tx + 8, ty + 8)).tobytes()
+    return b"".join(pixels[(ty + r) * width + tx : (ty + r) * width + tx + 8] for r in range(8))
 
 
 def _parse_tileconfig_terrains(tc_path: Path, terrains: dict[str, int]) -> bytes:
@@ -68,24 +135,25 @@ class GradoCh02EventsHostTests(unittest.TestCase):
     """Host-side parsed-asset & catalog regressions for TC-GRADO-CH02-EVENTS-001."""
 
     def test_grado_fort_armory_tileset_extends_vanilla_without_mutating_default(self) -> None:
-        vanilla_png = Image.open(REPO_ROOT / "graphics/map/ObjectType5.png")
-        castle_png = Image.open(REPO_ROOT / "graphics/map/ObjectType3.png")
-        grado_png = Image.open(REPO_ROOT / "graphics/map/grado/ObjectType5.png")
+        vw, vh, _, vanilla_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/ObjectType5.png")
+        cw, _, _, castle_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/ObjectType3.png")
+        gw, gh, g_ctype, grado_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/grado/ObjectType5.png")
 
-        self.assertEqual(grado_png.mode, "L")
-        self.assertEqual(grado_png.size, (256, 160))
+        self.assertEqual(g_ctype, 0)  # 8-bit grayscale ("L")
+        self.assertEqual((gw, gh), (256, 160))
+        self.assertEqual((vw, vh), (256, 160))
         # Tiles 0..631 remain byte-identical to vanilla Fort ObjectType5.
         for tile_idx in range(632):
             self.assertEqual(
-                _extract_8x8_tile(grado_png, tile_idx),
-                _extract_8x8_tile(vanilla_png, tile_idx),
+                _extract_8x8_tile(grado_px, gw, tile_idx),
+                _extract_8x8_tile(vanilla_px, vw, tile_idx),
                 f"Grado ObjectType5 tile {tile_idx} diverged from vanilla Fort tile",
             )
         # Tiles 632..635 carry the 4 vanilla Castle Armory 8x8 tiles (962, 963, 994, 995).
         for dst, src in zip((632, 633, 634, 635), (962, 963, 994, 995)):
             self.assertEqual(
-                _extract_8x8_tile(grado_png, dst),
-                _extract_8x8_tile(castle_png, src),
+                _extract_8x8_tile(grado_px, gw, dst),
+                _extract_8x8_tile(castle_px, cw, src),
                 f"Grado ObjectType5 Armory tile {dst} did not match Castle tile {src}",
             )
 
