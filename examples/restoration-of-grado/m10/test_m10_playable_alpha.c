@@ -814,6 +814,21 @@ u16 __wrap_SramAddrToOffset(void * a) { return (u16)((u8 *)a - sTestSram); }
 /* =========================================================================
  * Real EventScr Bytecode Interpreter
  * ========================================================================= */
+enum FocusOpKind
+{
+    FOCUS_OP_CAMERA_CHAR = 1,
+    FOCUS_OP_CURSOR_CHAR = 2,
+    FOCUS_OP_STALL       = 3,
+    FOCUS_OP_CURSOR_END  = 4,
+    FOCUS_OP_TEXT        = 5,
+};
+
+struct FocusStep
+{
+    u8 kind;
+    u16 arg;
+};
+
 struct ExecTrace
 {
     u16 textShown[96];
@@ -824,10 +839,19 @@ struct ExecTrace
     int itemsGiven;
     int goldPopupCount;
     u32 goldPopupTotal;
-    u16 cameraCharBeforeFirstText;
-    u16 cursorCharBeforeFirstText;
-    int cursorClearedBeforeFirstText;
+    struct FocusStep focusSteps[32];
+    int focusStepCount;
 };
+
+static void RecordFocusStep(struct ExecTrace * tr, u8 kind, u16 arg)
+{
+    if (tr != NULL && tr->focusStepCount < 32)
+    {
+        tr->focusSteps[tr->focusStepCount].kind = kind;
+        tr->focusSteps[tr->focusStepCount].arg = arg;
+        tr->focusStepCount++;
+    }
+}
 
 static struct ExecTrace * sActiveTrace = NULL;
 
@@ -909,12 +933,17 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                  || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_BGMCHANGE_13
                  || op == EV_CMD_BGMOVERWRITE || op == EV_CMD_BGMVOLUMECHANGE
                  || op == EV_CMD_FADE || op == EV_CMD_COLORFADE
-                 || op == EV_CMD_SETTEXTTYPE || op == EV_CMD_STALL
+                 || op == EV_CMD_SETTEXTTYPE
                  || op == EV_CMD_CLEARSCREEN || op == EV_CMD_PLAYSE
                  || op == EV_CMD_EARTHQUAKE
                  || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARTEXTBOX
                  || op == EV_CMD_MOVE_CURSOR)
         {
+            p += words;
+        }
+        else if (op == EV_CMD_STALL)
+        {
+            RecordFocusStep(tr, FOCUS_OP_STALL, arg0);
             p += words;
         }
         else if (op == EV_CMD_CAMERACONTROL)
@@ -924,8 +953,7 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 struct Unit * target = GetUnitFromCharId(arg0);
                 /* Mirror real src/eventscr.c::Event26_CameraControl: missing unit is EVC_ERROR! */
                 EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
-                if (tr->textCount == 0)
-                    tr->cameraCharBeforeFirstText = arg0;
+                RecordFocusStep(tr, FOCUS_OP_CAMERA_CHAR, arg0);
             }
             p += words;
         }
@@ -936,13 +964,11 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 struct Unit * target = GetUnitFromCharId(arg0);
                 /* Mirror real src/eventscr.c::Event3B_DisplayCursor: missing unit is EVC_ERROR! */
                 EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
-                if (tr->textCount == 0)
-                    tr->cursorCharBeforeFirstText = arg0;
+                RecordFocusStep(tr, FOCUS_OP_CURSOR_CHAR, arg0);
             }
             else if (sub == EVSUBCMD_CURE)
             {
-                if (tr->textCount == 0)
-                    tr->cursorClearedBeforeFirstText = 1;
+                RecordFocusStep(tr, FOCUS_OP_CURSOR_END, 0);
             }
             p += words;
         }
@@ -1026,6 +1052,7 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         {
             if (tr->textCount < 96)
                 tr->textShown[tr->textCount++] = arg0;
+            RecordFocusStep(tr, FOCUS_OP_TEXT, arg0);
             p += words;
         }
         else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_REMA)
@@ -3820,6 +3847,40 @@ static void EnsureRedEnemyAliveAt(u8 charId, s8 x, s8 y)
     u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
 }
 
+static int EvalMidMapFocusSequence(const struct ExecTrace * tr, u8 speakerPid, u16 expectedMsg)
+{
+    if (tr == NULL || tr->focusStepCount != 5)
+        return 0;
+    return (tr->focusSteps[0].kind == FOCUS_OP_CAMERA_CHAR && tr->focusSteps[0].arg == speakerPid
+            && tr->focusSteps[1].kind == FOCUS_OP_CURSOR_CHAR && tr->focusSteps[1].arg == speakerPid
+            && tr->focusSteps[2].kind == FOCUS_OP_STALL && tr->focusSteps[2].arg == 45u
+            && tr->focusSteps[3].kind == FOCUS_OP_CURSOR_END && tr->focusSteps[3].arg == 0u
+            && tr->focusSteps[4].kind == FOCUS_OP_TEXT && tr->focusSteps[4].arg == expectedMsg) ? 1 : 0;
+}
+
+static CONST_DATA EventScr EventScr_NegCtrl_FocusMissingStall[] = {
+    CAMERA_CAHR(GRADO_CHAR_CH01_RESIDUE_SOLDIER)
+    CUMO_CHAR(GRADO_CHAR_CH01_RESIDUE_SOLDIER)
+    CURE
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH01_OMEN_WISPER)
+    TEXTEND
+    REMA
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_FocusCureBeforeCursor[] = {
+    CAMERA_CAHR(GRADO_CHAR_CH01_RESIDUE_SOLDIER)
+    CURE
+    CUMO_CHAR(GRADO_CHAR_CH01_RESIDUE_SOLDIER)
+    STAL(45)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH01_OMEN_WISPER)
+    TEXTEND
+    REMA
+    ENDA
+};
+
 static void VerifyMidMapEnemyFocusEvent(
     u8 chapterIndex,
     const EventScr * scr,
@@ -3830,7 +3891,7 @@ static void VerifyMidMapEnemyFocusEvent(
     struct ExecTrace tr;
     struct Unit * spk;
 
-    /* 1. Alive positive control: CAMERA_CAHR + CUMO_CHAR + CURE target exact speaker BEFORE TEXTSHOW. */
+    /* 1. Alive positive control: exact ordered CAMERA_CAHR -> CUMO_CHAR -> STAL(45) -> CURE -> TEXTSHOW. */
     SetupIsolatedChapterForGoldAudit(chapterIndex);
     EnsureRedEnemyAliveAt(speakerPid, 13, 5);
     if (placeActiveNearSpeaker)
@@ -3841,12 +3902,10 @@ static void VerifyMidMapEnemyFocusEvent(
     memset(&tr, 0, sizeof(tr));
     tr.mnc2Target = -1;
     RunEventScr(scr, &tr);
-    EXPECT(tr.cameraCharBeforeFirstText == speakerPid);
-    EXPECT(tr.cursorCharBeforeFirstText == speakerPid);
-    EXPECT(tr.cursorClearedBeforeFirstText == 1);
+    EXPECT(EvalMidMapFocusSequence(&tr, speakerPid, expectedMsg) == 1);
     EXPECT(CountTextShown(&tr, expectedMsg) == 1);
 
-    /* 2. Dead/removed negative control: skips camera/cursor/text cleanly without EVC_ERROR! */
+    /* 2. Dead/removed negative control: skips camera/cursor/stall/clear/text cleanly without EVC_ERROR! */
     SetupIsolatedChapterForGoldAudit(chapterIndex);
     EnsureRedEnemyAliveAt(speakerPid, 13, 5);
     spk = GetUnitFromCharId(speakerPid);
@@ -3861,8 +3920,7 @@ static void VerifyMidMapEnemyFocusEvent(
     memset(&tr, 0, sizeof(tr));
     tr.mnc2Target = -1;
     RunEventScr(scr, &tr);
-    EXPECT(tr.cameraCharBeforeFirstText == 0);
-    EXPECT(tr.cursorCharBeforeFirstText == 0);
+    EXPECT(tr.focusStepCount == 0);
     EXPECT(tr.textCount == 0);
 }
 
@@ -3926,6 +3984,22 @@ static void RunCompiledMidMapEnemyFocusContract(void)
 
     EXPECT(verified == 6);
     sMidMapEnemyFocusEventsVerified = verified;
+
+    /* Negative controls (r5066388690): missing STAL(45) and CURE before CUMO_CHAR MUST fail EvalMidMapFocusSequence. */
+    {
+        struct ExecTrace negTr;
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_1);
+        EnsureRedEnemyAliveAt(GRADO_CHAR_CH01_RESIDUE_SOLDIER, 13, 5);
+        memset(&negTr, 0, sizeof(negTr));
+        negTr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_FocusMissingStall, &negTr);
+        EXPECT(EvalMidMapFocusSequence(&negTr, GRADO_CHAR_CH01_RESIDUE_SOLDIER, GRADO_MSG_SCN_CH01_OMEN_WISPER) == 0);
+
+        memset(&negTr, 0, sizeof(negTr));
+        negTr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_FocusCureBeforeCursor, &negTr);
+        EXPECT(EvalMidMapFocusSequence(&negTr, GRADO_CHAR_CH01_RESIDUE_SOLDIER, GRADO_MSG_SCN_CH01_OMEN_WISPER) == 0);
+    }
 }
 
 int main(void)
