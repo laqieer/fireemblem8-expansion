@@ -1481,12 +1481,29 @@ class GradoNarrativeNativeTests(unittest.TestCase):
         text_dir = ROOT / "examples/restoration-of-grado/text"
         self.adapter.validate_grado_bindings(text_dir, repo_root=ROOT)
 
+        # Positive control (r5066489423): U+3000 full-width spacing (16px synthesized by
+        # LocalizedFont_Lookup) is accepted on short Japanese and Chinese map dialogues.
+        with tempfile.TemporaryDirectory() as td_s:
+            ok_dir = Path(td_s) / "u3000_ok"
+            shutil.copytree(text_dir, ok_dir)
+            for loc, sample in (
+                ("ja", "[OpenMidRight][LoadFace][FID_VillagerOldMan]\u3000待ってくれ。[A][OpenMidLeft][LoadFace][FID_Active]はい。[A][X]"),
+                ("zh-Hans", "[OpenMidRight][LoadFace][FID_VillagerOldMan]\u3000请留步。[A][OpenMidLeft][LoadFace][FID_Active]多谢。[A][X]"),
+            ):
+                cp = ok_dir / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_dir, repo_root=ROOT)
+
         # Negative controls:
         # 1) Plain oversized lines (>= 29 tiles / > 208px) in en, ja, zh-Hans fail closed.
         # 2) Same-speaker [OpenMidRight] reselection splitting an oversized line must NOT
         #    reset line width (r5066436429).
         # 3) Supported choice controls ([Yes], [No], [BuySell], [ShopContinue]) each add
         #    +128px in GetStrTalkLenUtf8 and must reject lines whose text + 128px > 208px (r5066436408).
+        # 4) Speaker switch followed immediately by leading [G] substitution must count [G]
+        #    toward the new speaker's line rather than flushing it away (r5066489404).
         oversized_samples = {
             "en_plain": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]This single map speech bubble line is deliberately far too long for twenty-eight tiles![A][X]"),
             "ja_plain": ("ja", "[OpenMidRight][LoadFace][FID_VillagerOldMan]これは二十八タイルを超える長すぎる会話テスト行なのですよ本当に！[A][X]"),
@@ -1496,6 +1513,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "choice_no": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Accept this Javelin?[No][X]"),
             "choice_buysell": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Visit the market?[BuySell][NL]Done.[A][X]"),
             "choice_shopcont": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Need more supplies?[ShopContinue][NL]Done.[A][X]"),
+            "speaker_switch_leading_g": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G] gold for twenty-eight tiles of supplies here![A][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():
@@ -2703,7 +2721,7 @@ static int count_bg0_win0_glyph_ink_pixels(
     uint8_t wt,
     uint8_t wb,
     int zero_referenced_tiles,
-    uint8_t *backup_buf,
+    uint16_t *backup_buf,
     uint32_t *backup_addrs,
     int *backup_count,
     int max_backup_tiles)
@@ -2733,17 +2751,20 @@ static int count_bg0_win0_glyph_ink_pixels(
                 if (!already) {
                     int slot = (*backup_count)++;
                     backup_addrs[slot] = tile_addr;
-                    for (int b = 0; b < 32; b++) {
-                        backup_buf[slot * 32 + b] = rd8(core, tile_addr + (uint32_t)b);
-                        core->busWrite8(core, tile_addr + (uint32_t)b, 0);
-                    }
+                    /* GBA VRAM is 16-bit only: snapshot all 16 halfwords first, then clear with busWrite16. */
+                    for (int h = 0; h < 16; h++)
+                        backup_buf[slot * 16 + h] = rd16(core, tile_addr + (uint32_t)(h * 2));
+                    for (int h = 0; h < 16; h++)
+                        core->busWrite16(core, tile_addr + (uint32_t)(h * 2), 0);
                 }
                 continue;
             }
-            for (int b = 0; b < 32; b++) {
-                uint8_t px = rd8(core, tile_addr + (uint32_t)b);
-                if ((px & 0x0Fu) != 0) ink_pixels++;
-                if ((px >> 4) != 0) ink_pixels++;
+            for (int h = 0; h < 16; h++) {
+                uint16_t word = rd16(core, tile_addr + (uint32_t)(h * 2));
+                if ((word & 0x000Fu) != 0) ink_pixels++;
+                if ((word & 0x00F0u) != 0) ink_pixels++;
+                if ((word & 0x0F00u) != 0) ink_pixels++;
+                if ((word & 0xF000u) != 0) ink_pixels++;
             }
         }
     }
@@ -2927,7 +2948,7 @@ int main(int argc, char **argv) {
     int house_talk_before_popup = 0, house_saw_villager = 0, house_saw_amelia = 0;
     int house_popup_seen = 0;
     int house_win0_valid = 0, house_win0_left = -1, house_win0_right = -1;
-    int house_bg0_ink_pixels = 0, house_bg0_zeroed_neg_ctrl_pixels = -1;
+    int house_bg0_ink_pixels = 0, house_bg0_page1_ink_pixels = -1, house_bg0_zeroed_neg_ctrl_pixels = -1, house_bg0_restored_ink_pixels = -1;
     uint32_t house_popup_def = 0;
     uint16_t house_popup_item = 0;
     for (int f = 0; f < 1600; f++) {
@@ -2960,18 +2981,21 @@ int main(int argc, char **argv) {
                         if (ink > house_bg0_ink_pixels)
                             house_bg0_ink_pixels = ink;
                         if (house_bg0_zeroed_neg_ctrl_pixels < 0 && ink > 0) {
-                            static uint8_t backup_buf[256 * 32];
+                            static uint16_t backup_buf[256 * 16];
                             static uint32_t backup_addrs[256];
                             int backup_cnt = 0;
+                            house_bg0_page1_ink_pixels = ink;
                             count_bg0_win0_glyph_ink_pixels(
                                 core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 1,
                                 backup_buf, backup_addrs, &backup_cnt, 256);
                             house_bg0_zeroed_neg_ctrl_pixels = count_bg0_win0_glyph_ink_pixels(
                                 core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 0, NULL, NULL, NULL, 0);
                             for (int k = 0; k < backup_cnt; k++) {
-                                for (int b = 0; b < 32; b++)
-                                    core->busWrite8(core, backup_addrs[k] + (uint32_t)b, backup_buf[k * 32 + b]);
+                                for (int h = 0; h < 16; h++)
+                                    core->busWrite16(core, backup_addrs[k] + (uint32_t)(h * 2), backup_buf[k * 16 + h]);
                             }
+                            house_bg0_restored_ink_pixels = count_bg0_win0_glyph_ink_pixels(
+                                core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 0, NULL, NULL, NULL, 0);
                         }
                     }
                 }
@@ -3053,7 +3077,7 @@ int main(int argc, char **argv) {
            "\"v1_talk_seen\": %d, \"v1_popup_seen\": %d, \"v1_popup_is_gold\": %d, \"v1_popup_num\": %u, "
            "\"house_talk_before_popup\": %d, \"house_saw_villager\": %d, \"house_saw_amelia\": %d, "
            "\"house_win0_valid\": %d, \"house_win0_left\": %d, \"house_win0_right\": %d, "
-           "\"house_bg0_ink_pixels\": %d, \"house_bg0_zeroed_neg_ctrl_pixels\": %d, "
+           "\"house_bg0_ink_pixels\": %d, \"house_bg0_page1_ink_pixels\": %d, \"house_bg0_zeroed_neg_ctrl_pixels\": %d, \"house_bg0_restored_ink_pixels\": %d, "
            "\"house_popup_seen\": %d, \"house_popup_is_item\": %d, \"house_popup_item\": %u, "
            "\"jav_before\": %d, \"jav_after\": %d, "
            "\"v2_talk_seen\": %d, \"reva_box_appeared\": %d, "
@@ -3066,7 +3090,7 @@ int main(int argc, char **argv) {
            v1_talk_seen, v1_popup_seen, (v1_popup_def == popup_got_gold) ? 1 : 0, v1_popup_num,
            house_talk_before_popup, house_saw_villager, house_saw_amelia,
            house_win0_valid, house_win0_left, house_win0_right,
-           house_bg0_ink_pixels, house_bg0_zeroed_neg_ctrl_pixels,
+           house_bg0_ink_pixels, house_bg0_page1_ink_pixels, house_bg0_zeroed_neg_ctrl_pixels, house_bg0_restored_ink_pixels,
            house_popup_seen, (house_popup_def == popup_got_item) ? 1 : 0, (unsigned)house_popup_item,
            jav_before, jav_after,
            v2_talk_seen, reva_box_appeared,
@@ -3192,7 +3216,9 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     self.assertEqual(rep["house_saw_amelia"], 1, dbg)
                     self.assertEqual(rep["house_win0_valid"], 1, dbg)
                     self.assertGreater(rep["house_bg0_ink_pixels"], 100, dbg)
+                    self.assertGreater(rep["house_bg0_page1_ink_pixels"], 100, dbg)
                     self.assertEqual(rep["house_bg0_zeroed_neg_ctrl_pixels"], 0, dbg)
+                    self.assertEqual(rep["house_bg0_restored_ink_pixels"], rep["house_bg0_page1_ink_pixels"], dbg)
                     self.assertEqual(rep["house_popup_seen"], 1, dbg)
                     self.assertEqual(rep["house_popup_is_item"], 1, dbg)
                     self.assertEqual(rep["house_popup_item"], 0x1C, dbg)

@@ -716,6 +716,40 @@ def _load_grado_talk_font_metrics(
     return ascii_metrics, cjk_metrics
 
 
+def _talk_scalar_advance_and_ink(
+    scalar: int,
+    *,
+    locale: str,
+    seg_id: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> tuple[int, int]:
+    """Return (advance_px, ink_right_px) for a Talk-font scalar >= 0x20."""
+    if scalar == LEGACY_SJIS_SPACE_SCALAR:
+        return (6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH), 0
+    if scalar < 0x80:
+        metric = ascii_metrics.get(scalar)
+        if metric is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
+            )
+        return metric
+    if scalar == 0x3000 and locale != "en":
+        return 16, 0
+    if locale == "en":
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
+        )
+    metric_cjk = loc_cjk.get(scalar)
+    if metric_cjk is None:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
+        )
+    if isinstance(metric_cjk, tuple):
+        return metric_cjk
+    return metric_cjk, metric_cjk
+
+
 def _measure_talk_tokens_layout_px(
     tokens: Sequence[Any],
     *,
@@ -758,34 +792,13 @@ def _measure_talk_tokens_layout_px(
             continue
         if token.kind != "scalar" or token.scalar is None or token.scalar < 0x20:
             continue
-        scalar = token.scalar
-        if scalar == LEGACY_SJIS_SPACE_SCALAR:
-            cur_advance_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
-            continue
-        if scalar < 0x80:
-            metric = ascii_metrics.get(scalar)
-            if metric is None:
-                raise GradoNarrativeError(
-                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
-                )
-            w, ink_right = metric
-            if ink_right > 0:
-                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
-            cur_advance_px += w
-            continue
-        if scalar == 0x3000 and locale != "en":
-            cur_advance_px += 16
-            continue
-        if locale == "en":
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
-            )
-        metric = loc_cjk.get(scalar)
-        if metric is None:
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
-            )
-        w, ink_right = metric  # type: ignore[misc]
+        w, ink_right = _talk_scalar_advance_and_ink(
+            token.scalar,
+            locale=locale,
+            seg_id=seg_id,
+            ascii_metrics=ascii_metrics,
+            loc_cjk=loc_cjk,
+        )
         if ink_right > 0:
             cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
         cur_advance_px += w
@@ -1296,6 +1309,16 @@ def _check_payload_controls(
                 max_px = cur_px
             cur_px = 0
 
+        def _apply_speaker_transition() -> None:
+            nonlocal bubble_open, cur_speaking_slot
+            if cur_active_slot is not None and cur_active_slot != cur_speaking_slot:
+                if not bubble_open:
+                    bubble_open = True
+                    cur_speaking_slot = cur_active_slot
+                else:
+                    _flush_map_line()
+                    cur_speaking_slot = cur_active_slot
+
         for tok in tokens:
             if tok.kind == "control" and tok.control is not None:
                 c = tok.control
@@ -1318,40 +1341,28 @@ def _check_payload_controls(
                     bubble_open = False
                     cur_speaking_slot = None
                 elif c in (0x18, 0x19, 0x1A, 0x1B):  # [Yes], [No], [BuySell], [ShopContinue]
+                    _apply_speaker_transition()
                     cur_px += 128
             elif tok.kind == "extended" and tok.scalar is not None:
                 ext = tok.scalar
                 if 0x0A <= ext <= 0x11:  # [MoveFarLeft]..[MoveFarFarRight]
                     cur_active_slot = ext - 0x0A
                 elif ext == 0x05:  # [G]
+                    _apply_speaker_transition()
                     cur_px += 60
                 elif ext in (0x06, 0x20):  # [userString], [Tact]
+                    _apply_speaker_transition()
                     cur_px += 64
             elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
-                if cur_active_slot is not None and cur_active_slot != cur_speaking_slot:
-                    if not bubble_open:
-                        bubble_open = True
-                        cur_speaking_slot = cur_active_slot
-                    else:
-                        _flush_map_line()
-                        cur_speaking_slot = cur_active_slot
-                sc = tok.scalar
-                if sc == LEGACY_SJIS_SPACE_SCALAR:
-                    cur_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
-                elif sc < 0x80:
-                    metric = talk_ascii_metrics.get(sc)
-                    if metric is None:
-                        raise GradoNarrativeError(
-                            f"{locale}:{seg_id}: ASCII U+{sc:04X} is absent from talk font"
-                        )
-                    cur_px += metric[0]
-                else:
-                    metric_cjk = loc_cjk.get(sc)
-                    if metric_cjk is None:
-                        raise GradoNarrativeError(
-                            f"{locale}:{seg_id}: non-ASCII U+{sc:04X} is absent from {locale} talk font"
-                        )
-                    cur_px += metric_cjk[0] if isinstance(metric_cjk, tuple) else metric_cjk
+                _apply_speaker_transition()
+                w, _ = _talk_scalar_advance_and_ink(
+                    tok.scalar,
+                    locale=locale,
+                    seg_id=seg_id,
+                    ascii_metrics=talk_ascii_metrics,
+                    loc_cjk=loc_cjk,
+                )
+                cur_px += w
         _flush_map_line()
         bubble_tiles = 2 + (max_px + 7) // 8
         if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
