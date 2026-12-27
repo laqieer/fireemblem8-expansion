@@ -715,13 +715,49 @@ class GradoVisualAssetTests(unittest.TestCase):
                 self.assertIn(8, vals, f"{label} lost dark gold shadow index 8")
                 self.assertNotIn(13, vals, f"{label} leaked skin light index 13 onto armor trim")
 
-            # OpAnimFaceOdo top 64x64 non-zero pixels match odo.png (dx=-6, dy=0) 100%.
-            matched = 0
+            # Full bidirectional 64x120 OpAnimFaceOdo parity against odo.png:
+            # 1) Top 64x64: columns x < 16 are clipped outside the OAM window (0);
+            #    columns 16..63 match odo.png shifted by dx=-6, dy=0 identically.
+            top_nonzero = 0
             for y in range(64):
                 for x in range(64):
-                    v = op.getpixel((x, y))
-                    if v != 0:
-                        self.assertEqual(v, odo.getpixel((x - 6, y)), f"OpAnimFaceOdo mismatch at ({x},{y})")
-                        matched += 1
-            self.assertGreater(matched, 2000)
+                    expected = 0 if x < 16 else odo.getpixel((x - 6, y))
+                    actual = op.getpixel((x, y))
+                    self.assertEqual(
+                        actual,
+                        expected,
+                        f"OpAnimFaceOdo top mismatch at ({x},{y}): got {actual}, expected {expected}",
+                    )
+                    if actual != 0:
+                        top_nonzero += 1
+            self.assertGreater(top_nonzero, 2000)
+
+            # 2) Lower 64x56 (y=64..119, 56 8x8 OAM tiles): every active tile
+            #    matches its exact 8x8 source tile in odo.png and every unused tile is 0.
+            lower_tile_map = {
+                (4, 8): (58, 8),
+                (0, 9): (58, 16), (4, 9): (58, 24),
+                (0, 10): (58, 32), (4, 10): (58, 40), (5, 10): (66, 40),
+                (0, 11): (58, 48), (1, 11): (66, 48), (4, 11): (58, 56), (5, 11): (66, 56),
+                (2, 12): (10, 64), (3, 12): (18, 64), (6, 12): (10, 72), (7, 12): (18, 72),
+                (0, 13): (26, 64), (1, 13): (34, 64), (2, 13): (42, 64), (3, 13): (50, 64),
+                (4, 13): (26, 72), (5, 13): (34, 72), (6, 13): (42, 72), (7, 13): (50, 72),
+                (0, 14): (58, 64), (1, 14): (66, 64), (4, 14): (58, 72), (5, 14): (66, 72),
+            }
+            lower_nonzero = 0
+            for ty in range(8, 15):
+                for tx in range(8):
+                    src = lower_tile_map.get((tx, ty))
+                    for py in range(8):
+                        for px in range(8):
+                            actual = op.getpixel((tx * 8 + px, ty * 8 + py))
+                            expected = 0 if src is None else odo.getpixel((src[0] + px, src[1] + py))
+                            self.assertEqual(
+                                actual,
+                                expected,
+                                f"OpAnimFaceOdo lower tile ({tx},{ty}) mismatch at ({px},{py})",
+                            )
+                            if actual != 0:
+                                lower_nonzero += 1
+            self.assertGreater(lower_nonzero, 1000)
 
