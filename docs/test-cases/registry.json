@@ -137,7 +137,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/643",
         "https://github.com/laqieer/fireemblem8-expansion/issues/640",
         "https://github.com/laqieer/fireemblem8-expansion/issues/657",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/663"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/663",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/665"
       ],
       "reference": "examples/restoration-of-grado/text/README.md",
       "status": "current",
@@ -148,7 +149,8 @@
         "TC-GRADO-NPC-REWARD-TALK-001",
         "TC-GRADO-BATTLE-FACE-001",
         "TC-GRADO-REWARD-UX-001",
-        "TC-GRADO-PORTRAIT-FOCUS-001"
+        "TC-GRADO-PORTRAIT-FOCUS-001",
+        "TC-TALK-BUBBLE-BOUNDS-001"
       ]
     },
     {
@@ -8427,6 +8429,42 @@
         {
           "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-TALK-BUBBLE-BOUNDS-001",
+      "title": "Keep map Talk speech bubbles inside 28 tiles so WIN0H never inverts or clips BG0 text",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/665"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-talk-bubble-bounds-001-keep-map-talk-speech-bubbles-inside-28-tiles-so-win0h-never-inverts-or-clips-bg0-text",
+      "profiles": [
+        "Default modern core ROM and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
+      ],
+      "purpose": "Verify that src/scene.c clamps map Talk bubbles to <= 28 tiles and on-screen WIN0H bounds (16 <= win0_left < win0_right <= 224) so GBA hardware WIN0 never underflows and blanks BG0 text, and that all 1,011 Restoration of Grado segments across en/ja/zh-Hans fit within <= 208px (28 tiles including [A]'s +12px).",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
+      "actions": "Run test_text_consumers_native, adapter.py check-release, test_map_talk_bubble_width_limit_enforced_across_all_locales, rebuild the primary 32 MiB Grado release ROM, and run GradoNarrativeLiveCh01RewardTests in headless libmGBA across en, ja, and zh-Hans.",
+      "expected_result": "PutTalkBubble and TalkPrepNextChar clamp oversized left/right map bubbles to width<=28, x>=1, x+width<=29, and 16 <= win0_left < win0_right <= 224; all 1,011 Grado segments (including zh-Hans SCN-CH01-VISIT-HOUSE and all 19 reflowed entries) satisfy <= 208px with zero new CJK glyphs; live headless libmGBA renders non-blank BG0 text tiles inside valid WIN0H during CH-01 Central House in en, ja, and zh-Hans.",
+      "negative_control": "Injecting a >208px (>28-tile) map dialogue line in en, ja, or zh-Hans (such as pre-fix zh-Hans SCN-CH01-VISIT-HOUSE at 231px / 31 tiles) fails adapter.py validate closed; archival FE8_ARCHIVAL_BUILD codegen in src/scene.c is untouched.",
+      "interactions": "Core clamp guarded by #ifndef FE8_ARCHIVAL_BUILD; Restoration of Grado reflow introduces zero new CJK glyphs and no compile-time flag.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Temporary build and unittest sandboxes are deleted automatically on teardown.",
+      "limitations": "Automated checks verify the core src/scene.c clamp across adversarial widths, all 1,011 Grado segments across en/ja/zh-Hans, and live ARM7TDMI CH-01 WIN0H and BG0 text rendering.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native -v",
+          "evidence": "scripts/texttools/tests/banim_talk_face_host_test.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_map_talk_bubble_width_limit_enforced_across_all_locales -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
         },
         {
           "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v",

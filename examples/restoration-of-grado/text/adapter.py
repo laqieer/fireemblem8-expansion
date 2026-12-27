@@ -32,6 +32,7 @@ from scripts.localization.game_catalog.english_source import (
     _strip_comments,
     encode_english_source_text,
     load_english_definitions,
+    load_english_source_entries,
 )
 from scripts.localization.game_locales.ending_metrics import _ascii_widths
 from scripts.localization.legacy_spacing import LEGACY_SJIS_SPACE_WIDTH
@@ -133,6 +134,11 @@ _MAX_BANIM_PHYSICAL_FACE_SLOTS = 1
 # (width - 2) * 8 = 18 * 8 = 144px). Map-only bubble-resize/close controls (0x12..0x15),
 # 240px choice menus (0x18..0x1B), and [Move*] (0x80 0x0A..0x11) are disallowed in banim.
 _BANIM_TALK_BUBBLE_MAX_WIDTH_PX = 144
+# Map speech bubble inner Win0 text width (src/scene.c:TalkPrepNextChar computes
+# activeWidth = 2 + Div(GetStrTalkLen(...) + 7, 8) with +12px for [A] (0x03), and
+# PutTalkBubble requires width <= 28 so x stays in [1, 29 - width] and WIN0H stays
+# in [16, 224] without clipping off-screen or wrapping WIN0H left > right).
+_MAP_TALK_BUBBLE_MAX_WIDTH_PX = 208
 _BANIM_DISALLOWED_SINGLE_BYTE_CONTROLS: frozenset[int] = frozenset((
     0x12, 0x13, 0x14, 0x15,  # [NormalPrint], [FastPrint], [CloseSpeechFast], [CloseSpeechSlow]
     0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
@@ -711,6 +717,221 @@ def _load_grado_talk_font_metrics(
     return ascii_metrics, cjk_metrics
 
 
+# include/bmio.h & src/bmio.c::TrySetTacticianName: sizeof(gPlaySt.playerName) - 1 = 10 encoded bytes.
+_TACTICIAN_NAME_MAX_BYTES = 10
+# src/bmlib.c::NumberToStringAscii formats up to 6 decimal positions (numOff <= 5) plus optional '-'.
+_GOLD_NUMBER_MAX_DIGITS = 6
+
+
+def _compute_talk_substitution_widths(
+    *,
+    locale: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Return sorted tuples (gold_widths, tact_widths) of all attainable pixel widths."""
+    digit_widths = sorted(
+        {ascii_metrics[ord(d)][0] for d in "0123456789" if ord(d) in ascii_metrics}
+    ) or [8]
+    gold_dp: list[set[int]] = [set() for _ in range(_GOLD_NUMBER_MAX_DIGITS + 1)]
+    gold_dp[0].add(0)
+    for k in range(1, _GOLD_NUMBER_MAX_DIGITS + 1):
+        gold_dp[k].update(p + w for p in gold_dp[k - 1] for w in digit_widths)
+    gold_set: set[int] = set().union(*gold_dp[1:])
+    if ord("-") in ascii_metrics:
+        dash_w = ascii_metrics[ord("-")][0]
+        gold_set.update(g + dash_w for g in list(gold_set))
+    gold_widths = tuple(sorted(gold_set))
+
+    # Exact subset-sum DP over _TACTICIAN_NAME_MAX_BYTES (0..10 UTF-8 bytes) for
+    # all attainable mixed ASCII/UTF-8 tactician-name widths.
+    widths_by_blen: dict[int, set[int]] = {}
+    for sc, (w, _ink) in ascii_metrics.items():
+        if 0x20 <= sc < 0x7F:
+            widths_by_blen.setdefault(1, set()).add(w)
+    if locale != "en":
+        widths_by_blen.setdefault(3, set()).add(16)  # U+3000 is 3 UTF-8 bytes, 16px synthesized spacing
+        for sc, metric_cjk in loc_cjk.items():
+            if sc < 0x80:
+                continue
+            blen = len(chr(sc).encode("utf-8"))
+            if blen > _TACTICIAN_NAME_MAX_BYTES:
+                continue
+            w = metric_cjk[0] if isinstance(metric_cjk, tuple) else metric_cjk
+            widths_by_blen.setdefault(blen, set()).add(w)
+    tact_dp: list[set[int]] = [set() for _ in range(_TACTICIAN_NAME_MAX_BYTES + 1)]
+    tact_dp[0].add(0)
+    for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+        for blen, ws in widths_by_blen.items():
+            if blen <= b and tact_dp[b - blen]:
+                tact_dp[b].update(p + w for p in tact_dp[b - blen] for w in ws)
+    tact_widths = tuple(sorted(set().union(*tact_dp)))
+    return gold_widths, tact_widths
+
+
+def _compute_talk_substitution_bounds(
+    *,
+    locale: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> tuple[int, int]:
+    """Return worst-case (max_gold_px, max_tact_px) from attainable width sets."""
+    gold_widths, tact_widths = _compute_talk_substitution_widths(
+        locale=locale,
+        ascii_metrics=ascii_metrics,
+        loc_cjk=loc_cjk,
+    )
+    return gold_widths[-1], tact_widths[-1]
+
+
+_TALK_CHOICE_LABELS_CACHE: dict[tuple[str, str], tuple[tuple[str, str], tuple[str, str]]] = {}
+
+
+def _load_talk_choice_labels(
+    repo_root: Path,
+    locale: str,
+) -> tuple[tuple[str, str], tuple[str, str]]:
+    """Load exact localized (Yes/No, Buy/Sell) labels for src/scene.c::gYesNoTalkChoice/gBuySellTalkChoice."""
+    cache_key = (str(repo_root.resolve()), locale)
+    cached = _TALK_CHOICE_LABELS_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    if locale == "en":
+        entries = load_english_source_entries(
+            repo_root / "texts/texts.txt",
+            repo_root / "texts/textdefs.txt",
+            target_count=3414,
+        )
+        def _en_label(mid: int) -> str:
+            raw = entries[mid].encoded_bytes
+            return "".join(chr(b) for b in raw if 0x20 <= b < 0x7F)
+        result = ((_en_label(0x0843), _en_label(0x0844)), (_en_label(0x0845), _en_label(0x0846)))
+    elif locale == "ja":
+        raw_ja = _load_json(repo_root / "texts/locales/ja/raw.json")["providers"]
+        idx_text = (repo_root / "texts/locales/ja/indexed.txt").read_text(encoding="utf-8")
+        idx_map = {p[:4].upper(): p[5:].strip() for p in idx_text.split("#0x")[1:]}
+        result = (
+            (raw_ja["0x0843"]["text"], raw_ja["0x0844"]["text"]),
+            (idx_map["07BD"], idx_map["07BE"]),
+        )
+    else:
+        raw_zh = {
+            rec["import_id"]: rec["text"]
+            for rec in _load_json(repo_root / "texts/locales/zh-Hans/raw.json")["records"]
+        }
+        idx_text = (repo_root / "texts/locales/zh-Hans/indexed.txt").read_text(encoding="utf-8")
+        idx_map = {p[:4].upper(): p[5:].strip() for p in idx_text.split("#0x")[1:]}
+        result = (
+            (raw_zh["fe8cn.raw.import-0017"], raw_zh["fe8cn.raw.import-0018"]),
+            (idx_map["07BD"], idx_map["07BE"]),
+        )
+    _TALK_CHOICE_LABELS_CACHE[cache_key] = result
+    return result
+
+
+def _measure_plain_talk_label_px(
+    label: str,
+    *,
+    locale: str,
+    seg_id: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> int:
+    total = 0
+    for ch in label:
+        sc = ord(ch)
+        if sc >= 0x20:
+            w, _ = _talk_scalar_advance_and_ink(
+                sc,
+                locale=locale,
+                seg_id=seg_id,
+                ascii_metrics=ascii_metrics,
+                loc_cjk=loc_cjk,
+            )
+            total += w
+    return total
+
+
+def _talk_choice_required_width(first_w: int, second_w: int) -> int:
+    """Mirror src/scene.c::GetTalkChoiceRequiredWidth."""
+    step = max(40, first_w + 18)
+    return 16 + step + second_w
+
+
+def _talk_choice_label_layout_right(
+    limit: int,
+    origin: int,
+    first_w: int,
+    second_w: int,
+) -> int:
+    """Mirror src/scene.c::GetTalkChoiceLabelLayout and return secondX + secondWidth."""
+    first_x = origin + 16
+    step = max(40, first_w + 18)
+    second_x = first_x + step
+    right = second_x + second_w
+    if right > limit:
+        first_x -= right - limit
+        if first_x < origin:
+            first_x = origin
+        second_x = first_x + step
+        right = second_x + second_w
+        if right > limit:
+            min_step = first_w + 8
+            step = limit - first_x - second_w
+            if step < min_step:
+                step = min_step
+            second_x = first_x + step
+            right = second_x + second_w
+    return right
+
+
+def _talk_scalar_advance_and_ink(
+    scalar: int,
+    *,
+    locale: str,
+    seg_id: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> tuple[int, int]:
+    """Return (advance_px, ink_right_px) for a Talk-font scalar >= 0x20."""
+    if scalar == LEGACY_SJIS_SPACE_SCALAR:
+        if locale != "en":
+            return LEGACY_SJIS_SPACE_WIDTH, 0
+        # Native English UTF-8 builds (FE8_TEXT_UTF8_ENABLED, Text_UsesLocalizedFont()==FALSE)
+        # render 0x81 0x40 ([TAB]) via Text_DrawCharacterAscii as two 1-byte glyphs:
+        # 0x81 (fallback '?' = 7px) + 0x40 ('@' = 8px) = 15px total.
+        fb = ascii_metrics.get(0x3F)
+        m81 = ascii_metrics.get(0x81, fb)
+        m40 = ascii_metrics.get(0x40, fb)
+        if m81 is None or m40 is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: missing ASCII talk glyph for legacy space"
+            )
+        ink = max(m81[1], m81[0] + m40[1]) if (m81[1] > 0 or m40[1] > 0) else 0
+        return m81[0] + m40[0], ink
+    if scalar < 0x80:
+        metric = ascii_metrics.get(scalar)
+        if metric is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
+            )
+        return metric
+    if scalar == 0x3000 and locale != "en":
+        return 16, 0
+    if locale == "en":
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
+        )
+    metric_cjk = loc_cjk.get(scalar)
+    if metric_cjk is None:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
+        )
+    if isinstance(metric_cjk, tuple):
+        return metric_cjk
+    return metric_cjk, metric_cjk
+
+
 def _measure_talk_tokens_layout_px(
     tokens: Sequence[Any],
     *,
@@ -731,6 +952,11 @@ def _measure_talk_tokens_layout_px(
     cur_advance_px = 0
     cur_ink_right_px = 0
     loc_cjk = cjk_metrics.get(locale, {})
+    max_gold_px, max_tact_px = _compute_talk_substitution_bounds(
+        locale=locale,
+        ascii_metrics=ascii_metrics,
+        loc_cjk=loc_cjk,
+    )
 
     def _finish_line() -> None:
         nonlocal max_advance_px, max_ink_end_px, cur_advance_px, cur_ink_right_px
@@ -747,40 +973,19 @@ def _measure_talk_tokens_layout_px(
                 _finish_line()
             continue
         if token.kind == "extended" and token.scalar in (0x05, 0x20):  # [G], [Tact]
-            sub_w = 60 if token.scalar == 0x05 else 64
+            sub_w = max_gold_px if token.scalar == 0x05 else max_tact_px
             cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + sub_w)
             cur_advance_px += sub_w
             continue
         if token.kind != "scalar" or token.scalar is None or token.scalar < 0x20:
             continue
-        scalar = token.scalar
-        if scalar == LEGACY_SJIS_SPACE_SCALAR:
-            cur_advance_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
-            continue
-        if scalar < 0x80:
-            metric = ascii_metrics.get(scalar)
-            if metric is None:
-                raise GradoNarrativeError(
-                    f"{locale}:{seg_id}: ASCII U+{scalar:04X} is absent from talk font"
-                )
-            w, ink_right = metric
-            if ink_right > 0:
-                cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
-            cur_advance_px += w
-            continue
-        if scalar == 0x3000 and locale != "en":
-            cur_advance_px += 16
-            continue
-        if locale == "en":
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: non-ASCII U+{scalar:04X} is absent from English talk font"
-            )
-        metric = loc_cjk.get(scalar)
-        if metric is None:
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: U+{scalar:04X} ({chr(scalar)}) is absent from Grado {locale}.talk font"
-            )
-        w, ink_right = metric  # type: ignore[misc]
+        w, ink_right = _talk_scalar_advance_and_ink(
+            token.scalar,
+            locale=locale,
+            seg_id=seg_id,
+            ascii_metrics=ascii_metrics,
+            loc_cjk=loc_cjk,
+        )
         if ink_right > 0:
             cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + ink_right)
         cur_advance_px += w
@@ -893,6 +1098,7 @@ def _check_payload_controls(
     system_cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]] | None = None,
     talk_ascii_metrics: Mapping[int, tuple[int, int]] | None = None,
     talk_cjk_metrics: Mapping[str, Mapping[int, tuple[int, int]]] | None = None,
+    repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         raise GradoNarrativeError(f"{locale}:{seg_id}: payload must be a non-empty string")
@@ -1265,6 +1471,277 @@ def _check_payload_controls(
                 f"(extent {bt_ink_end_px}px, advance {bt_width_px}px), exceeding "
                 f"{_BANIM_TALK_BUBBLE_MAX_WIDTH_PX}px inner speech-bubble Win0 limit"
             )
+    elif renderer == "talk_dialogue_240":
+        if talk_ascii_metrics is None or talk_cjk_metrics is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: talk font metrics unavailable for {_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px map bubble width check"
+            )
+        # Exact runtime state machine mirroring src/scene.c::StartTalkExt,
+        # TalkPrepNextChar, TalkInterpret (0x12..0x14), and GetStrTalkLenUtf8:
+        # tracks (active_face, speaking_face, active_width, speaking_width,
+        # line_cursor_px) so:
+        # - Every bubble opening checks measured width <= 208px (28 tiles).
+        # - 0x12..0x14 recalculates active_width using TalkHasCorrectBubble();
+        #   if speaking_face == active_face and speaking_width == active_width
+        #   the bubble is retained (preserving line_cursor_px so appended text
+        #   cannot overflow (speaking_width - 2) * 8), whereas a speaker switch
+        #   or width change reopens cleanly without combining separate speakers.
+        loc_cjk = talk_cjk_metrics.get(locale, {})
+        gold_widths, tact_widths = _compute_talk_substitution_widths(
+            locale=locale,
+            ascii_metrics=talk_ascii_metrics,
+            loc_cjk=loc_cjk,
+        )
+        (yes_lbl, no_lbl), (buy_lbl, sell_lbl) = _load_talk_choice_labels(repo_root, locale)
+        yes_no_pair_w = (
+            _measure_plain_talk_label_px(
+                yes_lbl, locale=locale, seg_id=seg_id, ascii_metrics=talk_ascii_metrics, loc_cjk=loc_cjk
+            ),
+            _measure_plain_talk_label_px(
+                no_lbl, locale=locale, seg_id=seg_id, ascii_metrics=talk_ascii_metrics, loc_cjk=loc_cjk
+            ),
+        )
+        buy_sell_pair_w = (
+            _measure_plain_talk_label_px(
+                buy_lbl, locale=locale, seg_id=seg_id, ascii_metrics=talk_ascii_metrics, loc_cjk=loc_cjk
+            ),
+            _measure_plain_talk_label_px(
+                sell_lbl, locale=locale, seg_id=seg_id, ascii_metrics=talk_ascii_metrics, loc_cjk=loc_cjk
+            ),
+        )
+        yes_no_req_w = max(128, _talk_choice_required_width(*yes_no_pair_w))
+        buy_sell_req_w = max(128, _talk_choice_required_width(*buy_sell_pair_w))
+
+        def _px_to_tiles(px: int) -> int:
+            return max(3, 2 + (px + 7) // 8)
+
+        def _verify_talk_runtime(gold_px: int, tact_px: int) -> None:
+            def _get_str_talk_len_utf8(
+                start_idx: int,
+                init_active: int | None,
+                init_speaking: int | None,
+                init_open: bool = False,
+            ) -> int:
+                speak_face = init_speaking
+                active_face = init_active
+                is_open = init_open
+                cur_len = 0
+                max_len = 24
+                for t in tokens[start_idx:]:
+                    if t.kind == "end":
+                        return max(max_len, cur_len)
+                    if t.kind == "control" and t.control is not None:
+                        c = t.control
+                        if c == 0x15:  # CHFE_L_CloseSpeechSlow
+                            return max(max_len, cur_len)
+                        if c in (0x01, 0x02):  # CHFE_L_NL, CHFE_L_2NL
+                            if cur_len > max_len:
+                                max_len = cur_len
+                            cur_len = 0
+                        elif c == 0x03:  # CHFE_L_A
+                            cur_len += 12
+                        elif 0x08 <= c <= 0x0F:  # CHFE_L_OpenFarLeft..OpenFarFarRight
+                            active_face = c - 0x08
+                        elif c == 0x11:  # CHFE_L_ClearFace
+                            if active_face == speak_face:
+                                return max(max_len, cur_len)
+                        elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
+                            if not is_open:
+                                return max(max_len, cur_len)
+                        elif c in (0x18, 0x19):  # Yes/No
+                            cur_len += yes_no_req_w
+                        elif c in (0x1A, 0x1B):  # BuySell/ShopContinue
+                            cur_len += buy_sell_req_w
+                        continue
+                    if t.kind == "extended" and t.scalar is not None:
+                        ext = t.scalar
+                        if 0x0A <= ext <= 0x11:  # MoveFarLeft..MoveFarFarRight
+                            active_face = ext - 0x0A
+                        elif ext == 0x05:  # [G]
+                            # src/scene.c::GetStrTalkLenUtf8 recurses into GetStrTalkLenUtf8(buf, ...)
+                            # whose initial maxLineLen is 24px (measurement only; runtime cursor advances gold_px).
+                            cur_len += max(24, gold_px)
+                        elif ext == 0x20:  # [Tact]
+                            cur_len += tact_px
+                        continue
+                    if t.kind == "scalar" and t.scalar is not None and t.scalar >= 0x20:
+                        if active_face != speak_face and active_face is not None:
+                            if not is_open:
+                                is_open = True
+                                speak_face = active_face
+                            else:
+                                return max(max_len, cur_len)
+                        if t.scalar == LEGACY_SJIS_SPACE_SCALAR and locale == "en":
+                            # src/scene.c::GetStrTalkLenUtf8 advances past 0x81 0x40 via TextUtf8_Next
+                            # while GetCharTextLenASCII measures only byte 0x81 (fallback '?' = 7px).
+                            fb = talk_ascii_metrics.get(0x3F)
+                            m81 = talk_ascii_metrics.get(0x81, fb)
+                            if m81 is None:
+                                raise GradoNarrativeError(
+                                    f"{locale}:{seg_id}: missing ASCII talk glyph for legacy space"
+                                )
+                            w = m81[0]
+                        else:
+                            w, _ = _talk_scalar_advance_and_ink(
+                                t.scalar,
+                                locale=locale,
+                                seg_id=seg_id,
+                                ascii_metrics=talk_ascii_metrics,
+                                loc_cjk=loc_cjk,
+                            )
+                        cur_len += w
+                return max(max_len, cur_len)
+
+            init_px = _get_str_talk_len_utf8(0, None, None, init_open=False)
+            max_px = init_px
+            rt_active: int | None = None
+            rt_speaking: int | None = None
+            rt_active_w = min(28, _px_to_tiles(init_px))
+            rt_speaking_w = 0
+            line_active = 0
+            put_lines = 0
+            line_cursor_px = 0
+
+            def _has_correct_bubble() -> bool:
+                return (
+                    rt_speaking is not None
+                    and rt_speaking == rt_active
+                    and rt_speaking_w == rt_active_w
+                )
+
+            def _prep_rendered_token(tok_idx: int) -> None:
+                nonlocal max_px, rt_speaking, rt_active_w, rt_speaking_w
+                nonlocal line_active, put_lines, line_cursor_px
+                if not _has_correct_bubble() and rt_active is not None:
+                    px = _get_str_talk_len_utf8(tok_idx, rt_active, rt_speaking, init_open=False)
+                    if px > max_px:
+                        max_px = px
+                    rt_active_w = min(28, _px_to_tiles(px))
+                    rt_speaking = rt_active
+                    rt_speaking_w = rt_active_w
+                    line_active = 0
+                    put_lines = 0
+                    line_cursor_px = 0
+                if line_active >= 2:  # src/scene.c:920 TalkShiftClear (2-line map Talk bubble)
+                    line_active = 1
+                    line_cursor_px = 0
+                put_lines = 1
+
+            def _check_retained_cursor(advance_px: int, *, temporary_px: int = 0) -> None:
+                nonlocal line_cursor_px
+                line_cursor_px += advance_px
+                effective_w = (
+                    rt_speaking_w
+                    if (rt_speaking is not None and rt_speaking_w > 2)
+                    else min(28, rt_active_w)
+                )
+                if effective_w > 2:
+                    inner_limit_px = (effective_w - 2) * 8
+                    if line_cursor_px + temporary_px > inner_limit_px:
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: map talk-bubble width {line_cursor_px + temporary_px}px exceeds "
+                            f"{inner_limit_px}px retained bubble inner width "
+                            f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
+                        )
+
+            for idx, tok in enumerate(tokens):
+                if tok.kind == "control" and tok.control is not None:
+                    c = tok.control
+                    if c == 0x01:  # [NL] — src/scene.c:1135 advances only when putLines==1 or lineActive==1
+                        if put_lines == 1 or line_active == 1:
+                            line_active += 1
+                            line_cursor_px = 0
+                        put_lines = 0
+                    elif c == 0x02:  # [NL2] — src/scene.c:2352 ClearTalkText resets lineActive/putLines/cursor
+                        line_active = 0
+                        put_lines = 0
+                        line_cursor_px = 0
+                    elif c == 0x03:  # [A]
+                        _check_retained_cursor(0, temporary_px=12)
+                    elif 0x08 <= c <= 0x0F:
+                        rt_active = c - 0x08
+                    elif c == 0x15 or (c == 0x11 and _has_correct_bubble()):
+                        # src/scene.c:1238: CHFE_L_ClearFace clears the bubble only when
+                        # TalkHasCorrectBubble() is true (matching both slot and width).
+                        rt_speaking = None
+                        rt_speaking_w = 0
+                        line_active = 0
+                        put_lines = 0
+                        line_cursor_px = 0
+                    elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
+                        is_open_here = _has_correct_bubble()
+                        px = _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here)
+                        if px > max_px:
+                            max_px = px
+                        rt_active_w = min(28, _px_to_tiles(px))
+                    elif c in (0x18, 0x19, 0x1A, 0x1B):
+                        # src/scene.c:1294-1354 & StartTalkChoice: choice controls draw directly
+                        # into the currently open bubble without calling TalkPrepNextChar.
+                        first_w, second_w = yes_no_pair_w if c in (0x18, 0x19) else buy_sell_pair_w
+                        if rt_speaking is None or rt_speaking_w <= 2 or line_active >= 2:
+                            raise GradoNarrativeError(
+                                f"{locale}:{seg_id}: map talk-bubble width choice control without valid open line "
+                                f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
+                            )
+                        bubble_inner = (rt_speaking_w - 2) * 8
+                        layout_limit = bubble_inner
+                        if rt_active_w > 2:
+                            layout_limit = min(layout_limit, (rt_active_w - 2) * 8)
+                        choice_right = _talk_choice_label_layout_right(
+                            layout_limit, line_cursor_px, first_w, second_w
+                        )
+                        if choice_right > layout_limit:
+                            raise GradoNarrativeError(
+                                f"{locale}:{seg_id}: map talk-bubble width {choice_right}px choice labels exceeds "
+                                f"{layout_limit}px open bubble inner width "
+                                f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
+                            )
+                        line_cursor_px = choice_right
+                elif tok.kind == "extended" and tok.scalar is not None:
+                    ext = tok.scalar
+                    if 0x0A <= ext <= 0x11:
+                        rt_active = ext - 0x0A
+                    elif ext == 0x05:  # [G]
+                        _prep_rendered_token(idx)
+                        _check_retained_cursor(gold_px)
+                    elif ext == 0x20:  # [Tact]
+                        if tact_px > 0:
+                            _prep_rendered_token(idx)
+                            _check_retained_cursor(tact_px)
+                elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
+                    _prep_rendered_token(idx)
+                    w, _ = _talk_scalar_advance_and_ink(
+                        tok.scalar,
+                        locale=locale,
+                        seg_id=seg_id,
+                        ascii_metrics=talk_ascii_metrics,
+                        loc_cjk=loc_cjk,
+                    )
+                    _check_retained_cursor(w)
+            bubble_tiles = 2 + (max_px + 7) // 8
+            if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: map talk-bubble width {max_px}px ({bubble_tiles} tiles) exceeds "
+                    f"{_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px (28-tile PutTalkBubble / WIN0H safe limit)"
+                )
+
+        has_recalc_or_choice = any(
+            t.kind == "control" and t.control in (0x12, 0x13, 0x14, 0x18, 0x19, 0x1A, 0x1B)
+            for t in tokens
+        )
+        if has_recalc_or_choice:
+            # When 0x12..0x14 or choice controls (0x18..0x1B) are present, bubble retention
+            # and choice-label fit depend on attainable runtime widths (not maximum only), so
+            # evaluate every correlated (gold_px, tact_px) pair.
+            has_gold = any(t.kind == "extended" and t.scalar == 0x05 for t in tokens)
+            has_tact = any(t.kind == "extended" and t.scalar == 0x20 for t in tokens)
+            gold_candidates = gold_widths if has_gold else (gold_widths[-1],)
+            tact_candidates = tact_widths if has_tact else (tact_widths[-1],)
+            for gold_px in gold_candidates:
+                for tact_px in tact_candidates:
+                    _verify_talk_runtime(gold_px, tact_px)
+        else:
+            _verify_talk_runtime(gold_widths[-1], tact_widths[-1])
 
     return {
         "face_operands": tuple(face_operands),
@@ -1576,6 +2053,7 @@ def validate_grado_bindings(
                 system_cjk_metrics=system_cjk_metrics,
                 talk_ascii_metrics=talk_ascii_metrics,
                 talk_cjk_metrics=talk_cjk_metrics,
+                repo_root=repo_root,
             )
             page_counts[locale][seg_id] = stats["page_breaks"]
             per_locale_slot_loads[locale] = stats["face_slot_loads"]

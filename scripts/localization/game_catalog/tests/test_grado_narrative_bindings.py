@@ -543,7 +543,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             d = _copy_text_dir(root_tmp / "locale_yes_choice")
             cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
             cat["strings"]["SCN-CH00-OPEN-01"] = (
-                cat["strings"]["SCN-CH00-OPEN-01"][:-3] + "[Yes][X]"
+                cat["strings"]["SCN-CH00-OPEN-01"][:-3] + "[NL2][Yes][X]"
             )
             (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "semantic control sequence"):
@@ -1263,7 +1263,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("ja_ch02_dais_mismatch", "ja", "UI-OBJ-CH-02", "議事堂を制圧[X]", "CH-02 dais wording"),
                 ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
                 ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),
-                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂愿望的残响，[NL]并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……我们仍可以用[NL]活下去的方式回应这份记忆。[A][X]", "inconsistent translation '里昂'"),
+                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂[NL]愿望的残响，并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……[NL]我们仍可以用活下去的方式回应。[A][X]", "inconsistent translation '里昂'"),
                 ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
                 ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
                 ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
@@ -1529,6 +1529,222 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     msg=bad_fid,
                 ):
                     self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
+
+    def test_map_talk_bubble_width_limit_enforced_across_all_locales(self):
+        """Regression #665 / TC-TALK-BUBBLE-BOUNDS-001:
+        Every talk_dialogue_240 segment in en/ja/zh-Hans must fit strictly within
+        <= 208px (28 tiles including [A]'s +12px in src/scene.c::GetStrTalkLenUtf8)
+        so PutTalkBubble never clips off-screen or wraps WIN0H left > right."""
+        text_dir = ROOT / "examples/restoration-of-grado/text"
+        self.adapter.validate_grado_bindings(text_dir, repo_root=ROOT)
+
+        # Positive controls:
+        # 1) U+3000 full-width spacing (16px synthesized by LocalizedFont_Lookup) is accepted
+        #    on short Japanese and Chinese map dialogues (r5066489423).
+        # 2) Unchanged-width speaker switch across [NormalPrint], [FastPrint], and
+        #    [CloseSpeechFast] keeps both fitting speakers valid without combining lines (r5066757402).
+        with tempfile.TemporaryDirectory() as td_s:
+            ok_dir = Path(td_s) / "u3000_ok"
+            shutil.copytree(text_dir, ok_dir)
+            for loc, sample in (
+                ("ja", "[OpenMidRight][LoadFace][FID_VillagerOldMan]\u3000待ってくれ。[A][OpenMidLeft][LoadFace][FID_Active]はい。[A][X]"),
+                ("zh-Hans", "[OpenMidRight][LoadFace][FID_VillagerOldMan]\u3000请留步。[A][OpenMidLeft][LoadFace][FID_Active]多谢。[A][X]"),
+            ):
+                cp = ok_dir / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_dir, repo_root=ROOT)
+
+            # In textdefs.txt, [FastPrint] maps to 0x1D (CHFE_L_FastPrint2, no bubble resize),
+            # while the three src/scene.c width-recalculation controls (0x12..0x14) are
+            # [NormalPrint] (0x12), 0x13 (CHFE_L_FastPrint), and [CloseSpeechFast] (0x14).
+            # Register [FastPrint0x13] = 19 in temp textdefs.txt copies to exercise 0x13 end-to-end.
+            def _enable_0x13(td_copy: Path) -> None:
+                td_defs = td_copy / "textdefs.txt"
+                td_defs.write_text(
+                    td_defs.read_text(encoding="utf-8") + "\n[FastPrint0x13] = 19\n",
+                    encoding="utf-8",
+                )
+
+            # Positive control (r5066896443): NumberToStringAscii caps output at 6 digits + optional '-',
+            # so 17 'M's (136px) + [G] + [A] (12px) fits cleanly within 208px (28 tiles).
+            ok_gold_bound = Path(td_s) / "ok_gold_6digit_bound"
+            shutil.copytree(text_dir, ok_gold_bound)
+            sample_gold_bound = "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMMMMM[G][A][X]"
+            for loc in ("en", "ja", "zh-Hans"):
+                cp = ok_gold_bound / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_gold_bound
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_gold_bound, repo_root=ROOT)
+
+            # Positive control (r5066961325): fitting [Yes] choice on an already-open bubble passes.
+            ok_yes_choice = Path(td_s) / "ok_yes_choice"
+            shutil.copytree(text_dir, ok_yes_choice)
+            sample_yes = "[OpenMidLeft][LoadFace][FID_Active]Ready?[NL][Yes][X]"
+            for loc in ("en", "ja", "zh-Hans"):
+                cp = ok_yes_choice / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_yes
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_yes_choice, repo_root=ROOT)
+
+            for ctrl_slug, ctrl_tok in (
+                ("normal_print", "[NormalPrint]"),
+                ("fast_print_0x13", "[FastPrint0x13]"),
+                ("close_speech_fast", "[CloseSpeechFast]"),
+            ):
+                ok_sw = Path(td_s) / f"ok_switch_{ctrl_slug}"
+                shutil.copytree(text_dir, ok_sw)
+                _enable_0x13(ok_sw)
+                # Both speakers have identical 128px lines (18 tiles), separated by ctrl + speaker switch.
+                sample = (
+                    f"[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMM[A]{ctrl_tok}"
+                    "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMM[A][X]"
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    cp = ok_sw / f"catalog.{loc}.json"
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample
+                    cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                self.adapter.validate_grado_bindings(ok_sw, repo_root=ROOT)
+
+                # Correlated positive control: max [Tact] is <= 14 tiles (80px), so a 24-tile
+                # follow-up line (20 * 'M' = 160px + 12px) can never match any attainable name width.
+                ok_tact = Path(td_s) / f"ok_tact_resize_{ctrl_slug}"
+                shutil.copytree(text_dir, ok_tact)
+                _enable_0x13(ok_tact)
+                sample_tact = (
+                    f"[OpenMidLeft][LoadFace][FID_Active][Tact][A]{ctrl_tok}"
+                    "MMMMMMMMMMMMMMMMMMMM[A][X]"
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    cp = ok_tact / f"catalog.{loc}.json"
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_tact
+                    cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                self.adapter.validate_grado_bindings(ok_tact, repo_root=ROOT)
+
+                # Positive control (r5066896471): GetStrTalkLenUtf8 measures [G] recursively with a
+                # 24px floor (so [G][A] is >= 36px / 7 tiles even for 1-digit numbers), while M[A]
+                # measures 24px (5 tiles), so all three 0x12..0x14 controls resize and clear cleanly.
+                ok_gold_min = Path(td_s) / f"ok_gold_min24_{ctrl_slug}"
+                shutil.copytree(text_dir, ok_gold_min)
+                _enable_0x13(ok_gold_min)
+                sample_gold_min = (
+                    f"[OpenMidLeft][LoadFace][FID_Active][G][A]{ctrl_tok}M[A][X]"
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    cp = ok_gold_min / f"catalog.{loc}.json"
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_gold_min
+                    cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                self.adapter.validate_grado_bindings(ok_gold_min, repo_root=ROOT)
+
+        # Negative controls:
+        # 1) Plain oversized lines (>= 29 tiles / > 208px) in en, ja, zh-Hans fail closed.
+        # 2) Same-speaker [OpenMidRight] reselection splitting an oversized line must NOT
+        #    reset line width (r5066436429).
+        # 3) Supported choice controls ([Yes], [No], [BuySell], [ShopContinue]) each add
+        #    +128px in GetStrTalkLenUtf8 and must reject lines whose text + 128px > 208px (r5066436408).
+        # 4) Speaker switch followed immediately by leading [G] substitution must count [G]
+        #    toward the new speaker's line rather than flushing it away (r5066489404).
+        # 5) Shorter attainable [Tact] names and non-maximum [G] numbers that match the
+        #    follow-up bubble width across 0x12..0x14 ([NormalPrint]/[FastPrint0x13]/[CloseSpeechFast])
+        #    retain the bubble and overflow its inner width (r5066805421), and [FastPrint] (0x1D)
+        #    does not resize/reopen the bubble.
+        oversized_samples = {
+            "en_plain": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]This single map speech bubble line is deliberately far too long for twenty-eight tiles![A][X]"),
+            "ja_plain": ("ja", "[OpenMidRight][LoadFace][FID_VillagerOldMan]これは二十八タイルを超える長すぎる会話テスト行なのですよ本当に！[A][X]"),
+            "zh_plain": ("zh-Hans", "[OpenMidRight][LoadFace][FID_VillagerOldMan]你们真的是来击退山贼、保护村子的吗？[A][X]"),
+            "same_speaker_split": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]First half of an overly long line[OpenMidRight] and second half without newline![A][X]"),
+            "choice_yes": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Accept this Javelin?[Yes][X]"),
+            "choice_no": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Accept this Javelin?[No][X]"),
+            "choice_buysell": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Visit the market?[BuySell][NL]Done.[A][X]"),
+            "choice_shopcont": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Need more supplies?[ShopContinue][NL]Done.[A][X]"),
+            "speaker_switch_leading_g": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G] gold for twenty-eight tiles of supplies here![A][X]"),
+            "speaker_switch_before_yes": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMMMMMMMMMMMM[A][OpenMidLeft][LoadFace][FID_Active][Yes][X]"),
+            "tact_10byte_bound": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMMMM[Tact][A][X]"),
+            "fast_print_0x1d_no_resize": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint]MMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "recalc_normal_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][NormalPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "recalc_fast_print_0x13": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][FastPrint0x13]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "recalc_close_speech_fast": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][CloseSpeechFast]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "retained_cursor_tact_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][NormalPrint][Tact][Tact][A][X]"),
+            "retained_cursor_tact_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][FastPrint0x13][Tact][Tact][A][X]"),
+            "retained_cursor_tact_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][CloseSpeechFast][Tact][Tact][A][X]"),
+            "shorter_tact_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][NormalPrint]MMMMMMM[A][X]"),
+            "shorter_tact_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint0x13]MMMMMMM[A][X]"),
+            "shorter_tact_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][CloseSpeechFast]MMMMMMM[A][X]"),
+            "nonmax_gold_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint]MMMM[A][X]"),
+            "nonmax_gold_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13]MMMM[A][X]"),
+            "nonmax_gold_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast]MMMM[A][X]"),
+            "clearface_width_mismatch_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMM[A][NormalPrint][ClearFace][LoadFace][FID_Active][NormalPrint]MMMMMMM[A][X]"),
+            "clearface_width_mismatch_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMM[A][FastPrint0x13][ClearFace][LoadFace][FID_Active][FastPrint0x13]MMMMMMM[A][X]"),
+            "clearface_width_mismatch_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMM[A][CloseSpeechFast][ClearFace][LoadFace][FID_Active][CloseSpeechFast]MMMMMMM[A][X]"),
+            "choice_retains_narrow_tact_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][NormalPrint][Yes][X]"),
+            "choice_retains_narrow_tact_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint0x13][Yes][X]"),
+            "choice_retains_narrow_tact_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][CloseSpeechFast][Yes][X]"),
+            "choice_retains_open_narrow_gold_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint][Yes][X]"),
+            "choice_retains_open_narrow_gold_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13][Yes][X]"),
+            "choice_retains_open_narrow_gold_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast][Yes][X]"),
+            "choice_after_nl2_nl_keeps_cursor": ("en", "[OpenMidLeft][LoadFace][FID_Active]Hi.[NL2][Yes][NL]MMMMMMMMMMMMM[A][X]"),
+            "en_tab_14x_renders_210px": ("en", "[OpenMidLeft][LoadFace][FID_Active]A" + "[TAB]" * 14 + "[A][X]"),
+            "en_tab_23m_overflows_208px": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMMMMMMMMMMM[TAB][A][X]"),
+            "choice_after_recalc_exceeds_layout_limit": (
+                "en",
+                "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMMMMMMMMMM[NL]MMMMMMMMMMMMMM[A][NormalPrint][Yes][X]",
+            ),
+        }
+        with tempfile.TemporaryDirectory() as td_s:
+            for case_name, (bad_loc, bad_text) in oversized_samples.items():
+                bad_dir = Path(td_s) / case_name
+                shutil.copytree(text_dir, bad_dir)
+                _enable_0x13(bad_dir)
+                cp = bad_dir / f"catalog.{bad_loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = bad_text
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                expected_re = (
+                    r"choice labels exceeds 40px open bubble inner width"
+                    if case_name.startswith("choice_retains_open_narrow_gold_")
+                    else (
+                        r"choice labels exceeds 128px open bubble inner width"
+                        if case_name == "choice_after_recalc_exceeds_layout_limit"
+                        else r"map talk-bubble width .*exceeds.*208px"
+                    )
+                )
+                with self.assertRaisesRegex(
+                    self.adapter.GradoNarrativeError,
+                    expected_re,
+                    msg=case_name,
+                ):
+                    self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
+
+            # Negative control (Review 6522316286): narrator/speakerless talk_dialogue_240
+            # (speakers=["NARRATION"], declared_pids=empty) still enforces rendered-width bounds.
+            sp_dir = Path(td_s) / "speakerless_en_tab_overflow"
+            shutil.copytree(text_dir, sp_dir)
+            bp = sp_dir / "bindings.json"
+            bdoc = json.loads(bp.read_text(encoding="utf-8"))
+            for seg in bdoc["segments"]:
+                if seg["segment_id"] == "SCN-CH01-VISIT-HOUSE":
+                    seg["speakers"] = ["NARRATION"]
+                    break
+            bp.write_text(json.dumps(bdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                cp = sp_dir / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = (
+                    "A" + "[TAB]" * 14 + "[A][X]" if loc == "en" else "はい。[A][X]"
+                )
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(
+                self.adapter.GradoNarrativeError,
+                r"map talk-bubble width .*exceeds.*208px",
+                msg="speakerless_en_tab_overflow",
+            ):
+                self.adapter.validate_grado_bindings(sp_dir, repo_root=ROOT)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
@@ -2712,8 +2928,67 @@ static int find_blue_char(struct mCore *c, uint32_t unit_blue, uint8_t char_id) 
     return 0;
 }
 
+static int count_bg0_win0_glyph_ink_pixels(
+    struct mCore *core,
+    uint32_t lcd_ctrl_addr,
+    uint32_t bg0_tm_addr,
+    uint8_t wl,
+    uint8_t wr,
+    uint8_t wt,
+    uint8_t wb,
+    int zero_referenced_tiles,
+    uint16_t *backup_buf,
+    uint32_t *backup_addrs,
+    int *backup_count,
+    int max_backup_tiles)
+{
+    uint16_t bg0cnt = rd16(core, lcd_ctrl_addr + 0x0Cu);
+    uint32_t chr_base = 0x06000000u + (uint32_t)(((bg0cnt >> 2) & 3u) * 0x4000u);
+    int tx0 = (int)wl / 8;
+    int tx1 = ((int)wr + 7) / 8;
+    int ty0 = (int)wt / 8;
+    int ty1 = ((int)wb + 7) / 8;
+    int ink_pixels = 0;
+    if (tx0 < 0) tx0 = 0;
+    if (tx1 > 30) tx1 = 30;
+    if (ty0 < 0) ty0 = 0;
+    if (ty1 > 20) ty1 = 20;
+    for (int ty = ty0; ty < ty1; ty++) {
+        for (int tx = tx0; tx < tx1; tx++) {
+            uint16_t entry = rd16(core, bg0_tm_addr + (uint32_t)((ty * 32 + tx) * 2));
+            if (entry == 0) continue;
+            uint32_t tid = (uint32_t)(entry & 0x03FFu);
+            uint32_t tile_addr = chr_base + tid * 32u;
+            if (zero_referenced_tiles && backup_buf && backup_addrs && backup_count && *backup_count < max_backup_tiles) {
+                int already = 0;
+                for (int k = 0; k < *backup_count; k++) {
+                    if (backup_addrs[k] == tile_addr) { already = 1; break; }
+                }
+                if (!already) {
+                    int slot = (*backup_count)++;
+                    backup_addrs[slot] = tile_addr;
+                    /* GBA VRAM is 16-bit only: snapshot all 16 halfwords first, then clear with busWrite16. */
+                    for (int h = 0; h < 16; h++)
+                        backup_buf[slot * 16 + h] = rd16(core, tile_addr + (uint32_t)(h * 2));
+                    for (int h = 0; h < 16; h++)
+                        core->busWrite16(core, tile_addr + (uint32_t)(h * 2), 0);
+                }
+                continue;
+            }
+            for (int h = 0; h < 16; h++) {
+                uint16_t word = rd16(core, tile_addr + (uint32_t)(h * 2));
+                if ((word & 0x000Fu) != 0) ink_pixels++;
+                if ((word & 0x00F0u) != 0) ink_pixels++;
+                if ((word & 0x0F00u) != 0) ink_pixels++;
+                if ((word & 0xF000u) != 0) ink_pixels++;
+            }
+        }
+    }
+    return ink_pixels;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 22) return 2;
+    if (argc < 24) return 2;
     const char *rom_path = argv[1];
     uint32_t proc_array = strtoul(argv[2], NULL, 0);
     uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
@@ -2734,8 +3009,10 @@ int main(int argc, char **argv) {
     uint32_t gFaces = strtoul(argv[18], NULL, 0);
     uint32_t cur_locale_addr = strtoul(argv[19], NULL, 0);
     uint32_t cur_locale_valid_addr = strtoul(argv[20], NULL, 0);
-    uint32_t event_cursor_scr = strtoul(argv[21], NULL, 0);
-    int locale_downs = (argc >= 23) ? atoi(argv[22]) : 0;
+    uint32_t lcd_ctrl_addr = strtoul(argv[21], NULL, 0);
+    uint32_t bg0_tm_addr = strtoul(argv[22], NULL, 0);
+    uint32_t event_cursor_scr = strtoul(argv[23], NULL, 0);
+    int locale_downs = (argc >= 25) ? atoi(argv[24]) : 0;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom_path);
@@ -2887,6 +3164,8 @@ int main(int argc, char **argv) {
 
     int house_talk_before_popup = 0, house_saw_villager = 0, house_saw_amelia = 0;
     int house_popup_seen = 0;
+    int house_win0_valid = 0, house_win0_left = -1, house_win0_right = -1;
+    int house_bg0_ink_pixels = 0, house_bg0_page1_ink_pixels = -1, house_bg0_zeroed_neg_ctrl_pixels = -1, house_bg0_restored_ink_pixels = -1;
     uint32_t house_popup_def = 0;
     uint16_t house_popup_item = 0;
     for (int f = 0; f < 1600; f++) {
@@ -2902,6 +3181,41 @@ int main(int argc, char **argv) {
                 }
             }
             if (find_proc(core, proc_array, wait_input_scr) != 0) {
+                /* Decode actual 4bpp BG0 VRAM glyph pixels inside the live WIN0 box
+                 * (gLCDControlBuffer+0x2C: win0_right, +0x2D: win0_left, +0x30: win0_bottom, +0x31: win0_top),
+                 * plus a live negative control clearing VRAM glyph bytes while keeping tilemap & WIN0 intact (#665). */
+                uint8_t wr = rd8(core, lcd_ctrl_addr + 0x2Cu);
+                uint8_t wl = rd8(core, lcd_ctrl_addr + 0x2Du);
+                uint8_t wb = rd8(core, lcd_ctrl_addr + 0x30u);
+                uint8_t wt = rd8(core, lcd_ctrl_addr + 0x31u);
+                if (house_saw_villager && !house_saw_amelia) {
+                    house_win0_left = (int)wl;
+                    house_win0_right = (int)wr;
+                    if (wl >= 16 && wr <= 224 && wl < wr && wt < wb) {
+                        house_win0_valid = 1;
+                        int ink = count_bg0_win0_glyph_ink_pixels(
+                            core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 0, NULL, NULL, NULL, 0);
+                        if (ink > house_bg0_ink_pixels)
+                            house_bg0_ink_pixels = ink;
+                        if (house_bg0_zeroed_neg_ctrl_pixels < 0 && ink > 0) {
+                            static uint16_t backup_buf[256 * 16];
+                            static uint32_t backup_addrs[256];
+                            int backup_cnt = 0;
+                            house_bg0_page1_ink_pixels = ink;
+                            count_bg0_win0_glyph_ink_pixels(
+                                core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 1,
+                                backup_buf, backup_addrs, &backup_cnt, 256);
+                            house_bg0_zeroed_neg_ctrl_pixels = count_bg0_win0_glyph_ink_pixels(
+                                core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 0, NULL, NULL, NULL, 0);
+                            for (int k = 0; k < backup_cnt; k++) {
+                                for (int h = 0; h < 16; h++)
+                                    core->busWrite16(core, backup_addrs[k] + (uint32_t)(h * 2), backup_buf[k * 16 + h]);
+                            }
+                            house_bg0_restored_ink_pixels = count_bg0_win0_glyph_ink_pixels(
+                                core, lcd_ctrl_addr, bg0_tm_addr, wl, wr, wt, wb, 0, NULL, NULL, NULL, 0);
+                        }
+                    }
+                }
                 step(core, KEY_A, 3);
                 step(core, 0, 10);
             }
@@ -3037,6 +3351,8 @@ int main(int argc, char **argv) {
            "\"gold_initial\": %u, \"gold_after_v1\": %u, \"gold_while_notice_open\": %u, \"gold_after_v2\": %u, "
            "\"v1_talk_seen\": %d, \"v1_popup_seen\": %d, \"v1_popup_is_gold\": %d, \"v1_popup_num\": %u, "
            "\"house_talk_before_popup\": %d, \"house_saw_villager\": %d, \"house_saw_amelia\": %d, "
+           "\"house_win0_valid\": %d, \"house_win0_left\": %d, \"house_win0_right\": %d, "
+           "\"house_bg0_ink_pixels\": %d, \"house_bg0_page1_ink_pixels\": %d, \"house_bg0_zeroed_neg_ctrl_pixels\": %d, \"house_bg0_restored_ink_pixels\": %d, "
            "\"house_popup_seen\": %d, \"house_popup_is_item\": %d, \"house_popup_item\": %u, "
            "\"jav_before\": %d, \"jav_after\": %d, "
            "\"v2_talk_seen\": %d, \"reva_box_appeared\": %d, "
@@ -3050,6 +3366,8 @@ int main(int argc, char **argv) {
            gold_initial, gold_after_v1, gold_while_notice_open, gold_after_v2,
            v1_talk_seen, v1_popup_seen, (v1_popup_def == popup_got_gold) ? 1 : 0, v1_popup_num,
            house_talk_before_popup, house_saw_villager, house_saw_amelia,
+           house_win0_valid, house_win0_left, house_win0_right,
+           house_bg0_ink_pixels, house_bg0_page1_ink_pixels, house_bg0_zeroed_neg_ctrl_pixels, house_bg0_restored_ink_pixels,
            house_popup_seen, (house_popup_def == popup_got_item) ? 1 : 0, (unsigned)house_popup_item,
            jav_before, jav_after,
            v2_talk_seen, reva_box_appeared,
@@ -3110,6 +3428,8 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
             "gFaces",
             "sCurrentLocale",
             "sCurrentLocaleValid",
+            "gLCDControlBuffer",
+            "gBG0TilemapBuffer",
             "ProcScr_EventDisplayCursor",
         )
         for sym in required:
@@ -3168,10 +3488,17 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     self.assertEqual(rep["v1_popup_is_gold"], 1, dbg)
                     self.assertEqual(rep["v1_popup_num"], 1000, dbg)
                     self.assertEqual(rep["gold_after_v1"], rep["gold_initial"] + 1000, dbg)
-                    # 2. Central House: VillagerOldMan + Active Amelia talk BEFORE Got Javelin popup.
+                    # 2. Central House: VillagerOldMan + Active Amelia talk BEFORE Got Javelin popup,
+                    #    with valid on-screen WIN0H (16 <= left < right <= 224), non-blank decoded
+                    #    4bpp BG0 VRAM glyph pixels inside WIN0, and zeroed-VRAM negative control (#665).
                     self.assertEqual(rep["house_talk_before_popup"], 1, dbg)
                     self.assertEqual(rep["house_saw_villager"], 1, dbg)
                     self.assertEqual(rep["house_saw_amelia"], 1, dbg)
+                    self.assertEqual(rep["house_win0_valid"], 1, dbg)
+                    self.assertGreater(rep["house_bg0_ink_pixels"], 100, dbg)
+                    self.assertGreater(rep["house_bg0_page1_ink_pixels"], 100, dbg)
+                    self.assertEqual(rep["house_bg0_zeroed_neg_ctrl_pixels"], 0, dbg)
+                    self.assertEqual(rep["house_bg0_restored_ink_pixels"], rep["house_bg0_page1_ink_pixels"], dbg)
                     self.assertEqual(rep["house_popup_seen"], 1, dbg)
                     self.assertEqual(rep["house_popup_is_item"], 1, dbg)
                     self.assertEqual(rep["house_popup_item"], 0x1C, dbg)

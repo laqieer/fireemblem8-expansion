@@ -608,10 +608,16 @@ void Text_InsertDrawString(struct Text *t, int x, int c, const char *s)
     (void)c;
     (void)s;
 }
+#ifdef FE8_TEXT_UTF8_ENABLED
+#define TEST_TEXT_NEXT(s, tok) TextUtf8_Next((s), (tok))
+#else
+#define TEST_TEXT_NEXT(s, tok) TextUtf8_NextLegacy((s), (tok))
+#endif
+
 const char *Text_DrawCharacter(struct Text *t, const char *str)
 {
     struct TextUtf8Token tok;
-    const char *next = TextUtf8_Next(str, &tok);
+    const char *next = TEST_TEXT_NEXT(str, &tok);
 
     t->x = (u8)(t->x + 8);
     sLastDrawnTextX = t->x;
@@ -622,7 +628,7 @@ const char *GetCharTextLen(const char *str, u32 *w)
     struct TextUtf8Token tok;
 
     *w = 8;
-    return TextUtf8_Next(str, &tok);
+    return TEST_TEXT_NEXT(str, &tok);
 }
 int GetStringTextLen(const char *str)
 {
@@ -635,7 +641,7 @@ bool8 Text_ShouldAutoWrapWithinLimit(struct Text *t, const char *s, u32 limit)
 
     if (!sUseLocalizedFont || t == NULL || s == NULL || t->x == 0)
         return 0;
-    if (TextUtf8_Next(s, &tok) == s || tok.kind != TEXT_UTF8_TOKEN_SCALAR)
+    if (TEST_TEXT_NEXT(s, &tok) == s || tok.kind != TEXT_UTF8_TOKEN_SCALAR)
         return 0;
     sLastWrapLimit = (int)limit;
     return ((u32)t->x + 8u > limit) ? 1 : 0;
@@ -662,21 +668,49 @@ char *GetTacticianName(void)
 {
     return "Tact";
 }
-void NumberToStringAscii(int number, char *buf)
+void Text_Skip(struct Text *t, int x)
 {
-    sprintf(buf, "%d", number);
+    if (t != NULL)
+        t->x = (u8)(t->x + x);
+}
+int NumberToStringAscii(int number, char *buf)
+{
+    return sprintf(buf, "%d", number);
+}
+int NumberToStringSJis(int number, char *buf)
+{
+    return sprintf(buf, "%d", number);
 }
 void m4aSongNumStart(u16 n)
 {
     (void)n;
 }
+static int sFillRectCalls;
+static int sMaxFillRectWidth;
+static int sFillRectRowOverflow;
+
 void SetDialogueSkipEvBit(void) {}
 void TileMap_FillRect(u16 *tm, int w, int h, int fill)
 {
-    (void)tm;
-    (void)w;
-    (void)h;
-    (void)fill;
+    int x, y;
+    sFillRectCalls++;
+    if (w > sMaxFillRectWidth)
+        sMaxFillRectWidth = w;
+    if (tm >= gBG0TilemapBuffer && tm < gBG0TilemapBuffer + (32 * 32))
+    {
+        int idx = (int)(tm - gBG0TilemapBuffer);
+        int col = idx & 31;
+        int row = idx >> 5;
+        /* Mirror asm/arm.s::TmFillRect inclusive (w + 1) x (h + 1) bounds. */
+        if (w < 0 || h < 0 || col + w >= 32 || row + h >= 32)
+        {
+            sFillRectRowOverflow++;
+            return;
+        }
+        for (y = 0; y <= h; y++)
+            for (x = 0; x <= w; x++)
+                tm[y * 32 + x] = (u16)fill;
+    }
 }
 void DisplayUiHand(int x, int y)
 {
@@ -1104,6 +1138,7 @@ static void TestPendingFaceEndAndNullControlsAreSafeInBanim(void)
     CHECK(MouthIsAmelia());
 }
 
+#ifdef FE8_TEXT_UTF8_ENABLED
 static void TestBanimAutoWrapUses144PxBubbleInnerWidth(void)
 {
     /* 19 ASCII scalars * 8px = 152px (> 144px banim Win0, <= 240px map tile_width). */
@@ -1182,6 +1217,8 @@ static void TestBanimAutoWrapUses144PxBubbleInnerWidth(void)
 
     sUseLocalizedFont = 0;
 }
+
+#endif
 
 static void TestCloseSpeechFastSameWidthConcatenatesInRuntime(void)
 {
@@ -1300,6 +1337,223 @@ static void TestFaceChangeResetsMouthCountdownImmediately(void)
     CHECK(gFaces[0]->faceId == 2);
     CHECK(MouthIsAmelia());
 }
+static void TestMapTalkBubbleBoundsAndWin0Clamp(void)
+{
+    /* Oversized map dialogue (30 * 8px = 240px + 12px [A] = 252px -> unclamped width=34)
+     * on OpenMidRight (xAnchor=22, kind=1) and OpenMidLeft (xAnchor=6, kind=0) must clamp
+     * to width<=28, x>=1, x+width<=29 so WIN0H never underflows (left > right) or clips BG0. */
+    static const char rightOversized[] =
+        "\x0C\x10\x02\x01" "123456789012345678901234567890" "\x03\x00";
+    static const char leftOversized[] =
+        "\x09\x10\x01\x01" "123456789012345678901234567890" "\x03\x00";
+    static const int testWidths[] = { 0, 2, 16, 28, 29, 30, 31, 36 };
+    static const int testAnchors[] = { 6, 22 };
+    int i, j, f;
+
+    for (i = 0; i < 2; i++)
+    {
+        for (j = 0; j < 8; j++)
+        {
+            ResetProcPool();
+            sBanimActive = 0;
+            memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+            ResetFaces();
+            InitTalk(0x80, 2, 0);
+            PutTalkBubble(testAnchors[i], 8, testWidths[j], 6);
+            CHECK(sTalkState->xText >= 2);
+            CHECK(gLCDControlBuffer.win0_left >= 16);
+            CHECK(gLCDControlBuffer.win0_right <= 224);
+            CHECK(gLCDControlBuffer.win0_left < gLCDControlBuffer.win0_right);
+        }
+    }
+
+    /* Narrowing-boundary regression (r5066648638): 252 * 8px + 12px [A] = 2028px ->
+     * 2 + (2028+7)/8 = 256 tiles, which wraps to 0 if narrowed to u8 before clamping! */
+    {
+        char wrap256[4 + 252 + 2];
+        wrap256[0] = 0x0C; wrap256[1] = 0x10; wrap256[2] = 0x02; wrap256[3] = 0x01;
+        memset(wrap256 + 4, 'M', 252);
+        wrap256[4 + 252] = 0x03;
+        wrap256[4 + 253] = 0x00;
+
+        ResetProcPool();
+        sBanimActive = 0;
+        sUseLocalizedFont = 0;
+        memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+        ResetFaces();
+        InitTalk(0x80, 2, 0);
+        StartTalk(1, 1, wrap256);
+        for (f = 0; f < 40; f++)
+            StepFrame(0);
+        CHECK(sTalkState->activeWidth == 28);
+        CHECK(sTalkState->speakingWidth == 28);
+        CHECK(sTalkState->xText == 2);
+        CHECK(gLCDControlBuffer.win0_left == 16);
+        CHECK(gLCDControlBuffer.win0_right == 224);
+    }
+
+    ResetProcPool();
+    sBanimActive = 0;
+    sUseLocalizedFont = 0;
+    memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    StartTalk(1, 1, rightOversized);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
+    CHECK(sTalkState->activeWidth == 28);
+    CHECK(sTalkState->speakingWidth == 28);
+    CHECK(sTalkState->xText == 2);
+    CHECK(gLCDControlBuffer.win0_left == 16);
+    CHECK(gLCDControlBuffer.win0_right == 224);
+
+    ResetProcPool();
+    sBanimActive = 0;
+    memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    StartTalk(1, 1, leftOversized);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
+    CHECK(sTalkState->activeWidth == 28);
+    CHECK(sTalkState->speakingWidth == 28);
+    CHECK(sTalkState->xText == 2);
+    CHECK(gLCDControlBuffer.win0_left == 16);
+    CHECK(gLCDControlBuffer.win0_right == 224);
+
+    /* Control-recalculation shift/clear regression (r5067561836):
+     * 0x12 (NormalPrint), 0x13 (FastPrint), and 0x14 (CloseSpeechFast) followed by a
+     * >28-tile suffix must keep sTalkState->activeWidth clamped to <= 28 so subsequent
+     * TalkShiftClearAll_OnInit ([NL2]) and TalkShiftClear_OnInit (line 3 [NL]) never
+     * write past the 32-column BG0 tilemap row. */
+    {
+        static const unsigned char recalcCtrls[3] = { 0x12, 0x13, 0x14 };
+        int cIdx;
+        for (cIdx = 0; cIdx < 3; cIdx++)
+        {
+            char script[160];
+            int pos = 0;
+            /* OpenMidRight + LoadFace + short line + [A] + ctrl + 40 'M's + [NL2] + 3 lines */
+            script[pos++] = 0x0C; script[pos++] = 0x10; script[pos++] = 0x02; script[pos++] = 0x01;
+            script[pos++] = 'H'; script[pos++] = 'i'; script[pos++] = 0x03;
+            script[pos++] = (char)recalcCtrls[cIdx];
+            memset(script + pos, 'M', 40); pos += 40;
+            script[pos++] = 0x02; /* [NL2] -> TalkShiftClearAll_OnInit */
+            script[pos++] = 'A'; script[pos++] = 0x01; /* [NL] */
+            script[pos++] = 'B'; script[pos++] = 0x01; /* [NL] -> lineActive==2 */
+            script[pos++] = 'C'; /* triggers TalkShiftClear_OnInit & OnLoop */
+            script[pos++] = 0x03;
+            script[pos++] = 0x00;
+
+            ResetProcPool();
+            sBanimActive = 0;
+            sUseLocalizedFont = 0;
+            sFillRectCalls = 0;
+            sMaxFillRectWidth = 0;
+            sFillRectRowOverflow = 0;
+            memset(gBG0TilemapBuffer, 0x5A, sizeof(gBG0TilemapBuffer));
+            memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+            ResetFaces();
+            InitTalk(0x80, 2, 0);
+            StartTalk(1, 1, script);
+            for (f = 0; f < 40; f++)
+                StepFrame(0);
+            StepFrame(A_BUTTON);
+            for (f = 0; f < 160; f++)
+                StepFrame(0);
+            CHECK(sTalkState->activeWidth == 28);
+            CHECK(sTalkState->speakingWidth == 28);
+            CHECK(sTalkState->xText == 2);
+            CHECK(sFillRectCalls >= 2);
+            CHECK(sMaxFillRectWidth <= 26);
+            CHECK(sFillRectRowOverflow == 0);
+            CHECK(gLCDControlBuffer.win0_left == 16);
+            CHECK(gLCDControlBuffer.win0_right == 224);
+
+            /* Immediate-[NL2] regression (r5067873813):
+             * Right-anchored narrow bubble ([G] with 1-digit number -> xText >= 15,
+             * speakingWidth < 28) followed by [NormalPrint]/[FastPrint]/[CloseSpeechFast]
+             * + immediate [NL2] + 24 'M's must clear using the displayed bubble's geometry
+             * (never spilling past column 32) before reopening the widened 28-tile bubble. */
+            pos = 0;
+            script[pos++] = 0x0C; script[pos++] = 0x10; script[pos++] = 0x02; script[pos++] = 0x01;
+            script[pos++] = (char)0x80; script[pos++] = 0x05; script[pos++] = 0x03; /* [G][A] */
+            script[pos++] = (char)recalcCtrls[cIdx];
+            script[pos++] = 0x02; /* immediate [NL2] BEFORE bubble repositions */
+            memset(script + pos, 'M', 24); pos += 24;
+            script[pos++] = 0x03;
+            script[pos++] = 0x00;
+
+            ResetProcPool();
+            sBanimActive = 0;
+            sUseLocalizedFont = 0;
+            sFillRectCalls = 0;
+            sMaxFillRectWidth = 0;
+            sFillRectRowOverflow = 0;
+            memset(gBG0TilemapBuffer, 0x5A, sizeof(gBG0TilemapBuffer));
+            memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+            ResetFaces();
+            InitTalk(0x80, 2, 0);
+            SetTalkNumber(1);
+            StartTalk(1, 1, script);
+            for (f = 0; f < 40; f++)
+                StepFrame(0);
+            StepFrame(A_BUTTON);
+            for (f = 0; f < 160; f++)
+                StepFrame(0);
+            CHECK(sFillRectCalls >= 1);
+            CHECK(sFillRectRowOverflow == 0);
+            CHECK(sTalkState->activeWidth == 28);
+            CHECK(sTalkState->speakingWidth == 28);
+            CHECK(sTalkState->xText == 2);
+            CHECK(gLCDControlBuffer.win0_left == 16);
+            CHECK(gLCDControlBuffer.win0_right == 224);
+        }
+    }
+
+    /* Narrow-bubble -> wider no-bubble scrolling regression (r5067961685, r5067961700, r5067961712):
+     * After a narrow displayed bubble leaves stale speakingWidth=6, starting a wider no-bubble
+     * dialogue at xText=8 with activeWidth=28 and [NL2] must:
+     * 1) ignore stale speakingWidth (clearing > 4 columns, not 4), and
+     * 2) cap inclusive TmFillRect width at 31 - xText = 23 so column 0 of the next BG0 row
+     *    remains untouched (0x5A5A) with zero row overflow. */
+    {
+        static const char narrowBubble[] = "\x0C\x10\x02\x01" "Hi" "\x03\x00";
+        char wideNoBubble[64];
+        int pos = 0;
+        memset(wideNoBubble + pos, 'M', 28); pos += 28;
+        wideNoBubble[pos++] = 0x02; /* [NL2] -> TalkShiftClearAll_OnInit */
+        wideNoBubble[pos++] = 'Z';
+        wideNoBubble[pos++] = 0x03;
+        wideNoBubble[pos++] = 0x00;
+
+        ResetProcPool();
+        sBanimActive = 0;
+        sUseLocalizedFont = 0;
+        ResetFaces();
+        InitTalk(0x80, 2, 0);
+        StartTalk(1, 1, narrowBubble);
+        for (f = 0; f < 40; f++)
+            StepFrame(0);
+        CHECK(sTalkState->speakingWidth == 6);
+        EndTalk();
+
+        sFillRectCalls = 0;
+        sMaxFillRectWidth = 0;
+        sFillRectRowOverflow = 0;
+        memset(gBG0TilemapBuffer, 0x5A, sizeof(gBG0TilemapBuffer));
+        InitTalk(0x80, 2, 0);
+        StartTalkExt(8, 8, wideNoBubble, NULL);
+        SetTalkFlag(TALK_FLAG_NOBUBBLE);
+        for (f = 0; f < 100; f++)
+            StepFrame(0);
+        CHECK(sFillRectCalls >= 1);
+        CHECK(sFillRectRowOverflow == 0);
+        CHECK(sMaxFillRectWidth == 23);
+        /* Row yText+4+1 = 13 column 0 must not be clobbered by inclusive row spill. */
+        CHECK(gBG0TilemapBuffer[13 * 32 + 0] == 0x5A5A);
+    }
+}
 #endif
 
 int main(void)
@@ -1310,10 +1564,13 @@ int main(void)
     TestStartTalkExtPreservesInheritedFacesForTextShow2();
     TestOrphanedGFacesFromInitTalkAreEvictedCleanly();
     TestPendingFaceEndAndNullControlsAreSafeInBanim();
+#ifdef FE8_TEXT_UTF8_ENABLED
     TestBanimAutoWrapUses144PxBubbleInnerWidth();
+#endif
     TestCloseSpeechFastSameWidthConcatenatesInRuntime();
     TestMapModePreservesMultiFaceCoexistence();
     TestFaceChangeResetsMouthCountdownImmediately();
+    TestMapTalkBubbleBoundsAndWin0Clamp();
 #endif
     if (sFailures != 0)
         return 1;
