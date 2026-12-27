@@ -2917,6 +2917,7 @@ def validate_payload_width(
     box_initial_page_rows: int | None = None,
     choice_post_cursor: int | None = None,
     choice_measure_width: int | None = None,
+    choice_pair_widths: Sequence[Tuple[int, int]] = (),
     talk_choice_advance: int = 0x80,
     talk_yes_no_advance: int | None = None,
     talk_buy_sell_advance: int | None = None,
@@ -3174,6 +3175,18 @@ def validate_payload_width(
 
         min_meas_seen: int | None = None
         max_meas_seen: int | None = None
+        cg_choice_states: Tuple[Tuple[int | None, int | None], ...] = (
+            tuple((pm, pd) for pm, pd in choice_pair_widths)
+            if choice_pair_widths
+            else (
+                (
+                    choice_post_cursor
+                    if choice_measure_width is None
+                    else choice_measure_width,
+                    choice_post_cursor,
+                ),
+            )
+        )
         for tm, td in tact_opts:
             for im, id_ in item_opts:
                 for cm, cd in char_opts:
@@ -3200,48 +3213,45 @@ def validate_payload_width(
                                 (TextRenderer.CG, cd),
                             ),
                         )
-                        st_meas_res = validate_token_widths(
-                            tokens,
-                            metrics=metrics,
-                            max_pixels=None,
-                            source_name=source_name,
-                            renderer=TextRenderer.CG_MEASURE,
-                            substitution_bounds=state_sub,
-                            max_lines=None,
-                            raw_payload=payload,
-                            strict_ascii_glyphs=strict_ascii_glyphs,
-                            bytewise_ascii=bytewise_ascii,
-                            choice_post_cursor=(
-                                choice_post_cursor
-                                if choice_measure_width is None
-                                else choice_measure_width
-                            ),
-                        )
-                        st_meas = st_meas_res["max_line_width"]
-                        min_meas_seen = st_meas if min_meas_seen is None else min(min_meas_seen, st_meas)
-                        max_meas_seen = st_meas if max_meas_seen is None else max(max_meas_seen, st_meas)
-                        st_box_w = (st_meas + 7) // 8
-                        st_limit = st_box_w * 8
-                        if cg_auto_right_anchors:
-                            for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
-                                vis = _cg_right_anchor_visible_px(
-                                    anchor_x, anchor_bg_off_x, st_box_w
-                                )
-                                if vis < st_limit:
-                                    st_limit = vis
-                        validate_token_widths(
-                            tokens,
-                            metrics=metrics,
-                            max_pixels=st_limit,
-                            source_name=source_name,
-                            renderer=TextRenderer.CG,
-                            substitution_bounds=state_sub,
-                            max_lines=None,
-                            raw_payload=payload,
-                            strict_ascii_glyphs=strict_ascii_glyphs,
-                            bytewise_ascii=bytewise_ascii,
-                            choice_post_cursor=choice_post_cursor,
-                        )
+                        for ch_meas, ch_draw in cg_choice_states:
+                            st_meas_res = validate_token_widths(
+                                tokens,
+                                metrics=metrics,
+                                max_pixels=None,
+                                source_name=source_name,
+                                renderer=TextRenderer.CG_MEASURE,
+                                substitution_bounds=state_sub,
+                                max_lines=None,
+                                raw_payload=payload,
+                                strict_ascii_glyphs=strict_ascii_glyphs,
+                                bytewise_ascii=bytewise_ascii,
+                                choice_post_cursor=ch_meas,
+                            )
+                            st_meas = st_meas_res["max_line_width"]
+                            min_meas_seen = st_meas if min_meas_seen is None else min(min_meas_seen, st_meas)
+                            max_meas_seen = st_meas if max_meas_seen is None else max(max_meas_seen, st_meas)
+                            st_box_w = (st_meas + 7) // 8
+                            st_limit = st_box_w * 8
+                            if cg_auto_right_anchors:
+                                for anchor_x, anchor_bg_off_x in cg_auto_right_anchors:
+                                    vis = _cg_right_anchor_visible_px(
+                                        anchor_x, anchor_bg_off_x, st_box_w
+                                    )
+                                    if vis < st_limit:
+                                        st_limit = vis
+                            validate_token_widths(
+                                tokens,
+                                metrics=metrics,
+                                max_pixels=st_limit,
+                                source_name=source_name,
+                                renderer=TextRenderer.CG,
+                                substitution_bounds=state_sub,
+                                max_lines=None,
+                                raw_payload=payload,
+                                strict_ascii_glyphs=strict_ascii_glyphs,
+                                bytewise_ascii=bytewise_ascii,
+                                choice_post_cursor=ch_draw,
+                            )
 
         if (
             cg_auto_right_anchors
@@ -4982,7 +4992,66 @@ def apply_width_contract(
             for style in ("system", "talk")
         }
 
+    def _make_choice_pair_states_resolver(
+        payloads_src: Sequence[bytes],
+    ):
+        cache: Dict[Tuple[TextRenderer, int | None], Tuple[Tuple[int, int], ...]] = {}
+
+        def _resolve_pairs(
+            renderer: TextRenderer,
+            raw_p: bytes,
+            label: str,
+            *,
+            limit: int | None = None,
+        ) -> Tuple[Tuple[int, int], ...]:
+            if renderer not in (TextRenderer.CG, TextRenderer.BOX):
+                return ()
+            if not _payload_has_yes_no_choice(raw_p, label):
+                return ()
+            eff_limit = (
+                _SPRITE_TEXT_TILE_WIDTH_PX
+                if limit is None
+                else min(limit, _SPRITE_TEXT_TILE_WIDTH_PX)
+            )
+            key = (renderer, eff_limit)
+            if key in cache:
+                return cache[key]
+            pairs = (
+                effective_cg_choice_pairs
+                if renderer == TextRenderer.CG
+                else effective_box_choice_pairs
+            )
+            talk_metrics = metrics_by_style["talk"]
+            talk_sub = sub_bounds_by_style["talk"]
+            states: list[Tuple[int, int]] = []
+            for id0, id1 in pairs:
+                if not (0 <= id0 < len(payloads_src) and 0 <= id1 < len(payloads_src)):
+                    continue
+                w0 = _measure_yes_no_label_width(
+                    payloads_src[id0],
+                    f"{locale} YesNo choice pair (0x{id0:04X}, 0x{id1:04X}) label[0]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                w1 = _measure_yes_no_label_width(
+                    payloads_src[id1],
+                    f"{locale} YesNo choice pair (0x{id0:04X}, 0x{id1:04X}) label[1]",
+                    talk_metrics,
+                    talk_sub,
+                )
+                meas_w = 16 + max(40, w0 + 18) + w1
+                draw_w = yes_no_choice_post_cursor(w0, w1, limit=eff_limit)
+                pair_state = (meas_w, draw_w)
+                if pair_state not in states:
+                    states.append(pair_state)
+            result = tuple(states)
+            cache[key] = result
+            return result
+
+        return _resolve_pairs
+
     resolve_final_choice_cursor = _make_choice_cursor_resolver(wrapped_effective)
+    resolve_final_choice_pairs = _make_choice_pair_states_resolver(wrapped_effective)
     final_talk_yes_no_advance, final_talk_buy_sell_advance = _compute_talk_choice_advances(
         wrapped_effective
     )
@@ -5447,6 +5516,16 @@ def apply_width_contract(
                         TextRenderer.BOX_MEASURE,
                     )
                     else None
+                ),
+                choice_pair_widths=(
+                    resolve_final_choice_pairs(
+                        item.renderer,
+                        eval_payload,
+                        final_source,
+                        limit=None if item.cg_auto_size else eff_max_pixels,
+                    )
+                    if item.cg_auto_size and item.renderer == TextRenderer.CG
+                    else ()
                 ),
                 talk_yes_no_advance=final_talk_yes_no_advance,
                 talk_buy_sell_advance=final_talk_buy_sell_advance,

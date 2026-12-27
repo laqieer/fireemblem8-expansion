@@ -2199,6 +2199,30 @@ class WidthContractTests(unittest.TestCase):
                 native_english=False,
             )
 
+        # 4e. Correlated CG auto-size per choice pair: pair (74, 74) sizes an 80px box where
+        #     74 + 6 = 80px fits, while pair (67, 67) sizes a 72px box where 67 + 6 = 73px clips!
+        #     Taking max across pairs (80px box) would mask pair (67, 67)'s clip; correlated
+        #     per-pair validation MUST reject it (73px > 72px) while admitting valid prompts.
+        validate_payload_width(
+            b"A\x18\x00",
+            metrics=cg_metrics,
+            max_pixels=224,
+            source_name="cg-auto-correlated-pair-valid",
+            renderer=TextRenderer.CG,
+            cg_auto_size=True,
+            choice_pair_widths=((67, 67), (74, 74)),
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"73px.*72px"):
+            validate_payload_width(
+                b"A\x18B\x00",
+                metrics=cg_metrics,
+                max_pixels=224,
+                source_name="cg-auto-correlated-pair-masking",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+                choice_pair_widths=((67, 67), (74, 74)),
+            )
+
         # 5. [A] continuation: GetCgTextBoxDimensions resets w=0 after [A] (+8), sizing box to 48px,
         #    while CgText continues drawing on the same row (6 + 48 = 54px > 48px) -> REJECTED!
         with self.assertRaisesRegex(TextWidthContractError, r"54px.*48px"):
