@@ -1472,6 +1472,63 @@ class GradoNarrativeNativeTests(unittest.TestCase):
         m10_res = m10_mod.check_m10_native(ROOT)
         self.assertEqual(m10_res.get("compiled_gold_reward_paths_verified"), total_give_gold)
         self.assertIs(m10_res.get("transitive_double_pay_neg_control_passed"), True)
+        self.assertEqual(m10_res.get("midmap_enemy_focus_events_verified"), 6)
+
+    def test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract(self):
+        """Regression #663 / TC-GRADO-PORTRAIT-FOCUS-001:
+        Hostile/remnant Grado speakers must use red Grado soldier FID_Soldier2 (0x6B)
+        instead of blue allied FID_Soldier1 (0x6A), and reverting to blue portraits
+        must fail validate_grado_bindings closed."""
+        text_dir = ROOT / "examples/restoration-of-grado/text"
+        bindings = json.loads((text_dir / "bindings.json").read_text(encoding="utf-8"))
+        residue_spk = bindings["speakers"]["NPC-CH01-RESIDUE"]
+        self.assertEqual(residue_spk["fid_token"], "FID_Soldier2")
+        self.assertEqual(residue_spk["portrait_id"], 107)
+
+        for lang in ("en", "ja", "zh-Hans"):
+            cat = json.loads((text_dir / f"catalog.{lang}.json").read_text(encoding="utf-8"))["strings"]
+            self.assertIn("[LoadFace][FID_Soldier2]", cat["SCN-CH01-OMEN-WISPER"], lang)
+            self.assertNotIn("[LoadFace][FID_Soldier1]", cat["SCN-CH01-OMEN-WISPER"], lang)
+
+        # Verify actual GBA RGB555 armor palette colors (index 7..9): Soldier_2 is red (R>B), Soldier_1 is blue (B>R).
+        import struct as _struct
+
+        def _armor_rgb_sum(pal_name: str) -> tuple[int, int]:
+            raw = (ROOT / "graphics/portrait" / pal_name).read_bytes()
+            cols = _struct.unpack(f"<{len(raw) // 2}H", raw)
+            r_sum = sum((cols[i] & 31) for i in (7, 8, 9))
+            b_sum = sum(((cols[i] >> 10) & 31) for i in (7, 8, 9))
+            return r_sum, b_sum
+
+        s1_r, s1_b = _armor_rgb_sum("portrait_Soldier_1_palette.agbpal")
+        s2_r, s2_b = _armor_rgb_sum("portrait_Soldier_2_palette.agbpal")
+        self.assertGreater(s1_b, s1_r, "FID_Soldier1 (0x6A) is expected to be blue Renais/Frelia armor")
+        self.assertGreater(s2_r, s2_b, "FID_Soldier2 (0x6B) must be red Grado Imperial armor")
+
+        # Negative controls: reverting NPC-CH01-RESIDUE to blue FID_Soldier1 or FID_FreliaKnight fails closed.
+        with tempfile.TemporaryDirectory() as td_s:
+            for bad_fid, bad_pid in (("FID_Soldier1", 106), ("FID_FreliaKnight", 105)):
+                bad_dir = Path(td_s) / bad_fid
+                shutil.copytree(text_dir, bad_dir)
+                b_doc = json.loads((bad_dir / "bindings.json").read_text(encoding="utf-8"))
+                b_doc["speakers"]["NPC-CH01-RESIDUE"]["fid_token"] = bad_fid
+                b_doc["speakers"]["NPC-CH01-RESIDUE"]["portrait_id"] = bad_pid
+                (bad_dir / "bindings.json").write_text(
+                    json.dumps(b_doc, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                for lang in ("en", "ja", "zh-Hans"):
+                    cp = bad_dir / f"catalog.{lang}.json"
+                    cdoc = json.loads(cp.read_text(encoding="utf-8"))
+                    cdoc["strings"]["SCN-CH01-OMEN-WISPER"] = cdoc["strings"]["SCN-CH01-OMEN-WISPER"].replace(
+                        "[FID_Soldier2]", f"[{bad_fid}]"
+                    )
+                    cp.write_text(json.dumps(cdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    self.adapter.GradoNarrativeError,
+                    r"must not use blue allied portrait",
+                    msg=bad_fid,
+                ):
+                    self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
@@ -2656,7 +2713,7 @@ static int find_blue_char(struct mCore *c, uint32_t unit_blue, uint8_t char_id) 
 }
 
 int main(int argc, char **argv) {
-    if (argc < 21) return 2;
+    if (argc < 22) return 2;
     const char *rom_path = argv[1];
     uint32_t proc_array = strtoul(argv[2], NULL, 0);
     uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
@@ -2677,7 +2734,8 @@ int main(int argc, char **argv) {
     uint32_t gFaces = strtoul(argv[18], NULL, 0);
     uint32_t cur_locale_addr = strtoul(argv[19], NULL, 0);
     uint32_t cur_locale_valid_addr = strtoul(argv[20], NULL, 0);
-    int locale_downs = (argc >= 22) ? atoi(argv[21]) : 0;
+    uint32_t event_cursor_scr = strtoul(argv[21], NULL, 0);
+    int locale_downs = (argc >= 23) ? atoi(argv[22]) : 0;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom_path);
@@ -2913,9 +2971,67 @@ int main(int argc, char **argv) {
             find_proc(core, proc_array, player_phase_scr) != 0)
             break;
     }
-    step(core, 0, 15);
+    step(core, 0, 60);
     uint32_t gold_after_v2 = rd32(core, gPlaySt + 0x08u);
     int reva_after = find_blue_char(core, unit_blue, 0x07u);
+
+    /* 4. CH-01 Residue Omen (SCN-CH01-OMEN-WISPER, #663): locate live X6
+     *    (GRADO_CHAR_CH01_RESIDUE_SOLDIER == 0x8A), move Amelia to Manhattan distance 2
+     *    and Wait; verify ProcScr_EventDisplayCursor focuses on X6's exact (x,y) BEFORE
+     *    SCN-CH01-OMEN-WISPER opens, and gFaces loads FID_Soldier2 (107 == red Grado)
+     *    rather than FID_Soldier1 (106 == blue Renais). */
+    int x6_x = -1, x6_y = -1;
+    for (int i = 0; i < 50; i++) {
+        uint32_t u = unit_red + (uint32_t)(i * 0x48u);
+        uint32_t pchar = rd32(core, u);
+        if (pchar == 0) continue;
+        if (rd8(core, pchar + 4u) == 0x8Au && (rd32(core, u + 0x0Cu) & 0x05u) == 0) {
+            x6_x = rd8(core, u + 0x10u);
+            x6_y = rd8(core, u + 0x11u);
+            break;
+        }
+    }
+    int omen_cursor_before_talk = 0, omen_cursor_x = -1, omen_cursor_y = -1;
+    int omen_talk_seen = 0, omen_saw_red_soldier = 0, omen_saw_blue_soldier = 0, omen_saw_amelia = 0;
+    if (x6_x >= 0 && x6_y >= 0) {
+        int tx = x6_x;
+        int ty = x6_y + 2;
+        place_amelia(core, unit_blue, bm_map_unit, tx, ty);
+        move_cursor_to(core, gBmSt, tx, ty);
+        step(core, 0, 20);
+        step(core, KEY_A, 4); step(core, 0, 22); /* select Amelia at (13,7), dist 2 from X6 (13,5) */
+        step(core, KEY_A, 4); step(core, 0, 26); /* open Unit Menu in place ([Item, Wait]) */
+        step(core, KEY_UP, 4); step(core, 0, 18); /* wrap to bottom menu item: Wait */
+        step(core, KEY_A, 4);
+        for (int f = 0; f < 1000; f++) {
+            step(core, 0, 1);
+            uint32_t cp = find_proc(core, proc_array, event_cursor_scr);
+            if (cp != 0 && !omen_talk_seen) {
+                omen_cursor_before_talk = 1;
+                omen_cursor_x = (int)(int16_t)rd16(core, cp + 0x64u);
+                omen_cursor_y = (int)(int16_t)rd16(core, cp + 0x66u);
+            }
+            if (find_proc(core, proc_array, talk_scr) != 0) {
+                omen_talk_seen = 1;
+                for (int slot = 0; slot < 4; slot++) {
+                    uint32_t fp = rd32(core, gFaces + (uint32_t)(slot * 4));
+                    if (fp != 0) {
+                        uint16_t fid = rd16(core, fp + 0x3Eu);
+                        if (fid == 107) omen_saw_red_soldier = 1;
+                        if (fid == 106) omen_saw_blue_soldier = 1;
+                        if (fid == 25) omen_saw_amelia = 1;
+                    }
+                }
+                if (find_proc(core, proc_array, wait_input_scr) != 0) {
+                    step(core, KEY_A, 3);
+                    step(core, 0, 10);
+                }
+            }
+            if (omen_talk_seen && find_proc(core, proc_array, talk_scr) == 0 &&
+                find_proc(core, proc_array, player_phase_scr) != 0)
+                break;
+        }
+    }
 
     printf("{\"locale_downs\": %d, \"rom_locale_id\": %u, \"rom_locale_valid\": %u, \"text_speed_cfg\": %u, "
            "\"gold_initial\": %u, \"gold_after_v1\": %u, \"gold_while_notice_open\": %u, \"gold_after_v2\": %u, "
@@ -2927,7 +3043,9 @@ int main(int argc, char **argv) {
            "\"reva_box_still_open_after_120f\": %d, \"reva_box_draw_delay\": %d, \"reva_box_draw_chars\": %d, "
            "\"reva_wait_input_after_120f\": %d, "
            "\"v2_popup_premature\": %d, \"v2_popup_seen\": %d, \"v2_popup_is_gold\": %d, \"v2_popup_num\": %u, "
-           "\"reva_before\": %d, \"reva_after\": %d}\n",
+           "\"reva_before\": %d, \"reva_after\": %d, "
+           "\"x6_x\": %d, \"x6_y\": %d, \"omen_cursor_before_talk\": %d, \"omen_cursor_x\": %d, \"omen_cursor_y\": %d, "
+           "\"omen_talk_seen\": %d, \"omen_saw_red_soldier\": %d, \"omen_saw_blue_soldier\": %d, \"omen_saw_amelia\": %d}\n",
            locale_downs, (unsigned)rom_locale_id, (unsigned)rom_locale_valid, (unsigned)text_speed_cfg,
            gold_initial, gold_after_v1, gold_while_notice_open, gold_after_v2,
            v1_talk_seen, v1_popup_seen, (v1_popup_def == popup_got_gold) ? 1 : 0, v1_popup_num,
@@ -2938,7 +3056,9 @@ int main(int argc, char **argv) {
            reva_box_still_open_after_120f, reva_box_draw_delay, reva_box_draw_chars,
            reva_wait_input_after_120f,
            v2_popup_premature, v2_popup_seen, (v2_popup_def == popup_got_gold) ? 1 : 0, v2_popup_num,
-           reva_before, reva_after);
+           reva_before, reva_after,
+           x6_x, x6_y, omen_cursor_before_talk, omen_cursor_x, omen_cursor_y,
+           omen_talk_seen, omen_saw_red_soldier, omen_saw_blue_soldier, omen_saw_amelia);
     core->deinit(core);
     return 0;
 }
@@ -2990,6 +3110,7 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
             "gFaces",
             "sCurrentLocale",
             "sCurrentLocaleValid",
+            "ProcScr_EventDisplayCursor",
         )
         for sym in required:
             self.assertIn(sym, syms, f"missing ELF symbol {sym}")
@@ -3072,6 +3193,15 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     self.assertEqual(rep["gold_after_v2"], rep["gold_after_v1"] + 500, dbg)
                     self.assertEqual(rep["reva_before"], 0, dbg)
                     self.assertEqual(rep["reva_after"], 1, dbg)
+                    # 4. CH-01 Residue Omen (#663): CUMO_CHAR focuses on X6 BEFORE talk opens, and
+                    #    gFaces loads red Grado soldier FID_Soldier2 (107), never blue FID_Soldier1 (106).
+                    self.assertEqual(rep["omen_cursor_before_talk"], 1, dbg)
+                    self.assertEqual(rep["omen_cursor_x"], rep["x6_x"], dbg)
+                    self.assertEqual(rep["omen_cursor_y"], rep["x6_y"], dbg)
+                    self.assertEqual(rep["omen_talk_seen"], 1, dbg)
+                    self.assertEqual(rep["omen_saw_red_soldier"], 1, dbg)
+                    self.assertEqual(rep["omen_saw_blue_soldier"], 0, dbg)
+                    self.assertEqual(rep["omen_saw_amelia"], 1, dbg)
 
 
 if __name__ == "__main__":

@@ -1348,6 +1348,86 @@ Automated checks cover all 38 `GIVEITEMTOMAIN` gold paths, all `ui_notice` and
 CH-01 execution at `textSpeed == 3`; subjective literary polish across human
 playthroughs remains separate.
 
+## TC-GRADO-PORTRAIT-FOCUS-001: Use red Grado portrait for CH-01 residue soldier and focus camera/cursor on mid-map enemy speeches
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#663](https://github.com/laqieer/fireemblem8-expansion/issues/663).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM verification.
+
+### Actions
+
+1. Validate Restoration of Grado bindings, release provider sync, portrait
+   faction guard, and compiled 6-event mid-map enemy camera/cursor focus
+   contract:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_reward_popups_house_chest_scenes_and_terminal_a_wait_contract -v
+   ```
+
+2. Build the primary Restoration of Grado 32 MiB release ROM and run the
+   headless `libmGBA` CH-01 live verification across `en`, `ja`, and `zh-Hans`:
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v
+   ```
+
+### Expected result
+
+- `NPC-CH01-RESIDUE` binds to `FID_Soldier2` (`0x6B` / portrait `107`, red
+  Grado Imperial armor) across `bindings.json`, `catalog.{en,ja,zh-Hans}.json`,
+  and generated release providers, instead of `FID_Soldier1` (`0x6A` / `106`,
+  blue Renais/Frelia armor).
+- All 6 compiled mid-map enemy dialogue `EventScr` scripts (`ch00` Turn2Warn &
+  Turn4Aggro, `ch01` PostAction Omen & Turn5BossAggro, `ch03` Turn2Warn, `ch04`
+  Turn3BossAndR1) run alive-guarded `CAMERA_CAHR` + `CUMO_CHAR` + `STAL(45)` +
+  `CURE` targeting the speaking enemy before `TEXTSHOW`, and skip cleanly (zero
+  camera/cursor/text, no `EVC_ERROR`) when that enemy is dead.
+- On live headless `libmGBA` across `en`, `ja`, and `zh-Hans`, moving an allied
+  unit within Manhattan distance `<= 2` of `X6` (`GRADO_CHAR_CH01_RESIDUE_SOLDIER`)
+  in CH-01 activates `ProcScr_EventDisplayCursor` at `X6`'s exact coordinates
+  before `SCN-CH01-OMEN-WISPER` opens, and loads `faceId == 107` (`FID_Soldier2`)
+  and `faceId == 25` (`FID_Amelia`) with zero `faceId == 106` (`FID_Soldier1`).
+
+### Negative control
+
+- Rebinding `NPC-CH01-RESIDUE` (or any hostile/remnant Grado speaker) to blue
+  allied portraits `FID_Soldier1` (`106`) or `FID_FreliaKnight` (`105`) fails
+  `adapter.py validate` closed.
+- Running any of the 6 mid-map enemy dialogue `EventScr` scripts with the
+  speaking enemy dead emits zero camera/cursor commands and zero dialogue.
+- `FE8_PROJECT=default` and archival `fireemblem8.gba` are untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` with zero new CJK glyphs,
+no compile-time flag, and no save-format or compatibility-epoch change (Grado
+remains epoch 256; default remains epoch 2).
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_hostile_grado_portrait_and_midmap_enemy_camera_focus_contract -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` —
+  `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`
+  (`RunCompiledMidMapEnemyFocusContract`).
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v`
+  — live headless `libmGBA` CH-01 `en`/`ja`/`zh-Hans` probe.
+
+### Cleanup and limitations
+
+Temporary build and unittest sandboxes are deleted automatically on teardown.
+Automated checks verify portrait palette color, validator fail-closed rules,
+compiled `EventScr` alive/dead camera-cursor sequencing across all 6 mid-map
+enemy speeches, and live ARM7TDMI CH-01 cursor coordinates and loaded face IDs.
+
 ## TC-CORE-CHOICE-BOX-FIT-001: Size Yes/No dialogue boxes for localized choices and bound labels within visible box width
 
 - **Feature / originating issue:** `modern-framework-build` /

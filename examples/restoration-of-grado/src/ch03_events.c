@@ -841,6 +841,10 @@ static CONST_DATA EventScr EventScr_GradoCh03_Turn2Warn[] = {
     ASMC(GradoCh03_SlotCBaldricActive)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordReinforceWarn)
+    CAMERA_CAHR(GRADO_CHAR_BALDRIC)
+    CUMO_CHAR(GRADO_CHAR_BALDRIC)
+    STAL(45)
+    CURE
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_REINFORCE_WARN)
     TEXTEND

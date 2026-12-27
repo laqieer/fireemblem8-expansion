@@ -163,7 +163,7 @@
     "SCN-CH01-BATTLE-GARR.DEFEAT": "[OpenMidLeft][LoadFace][FID_GradoGarr]約束の兵糧は……[....]あの誓いの[NL]連中……騙しやがった……[A][X]",
     "SCN-CH01-BATTLE-GARR.AMELIA": "[OpenMidLeft][LoadFace][FID_GradoGarr]小娘が道を塞ぐ気か？[....][NL]こっちは食糧で雇われたんだ！[A][ClearFace][OpenMidRight][LoadFace][FID_Amelia]あなたを雇った者は、[NL]村の人を駒にしているだけよ！[A][X]",
     "SCN-CH04-BOSS-AGGRO": "[OpenMidRight][LoadFace][FID_GradoHagen]民を養うのが誰か思い知らせろ！[....][NL]逃げる村人たちを止めろ！[A][X]",
-    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier1]……全隊、玉座に敬礼……[....][NL]敬礼……敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]旧軍の号令を唱え続けてる……[....][NL]でも、目が誰も見ていない。[A][X]",
+    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier2]……全隊、玉座に敬礼……[....][NL]敬礼……敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]旧軍の号令を唱え続けてる……[....][NL]でも、目が誰も見ていない。[A][X]",
     "SCN-CH04-REINFORCE-WARN": "東の地割れから新たな魔物が這い、[NL]北の穀物倉からも増援が動き出す。[A][X]",
     "UI-TITLE-CH-01": "第1章 新兵の帰郷[X]",
     "SCN-CH04-OMEN-CELLAR": "残響に満ちた地下室で、村人が[NL]うわ言をつぶやく。「帝国はある、[A][NL2]皇帝が命じている……」[A][X]",
