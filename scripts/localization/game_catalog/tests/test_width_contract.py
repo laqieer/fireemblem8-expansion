@@ -2223,6 +2223,104 @@ class WidthContractTests(unittest.TestCase):
                 choice_pair_widths=((67, 67), (74, 74)),
             )
 
+        # 4f. Logical box width vs visible viewport / tighter registry policy cap:
+        #     Choice labels 26px + 26px have unclamped right=86px (compact min=60px <= 80px).
+        #     Because StartYesNoChoiceWithLimit / StartTalkChoice clamp to the logical
+        #     box/buffer width (parent->boxWidth * 8, GetBoxDialogueVisibleTextWidth, or
+        #     text->tile_width * 8 = 240px) rather than a screen-clipped viewport or
+        #     tighter registry policy cap (80px), apply_width_contract MUST reject 86px > 80px
+        #     across fixed-width CG, BOX, and paired TALK contexts.
+        from dataclasses import replace as dc_replace
+
+        lbl_26 = b"AAAii\x00"  # 3*6 + 2*4 = 26px -> unclamped 16 + 44 + 26 = 86px
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=((1, 2),),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={0: ("fixed CG viewport 80px",)},
+                compiled_direct_cg_widths={0: 80},
+                compiled_direct_cg_auto_size=(),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        tight_contexts = dict(reg.contexts)
+        tight_contexts[reg.box_context] = dc_replace(
+            reg.contexts[reg.box_context], max_pixels=80
+        )
+        tight_contexts[reg.talk_context] = dc_replace(
+            reg.contexts[reg.talk_context], max_pixels=80
+        )
+        tight_reg = dc_replace(reg, contexts=tight_contexts)
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A\x18\x00", lbl_26, lbl_26),
+                registry=tight_reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=(),
+                compiled_cg_choice_pairs=(),
+                compiled_box_choice_pairs=((1, 2),),
+                compiled_direct_box={0: ("tight BOX cap 80px",)},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, r"86px.*80px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", lbl_26, lbl_26),
+                registry=tight_reg,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_choice_pairs=((1, 2),),
+                compiled_talk_yes_no_choice_pairs=((1, 2),),
+                compiled_talk_buy_sell_choice_pairs=(),
+                compiled_cg_choice_pairs=(),
+                compiled_box_choice_pairs=(),
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=compact_fonts,
+                rewrite=False,
+                native_english=False,
+            )
+
         # 5. [A] continuation: GetCgTextBoxDimensions resets w=0 after [A] (+8), sizing box to 48px,
         #    while CgText continues drawing on the same row (6 + 48 = 54px > 48px) -> REJECTED!
         with self.assertRaisesRegex(TextWidthContractError, r"54px.*48px"):

@@ -4828,14 +4828,12 @@ def apply_width_contract(
     def _make_choice_cursor_resolver(
         payloads_src: Sequence[bytes],
     ):
-        cache: Dict[Tuple[TextRenderer, int | None], int | None] = {}
+        cache: Dict[TextRenderer, int | None] = {}
 
         def _resolve(
             renderer: TextRenderer,
             raw_p: bytes,
             label: str,
-            *,
-            limit: int | None = None,
         ) -> int | None:
             if renderer not in (
                 TextRenderer.CG,
@@ -4846,19 +4844,9 @@ def apply_width_contract(
                 return None
             if not _payload_has_yes_no_choice(raw_p, label):
                 return None
+            if renderer in cache:
+                return cache[renderer]
             is_measure = renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE)
-            eff_limit = (
-                None
-                if is_measure
-                else (
-                    _SPRITE_TEXT_TILE_WIDTH_PX
-                    if limit is None
-                    else min(limit, _SPRITE_TEXT_TILE_WIDTH_PX)
-                )
-            )
-            key = (renderer, eff_limit)
-            if key in cache:
-                return cache[key]
             pairs = (
                 effective_cg_choice_pairs
                 if renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE)
@@ -4885,13 +4873,18 @@ def apply_width_contract(
                 if is_measure:
                     cursor = 16 + max(40, w0 + 18) + w1
                 else:
+                    # Bound choice compaction only by the native 32-tile SpriteText
+                    # capacity (256px), never by the visible viewport or registry cap:
+                    # StartYesNoChoiceWithLimit clamps to the logical box width
+                    # (parent->boxWidth * 8 / GetBoxDialogueVisibleTextWidth), which
+                    # can exceed a screen-clipped viewport or tighter policy cap.
                     cursor = yes_no_choice_post_cursor(
                         w0,
                         w1,
-                        limit=_SPRITE_TEXT_TILE_WIDTH_PX if eff_limit is None else eff_limit,
+                        limit=_SPRITE_TEXT_TILE_WIDTH_PX,
                     )
                 best = cursor if best is None else max(best, cursor)
-            cache[key] = best
+            cache[renderer] = best
             return best
 
         return _resolve
@@ -4941,7 +4934,6 @@ def apply_width_contract(
                                     item.renderer,
                                     cg_body,
                                     wrap_source,
-                                    limit=None if item.cg_auto_size else req_max_pixels,
                                 ),
                                 talk_yes_no_advance=wrap_talk_yes_no_advance,
                                 talk_buy_sell_advance=wrap_talk_buy_sell_advance,
@@ -4960,7 +4952,6 @@ def apply_width_contract(
                             item.renderer,
                             rewritten,
                             wrap_source,
-                            limit=None if item.cg_auto_size else req_max_pixels,
                         ),
                         talk_yes_no_advance=wrap_talk_yes_no_advance,
                         talk_buy_sell_advance=wrap_talk_buy_sell_advance,
@@ -4995,27 +4986,19 @@ def apply_width_contract(
     def _make_choice_pair_states_resolver(
         payloads_src: Sequence[bytes],
     ):
-        cache: Dict[Tuple[TextRenderer, int | None], Tuple[Tuple[int, int], ...]] = {}
+        cache: Dict[TextRenderer, Tuple[Tuple[int, int], ...]] = {}
 
         def _resolve_pairs(
             renderer: TextRenderer,
             raw_p: bytes,
             label: str,
-            *,
-            limit: int | None = None,
         ) -> Tuple[Tuple[int, int], ...]:
             if renderer not in (TextRenderer.CG, TextRenderer.BOX):
                 return ()
             if not _payload_has_yes_no_choice(raw_p, label):
                 return ()
-            eff_limit = (
-                _SPRITE_TEXT_TILE_WIDTH_PX
-                if limit is None
-                else min(limit, _SPRITE_TEXT_TILE_WIDTH_PX)
-            )
-            key = (renderer, eff_limit)
-            if key in cache:
-                return cache[key]
+            if renderer in cache:
+                return cache[renderer]
             pairs = (
                 effective_cg_choice_pairs
                 if renderer == TextRenderer.CG
@@ -5040,12 +5023,14 @@ def apply_width_contract(
                     talk_sub,
                 )
                 meas_w = 16 + max(40, w0 + 18) + w1
-                draw_w = yes_no_choice_post_cursor(w0, w1, limit=eff_limit)
+                draw_w = yes_no_choice_post_cursor(
+                    w0, w1, limit=_SPRITE_TEXT_TILE_WIDTH_PX
+                )
                 pair_state = (meas_w, draw_w)
                 if pair_state not in states:
                     states.append(pair_state)
             result = tuple(states)
-            cache[key] = result
+            cache[renderer] = result
             return result
 
         return _resolve_pairs
@@ -5498,7 +5483,6 @@ def apply_width_contract(
                     item.renderer,
                     eval_payload,
                     final_source,
-                    limit=None if item.cg_auto_size else eff_max_pixels,
                 ),
                 choice_measure_width=(
                     resolve_final_choice_cursor(
@@ -5522,7 +5506,6 @@ def apply_width_contract(
                         item.renderer,
                         eval_payload,
                         final_source,
-                        limit=None if item.cg_auto_size else eff_max_pixels,
                     )
                     if item.cg_auto_size and item.renderer == TextRenderer.CG
                     else ()
@@ -5559,11 +5542,12 @@ def apply_width_contract(
 
     # Validate paired ChoiceEntryInfo[2] combined layout (src/scene.c:
     # GetTalkChoiceLabelLayout computes step = max(40, w0 + 18) and compacts down to
-    # minStep = w0 + 8 when squeezed; at origin == 0, combined fit inside talk_limit
-    # matches yes_no_choice_post_cursor(w0, w1, limit=talk_limit) <= talk_limit).
+    # minStep = w0 + 8 against text->tile_width * 8 (240px) or (activeWidth - 2) * 8;
+    # bound compaction only by native 240px Talk capacity, never a tighter policy cap).
+    talk_native_limit = _RENDERER_NATIVE_MAX_PIXELS[TextRenderer.TALK]
     talk_limit = min(
         registry.contexts[registry.talk_context].max_pixels,
-        _RENDERER_NATIVE_MAX_PIXELS[TextRenderer.TALK],
+        talk_native_limit,
     )
     for id0, id1 in effective_choice_pairs:
         if not (0 <= id0 < len(wrapped_effective) and 0 <= id1 < len(wrapped_effective)):
@@ -5589,7 +5573,7 @@ def apply_width_contract(
             max_lines=1,
         )
         combined_right = yes_no_choice_post_cursor(
-            s0["max_line_width"], s1["max_line_width"], limit=talk_limit
+            s0["max_line_width"], s1["max_line_width"], limit=talk_native_limit
         )
         if combined_right > talk_limit:
             raise TextWidthContractError(
