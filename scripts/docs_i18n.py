@@ -418,7 +418,7 @@ def load_wiki_portal(root: str):
             norm_sp != sp_img
             or norm_sp.startswith("../")
             or norm_sp.startswith("/")
-            or any(ch.isspace() for ch in sp_img)
+            or any(ord(ch) < 32 or ch.isspace() for ch in sp_img)
             or "#" in sp_img
             or "?" in sp_img
             or os.path.splitext(norm_sp)[1].casefold() not in SAFE_WIKI_IMAGE_EXTS
@@ -660,7 +660,7 @@ def load_wiki_portal(root: str):
                     if (
                         not isinstance(val, str)
                         or not val.strip()
-                        or any(ch in val for ch in ("\r", "\n", "[", "]"))
+                        or any(ord(ch) < 32 or ch in ("[", "]") for ch in val)
                     ):
                         findings.append(Finding(
                             WIKI_PORTAL_PATH, 0,
@@ -1685,6 +1685,11 @@ def _wiki_doc_url(
     )
 
 
+def _esc_md_alt(text: str) -> str:
+    """Escape literal backslashes in validated single-line image alt text so trailing '\\' cannot escape ']'."""
+    return text.replace("\\", "\\\\")
+
+
 def _esc_md_cell(text: str) -> str:
     """Escape pipes and collapse embedded line breaks for safe GFM table cells."""
     return re.sub(r"\s*\r?\n\s*", " ", text).replace("|", "\\|").strip()
@@ -1741,7 +1746,7 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
             "",
             switcher,
             "",
-            f"![{c['banner_alt']}]({banner_url})",
+            f"![{_esc_md_alt(c['banner_alt'])}]({banner_url})",
             "",
             c["welcome"].format(repo_url=repo_url, template_url=template_url),
             "",

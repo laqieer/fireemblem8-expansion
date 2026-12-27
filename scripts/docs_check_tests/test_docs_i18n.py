@@ -1309,7 +1309,8 @@ class MultilingualDocsMutationTests(unittest.TestCase):
                 bad_img,
             )
 
-        # 3. Bracket/newline injection or English CJK leakage in banner_alt fails closed.
+        # 3. Bracket/newline injection or English CJK leakage in banner_alt fails closed,
+        #    while literal/trailing backslashes in banner_alt are escaped so `]` stays intact.
         for bad_alt in ("Broken [alt]", "Line1\nLine2"):
             mut_alt = json.loads(json.dumps(orig))
             mut_alt["home_copy"]["en"]["banner_alt"] = bad_alt
@@ -1318,6 +1319,20 @@ class MultilingualDocsMutationTests(unittest.TestCase):
                 any("banner_alt must be a single-line non-empty string" in f.message for f in self._run_check()),
                 bad_alt,
             )
+
+        mut_backslash = json.loads(json.dumps(orig))
+        mut_backslash["home_copy"]["en"]["banner_alt"] = "FE8 Banner\\"
+        mut_backslash["home_copy"]["ja"]["banner_alt"] = "FE8 バナー\\"
+        mut_backslash["home_copy"]["zh-Hans"]["banner_alt"] = "FE8 横幅\\"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_backslash, indent=2) + "\n")
+        self.assertEqual(self._run_check(), [])
+        rendered_bs = docs_i18n.render_wiki_framework_pages(self.root)["Home.md"]
+        expected_bs_url = "https://github.com/laqieer/fireemblem8-expansion/raw/master/preview/social-preview.png"
+        self.assertIn(f"![FE8 Banner\\\\]({expected_bs_url})", rendered_bs)
+        bs_link_errors: list = []
+        bs_targets = list(check_docs.extract_internal_link_targets(rendered_bs, errors=bs_link_errors))
+        self.assertEqual(bs_link_errors, [])
+        self.assertIn((5, expected_bs_url), bs_targets)
 
         mut_alt_cjk = json.loads(json.dumps(orig))
         mut_alt_cjk["home_copy"]["en"]["banner_alt"] = "FE8 バナー"
