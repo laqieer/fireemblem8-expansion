@@ -49,6 +49,65 @@ static struct Font *ClassChgSel_InitClassNameFont(struct ProcPromoSel *proc)
     proc->_u3e = CLASS_CHANGE_NAME_RENDERED_NONE;
     return prevFont;
 }
+
+static void ClassChgSel_FitClassNameToVram(
+    const char *src,
+    char *dst,
+    u32 dstCapacity,
+    int *cursorXOut)
+{
+    const int maxWidth = CLASS_CHANGE_NAME_TILE_WIDTH * 8;
+    const int maxGlyphStartX = (CLASS_CHANGE_NAME_TILE_WIDTH - 2) * 8 - 1;
+    const char *cursor = src;
+    int totalWidth = 0;
+    int lastStartX = 0;
+    int cursorX = *cursorXOut;
+    int usedWidth = 0;
+    u32 outLen = 0;
+
+    while (*cursor != '\0' && *cursor != 0x01) {
+        u32 charWidth = 0;
+        const char *next = GetCharTextLen(cursor, &charWidth);
+
+        if (next <= cursor)
+            break;
+        lastStartX = totalWidth;
+        totalWidth += (int)charWidth;
+        cursor = next;
+    }
+
+    if (cursorX + totalWidth > maxWidth)
+        cursorX = maxWidth - totalWidth;
+    if (cursorX + lastStartX > maxGlyphStartX)
+        cursorX = maxGlyphStartX - lastStartX;
+    if (cursorX < 0)
+        cursorX = 0;
+
+    cursor = src;
+    while (*cursor != '\0' && *cursor != 0x01) {
+        u32 charWidth = 0;
+        const char *next = GetCharTextLen(cursor, &charWidth);
+        u32 charBytes;
+        u32 i;
+        int glyphX = cursorX + usedWidth;
+
+        if (next <= cursor)
+            break;
+        if (glyphX > maxGlyphStartX || glyphX + (int)charWidth > maxWidth)
+            break;
+        charBytes = (u32)(next - cursor);
+        if (outLen + charBytes >= dstCapacity)
+            break;
+        for (i = 0; i < charBytes; i++)
+            dst[outLen + i] = cursor[i];
+        outLen += charBytes;
+        usedWidth += (int)charWidth;
+        cursor = next;
+    }
+
+    dst[outLen] = '\0';
+    *cursorXOut = cursorX;
+}
 #endif
 
 void EndBanimTerrain(void *);
@@ -110,6 +169,7 @@ void LoadClassNameInClassReelFont(struct ProcPromoSel *proc) {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     struct Text classNameText;
     char str[CLASS_CHANGE_NAME_CAPACITY];
+    char clippedStr[CLASS_CHANGE_NAME_CAPACITY];
     u8 idx = proc->main_select;
     u16 classNum = proc->jid[idx];
     u32 xOffs = 0x74;
@@ -117,9 +177,7 @@ void LoadClassNameInClassReelFont(struct ProcPromoSel *proc) {
     if (proc->_u3e != classNum) {
         const struct ClassData *class = GetClassData(classNum);
         struct Font *prevFont = gActiveFont;
-        int textWidth;
         int cursorX;
-        int maxWidth;
 
         GetStringFromIndexInBufferWithLimit(
             class->nameTextId, (char *)str, (u32)sizeof(str));
@@ -135,13 +193,9 @@ void LoadClassNameInClassReelFont(struct ProcPromoSel *proc) {
             SetTextFont(&sClassChgNameFont);
         }
 
-        textWidth = GetStringTextLen(str);
-        maxWidth = CLASS_CHANGE_NAME_TILE_WIDTH * 8;
         cursorX = (int)xOffs - CLASS_CHANGE_NAME_TILE_X * 8;
-        if (cursorX + textWidth > maxWidth)
-            cursorX = maxWidth - textWidth;
-        if (cursorX < 0)
-            cursorX = 0;
+        ClassChgSel_FitClassNameToVram(
+            str, clippedStr, (u32)sizeof(clippedStr), &cursorX);
 
         TileMap_FillRect(
             TILEMAP_LOCATED(
@@ -159,7 +213,7 @@ void LoadClassNameInClassReelFont(struct ProcPromoSel *proc) {
         ClearText(&classNameText);
         Text_SetColor(&classNameText, TEXT_COLOR_SYSTEM_WHITE);
         Text_SetCursor(&classNameText, cursorX);
-        Text_DrawString(&classNameText, str);
+        Text_DrawString(&classNameText, clippedStr);
         PutText(
             &classNameText,
             TILEMAP_LOCATED(

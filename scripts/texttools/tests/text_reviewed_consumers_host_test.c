@@ -163,6 +163,20 @@ int GetStringTextLen(const char *str)
     }
 }
 
+const char *GetCharTextLen(const char *str, u32 *pWidth)
+{
+    struct TextUtf8Token token;
+    const char *next;
+
+    next = TextUtf8_Next(str, &token);
+    *pWidth = 0;
+    if (token.kind == TEXT_UTF8_TOKEN_SCALAR)
+        *pWidth = token.scalar < 0x80 ? 7u : 12u;
+    else if (token.kind == TEXT_UTF8_TOKEN_INVALID)
+        *pWidth = 7u;
+    return next;
+}
+
 struct ClassDisplayFont *GetClassDisplayFontInfo(char chr)
 {
     (void)chr;
