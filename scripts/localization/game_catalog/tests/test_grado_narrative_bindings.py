@@ -1439,42 +1439,39 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             ):
                 self.adapter.validate_grado_bindings(bad_surface, repo_root=ROOT)
 
-        # Structural chapter-script invariant across all 22 chapters:
-        # 38 GIVEITEMTOMAIN gold awards, zero EventScr invoking a gold-adding ASMC,
-        # and every House/Village/Chest GIVEITEMTO preceded by TEXTSHOW.
+        # Structural + compiled EventScr behavioral contract across all 22 chapters:
+        # 1) Exact 38 GIVEITEMTOMAIN sites in ch*_events.c and every non-desert
+        #    House/Village/Chest GIVEITEMTO preceded by TEXTSHOW;
+        # 2) Compile and execute all 22 real ch*_events.c files through M10's
+        #    native EventScr interpreter, asserting exact gold delta == popup
+        #    total == expected gold, exact popup count, replay idempotency
+        #    (including post-ResetChapterFlags and Prep-reload controls), and
+        #    the transitive double-payment negative control across all 38 sites.
         src_dir = ROOT / "examples/restoration-of-grado/src"
         total_give_gold = 0
         for ch_path in sorted(src_dir.glob("ch*_events.c")):
             txt = ch_path.read_text(encoding="utf-8")
-            adding_fns: set[str] = set()
-            for m in re.finditer(
-                r"(?:static\s+)?(?:void|int)\s+(?:__attribute__\(\(used\)\)\s+)?(\w+)\s*\([^)]*\)\s*\{",
-                txt,
-            ):
-                depth = 0
-                pos = m.end() - 1
-                while pos < len(txt):
-                    if txt[pos] == "{":
-                        depth += 1
-                    elif txt[pos] == "}":
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    pos += 1
-                if "partyGoldAmount +=" in txt[m.start() : pos + 1]:
-                    adding_fns.add(m.group(1))
             for m in re.finditer(
                 r"(?:static\s+)?CONST_DATA\s+EventScr\s+(EventScr_\w+)\[\]\s*=\s*\{(.*?)\};",
                 txt,
                 re.S,
             ):
                 ev_name, body = m.group(1), m.group(2)
-                for fn in re.findall(r"ASMC\((\w+)\)", body):
-                    self.assertNotIn(fn, adding_fns, f"{ch_path.name}:{ev_name} calls gold-adding {fn}")
                 total_give_gold += len(re.findall(r"GIVEITEMTOMAIN\(", body))
                 if "GIVEITEMTO(" in body and "DesertTreasure" not in ev_name:
                     self.assertIn("TEXTSHOW(", body, f"{ch_path.name}:{ev_name} missing TEXTSHOW before GIVEITEMTO")
         self.assertEqual(total_give_gold, 38)
+
+        m10_spec = importlib.util.spec_from_file_location(
+            "grado_m10_verify_slice",
+            ROOT / "examples/restoration-of-grado/m10/verify_m10_slice.py",
+        )
+        assert m10_spec is not None and m10_spec.loader is not None
+        m10_mod = importlib.util.module_from_spec(m10_spec)
+        m10_spec.loader.exec_module(m10_mod)
+        m10_res = m10_mod.check_m10_native(ROOT)
+        self.assertEqual(m10_res.get("compiled_gold_reward_paths_verified"), total_give_gold)
+        self.assertIs(m10_res.get("transitive_double_pay_neg_control_passed"), True)
 
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
