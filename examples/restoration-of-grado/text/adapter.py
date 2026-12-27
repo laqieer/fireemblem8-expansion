@@ -716,6 +716,52 @@ def _load_grado_talk_font_metrics(
     return ascii_metrics, cjk_metrics
 
 
+# include/bmio.h & src/bmio.c::TrySetTacticianName: sizeof(gPlaySt.playerName) - 1 = 10 encoded bytes.
+_TACTICIAN_NAME_MAX_BYTES = 10
+# src/bmlib.c::NumberToStringAscii formats up to 10 unsigned decimal digits (4294967295).
+_GOLD_NUMBER_MAX_DIGITS = 10
+
+
+def _compute_talk_substitution_bounds(
+    *,
+    locale: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> tuple[int, int]:
+    """Return (max_gold_px, max_tact_px) derived from compiled Talk font metrics and C byte budgets."""
+    max_digit_px = max(
+        (ascii_metrics[ord(d)][0] for d in "0123456789" if ord(d) in ascii_metrics),
+        default=8,
+    )
+    max_gold_px = _GOLD_NUMBER_MAX_DIGITS * max_digit_px
+
+    # Exact byte-budget knapsack over _TACTICIAN_NAME_MAX_BYTES (10) for mixed ASCII/UTF-8 names.
+    max_by_blen: dict[int, int] = {}
+    for sc, (w, _ink) in ascii_metrics.items():
+        if 0x20 <= sc < 0x7F and w > max_by_blen.get(1, 0):
+            max_by_blen[1] = w
+    if locale != "en":
+        if 16 > max_by_blen.get(3, 0):  # U+3000 is 3 UTF-8 bytes, 16px synthesized spacing
+            max_by_blen[3] = 16
+        for sc, metric_cjk in loc_cjk.items():
+            if sc < 0x80:
+                continue
+            blen = len(chr(sc).encode("utf-8"))
+            if blen > _TACTICIAN_NAME_MAX_BYTES:
+                continue
+            w = metric_cjk[0] if isinstance(metric_cjk, tuple) else metric_cjk
+            if w > max_by_blen.get(blen, 0):
+                max_by_blen[blen] = w
+    dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
+    for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+        best = dp[b - 1]
+        for blen, w in max_by_blen.items():
+            if blen <= b and dp[b - blen] + w > best:
+                best = dp[b - blen] + w
+        dp[b] = best
+    return max_gold_px, dp[_TACTICIAN_NAME_MAX_BYTES]
+
+
 def _talk_scalar_advance_and_ink(
     scalar: int,
     *,
@@ -770,6 +816,11 @@ def _measure_talk_tokens_layout_px(
     cur_advance_px = 0
     cur_ink_right_px = 0
     loc_cjk = cjk_metrics.get(locale, {})
+    max_gold_px, max_tact_px = _compute_talk_substitution_bounds(
+        locale=locale,
+        ascii_metrics=ascii_metrics,
+        loc_cjk=loc_cjk,
+    )
 
     def _finish_line() -> None:
         nonlocal max_advance_px, max_ink_end_px, cur_advance_px, cur_ink_right_px
@@ -786,7 +837,7 @@ def _measure_talk_tokens_layout_px(
                 _finish_line()
             continue
         if token.kind == "extended" and token.scalar in (0x05, 0x20):  # [G], [Tact]
-            sub_w = 60 if token.scalar == 0x05 else 64
+            sub_w = max_gold_px if token.scalar == 0x05 else max_tact_px
             cur_ink_right_px = max(cur_ink_right_px, cur_advance_px + sub_w)
             cur_advance_px += sub_w
             continue
@@ -1297,6 +1348,11 @@ def _check_payload_controls(
         # - activeWidth = 2 + (max_px + 7) // 8 must stay <= 28 tiles (max_px <= 208px)
         #   so PutTalkBubble keeps x in [1, 29 - width] and WIN0H in [16, 224].
         loc_cjk = talk_cjk_metrics.get(locale, {})
+        max_gold_px, max_tact_px = _compute_talk_substitution_bounds(
+            locale=locale,
+            ascii_metrics=talk_ascii_metrics,
+            loc_cjk=loc_cjk,
+        )
         cur_px = 0
         max_px = 0
         cur_active_slot: int | None = None
@@ -1349,10 +1405,10 @@ def _check_payload_controls(
                     cur_active_slot = ext - 0x0A
                 elif ext == 0x05:  # [G]
                     _apply_speaker_transition()
-                    cur_px += 60
-                elif ext in (0x06, 0x20):  # [userString], [Tact]
+                    cur_px += max_gold_px
+                elif ext == 0x20:  # [Tact]
                     _apply_speaker_transition()
-                    cur_px += 64
+                    cur_px += max_tact_px
             elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
                 _apply_speaker_transition()
                 w, _ = _talk_scalar_advance_and_ink(
