@@ -76,8 +76,10 @@ def _decompress_lz77(data: bytes) -> bytes:
 
 
 def _load_tileconfig5_terrains(repo_root: Path) -> bytes:
-    """Load the 1024-entry TileConfiguration5 terrain table from committed TileConfiguration5.S (clean-checkout safe)."""
-    src_s = repo_root / "graphics/map/TileConfiguration5.S"
+    """Load the 1024-entry Grado Fort TileConfiguration5 terrain table from committed source (clean-checkout safe)."""
+    src_s = repo_root / "graphics/map/grado/TileConfiguration5.S"
+    if not src_s.is_file():
+        src_s = repo_root / "graphics/map/TileConfiguration5.S"
     if src_s.is_file():
         terrains = _load_terrain_constants(repo_root)
         values: list[int] = []

@@ -19218,6 +19218,120 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHEST.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1149",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CH02-ARMORY-CLOSED-T1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#ArmoryCommandEffect",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1",
+        "source_key": "UI-DESC-CH02-ARMORY-CLOSED-T1",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CH02-ARMORY-CLOSED-T1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x114A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CH02-ARMORY-CLOSED-T4"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#ArmoryCommandEffect",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4",
+        "source_key": "UI-DESC-CH02-ARMORY-CLOSED-T4",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CH02-ARMORY-CLOSED-T4.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x114B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CH02-ARMORY-CLOSED-T5"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#ArmoryCommandEffect",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5",
+        "source_key": "UI-DESC-CH02-ARMORY-CLOSED-T5",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CH02-ARMORY-CLOSED-T5.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x114C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH02-ARMORY-OPEN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_Turn4Events",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN",
+        "source_key": "UI-NOTICE-CH02-ARMORY-OPEN",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH02-ARMORY-OPEN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x114D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CH09-VENDOR-CLOSED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#VendorCommandEffect",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED",
+        "source_key": "UI-DESC-CH09-VENDOR-CLOSED",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CH09-VENDOR-CLOSED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x114E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-CH15-VENDOR-CLOSED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#VendorCommandEffect",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED",
+        "source_key": "UI-DESC-CH15-VENDOR-CLOSED",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CH15-VENDOR-CLOSED.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

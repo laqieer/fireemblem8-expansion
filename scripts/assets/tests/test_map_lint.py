@@ -36,16 +36,48 @@ class MapQualityLintTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.rules_doc = map_lint.validate_and_load_rules(map_lint.DEFAULT_RULES_PATH)
         cls.ctx = map_lint.Fe8CorpusContext(ROOT, cls.rules_doc)
+        cls.grado_rules_path = ROOT / "examples/restoration-of-grado/assets/map_rules.json"
+        cls.grado_rules_doc = map_lint.validate_and_load_rules(cls.grado_rules_path)
+        cls.grado_ctx = map_lint.Fe8CorpusContext(ROOT, cls.grado_rules_doc)
 
     def test_clean_maps_pass_check_mode_for_mar_and_tmx(self) -> None:
         ch06 = ROOT / "graphics/map/layout/grado/CH06.mar"
         ch02 = ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx"
         van_ch2 = ROOT / "assets/tmx/Ch2Map.tmx"
         rep06 = map_lint.lint_map(self.ctx, ch06, mode="check")
-        rep02 = map_lint.lint_map(self.ctx, ch02, mode="check")
+        rep02_grado = map_lint.lint_map(self.grado_ctx, ch02, mode="check")
+        rep02_vanilla = map_lint.lint_map(self.ctx, ch02, mode="check")
         rep_van2 = map_lint.lint_map(self.ctx, van_ch2, mode="check", tileset=1)
         self.assertEqual(rep06.final_findings, [])
-        self.assertEqual(rep02.final_findings, [])
+        self.assertEqual(rep02_grado.final_findings, [])
+        # Negative control: default vanilla fe8_map_rules.json stays bound to vanilla TC5
+        # and rejects Grado's project-scoped metatile 1020 Armory at CH02 (1, 10).
+        self.assertTrue(
+            any(f.x == 1 and f.y == 10 and f.metatile == 1020 for f in rep02_vanilla.final_findings),
+            f"Vanilla fe8_map_rules.json must reject Grado TC5 metatile 1020: {rep02_vanilla.final_findings}",
+        )
+        # CLI --grado-all auto-selects Restoration of Grado's project ruleset and passes all 22 maps,
+        # while standalone CLI check on CH02 without --grado-all / --rules stays on vanilla fe8_map_rules.json.
+        cp_grado = subprocess.run(
+            [sys.executable, "-m", "scripts.assets.map_lint", "--grado-all", "--check", "--json"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cp_grado.returncode, 0, cp_grado.stderr + cp_grado.stdout)
+        grado_payload = json.loads(cp_grado.stdout)
+        self.assertEqual(Path(grado_payload["rules_path"]).resolve(), self.grado_rules_path.resolve())
+        self.assertEqual(grado_payload["summary"]["maps_checked"], 22)
+        self.assertEqual(grado_payload["summary"]["final_errors"], 0)
+        cp_standalone = subprocess.run(
+            [sys.executable, "-m", "scripts.assets.map_lint", str(ch02), "--check"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cp_standalone.returncode, 1, "Standalone CLI must default to vanilla fe8_map_rules.json")
         self.assertEqual(
             [f for f in rep_van2.final_findings if f.rule_id == "subtile-edge-compatibility"],
             [],
@@ -166,7 +198,7 @@ class MapQualityLintTests(unittest.TestCase):
             tmx_txt = (ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx").read_text(encoding="utf-8")
             tmx_txt = tmx_txt.replace("2657,", "3049,", 1).replace("3285,", "3297,", 1)
             bad_tmx.write_text(tmx_txt, encoding="utf-8")
-            rep_tmx = map_lint.lint_map(self.ctx, bad_tmx, mode="autofix", tileset=5, output_path=fixed_tmx)
+            rep_tmx = map_lint.lint_map(self.grado_ctx, bad_tmx, mode="autofix", tileset=5, output_path=fixed_tmx)
             self.assertGreaterEqual(rep_tmx.initial_error_count, 2)
             self.assertTrue(any(f.rule_id == "directional-shadow-backing" and f.metatile == 824 for f in rep_tmx.initial_findings))
             self.assertEqual(rep_tmx.final_error_count, 0, f"Residual TMX: {rep_tmx.final_findings}")

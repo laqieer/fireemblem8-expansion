@@ -26,6 +26,7 @@ from scripts.assets import tmx as tmx_adapter
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RULES_PATH = Path(__file__).resolve().with_name("fe8_map_rules.json")
+GRADO_RULES_PATH = ROOT / "examples/restoration-of-grado/assets/map_rules.json"
 
 TILE_CONFIG_ID_TO_NUM = {
     3: 1,
@@ -2072,8 +2073,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rules",
         type=Path,
-        default=DEFAULT_RULES_PATH,
-        help="Path to declarative JSON rule configuration file (default: scripts/assets/fe8_map_rules.json).",
+        default=None,
+        help=(
+            "Path to declarative JSON rule configuration file "
+            "(default: examples/restoration-of-grado/assets/map_rules.json with --grado-all, "
+            "otherwise scripts/assets/fe8_map_rules.json)."
+        ),
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -2101,8 +2106,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     mode = args.mode or args.flag_mode or "check"
 
+    rules_path = (
+        args.rules
+        if args.rules is not None
+        else (GRADO_RULES_PATH if args.grado_all and GRADO_RULES_PATH.is_file() else DEFAULT_RULES_PATH)
+    )
     try:
-        rules_doc = validate_and_load_rules(args.rules)
+        rules_doc = validate_and_load_rules(rules_path)
     except RulesetError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -2186,7 +2196,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_output:
         payload = {
             "mode": mode,
-            "rules_path": str(args.rules),
+            "rules_path": str(rules_path),
             "summary": {
                 "maps_checked": len(reports),
                 "initial_errors": sum(r.initial_error_count for r in reports),

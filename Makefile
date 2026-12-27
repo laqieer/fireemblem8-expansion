@@ -496,7 +496,7 @@ CLEAN_FILES := $(ROM) $(ELF) $(MAP) $(OBJECTS_LST) $(SFILES_COMPILED) $(DATA_SRC
 # CLEAN_DIRS) because generated_data.mk is included before this
 # assignment and `:=` here would clobber any earlier append anyway.
 CLEAN_DIRS := $(DEPS_DIR) $(SHIFTDIR) $(GENERATED_DATA_OUT_DIR)
-CLEAN_BINS := graphics/statscreen/*.bin $(SAMPLE_SUBDIR)/*.bin $(MAP_LAYOUT_SUBDIR)/*.bin graphics/map/*TileConfiguration*.bin $(AUTO_GEN_TARGETS)
+CLEAN_BINS := graphics/statscreen/*.bin $(SAMPLE_SUBDIR)/*.bin $(MAP_LAYOUT_SUBDIR)/*.bin graphics/map/*TileConfiguration*.bin graphics/map/grado/*TileConfiguration*.bin $(AUTO_GEN_TARGETS)
 CLEAN_SONGS := $(MID_SUBDIR)/*.s
 
 # Isolated, opt-in modern GCC object rules (no modern ELF/ROM target).
@@ -812,6 +812,10 @@ endif
 # Map tileset configuration: assemble .S (metatile/terrain macros) to a flat
 # binary, which the %.lz rule then compresses for incbin.
 graphics/map/%.bin: graphics/map/%.S graphics/map/tile_config.inc
+	$(AS) $(ASFLAGS) -g $< -o $(@:.bin=.o)
+	$(OBJCOPY) -O binary $(@:.bin=.o) $@
+
+graphics/map/grado/%.bin: graphics/map/grado/%.S graphics/map/tile_config.inc
 	$(AS) $(ASFLAGS) -g $< -o $(@:.bin=.o)
 	$(OBJCOPY) -O binary $(@:.bin=.o) $@
 

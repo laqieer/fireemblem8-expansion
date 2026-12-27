@@ -8513,6 +8513,47 @@
           "evidence": "scripts/fonttools/muzaipixel/cli.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-CH02-EVENTS-001",
+      "title": "Verify CH-02 Capital Armory visuals/help/notice, Civic Hall blue-only one-shot area, Roderich Turn-2 withdrawal, Thief chest-loot/escape AI, and 22-chapter sibling fixes",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/669"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-ch02-events-001-verify-ch-02-capital-armory-visualshelpnotice-civic-hall-blue-only-one-shot-area-roderich-turn-2-withdrawal-thief-chest-lootescape-ai-and-22-chapter-sibling-fixes",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; 32M; EXPANSION_SAVE_COMPAT_EPOCH=256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify CH-02 displays an authentic Armory tile at (1, 10) with disabled-command help info before unlock and an open notice afterward, converts Civic Hall to a one-shot blue-only AREA(9, 5, 15, 8) event, spawns Roderich and Honor Guards on Turn 1 before withdrawing them north on Turn 2, gives enemy Thief X7 real chest-looting and north-escape AI (AI_A_06/AI_B_05 + gRedAiEscapePoints[2]=(8,0)), and fixes all sibling gated-shop, AREA, and withdrawal gaps across all 22 chapters.",
+      "prerequisites": "Clean checkout with Python 3, Pillow, host GCC, modern arm-none-eabi toolchain, and libmGBA.",
+      "actions": "Run test_grado_ch02_events (host + live ARM7TDMI libmGBA), test_grado_maps_overhaul, M1/M9 native and emulator suites, and wiki generate_wiki.py --validate.",
+      "expected_result": "Grado Fort+Armory tileset sets metatile 1020 to TERRAIN_ARMORY at CH-02 (1, 10) while keeping vanilla tilesets unchanged; closed CH-02/CH-09/CH-15 gated shops return MENU_DISABLED (2) with trilingual MenuFrozenHelpBox help info and flip to MENU_ENABLED (1) when open (with CH-02 open notice); CH-02 Civic Hall AREA(9,5,15,8) and CH-00 Omen Altar ignore non-blue units and pay once for blue units; CH-09 North Depot spans (7,1)-(11,2); Roderich and two Honor Guards spawn at (12..14,2) on Turn 1 and withdraw north on Turn 2 while Boss Drus stays at (14,1); CH-03 Baldric and CH-18 Lund withdrawals focus and DISA cleanly; and Thief X7 moves (9,7)->(13,5) on EP1, loots Angelic Robe at (14,5) on EP2 with US_DROP_ITEM, and escapes off (8,0) on EP5.",
+      "negative_control": "FE8_PROJECT=default keeps vanilla ObjectType5.png, TileConfiguration5.S (metatile 1020 == TERRAIN_NONE), src/bmmenu.c, and src/cp_data.c untouched; non-blue units inside Civic Hall or Omen Altar grant 0 gold and leave flags re-armed; a second blue unit waiting in Civic Hall grants 0 duplicate gold; closed gated shops return MENU_DISABLED (2) and non-shop tiles return MENU_NOTSHOWN (3).",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/grado/; zero new CJK glyphs (1,017 segments / 4,431 release slots); dependencies: bmmenu.c, cp_data.c, const_data_chapter_maps.c, ch{00,02,03,09,18}_events.c, CH02.tmx, wiki/; conflicts: none.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary build and emulator scratch directories are removed automatically on test exit.",
+      "limitations": "Deterministic host C, parsed asset, and live ARM7TDMI libmGBA checks cover all behavioral requirements.",
+      "automation": [
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_ch02_events -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_ch02_events.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-m9-emulator",
+          "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        }
+      ]
     }
   ]
 }

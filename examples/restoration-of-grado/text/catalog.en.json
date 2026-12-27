@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1011,
+  "segment_count": 1017,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -1015,6 +1015,12 @@
     "SCN-CH04-END-01.REWARD_HIGH": "[OpenMidRight][LoadFace][FID_VillagerWoman]Wait, miss! We made it past the[NL]western pass because of you![A][NL2]We feared soldiers at first, but[NL]you risked yourselves to save us.[A][NL2]Please take this Elixir our village[NL]kept safe. You earned our thanks![A][OpenMidLeft][LoadFace][FID_Amelia]Thank you! Stay safe on the road.[NL]We'll keep fighting for Grado.[A][X]",
     "SCN-CH04-END-01.REWARD_MID": "[OpenMidRight][LoadFace][FID_VillagerWoman]Please, miss... Don't blame yourself[NL]alone. You brought us out alive.[A][NL2]Without your escort, none of us[NL]would have crossed that pass.[A][NL2]Take this Vulnerary. It's all we[NL]could carry, with our gratitude.[A][OpenMidLeft][LoadFace][FID_Amelia]Thank you. I won't forget those[NL]we lost... or those we saved.[A][X]",
     "SCN-CH01-VISIT-HOUSE": "[OpenMidRight][LoadFace][FID_VillagerOldMan]Wait, soldier! You're really fighting[NL]off those brigands for our valley?[A][NL2]I kept this Javelin by the hearth[NL]from my old border-watch days.[A][NL2]Take it--you can strike back at[NL]those axe raiders from a distance![A][OpenMidLeft][LoadFace][FID_Active]Thank you, sir. We'll put it to good[NL]use and keep this valley safe.[A][X]",
-    "SCN-CH02-CHEST": "Recovered an Angelic Robe from[NL]the council hall vault.[A][X]"
+    "SCN-CH02-CHEST": "Recovered an Angelic Robe from[NL]the council hall vault.[A][X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T1": "The armory is not open yet.[NL]Opens after Turn 2's decree.[X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T4": "The armory is not open yet.[NL]It will open on Turn 4.[X]",
+    "UI-DESC-CH02-ARMORY-CLOSED-T5": "The armory is not open yet.[NL]It will open on Turn 5.[X]",
+    "UI-NOTICE-CH02-ARMORY-OPEN": "Capital Armory (SW) is now open![NL]Send a unit there to buy gear.[A][X]",
+    "UI-DESC-CH09-VENDOR-CLOSED": "Visit the relief station first[NL]to reopen this vendor.[X]",
+    "UI-DESC-CH15-VENDOR-CLOSED": "This vendor closed after[NL]refusing medical cooperation.[X]"
   }
 }

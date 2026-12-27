@@ -1316,6 +1316,52 @@ Project-scoped Restoration of Grado graphic assets only (`0`-byte impact on defa
 
 Temporary scratch directories are removed automatically by unittest. Subjective visual color harmony is supplemented by 6× magnified side-by-side palette inspection against vanilla FE8 Grado knights and fellow Restoration of Grado portraits.
 
+## TC-GRADO-CH02-EVENTS-001: Verify CH-02 Capital Armory visuals/help/notice, Civic Hall blue-only one-shot area, Roderich Turn-2 withdrawal, Thief chest-loot/escape AI, and 22-chapter sibling fixes
+
+- **Linked issue:** [#669](https://github.com/laqieer/fireemblem8-expansion/issues/669)
+- **Profiles / artifacts:** `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; `32M`; `EXPANSION_SAVE_COMPAT_EPOCH=256`); negative control `FE8_PROJECT=default`.
+
+### Prerequisites and starting state
+
+Clean checkout with Python 3, Pillow, host GCC, modern `arm-none-eabi` toolchain, and `libmGBA`.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_ch02_events -v` (with `GRADO_REQUIRE_LIVE_ROM=1` after building `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release expansion-modern-rom`).
+2. Run `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`, `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-all`, `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`, `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-m9-emulator`, and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+3. Optionally play CH-02 on hardware/mGBA: inspect the Armory at `(1, 10)` on Turn 1 (disabled `Armory` command displays closed-shop help info), observe Roderich and his two Honor Guards at `(12..14, 2)` withdraw up the northern staircase during Turn 2's scene alongside the Armory-open notice, wait with a blue unit inside Civic Hall `(9, 5)–(15, 8)` (triggers once for `+500G`), and observe enemy Thief `X7` dashing toward `(14, 5)` on Turn 1 EP, looting the Angelic Robe on Turn 2 EP, and escaping north at `(8, 0)` on Turn 5 EP.
+
+### Expected result
+
+- Project-scoped `graphics/map/grado/{ObjectType5.png,TileConfiguration5.S}` renders a genuine FE8 `TERRAIN_ARMORY` tile at CH-02 `(1, 10)` while leaving vanilla `graphics/map/{ObjectType5.png,TileConfiguration5.S}` untouched.
+- Closed gated shops (CH-02 Armory before Turn 2/4/5 unlock, CH-09 Vendor before Visit, CH-15 Vendor after `REFUSE`) return `MENU_DISABLED (2)` and show trilingual `MenuFrozenHelpBox` help info (`UI-DESC-CH02-ARMORY-CLOSED-T{1,4,5}`, `UI-DESC-CH09-VENDOR-CLOSED`, `UI-DESC-CH15-VENDOR-CLOSED`), flipping to `MENU_ENABLED (1)` when open; CH-02's unlock scene focuses `(1, 10)` and shows `UI-NOTICE-CH02-ARMORY-OPEN` (`[A][X]`).
+- CH-02 Civic Hall `AREA(EVFLAG_TMP(20), 9, 5, 15, 8)` (and CH-00 Omen Altar `AREA(EVFLAG_TMP(13), 3, 3, 5, 4)`) ignore non-blue units without burning their temporary flags, trigger once for blue units, and never duplicate rewards; CH-09 North Supply Depot covers the 5×2 plaza `(7, 1)–(11, 2)`.
+- Roderich `(13, 2)` and his two Honor Guards `(12, 2)`, `(14, 2)` spawn on Turn 1 alongside Boss Drus `(14, 1)` and march north off-map during Turn 2's legitimacy scene (`pCharacterData == NULL` while Drus remains); CH-03 Baldric and CH-18 Lund withdrawals focus their units with `CAMERA_CAHR`/`CUMO_CHAR`/`DISA`.
+- Enemy Thief `X7` spawns at `(9, 7)` with `{ AI_A_06, AI_B_05 }` and a 1-use Chest Key, advances to `(13, 5)` on EP1 without burning Civic Hall `EVFLAG_TMP(20)`, loots `(14, 5)` on EP2 (`ITEM_BOOSTER_HP` + `US_DROP_ITEM`), switches to `AI_B_0C` escape, and exits at `gRedAiEscapePoints[CHAPTER_L_2] = (8, 0)` on EP5.
+
+### Negative control
+
+- `FE8_PROJECT=default` keeps vanilla `ObjectType5.png`, `TileConfiguration5.S`, `src/bmmenu.c`, and `src/cp_data.c` unchanged (`TileConfiguration5.S` metatile `1020` stays `TERRAIN_NONE`).
+- Non-blue actions inside CH-02 Civic Hall `(9, 5)–(15, 8)` or CH-00 Omen Altar `(3, 3)–(5, 4)` grant `0` gold and re-arm their temporary event flags; a second blue unit waiting inside Civic Hall grants `0` duplicate gold; CH-02 Armory / CH-09 Vendor / CH-15 Vendor return `MENU_DISABLED (2)` when closed and `MENU_NOTSHOWN (3)` on non-shop tiles.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and `graphics/map/grado/` with zero impact on vanilla default or archival builds, zero new CJK glyphs (`1,017` segments / `4,431` release slots), and no save-format or compatibility epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`). Dependencies: `examples/restoration-of-grado/providers/{bmmenu.c,cp_data.c,const_data_chapter_maps.c}`, `examples/restoration-of-grado/src/ch{00,02,03,09,18}_events.c`, `examples/restoration-of-grado/assets/maps/CH02.tmx`, `examples/restoration-of-grado/wiki/`. Conflicts: `none`.
+
+### Automation
+
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_ch02_events -v`
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`
+- `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-all`
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-m9-emulator`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary build and emulator scratch directories are removed automatically on test exit. All gameplay, terrain, menu, help-box, withdrawal, area-event, and Thief loot/escape behaviors are deterministically verified in host C suites and live ARM7TDMI `libmGBA`.
+
+
 
 
 

@@ -86,8 +86,18 @@ IMPASSABLE_FOOT_TERRAINS = frozenset({
 })
 
 
+def _tile_config_path(tc_num: int) -> Path:
+    grado_p = ROOT / f"graphics/map/grado/TileConfiguration{tc_num}.S"
+    return grado_p if grado_p.is_file() else (ROOT / f"graphics/map/TileConfiguration{tc_num}.S")
+
+
+def _object_type_png_path(tc_num: int) -> Path:
+    grado_p = ROOT / f"graphics/map/grado/ObjectType{tc_num}.png"
+    return grado_p if grado_p.is_file() else (ROOT / f"graphics/map/ObjectType{tc_num}.png")
+
+
 def load_tile_quads(tc_num: int) -> list[tuple[int, int, int, int]]:
-    text = (ROOT / f"graphics/map/TileConfiguration{tc_num}.S").read_text(encoding="utf-8")
+    text = _tile_config_path(tc_num).read_text(encoding="utf-8")
     quads = [
         tuple((int(tok.strip(), 0) & 0x0FFF) for tok in m.group(1).split(","))
         for m in re.finditer(r"\bmetatile\s+([^\n]+)", text)
@@ -231,7 +241,7 @@ def build_vanilla_fe8_directional_edges(
 
 
 def load_tile_config(tc_num: int) -> list[str]:
-    text = (ROOT / f"graphics/map/TileConfiguration{tc_num}.S").read_text(encoding="utf-8")
+    text = _tile_config_path(tc_num).read_text(encoding="utf-8")
     terrains = [
         tok.strip()
         for m in re.finditer(r"\.byte\s+([^\n]+)", text)
@@ -854,10 +864,6 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     sx, sy = int(sm.group(2)), int(sm.group(3))
                     want_terr = f"TERRAIN_{skind}"
                     base_terr = terrains[grid[sy][sx]]
-                    # TC5 (CH02 Fort) has no TERRAIN_ARMORY metatile and dispatches (1,10) via GradoCh02_GetArmoryItems
-                    if ch_key == "CH02" and (sx, sy) == (1, 10):
-                        self.assertEqual(base_terr, "TERRAIN_ROAD")
-                        continue
                     if base_terr != want_terr:
                         mc_terrs = {
                             terrains[raw_tile >> 2]
@@ -1458,7 +1464,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             8: [("FLOOR8", [946, 948, 979, 1013])],
         }
         ot_by_tc = {
-            n: load_object_type_4bpp_from_png(ROOT / f"graphics/map/ObjectType{n}.png")
+            n: load_object_type_4bpp_from_png(_object_type_png_path(n))
             for n in self.tile_configs
         }
         canon_by_4bpp: dict[tuple[bytes, int], str] = {}
@@ -2443,22 +2449,82 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         if et is None:
                             continue
                         enemy_turn = et + delay
-                        player_turns = [
-                            _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)
-                            for p in init_players
-                        ]
-                        valid_pt = [t for t in player_turns if t is not None]
-                        if not valid_pt or min(valid_pt) > enemy_turn:
-                            errs.append(
-                                f"{ch_key}{vtag} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
-                                f"loots {kind_label} ({vx},{vy}) on Turn {enemy_turn} before any player "
-                                f"(min={min(valid_pt) if valid_pt else None})"
-                            )
                         if enemy_turn < 2:
                             errs.append(
                                 f"{ch_key}{vtag} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
                                 f"loots {kind_label} ({vx},{vy}) on Turn 1 Enemy Phase"
                             )
+                        # Unlike destroyed villages, an AI_B_05 chest thief carries the pilfered item
+                        # with US_DROP_ITEM until reaching a registered red escape point; counterplay
+                        # holds when a player can reach the escape point before the thief exits.
+                        if kind_label == "chest" and ai[1] == "AI_B_05":
+                            cp_data_src = (GRADO / "providers/cp_data.c").read_text(encoding="utf-8")
+                            esc_pts: list[tuple[int, int]] = []
+                            m_tbl = re.search(
+                                rf"\[CHAPTER_L_{ch_key[2:].lstrip('0') or '0'}\]\s*=\s*(sGrado\w+)",
+                                cp_data_src,
+                            )
+                            if m_tbl:
+                                m_arr = re.search(
+                                    rf"{m_tbl.group(1)}\[\]\s*=\s*\{{(.*?)\}};",
+                                    cp_data_src,
+                                    re.DOTALL,
+                                )
+                                if m_arr:
+                                    for xm, ym in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*,", m_arr.group(1)):
+                                        if int(xm) != 0xFF:
+                                            esc_pts.append((int(xm), int(ym)))
+                            if not esc_pts:
+                                errs.append(
+                                    f"{ch_key}{vtag} {arr_name} AI_B_05 chest thief {u['char']}@({u['x']},{u['y']}) "
+                                    f"lacks a registered gRedAiEscapePoints exit in providers/cp_data.c"
+                                )
+                            else:
+                                best_esc: tuple[int, tuple[int, int]] | None = None
+                                for ex, ey in esc_pts:
+                                    esc_t = _min_turns(base_terrs, str(u["class"]), vx, vy, ex, ey)
+                                    if esc_t is not None and (best_esc is None or esc_t < best_esc[0]):
+                                        best_esc = (esc_t, (ex, ey))
+                                if best_esc is None:
+                                    errs.append(
+                                        f"{ch_key}{vtag} {arr_name} chest thief {u['char']}@({u['x']},{u['y']}) "
+                                        f"has no reachable escape route from chest ({vx},{vy}) to registered exits {esc_pts}"
+                                    )
+                                else:
+                                    escape_turn = enemy_turn + best_esc[0]
+                                    ex, ey = best_esc[1]
+                                    p_esc_turns = [
+                                        _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), ex, ey)
+                                        for p in init_players
+                                    ]
+                                    valid_pe = [t for t in p_esc_turns if t is not None]
+                                    if not valid_pe or min(valid_pe) > escape_turn:
+                                        errs.append(
+                                            f"{ch_key}{vtag} {arr_name} chest thief {u['char']}@({u['x']},{u['y']}) "
+                                            f"escapes at ({ex},{ey}) on Turn {escape_turn} before any player "
+                                            f"(min={min(valid_pe) if valid_pe else None})"
+                                        )
+                                # Also require at least one starting player to be able to reach the chest itself.
+                                p_chest_turns = [
+                                    _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)
+                                    for p in init_players
+                                ]
+                                if not any(t is not None for t in p_chest_turns):
+                                    errs.append(
+                                        f"{ch_key}{vtag} {arr_name} chest ({vx},{vy}) is unreachable by every starting player"
+                                    )
+                        else:
+                            player_turns = [
+                                _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)
+                                for p in init_players
+                            ]
+                            valid_pt = [t for t in player_turns if t is not None]
+                            if not valid_pt or min(valid_pt) > enemy_turn:
+                                errs.append(
+                                    f"{ch_key}{vtag} {arr_name} pillager {u['char']}@({u['x']},{u['y']}) "
+                                    f"loots {kind_label} ({vx},{vy}) on Turn {enemy_turn} before any player "
+                                    f"(min={min(valid_pt) if valid_pt else None})"
+                                )
                         # CH-01 Village 2 (11,7) requires Amelia specifically to recruit Reva & close the village
                         if ch_key == "CH01" and kind_label == "village" and (vx, vy) == (11, 7):
                             amelia_u = next(p for p in init_players if p["char"] == "GRADO_CHAR_AMELIA")
@@ -2833,9 +2899,17 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             "CH02",
             "sGradoCh02EnemyUnitsNormal",
             2,
-            {"x": 10, "y": 6},
+            {"x": 10, "y": 6, "ai": ["AI_A_00", "AI_B_00", "0", "0"]},
         )
         self.assertTrue(any("CH02/CENTRAL" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_thief), e_ch02_thief)
+        # Negative control: placing CH-02 AI_B_05 Thief at (14,7) triggers Turn 1 instant chest loot failure!
+        e_ch02_thief_t1_loot = _mutate_unit(
+            "CH02",
+            "sGradoCh02EnemyUnitsNormal",
+            2,
+            {"x": 14, "y": 7},
+        )
+        self.assertTrue(any("loots chest (14,5) on Turn 1 Enemy Phase" in e for e in e_ch02_thief_t1_loot), e_ch02_thief_t1_loot)
 
         # IA_BRAVE lethal-boundary negative control:
         # Non-autoleveled Lv1 Thief (Pow 3, Spd 9, Con 6) with ITEM_SWORD_BRAVE (Mt 9, Wt 12 -> AS 3)
@@ -2909,7 +2983,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         # Shared enemy arrays (CH-FINAL Draco Zombie & CH-02 Easy Thief under CENTRAL) must fail under [Easy].
         e_chfinal_easy = _mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5})
         self.assertTrue(any("[Easy]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_easy), e_chfinal_easy)
-        e_ch02_easy_thief = _mutate_unit("CH02", "sGradoCh02EnemyUnitsEasy", 1, {"x": 10, "y": 6})
+        e_ch02_easy_thief = _mutate_unit("CH02", "sGradoCh02EnemyUnitsEasy", 1, {"x": 10, "y": 6, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
         self.assertTrue(any("CH02/CENTRAL" in e and "[Easy]" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_easy_thief), e_ch02_easy_thief)
 
 
