@@ -543,7 +543,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             d = _copy_text_dir(root_tmp / "locale_yes_choice")
             cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
             cat["strings"]["SCN-CH00-OPEN-01"] = (
-                cat["strings"]["SCN-CH00-OPEN-01"][:-3] + "[Yes][X]"
+                cat["strings"]["SCN-CH00-OPEN-01"][:-3] + "[NL2][Yes][X]"
             )
             (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "semantic control sequence"):
@@ -1263,7 +1263,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("ja_ch02_dais_mismatch", "ja", "UI-OBJ-CH-02", "議事堂を制圧[X]", "CH-02 dais wording"),
                 ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
                 ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),
-                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂愿望的残响，[NL]并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……我们仍可以用[NL]活下去的方式回应这份记忆。[A][X]", "inconsistent translation '里昂'"),
+                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂[NL]愿望的残响，并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……[NL]我们仍可以用活下去的方式回应。[A][X]", "inconsistent translation '里昂'"),
                 ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
                 ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
                 ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
