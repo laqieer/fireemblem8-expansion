@@ -895,7 +895,20 @@ def _talk_scalar_advance_and_ink(
 ) -> tuple[int, int]:
     """Return (advance_px, ink_right_px) for a Talk-font scalar >= 0x20."""
     if scalar == LEGACY_SJIS_SPACE_SCALAR:
-        return (6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH), 0
+        if locale != "en":
+            return LEGACY_SJIS_SPACE_WIDTH, 0
+        # Native English UTF-8 builds (FE8_TEXT_UTF8_ENABLED, Text_UsesLocalizedFont()==FALSE)
+        # render 0x81 0x40 ([TAB]) via Text_DrawCharacterAscii as two 1-byte glyphs:
+        # 0x81 (fallback '?' = 7px) + 0x40 ('@' = 8px) = 15px total.
+        fb = ascii_metrics.get(0x3F)
+        m81 = ascii_metrics.get(0x81, fb)
+        m40 = ascii_metrics.get(0x40, fb)
+        if m81 is None or m40 is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: missing ASCII talk glyph for legacy space"
+            )
+        ink = max(m81[1], m81[0] + m40[1]) if (m81[1] > 0 or m40[1] > 0) else 0
+        return m81[0] + m40[0], ink
     if scalar < 0x80:
         metric = ascii_metrics.get(scalar)
         if metric is None:
@@ -1558,13 +1571,24 @@ def _check_payload_controls(
                                 speak_face = active_face
                             else:
                                 return max(max_len, cur_len)
-                        w, _ = _talk_scalar_advance_and_ink(
-                            t.scalar,
-                            locale=locale,
-                            seg_id=seg_id,
-                            ascii_metrics=talk_ascii_metrics,
-                            loc_cjk=loc_cjk,
-                        )
+                        if t.scalar == LEGACY_SJIS_SPACE_SCALAR and locale == "en":
+                            # src/scene.c::GetStrTalkLenUtf8 advances past 0x81 0x40 via TextUtf8_Next
+                            # while GetCharTextLenASCII measures only byte 0x81 (fallback '?' = 7px).
+                            fb = talk_ascii_metrics.get(0x3F)
+                            m81 = talk_ascii_metrics.get(0x81, fb)
+                            if m81 is None:
+                                raise GradoNarrativeError(
+                                    f"{locale}:{seg_id}: missing ASCII talk glyph for legacy space"
+                                )
+                            w = m81[0]
+                        else:
+                            w, _ = _talk_scalar_advance_and_ink(
+                                t.scalar,
+                                locale=locale,
+                                seg_id=seg_id,
+                                ascii_metrics=talk_ascii_metrics,
+                                loc_cjk=loc_cjk,
+                            )
                         cur_len += w
                 return max(max_len, cur_len)
 
