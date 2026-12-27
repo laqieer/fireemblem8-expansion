@@ -553,7 +553,11 @@
  * the archival lane has no localized CJK font tables.
  */
 #ifndef FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+#if FE8_EXPANSION_MODERN_BUILD
+#define FE8_EXPANSION_MUZAIPIXEL_FALLBACK 1
+#else
 #define FE8_EXPANSION_MUZAIPIXEL_FALLBACK 0
+#endif
 #endif
 
 #ifndef FE8_ARCHIVAL_BUILD

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -240,7 +242,55 @@ class MuzaiPixelHostTests(unittest.TestCase):
             with self.assertRaisesRegex(MuzaiPixelError, "license byte_count or SHA-256"):
                 check_muzaipixel_assets(d4, targets=("cjk",))
 
-            # 5. Deterministic fresh generation on owned fixture root.
+            # 5. Tampered MuzaiGlyphCount (= 0u and = 99u) WITH refreshed header hash + byte_count fails closed!
+            for label, bad_count in (("zero_cnt", "0u"), ("over_cnt", "99u")):
+                dc = base / label
+                _copy_muzaipixel_fixture(dc)
+                hp = dc / "graphics/fonts/muzaipixel/cjk/muzaipixel_overrides.h"
+                htxt = re.sub(
+                    r"const u32 gLocalizedFontZhHansTalkMuzaiGlyphCount =\s*sizeof\(gLocalizedFontZhHansTalkMuzaiWidths\)\s*/ sizeof\(gLocalizedFontZhHansTalkMuzaiWidths\[0\]\);",
+                    f"const u32 gLocalizedFontZhHansTalkMuzaiGlyphCount = {bad_count};",
+                    hp.read_text(encoding="utf-8"),
+                )
+                hraw = htxt.encode("utf-8")
+                hp.write_bytes(hraw)
+                mp = dc / "graphics/fonts/muzaipixel/cjk/manifest.json"
+                mdoc = json.loads(mp.read_text(encoding="utf-8"))
+                mdoc["contract"]["header"]["byte_count"] = len(hraw)
+                mdoc["contract"]["header"]["sha256"] = sha256_bytes(hraw)
+                mp.write_bytes(json_bytes(mdoc))
+                with self.assertRaisesRegex(MuzaiPixelError, "MuzaiGlyphCount"):
+                    check_muzaipixel_assets(dc, targets=("cjk",))
+
+            # 6. Deleting Grado MuzaiPixel manifest fails build_grado_fonts.py check unconditionally.
+            dg = base / "missing_grado_manifest"
+            for rel_dir in (
+                "fonts/muzaipixel",
+                "fonts/cjk",
+                "graphics/fonts/muzaipixel",
+                "graphics/fonts/grado",
+                "graphics/fonts/cjk",
+                "examples/restoration-of-grado/fonts",
+                "examples/restoration-of-grado/text",
+            ):
+                shutil.copytree(ROOT / rel_dir, dg / rel_dir)
+            (dg / "graphics/fonts/muzaipixel/grado/manifest.json").unlink()
+            res_chk = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "examples/restoration-of-grado/fonts/build_grado_fonts.py"),
+                    "check",
+                    "--root",
+                    str(dg),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_chk.returncode, 0)
+            self.assertIn("missing MuzaiPixel manifest", res_chk.stderr)
+
+            # 7. Deterministic fresh generation on owned fixture root.
             d5 = base / "regen"
             _copy_muzaipixel_fixture(d5)
             kbitx_p = d5 / "synthetic.kbitx"
@@ -465,6 +515,104 @@ int main(void)
                 # Native FEHRR-backed 駅 (U+99C5) width (12 system / 11 talk) never changes.
                 self.assertEqual(metrics["localized"]["ja"]["system"][0x99C5], 12)
                 self.assertEqual(metrics["localized"]["ja"]["talk"][0x99C5], 11)
+
+            # Negative control: compiled ARM font object with MuzaiGlyphCount == 0 alongside non-empty arrays fails closed.
+            from scripts.localization.game_catalog.compiled_fonts import CompiledFontError, read_localized_widths
+
+            bad_c = tmp_root / "bad_muzai_font.c"
+            bad_c.write_text(
+                '#include "global.h"\n#include "localized_font.h"\n'
+                "const u8 gLocalizedFontJaTalkCodepoints[4] = {0xBD, 0x5F, 0x00, 0x00};\n"
+                "const u8 gLocalizedFontJaTalkWidths[1] = {8};\n"
+                "const u8 gLocalizedFontJaTalkBitmaps[64] = {0xAA};\n"
+                "const u32 gLocalizedFontJaTalkGlyphCount = 1u;\n"
+                "const u8 gLocalizedFontJaTalkMuzaiCodepoints[4] = {0xBD, 0x5F, 0x00, 0x00};\n"
+                "const u8 gLocalizedFontJaTalkMuzaiWidths[1] = {9};\n"
+                "const u8 gLocalizedFontJaTalkMuzaiBitmaps[64] = {0xBB};\n"
+                "const u32 gLocalizedFontJaTalkMuzaiGlyphCount = 0u;\n",
+                encoding="utf-8",
+            )
+            bad_o = tmp_root / "bad_muzai_font.o"
+            on_layout_o = tmp_root / "metrics-1/selected-font-layout.o"
+            comp_bad = subprocess.run(
+                [
+                    arm_cc, "-mthumb", "-mcpu=arm7tdmi", "-std=gnu11", "-O2",
+                    f"-I{ROOT / 'include'}", f"-I{ROOT}",
+                    "-DMODERN=1", "-DNONMATCHING=1",
+                    "-DFE8_EXPANSION_MODERN_BUILD=1",
+                    "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+                    "-DFE8_EXPANSION_MUZAIPIXEL_FALLBACK=1",
+                    "-c", str(bad_c), "-o", str(bad_o),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(comp_bad.returncode, 0, comp_bad.stdout + comp_bad.stderr)
+            with self.assertRaisesRegex(CompiledFontError, "MuzaiPixel font lengths differ"):
+                read_localized_widths(bad_o, "gLocalizedFontJaTalk", layout_object=on_layout_o)
+
+    def test_offline_width_and_grado_render_validators_track_muzaipixel_gate(self):
+        from scripts.localization.game_locales.ending_metrics import _cjk_widths
+
+        def load_mod(name: str, rel: str):
+            spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        adapter = load_mod("_grado_text_adapter_test", "examples/restoration-of-grado/text/adapter.py")
+        supports = load_mod("_grado_supports_test", "examples/restoration-of-grado/data/build_grado_supports.py")
+        m8_end = load_mod("_grado_m8_endings_test", "examples/restoration-of-grado/data/build_grado_m8_endings.py")
+        qualify = load_mod("_grado_m0b_qualify_test", "examples/restoration-of-grado/m0b/qualify_m0b.py")
+
+        old_env = os.environ.get("EXPANSION_MUZAIPIXEL_FALLBACK")
+        try:
+            os.environ["EXPANSION_MUZAIPIXEL_FALLBACK"] = "1"
+            _, sys_on = adapter._load_grado_system_font_metrics(ROOT)
+            _, talk_on = adapter._load_grado_talk_font_metrics(ROOT)
+            _, sup_on = supports._load_width_tables(ROOT)
+            _, m8_on = m8_end._load_width_tables(ROOT)
+            zh_cjk_on, prov_on = _cjk_widths(ROOT, "zh-Hans", style="talk")
+
+            os.environ["EXPANSION_MUZAIPIXEL_FALLBACK"] = "0"
+            _, sys_off = adapter._load_grado_system_font_metrics(ROOT)
+            _, talk_off = adapter._load_grado_talk_font_metrics(ROOT)
+            _, sup_off = supports._load_width_tables(ROOT)
+            _, m8_off = m8_end._load_width_tables(ROOT)
+            zh_cjk_off, prov_off = _cjk_widths(ROOT, "zh-Hans", style="talk")
+        finally:
+            if old_env is None:
+                os.environ.pop("EXPANSION_MUZAIPIXEL_FALLBACK", None)
+            else:
+                os.environ["EXPANSION_MUZAIPIXEL_FALLBACK"] = old_env
+
+        # U+7AD9 (站) in Grado ja.system: 9px with MuzaiPixel (=1) vs 11px with FEBuilder (=0).
+        self.assertEqual(sys_on["ja"][0x7AD9][0], 9)
+        self.assertEqual(sys_off["ja"][0x7AD9][0], 11)
+        # U+5FBD (徽) and U+9949 (饉) in Grado ja.talk: 9px with MuzaiPixel (=1) vs 8px with FEBuilder (=0).
+        for sc in (0x5FBD, 0x9949):
+            self.assertEqual(talk_on["ja"][sc][0], 9)
+            self.assertEqual(talk_off["ja"][sc][0], 8)
+            self.assertEqual(sup_on[("ja", "talk")][sc], 9)
+            self.assertEqual(sup_off[("ja", "talk")][sc], 8)
+            self.assertEqual(m8_on["ja"][sc], 9)
+            self.assertEqual(m8_off["ja"][sc], 8)
+        self.assertEqual(prov_on, prov_off)
+        self.assertEqual(zh_cjk_on[0xFF05], 8)
+        self.assertEqual(zh_cjk_off[0xFF05], 8)
+
+        # Native Grado render probe exercises C runtime widths under both =1 (9+9=18px) and =0 (10+11=21px).
+        payload = "徽饉".encode("utf-8") + b"\x00"
+        rec_19 = [{"locale": "ja", "surface": 2, "max_px": 19, "segment_id": "MZ-PROBE", "payload": payload}]
+        rec_21 = [{"locale": "ja", "surface": 2, "max_px": 21, "segment_id": "MZ-PROBE", "payload": payload}]
+        res_on = qualify.check_native_render_probe(ROOT, custom_records=rec_19, muzaipixel_fallback=True)
+        self.assertEqual(res_on["probed_records"], 1)
+        with self.assertRaises(qualify.M0bQualificationError):
+            qualify.check_native_render_probe(ROOT, custom_records=rec_19, muzaipixel_fallback=False)
+        res_off = qualify.check_native_render_probe(ROOT, custom_records=rec_21, muzaipixel_fallback=False)
+        self.assertEqual(res_off["probed_records"], 1)
 
 
 if __name__ == "__main__":

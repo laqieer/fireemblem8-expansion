@@ -1549,12 +1549,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"OK: refreshed {len(outs)} files from FEHRR: {summary}; total_aligned={m['rom_budget']['total_aligned_bytes']}B")
         else:
             m = check_grado_fonts(args.root)
-            if (args.root / "graphics/fonts/muzaipixel/grado/manifest.json").is_file():
-                from scripts.fonttools.muzaipixel import MuzaiPixelError, check_muzaipixel_assets
-                try:
-                    check_muzaipixel_assets(args.root, targets=("grado",))
-                except MuzaiPixelError as exc:
-                    raise CjkFontError(str(exc)) from exc
+            from scripts.fonttools.muzaipixel import MuzaiPixelError, check_muzaipixel_assets
+            try:
+                check_muzaipixel_assets(args.root, targets=("grado",))
+            except MuzaiPixelError as exc:
+                raise CjkFontError(str(exc)) from exc
             summary = ", ".join(
                 f"{k}={v['glyph_count']}(fehrr={v['source_priority']['fehrr_glyph_count']},fb={v['source_priority']['febuilder_fallback_glyph_count']})"
                 for k, v in sorted(m["assets"].items())

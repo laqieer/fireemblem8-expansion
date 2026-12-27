@@ -228,25 +228,33 @@ def read_localized_widths(
         muzai_enabled = struct.unpack("<I", flag_bytes)[0]
     if muzai_enabled:
         m_count_sym = font.optional_symbol(stem + "MuzaiGlyphCount")
-        if m_count_sym is not None:
+        m_cp_sym = font.optional_symbol(stem + "MuzaiCodepoints")
+        m_w_sym = font.optional_symbol(stem + "MuzaiWidths")
+        m_bm_sym = font.optional_symbol(stem + "MuzaiBitmaps")
+        muzai_syms = (m_count_sym, m_cp_sym, m_w_sym, m_bm_sym)
+        if any(sym is not None for sym in muzai_syms):
+            if not all(sym is not None for sym in muzai_syms):
+                raise CompiledFontError(
+                    f"{font_object}: incomplete MuzaiPixel symbol set for {stem}"
+                )
             m_count_data = font.symbol_bytes(m_count_sym)
             if len(m_count_data) != 4:
                 raise CompiledFontError(
                     f"{font_object}: invalid compiled MuzaiPixel glyph count for {stem}"
                 )
             m_count = struct.unpack("<I", m_count_data)[0]
+            m_codepoints = font.symbol_bytes(m_cp_sym)
+            m_widths = font.symbol_bytes(m_w_sym)
+            m_bitmaps = font.symbol_bytes(m_bm_sym)
+            if (
+                len(m_codepoints) != m_count * scalar_size
+                or len(m_widths) != m_count * width_size
+                or len(m_bitmaps) != m_count * bitmap_stride
+            ):
+                raise CompiledFontError(
+                    f"{font_object}: compiled MuzaiPixel font lengths differ for {stem}"
+                )
             if m_count > 0:
-                m_codepoints = font.symbol_bytes(font.symbol(stem + "MuzaiCodepoints"))
-                m_widths = font.symbol_bytes(font.symbol(stem + "MuzaiWidths"))
-                m_bitmaps = font.symbol_bytes(font.symbol(stem + "MuzaiBitmaps"))
-                if (
-                    len(m_codepoints) != m_count * scalar_size
-                    or len(m_widths) != m_count * width_size
-                    or len(m_bitmaps) != m_count * bitmap_stride
-                ):
-                    raise CompiledFontError(
-                        f"{font_object}: compiled MuzaiPixel font lengths differ for {stem}"
-                    )
                 m_scalars = struct.unpack("<" + "I" * m_count, m_codepoints)
                 if (
                     m_scalars != tuple(sorted(set(m_scalars)))

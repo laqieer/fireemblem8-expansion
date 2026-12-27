@@ -9,6 +9,8 @@ from .builder import (
     build_muzaipixel_packs,
     check_muzaipixel_assets,
     decode_kbitx_bytes,
+    default_muzaipixel_fallback_enabled,
+    load_muzaipixel_override_blobs,
     render_muzaipixel_tile,
     write_muzaipixel_packs,
 )
@@ -22,6 +24,8 @@ __all__ = [
     "build_muzaipixel_packs",
     "check_muzaipixel_assets",
     "decode_kbitx_bytes",
+    "default_muzaipixel_fallback_enabled",
+    "load_muzaipixel_override_blobs",
     "render_muzaipixel_tile",
     "write_muzaipixel_packs",
 ]
