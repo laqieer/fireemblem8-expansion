@@ -1522,6 +1522,17 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
             self.adapter.validate_grado_bindings(ok_gold_bound, repo_root=ROOT)
 
+            # Positive control (r5066961325): fitting [Yes] choice on an already-open bubble passes.
+            ok_yes_choice = Path(td_s) / "ok_yes_choice"
+            shutil.copytree(text_dir, ok_yes_choice)
+            sample_yes = "[OpenMidLeft][LoadFace][FID_Active]Ready?[NL][Yes][X]"
+            for loc in ("en", "ja", "zh-Hans"):
+                cp = ok_yes_choice / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_yes
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_yes_choice, repo_root=ROOT)
+
             for ctrl_slug, ctrl_tok in (
                 ("normal_print", "[NormalPrint]"),
                 ("fast_print_0x13", "[FastPrint0x13]"),
@@ -1611,6 +1622,15 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "nonmax_gold_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint]MMMM[A][X]"),
             "nonmax_gold_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13]MMMM[A][X]"),
             "nonmax_gold_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast]MMMM[A][X]"),
+            "clearface_width_mismatch_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMM[A][NormalPrint][ClearFace][LoadFace][FID_Active][NormalPrint]MMMMMMM[A][X]"),
+            "clearface_width_mismatch_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMM[A][FastPrint0x13][ClearFace][LoadFace][FID_Active][FastPrint0x13]MMMMMMM[A][X]"),
+            "clearface_width_mismatch_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active]MMMMMMM[A][CloseSpeechFast][ClearFace][LoadFace][FID_Active][CloseSpeechFast]MMMMMMM[A][X]"),
+            "choice_retains_narrow_tact_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][NormalPrint][Yes][X]"),
+            "choice_retains_narrow_tact_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint0x13][Yes][X]"),
+            "choice_retains_narrow_tact_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][CloseSpeechFast][Yes][X]"),
+            "choice_retains_open_narrow_gold_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint][Yes][X]"),
+            "choice_retains_open_narrow_gold_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13][Yes][X]"),
+            "choice_retains_open_narrow_gold_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast][Yes][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():
@@ -1621,9 +1641,14 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 doc = json.loads(cp.read_text(encoding="utf-8"))
                 doc["strings"]["SCN-CH01-VISIT-HOUSE"] = bad_text
                 cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                expected_re = (
+                    r"choice labels exceeds 40px open bubble inner width"
+                    if case_name.startswith("choice_retains_open_narrow_gold_")
+                    else r"map talk-bubble width .*exceeds.*208px"
+                )
                 with self.assertRaisesRegex(
                     self.adapter.GradoNarrativeError,
-                    r"map talk-bubble width .* exceeds .*208px",
+                    expected_re,
                     msg=case_name,
                 ):
                     self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
