@@ -229,19 +229,30 @@ void GradoCh09_RecordClear(void)
 }
 
 /* Note: StartEventFromInfo sets AREA trigger flag EVFLAG_TMP(22) BEFORE calling this
- * script, so eligibility checks persistent chapter flag GRADO_FLAG_CH09_DEPOT instead. */
+ * script, so eligibility checks persistent chapter flag GRADO_FLAG_CH09_DEPOT instead.
+ * Reject non-blue, slain-blue, null-pCharacterData, and Phantom actions so the Restore
+ * staff cannot be lost; re-arm EVFLAG_TMP(22) immediately on Blue-phase rejection while
+ * preserving turn-start reset for non-blue actions. */
 static void GradoCh09_CanActiveBlueRetakeDepot(void)
 {
     u16 done = 0;
-    if (gActiveUnit != NULL
+    bool alreadyDone = (GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &done)
+                        == GRADO_STATE_VALUE_VALID && done != 0);
+
+    if (gPlaySt.faction == FACTION_BLUE
+        && gActiveUnit != NULL
+        && gActiveUnit->pCharacterData != NULL
         && UNIT_FACTION(gActiveUnit) == FACTION_BLUE
-        && !(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &done)
-             == GRADO_STATE_VALUE_VALID && done != 0))
+        && (gActiveUnit->state & US_DEAD) == 0
+        && !(gActiveUnit->pClassData != NULL && gActiveUnit->pClassData->number == CLASS_PHANTOM)
+        && !alreadyDone)
     {
         gEventSlots[EVT_SLOT_C] = 1;
     }
     else
     {
+        if (gPlaySt.faction == FACTION_BLUE && !alreadyDone)
+            ClearFlag(EVFLAG_TMP(22));
         gEventSlots[EVT_SLOT_C] = 0;
     }
 }
@@ -334,7 +345,7 @@ static CONST_DATA EventListScr sGradoCh09LocationEvents[] = {
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh09MiscEvents[] = {
-    AREA(EVFLAG_TMP(22), EventScr_GradoCh09_RetakeDepot, 8, 2, 8, 2)
+    AREA(EVFLAG_TMP(22), EventScr_GradoCh09_RetakeDepot, 7, 1, 11, 2)
     DefeatAll(EventScr_GradoCh09_Ending)
     CauseGameOverIfLordDies
     END_MAIN

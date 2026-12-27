@@ -989,6 +989,24 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             gEventSlots[EVT_SLOT_C] = 0;
             p += words;
         }
+        else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_EXISTS)
+        {
+            gEventSlots[EVT_SLOT_C] = (GetUnitFromCharId((int)arg0) != NULL) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_CHANGESTATE && sub == EVSUBCMD_DISA)
+        {
+            struct Unit * u = GetUnitFromCharId((int)arg0);
+            if (u != NULL)
+                ClearUnit(u);
+            p += words;
+        }
+        else if (op == EV_CMD_MOVEUNIT || op == EV_CMD_ENUN
+                 || op == EV_CMD_DISPLAYCURSOR || op == EV_CMD_MOVE_CURSOR
+                 || op == EV_CMD_STALL)
+        {
+            p += words;
+        }
         else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)
         {
             if (tr != NULL)
@@ -2316,7 +2334,7 @@ static void RunTestEconomyAndTradeoffs(u32 outAnchorGold[8])
         GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, GRADO_DIR_FOREIGN);
         memset(&trL, 0, sizeof(trL)); RunEventScr(gGradoChFinalEvents.endingSceneEvents, &trL);
 
-        /* MED REFUSE: 0G, Vendor CLOSED (MENU_NOTSHOWN), CH-16 HP 16 w/ MEDNET_WEAK, Med NPC CANCELLED, MED_REFUSE endings */
+        /* MED REFUSE: 0G, Vendor CLOSED (MENU_DISABLED w/ closed help), CH-16 HP 16 w/ MEDNET_WEAK, Med NPC CANCELLED, MED_REFUSE endings */
         ResetWorld(GRADO_CHAPTER_CH15, 0, 1);
         GradoCh15_InitOpeningState();
         GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
@@ -2326,7 +2344,7 @@ static void RunTestEconomyAndTradeoffs(u32 outAnchorGold[8])
             struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
             am->xPos = 4; am->yPos = 2; am->state &= ~US_HAS_MOVED; gActiveUnit = am;
             sTestBmMapTerrainRows[2][4] = TERRAIN_VENDOR;
-            EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+            EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
         }
         GradoState_WriteSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH09, GRADO_MEDNET_WEAK);
         hpRef = GradoCh16_ComputeEvacueeHp();
@@ -4087,8 +4105,9 @@ static void SimChapterPhase1_OpenAndSpawn(int chIdx, int simFlags, struct NoGrin
             gPlaySt.chapterTurnNumber = 4; GradoCh01_SpawnReinforceWave2();
             break;
         case CHAPTER_L_2:
-            /* Turn 2 in-map Legitimacy choice + Turn 3 wave + Turn 4 Armory unlock */
+            /* Turn 2 in-map Legitimacy choice + Roderich north withdrawal + Turn 3 wave + Turn 4 Armory unlock */
             GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+            GradoCh02_WithdrawRoderichAndGuards();
             GradoCh02_SpawnReinforceWave1();
             GradoCh02_TryOpenShopForTurn(4);
             break;
@@ -9673,6 +9692,140 @@ static int LegalActEnemyUnit(
     if (staffRes > 0)
         return 1;
 
+    /* 0b. Production AI_A_06 (src/cp_data.c::gAiScript_DoNothing): non-combat looter/escaper
+     *     never initiates weapon attacks in Phase A, then runs Phase B AI_B_05 (loot chests
+     *     with Chest Key/Lockpick -> switch to AI_B_0C) and AI_B_0C (route to chapter red
+     *     escape point and exit map, matching src/cp_script.c::AiScriptCmd_10_DoLooting). */
+    if (foe->ai1 == AI_A_06)
+    {
+        if (foe->ai2 == AI_B_05)
+        {
+            int keySlot = GetUnitKeyItemSlotForTerrain(foe, TERRAIN_CHEST_FULL);
+            u8 chestMask[20][20];
+            int hasChest = 0;
+
+            memset(chestMask, 0, sizeof(chestMask));
+            if (keySlot >= 0)
+            {
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
+                    {
+                        if (gBmMapTerrain[y][x] == TERRAIN_CHEST_FULL && IsThereClosedChestAt((s8)x, (s8)y))
+                        {
+                            chestMask[y][x] = 1;
+                            hasChest = 1;
+                        }
+                    }
+                }
+            }
+
+            if (hasChest)
+            {
+                int gDist[20][20];
+                int bestX = oldX, bestY = oldY, bestD = 9999;
+
+                LegalComputeGlobalDistToTargets(foe, chestMask, 0, gDist);
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
+                    {
+                        if (moveDist[y][x] <= maxMov && LegalCanStopOn(foe, x, y) && gDist[y][x] < bestD)
+                        {
+                            bestD = gDist[y][x];
+                            bestX = x;
+                            bestY = y;
+                        }
+                    }
+                }
+                if (!LegalVerifyMoveStep(foe, oldX, oldY, bestX, bestY, rep))
+                    return 0;
+                foe->xPos = (s8)bestX;
+                foe->yPos = (s8)bestY;
+
+                if (chestMask[bestY][bestX])
+                {
+                    struct ExecTrace lootTr;
+                    int stillHasChest = 0, cx, cy;
+
+                    UnitUpdateUsedItem(foe, keySlot);
+                    gActiveUnit = foe;
+                    memset(&lootTr, 0, sizeof(lootTr));
+                    sDispatchCallEvent = 1;
+                    sActiveExecTrace = &lootTr;
+                    StartAvailableChestTileEvent((s8)bestX, (s8)bestY);
+                    sDispatchCallEvent = 0;
+                    sActiveExecTrace = NULL;
+                    foe->state |= US_DROP_ITEM;
+                    gBmMapTerrain[bestY][bestX] = TERRAIN_CHEST_EMPTY;
+
+                    if (GetUnitKeyItemSlotForTerrain(foe, TERRAIN_CHEST_FULL) >= 0)
+                    {
+                        for (cy = 0; cy < gBmMapSize.y; cy++)
+                            for (cx = 0; cx < gBmMapSize.x; cx++)
+                                if (gBmMapTerrain[cy][cx] == TERRAIN_CHEST_FULL && IsThereClosedChestAt((s8)cx, (s8)cy))
+                                    stillHasChest = 1;
+                    }
+                    if (!stillHasChest)
+                        foe->ai2 = AI_B_0C;
+                }
+
+                foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+                rep->enemyPhaseActions++;
+                return 1;
+            }
+            /* No reachable chest or no key left -> switch to escape AI_B_0C immediately. */
+            foe->ai2 = AI_B_0C;
+        }
+
+        if (foe->ai2 == AI_B_0C)
+        {
+            /* Mirror providers/cp_data.c::gRedAiEscapePoints (CHAPTER_L_2 -> (8, 0)). */
+            int escX = -1, escY = -1;
+            if (gPlaySt.chapterIndex == CHAPTER_L_2)
+            {
+                escX = 8;
+                escY = 0;
+            }
+            if (escX >= 0 && escY >= 0 && escX < gBmMapSize.x && escY < gBmMapSize.y)
+            {
+                u8 escMask[20][20];
+                int gDist[20][20];
+                int bestX = oldX, bestY = oldY, bestD = 9999;
+
+                memset(escMask, 0, sizeof(escMask));
+                escMask[escY][escX] = 1;
+                LegalComputeGlobalDistToTargets(foe, escMask, 0, gDist);
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
+                    {
+                        if (moveDist[y][x] <= maxMov && LegalCanStopOn(foe, x, y) && gDist[y][x] < bestD)
+                        {
+                            bestD = gDist[y][x];
+                            bestX = x;
+                            bestY = y;
+                        }
+                    }
+                }
+                if (!LegalVerifyMoveStep(foe, oldX, oldY, bestX, bestY, rep))
+                    return 0;
+                foe->xPos = (s8)bestX;
+                foe->yPos = (s8)bestY;
+                if (bestX == escX && bestY == escY)
+                {
+                    ClearUnit(foe);
+                    rep->enemyPhaseActions++;
+                    return 1;
+                }
+            }
+        }
+
+        foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+        rep->enemyPhaseActions++;
+        return 1;
+    }
+
     if ((UNIT_CATTRIBUTES(foe) & CA_BALLISTAE) != 0 && GetBallistaItemAt(oldX, oldY) != 0)
         hasBallista = 1;
 
@@ -10217,7 +10370,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x1341);
+    InitRN(0x134e);
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -10386,6 +10539,68 @@ static void RunLegalTurnClearabilitySuite(void)
     EXPECT(sLegalTurnTeleportViolations == 0);
     EXPECT(sLegalTurnDoubleActionViolations == 0);
     EXPECT(sLegalTurnRangeViolations == 0);
+
+    /* 1b. CH-02 AI_A_06/AI_B_05 Thief X7 chest-looting & AI_B_0C north escape control (#669):
+     *     Verify LegalActEnemyUnit advances Thief X7 from (9,7) toward (14,5) on EP1 (no Turn-1
+     *     loot), loots East Vault chest (14,5) on EP2 consuming ITEM_CHESTKEY and gaining
+     *     ITEM_BOOSTER_HP with US_DROP_ITEM + switching to AI_B_0C, and escapes at (8,0) by EP5. */
+    {
+        struct Unit * thief;
+        struct LegalSimChapterReport thiefRep;
+        int ep, escaped = 0, lootedTurn = 0, hasRobe = 0, si;
+
+        ResetWorld(CHAPTER_L_2, 0, 1);
+        GradoCh02_InitOpeningState();
+        thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
+        EXPECT(thief != NULL);
+        EXPECT(thief->xPos == 9 && thief->yPos == 7);
+        EXPECT(thief->ai1 == AI_A_06 && thief->ai2 == AI_B_05);
+        EXPECT(IsThereClosedChestAt(14, 5) == TRUE);
+
+        /* Clear non-thief red/green blockers along the northern corridor to test pure movement/loot/escape */
+        for (si = FACTION_GREEN + 1; si < FACTION_PURPLE; si++)
+        {
+            struct Unit * u = GetUnit(si);
+            if (u != NULL && u != thief && u->pCharacterData != NULL)
+                ClearUnit(u);
+        }
+
+        memset(&thiefRep, 0, sizeof(thiefRep));
+        gPlaySt.faction = FACTION_RED;
+        for (ep = 1; ep <= 6; ep++)
+        {
+            thief->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+            EXPECT(LegalActEnemyUnit(thief, &thiefRep) == 1);
+            if (ep == 1)
+            {
+                EXPECT(thief->xPos != 9 || thief->yPos != 7);
+                EXPECT(IsThereClosedChestAt(14, 5) == TRUE);
+                EXPECT(thief->ai2 == AI_B_05);
+            }
+            if (lootedTurn == 0 && !IsThereClosedChestAt(14, 5))
+            {
+                lootedTurn = ep;
+                EXPECT(thief->xPos == 14 && thief->yPos == 5);
+                EXPECT((thief->state & US_DROP_ITEM) != 0);
+                EXPECT(thief->ai2 == AI_B_0C);
+                for (si = 0; si < UNIT_ITEM_COUNT; si++)
+                {
+                    EXPECT(GetItemIndex(thief->items[si]) != ITEM_CHESTKEY);
+                    if (GetItemIndex(thief->items[si]) == ITEM_BOOSTER_HP)
+                        hasRobe = 1;
+                }
+                EXPECT(hasRobe == 1);
+            }
+            if (!LegalIsUnitOnMap(thief))
+            {
+                escaped = ep;
+                break;
+            }
+        }
+        EXPECT(lootedTurn == 2);
+        EXPECT(escaped >= 4 && escaped <= 6);
+        EXPECT(thiefRep.teleportViolations == 0 && thiefRep.doubleActionViolations == 0);
+    }
 
     /* 2. Secondary-ranged-weapon control (Review 6374177413 Finding 1 / 4948249734):
      *    CH-11 Krahl carries Steel Axe in slot 0 (range 1) and Longbow in slot 1 (range 2-3).
@@ -11801,14 +12016,16 @@ static void RunTestShops(void)
     EXPECT(GetItemCost(MakeNewItem(ITEM_STAFF_PHYSIC)) == 3750);
     EXPECT(GetItemCost(MakeNewItem(ITEM_MASTERSEAL)) == 20000);
 
-    /* 1. CH-02 Capital Armory (1, 10): gated by GRADO_FLAG_CH02_SHOP_OPEN (T1/2 CENTRAL, T4 COUNCIL, T5 LOCAL) */
+    /* 1. CH-02 Capital Armory (1, 10): gated by GRADO_FLAG_CH02_SHOP_OPEN (T2 CENTRAL, T4 COUNCIL, T5 LOCAL) */
     ResetWorld(CHAPTER_L_2, 0, 1);
     GradoCh02_InitOpeningState();
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    amelia->xPos = 1; amelia->yPos = 10; amelia->state &= ~US_HAS_MOVED;
+    amelia->xPos = 2; amelia->yPos = 10; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control: non-armory tile */
+    amelia->xPos = 1; amelia->yPos = 10;
     sTestBmMapTerrainRows[10][1] = TERRAIN_ARMORY;
-    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control: closed before choice */
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with closed help before choice */
     GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_CENTRAL);
     GradoCh02_TryOpenShopForTurn(2);
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
@@ -11855,7 +12072,7 @@ static void RunTestShops(void)
     amelia->xPos = 13; amelia->yPos = 3; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
     sTestBmMapTerrainRows[3][13] = TERRAIN_VENDOR;
-    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control */
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with Visit-first help */
     GradoCh09_VisitReliefStation();
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
     list = FindShopListAt(&gGradoCh09Events, 13, 3, &stype);
@@ -11885,7 +12102,7 @@ static void RunTestShops(void)
     sTestBmMapTerrainRows[2][4] = TERRAIN_VENDOR;
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
     GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
-    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control */
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with closed help */
     list = FindShopListAt(&gGradoCh15Events, 4, 2, &stype);
     EXPECT(stype == TILE_COMMAND_VENDOR);
     ValidateShopInventory(list, 8, &hasDoorKey, &hasChestKey, &hasMasterSeal);

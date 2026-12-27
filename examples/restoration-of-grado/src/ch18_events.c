@@ -426,10 +426,47 @@ LABEL(0x2)
     EVBIT_T(7) ENDA
 };
 
+static void GradoCh18_ShouldLundFailEscape(void)
+{
+    u16 cur = GRADO_LUND_UNSET, elwin = 0;
+    struct Unit * lund;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (CheckFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE))
+        return;
+    if (GradoState_ReadSymbol(GRADO_STATE_LUND, GRADO_CHAPTER_CH18, &cur) == GRADO_STATE_VALUE_VALID
+        && cur != GRADO_LUND_UNSET)
+        return;
+    lund = GetUnitFromCharId(GRADO_CHAR_LUND);
+    if (lund == NULL || (lund->state & US_DEAD))
+        return;
+    if (!GradoCh18_IsElwinAliveFromCh14()
+        || GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwin) != GRADO_STATE_VALUE_VALID
+        || elwin == 0)
+        return;
+
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+static void GradoCh18_CommitLundFailedEscape(void)
+{
+    SetFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE);
+    GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
+}
+
 CONST_DATA EventScr EventScr_GradoCh18_LundTurnEscape[] = {
-    ASMC(GradoCh18_LundTurnHook)
+    ASMC(GradoCh18_ShouldLundFailEscape)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CHECK_EXISTS(GRADO_CHAR_LUND)
+    BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_LUND)
+    CUMO_CHAR(GRADO_CHAR_LUND)
+    STAL(30)
+    CURE
+LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_LUND_ABANDONED) TEXTEND REMA
+    ASMC(GradoCh18_CommitLundFailedEscape)
+    DISA(GRADO_CHAR_LUND)
 LABEL(0x1)
     EVBIT_T(7) ENDA
 };

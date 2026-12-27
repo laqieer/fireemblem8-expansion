@@ -572,8 +572,21 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             fn(NULL);
             p += words;
         }
-        else if (op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_FADE || op == EV_CMD_SETTEXTTYPE)
+        else if (op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_FADE || op == EV_CMD_SETTEXTTYPE
+                 || op == EV_CMD_CAMERACONTROL || op == EV_CMD_DISPLAYCURSOR || op == EV_CMD_STALL)
         {
+            p += words;
+        }
+        else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_EXISTS)
+        {
+            gEventSlots[EVT_SLOT_C] = (GetUnitFromCharId((int)arg0) != NULL) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_CHANGESTATE && sub == EVSUBCMD_DISA)
+        {
+            struct Unit * u = GetUnitFromCharId((int)arg0);
+            if (u != NULL)
+                ClearUnit(u);
             p += words;
         }
         else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)

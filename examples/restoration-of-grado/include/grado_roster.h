@@ -370,6 +370,7 @@ void GradoCh02_SpawnReinforceWave1(void);
 void GradoCh02_SpawnReinforceWave2(int turnNumber);
 void GradoCh02_CheckIngridStatus(void);
 int GradoCh02_IsShopOpen(void);
+int GradoCh02_GetClosedArmoryHelpMsgId(void);
 int GradoCh02_IsDuesselActive(void);
 int GradoCh02_IsIngridAlive(void);
 

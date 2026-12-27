@@ -50,10 +50,11 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="grado-m1-badmap-") as tmp:
             tmp_root = Path(tmp)
             (tmp_root / "include").symlink_to(ROOT / "include")
-            # Expose ONLY committed TileConfiguration5.S and CH00.mar/json (no generated .bin outputs).
+            # Expose ONLY committed TileConfiguration5.S (vanilla + grado) and CH00.mar/json (no generated .bin outputs).
             gmap = tmp_root / "graphics/map"
             gmap.mkdir(parents=True)
             (gmap / "TileConfiguration5.S").symlink_to(ROOT / "graphics/map/TileConfiguration5.S")
+            (gmap / "grado").symlink_to(ROOT / "graphics/map/grado")
             (gmap / "layout").symlink_to(ROOT / "graphics/map/layout")
             (tmp_root / "examples/restoration-of-grado/assets").mkdir(parents=True)
             (tmp_root / "examples/restoration-of-grado/assets/maps").symlink_to(

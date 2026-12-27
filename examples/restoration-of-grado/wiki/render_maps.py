@@ -216,7 +216,8 @@ class ChapterMapRenderer:
     def _get_tiles(self, obj_sym: str, anim_sym: str | None) -> np.ndarray:
         key = (obj_sym, anim_sym)
         if key not in self._tile_cache:
-            obj_png = self.map_dir / f"{obj_sym}.png"
+            grado_png = self.map_dir / "grado" / f"{obj_sym}.png"
+            obj_png = grado_png if grado_png.is_file() else (self.map_dir / f"{obj_sym}.png")
             anim_png = (self.map_dir / f"{anim_sym}_frame_0.png") if anim_sym else None
             self._tile_cache[key] = _load_object_tiles(obj_png, anim_png)
         return self._tile_cache[key]
@@ -228,7 +229,9 @@ class ChapterMapRenderer:
 
     def _get_metatiles(self, tc_sym: str) -> list[tuple[int, int, int, int]]:
         if tc_sym not in self._tc_cache:
-            self._tc_cache[tc_sym] = _load_metatiles(self.map_dir / f"{tc_sym}.S")
+            grado_tc = self.map_dir / "grado" / f"{tc_sym}.S"
+            tc_path = grado_tc if grado_tc.is_file() else (self.map_dir / f"{tc_sym}.S")
+            self._tc_cache[tc_sym] = _load_metatiles(tc_path)
         return self._tc_cache[tc_sym]
 
     def render_chapter_image(self, ch: data_loader.ChapterData) -> Image.Image:
