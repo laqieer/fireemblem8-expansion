@@ -2485,7 +2485,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                                     esc_t = _min_turns(base_terrs, str(u["class"]), vx, vy, ex, ey)
                                     if esc_t is not None and (best_esc is None or esc_t < best_esc[0]):
                                         best_esc = (esc_t, (ex, ey))
-                                if best_esc is not None:
+                                if best_esc is None:
+                                    errs.append(
+                                        f"{ch_key}{vtag} {arr_name} chest thief {u['char']}@({u['x']},{u['y']}) "
+                                        f"has no reachable escape route from chest ({vx},{vy}) to registered exits {esc_pts}"
+                                    )
+                                else:
                                     escape_turn = enemy_turn + best_esc[0]
                                     ex, ey = best_esc[1]
                                     p_esc_turns = [
@@ -2499,6 +2504,15 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                                             f"escapes at ({ex},{ey}) on Turn {escape_turn} before any player "
                                             f"(min={min(valid_pe) if valid_pe else None})"
                                         )
+                                # Also require at least one starting player to be able to reach the chest itself.
+                                p_chest_turns = [
+                                    _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)
+                                    for p in init_players
+                                ]
+                                if not any(t is not None for t in p_chest_turns):
+                                    errs.append(
+                                        f"{ch_key}{vtag} {arr_name} chest ({vx},{vy}) is unreachable by every starting player"
+                                    )
                         else:
                             player_turns = [
                                 _min_turns(base_terrs, str(p["class"]), int(p["x"]), int(p["y"]), vx, vy)

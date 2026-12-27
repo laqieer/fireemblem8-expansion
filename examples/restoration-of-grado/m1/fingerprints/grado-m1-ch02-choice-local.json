@@ -102,17 +102,17 @@
         {
           "address": "gUnitArrayRed+0x1B8",
           "size": 1,
-          "value": "0x00"
+          "value": "0x0d"
         },
         {
           "address": "gUnitArrayRed+0x200",
           "size": 1,
-          "value": "0x00"
+          "value": "0x06"
         },
         {
           "address": "gUnitArrayRed+0x248",
           "size": 1,
-          "value": "0x00"
+          "value": "0x06"
         },
         {
           "address": "gUnitArrayRed+0x290",
@@ -148,12 +148,12 @@
         {
           "address": "gBmSt+0x14",
           "size": 2,
-          "value": "0x0004"
+          "value": "0x000d"
         },
         {
           "address": "gBmSt+0x16",
           "size": 2,
-          "value": "0x0007"
+          "value": "0x0002"
         },
         {
           "address": "gPlaySt+0x08",
@@ -289,12 +289,12 @@
         {
           "address": "gBmSt+0x14",
           "size": 2,
-          "value": "0x0004"
+          "value": "0x000d"
         },
         {
           "address": "gBmSt+0x16",
           "size": 2,
-          "value": "0x0007"
+          "value": "0x0002"
         },
         {
           "address": "gPlaySt+0x08",
@@ -430,12 +430,12 @@
         {
           "address": "gBmSt+0x14",
           "size": 2,
-          "value": "0x0004"
+          "value": "0x000d"
         },
         {
           "address": "gBmSt+0x16",
           "size": 2,
-          "value": "0x0007"
+          "value": "0x0002"
         },
         {
           "address": "gPlaySt+0x08",

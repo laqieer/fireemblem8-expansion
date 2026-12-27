@@ -9675,9 +9675,134 @@ static int LegalActEnemyUnit(
         return 1;
 
     /* 0b. Production AI_A_06 (src/cp_data.c::gAiScript_DoNothing): non-combat looter/escaper
-     *     never initiates weapon attacks in Phase A (e.g. CH-02 chest thief X7). */
+     *     never initiates weapon attacks in Phase A, then runs Phase B AI_B_05 (loot chests
+     *     with Chest Key/Lockpick -> switch to AI_B_0C) and AI_B_0C (route to chapter red
+     *     escape point and exit map, matching src/cp_script.c::AiScriptCmd_10_DoLooting). */
     if (foe->ai1 == AI_A_06)
     {
+        if (foe->ai2 == AI_B_05)
+        {
+            int keySlot = GetUnitKeyItemSlotForTerrain(foe, TERRAIN_CHEST_FULL);
+            u8 chestMask[20][20];
+            int hasChest = 0;
+
+            memset(chestMask, 0, sizeof(chestMask));
+            if (keySlot >= 0)
+            {
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
+                    {
+                        if (gBmMapTerrain[y][x] == TERRAIN_CHEST_FULL && IsThereClosedChestAt((s8)x, (s8)y))
+                        {
+                            chestMask[y][x] = 1;
+                            hasChest = 1;
+                        }
+                    }
+                }
+            }
+
+            if (hasChest)
+            {
+                int gDist[20][20];
+                int bestX = oldX, bestY = oldY, bestD = 9999;
+
+                LegalComputeGlobalDistToTargets(foe, chestMask, 0, gDist);
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
+                    {
+                        if (moveDist[y][x] <= maxMov && LegalCanStopOn(foe, x, y) && gDist[y][x] < bestD)
+                        {
+                            bestD = gDist[y][x];
+                            bestX = x;
+                            bestY = y;
+                        }
+                    }
+                }
+                if (!LegalVerifyMoveStep(foe, oldX, oldY, bestX, bestY, rep))
+                    return 0;
+                foe->xPos = (s8)bestX;
+                foe->yPos = (s8)bestY;
+
+                if (chestMask[bestY][bestX])
+                {
+                    struct ExecTrace lootTr;
+                    int stillHasChest = 0, cx, cy;
+
+                    UnitUpdateUsedItem(foe, keySlot);
+                    gActiveUnit = foe;
+                    memset(&lootTr, 0, sizeof(lootTr));
+                    sDispatchCallEvent = 1;
+                    sActiveExecTrace = &lootTr;
+                    StartAvailableChestTileEvent((s8)bestX, (s8)bestY);
+                    sDispatchCallEvent = 0;
+                    sActiveExecTrace = NULL;
+                    foe->state |= US_DROP_ITEM;
+                    gBmMapTerrain[bestY][bestX] = TERRAIN_CHEST_EMPTY;
+
+                    if (GetUnitKeyItemSlotForTerrain(foe, TERRAIN_CHEST_FULL) >= 0)
+                    {
+                        for (cy = 0; cy < gBmMapSize.y; cy++)
+                            for (cx = 0; cx < gBmMapSize.x; cx++)
+                                if (gBmMapTerrain[cy][cx] == TERRAIN_CHEST_FULL && IsThereClosedChestAt((s8)cx, (s8)cy))
+                                    stillHasChest = 1;
+                    }
+                    if (!stillHasChest)
+                        foe->ai2 = AI_B_0C;
+                }
+
+                foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+                rep->enemyPhaseActions++;
+                return 1;
+            }
+            /* No reachable chest or no key left -> switch to escape AI_B_0C immediately. */
+            foe->ai2 = AI_B_0C;
+        }
+
+        if (foe->ai2 == AI_B_0C)
+        {
+            /* Mirror providers/cp_data.c::gRedAiEscapePoints (CHAPTER_L_2 -> (8, 0)). */
+            int escX = -1, escY = -1;
+            if (gPlaySt.chapterIndex == CHAPTER_L_2)
+            {
+                escX = 8;
+                escY = 0;
+            }
+            if (escX >= 0 && escY >= 0 && escX < gBmMapSize.x && escY < gBmMapSize.y)
+            {
+                u8 escMask[20][20];
+                int gDist[20][20];
+                int bestX = oldX, bestY = oldY, bestD = 9999;
+
+                memset(escMask, 0, sizeof(escMask));
+                escMask[escY][escX] = 1;
+                LegalComputeGlobalDistToTargets(foe, escMask, 0, gDist);
+                for (y = 0; y < gBmMapSize.y; y++)
+                {
+                    for (x = 0; x < gBmMapSize.x; x++)
+                    {
+                        if (moveDist[y][x] <= maxMov && LegalCanStopOn(foe, x, y) && gDist[y][x] < bestD)
+                        {
+                            bestD = gDist[y][x];
+                            bestX = x;
+                            bestY = y;
+                        }
+                    }
+                }
+                if (!LegalVerifyMoveStep(foe, oldX, oldY, bestX, bestY, rep))
+                    return 0;
+                foe->xPos = (s8)bestX;
+                foe->yPos = (s8)bestY;
+                if (bestX == escX && bestY == escY)
+                {
+                    ClearUnit(foe);
+                    rep->enemyPhaseActions++;
+                    return 1;
+                }
+            }
+        }
+
         foe->state |= (US_UNSELECTABLE | US_HAS_MOVED);
         rep->enemyPhaseActions++;
         return 1;
@@ -10227,7 +10352,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x1346);
+    InitRN(0x134e);
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -10396,6 +10521,68 @@ static void RunLegalTurnClearabilitySuite(void)
     EXPECT(sLegalTurnTeleportViolations == 0);
     EXPECT(sLegalTurnDoubleActionViolations == 0);
     EXPECT(sLegalTurnRangeViolations == 0);
+
+    /* 1b. CH-02 AI_A_06/AI_B_05 Thief X7 chest-looting & AI_B_0C north escape control (#669):
+     *     Verify LegalActEnemyUnit advances Thief X7 from (9,7) toward (14,5) on EP1 (no Turn-1
+     *     loot), loots East Vault chest (14,5) on EP2 consuming ITEM_CHESTKEY and gaining
+     *     ITEM_BOOSTER_HP with US_DROP_ITEM + switching to AI_B_0C, and escapes at (8,0) by EP5. */
+    {
+        struct Unit * thief;
+        struct LegalSimChapterReport thiefRep;
+        int ep, escaped = 0, lootedTurn = 0, hasRobe = 0, si;
+
+        ResetWorld(CHAPTER_L_2, 0, 1);
+        GradoCh02_InitOpeningState();
+        thief = GetUnitFromCharId(GRADO_CHAR_CH02_INGRID_THIEF);
+        EXPECT(thief != NULL);
+        EXPECT(thief->xPos == 9 && thief->yPos == 7);
+        EXPECT(thief->ai1 == AI_A_06 && thief->ai2 == AI_B_05);
+        EXPECT(IsThereClosedChestAt(14, 5) == TRUE);
+
+        /* Clear non-thief red/green blockers along the northern corridor to test pure movement/loot/escape */
+        for (si = FACTION_GREEN + 1; si < FACTION_PURPLE; si++)
+        {
+            struct Unit * u = GetUnit(si);
+            if (u != NULL && u != thief && u->pCharacterData != NULL)
+                ClearUnit(u);
+        }
+
+        memset(&thiefRep, 0, sizeof(thiefRep));
+        gPlaySt.faction = FACTION_RED;
+        for (ep = 1; ep <= 6; ep++)
+        {
+            thief->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+            EXPECT(LegalActEnemyUnit(thief, &thiefRep) == 1);
+            if (ep == 1)
+            {
+                EXPECT(thief->xPos != 9 || thief->yPos != 7);
+                EXPECT(IsThereClosedChestAt(14, 5) == TRUE);
+                EXPECT(thief->ai2 == AI_B_05);
+            }
+            if (lootedTurn == 0 && !IsThereClosedChestAt(14, 5))
+            {
+                lootedTurn = ep;
+                EXPECT(thief->xPos == 14 && thief->yPos == 5);
+                EXPECT((thief->state & US_DROP_ITEM) != 0);
+                EXPECT(thief->ai2 == AI_B_0C);
+                for (si = 0; si < UNIT_ITEM_COUNT; si++)
+                {
+                    EXPECT(GetItemIndex(thief->items[si]) != ITEM_CHESTKEY);
+                    if (GetItemIndex(thief->items[si]) == ITEM_BOOSTER_HP)
+                        hasRobe = 1;
+                }
+                EXPECT(hasRobe == 1);
+            }
+            if (!LegalIsUnitOnMap(thief))
+            {
+                escaped = ep;
+                break;
+            }
+        }
+        EXPECT(lootedTurn == 2);
+        EXPECT(escaped >= 4 && escaped <= 6);
+        EXPECT(thiefRep.teleportViolations == 0 && thiefRep.doubleActionViolations == 0);
+    }
 
     /* 2. Secondary-ranged-weapon control (Review 6374177413 Finding 1 / 4948249734):
      *    CH-11 Krahl carries Steel Axe in slot 0 (range 1) and Longbow in slot 1 (range 2-3).

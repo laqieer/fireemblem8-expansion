@@ -1623,6 +1623,16 @@ static int sTestLastCamCount = 0;
 static int sTestLastCumoCount = 0;
 static int sTestLastMoveCount = 0;
 static int sTestLastDisaCount = 0;
+struct TestRecordedMove {
+    u16 selector;
+    u8 resolvedCharId;
+    u8 srcX;
+    u8 srcY;
+    u8 dstX;
+    u8 dstY;
+};
+static struct TestRecordedMove sTestLastMoves[8];
+static u16 sTestLastDisaChars[8];
 
 static void TestGiveItemToUnitOrConvoy(struct Unit * target, u16 item)
 {
@@ -1885,6 +1895,54 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
 
         if (cmd == EV_CMD_MOVEUNIT)
         {
+            u32 params = (stride >= 2) ? scr[pc + 1] : 0u;
+            u16 sel = (u16)(params & 0xFFFFu);
+            u8 dstX = (u8)((params >> 16) & 0xFFu);
+            u8 dstY = (u8)((params >> 24) & 0xFFu);
+            struct Unit * moved = NULL;
+            u8 srcX = 0xFFu, srcY = 0xFFu, cid = 0u;
+
+            if (sel == (u16)CHAR_EVT_POSITION_AT_SLOTB)
+            {
+                int sx = (int)(gEventSlots[EVT_SLOT_B] & 0xFFFFu);
+                int sy = (int)((gEventSlots[EVT_SLOT_B] >> 16) & 0xFFFFu);
+                int ui;
+                srcX = (u8)sx;
+                srcY = (u8)sy;
+                for (ui = 1; ui < 0xC0; ui++)
+                {
+                    struct Unit * cand = GetUnit(ui);
+                    if (UNIT_IS_VALID(cand) && !(cand->state & US_DEAD) && cand->xPos == sx && cand->yPos == sy)
+                    {
+                        moved = cand;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                moved = GetUnitFromCharId(sel);
+                if (moved != NULL)
+                {
+                    srcX = (u8)moved->xPos;
+                    srcY = (u8)moved->yPos;
+                }
+            }
+            if (moved != NULL)
+            {
+                cid = moved->pCharacterData->number;
+                moved->xPos = (s8)dstX;
+                moved->yPos = (s8)dstY;
+            }
+            if (sTestLastMoveCount < 8)
+            {
+                sTestLastMoves[sTestLastMoveCount].selector = sel;
+                sTestLastMoves[sTestLastMoveCount].resolvedCharId = cid;
+                sTestLastMoves[sTestLastMoveCount].srcX = srcX;
+                sTestLastMoves[sTestLastMoveCount].srcY = srcY;
+                sTestLastMoves[sTestLastMoveCount].dstX = dstX;
+                sTestLastMoves[sTestLastMoveCount].dstY = dstY;
+            }
             sTestLastMoveCount++;
             pc += stride;
             continue;
@@ -1895,6 +1953,8 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
             struct Unit * u = GetUnitFromCharId(arg0);
             if (u != NULL)
                 ClearUnit(u);
+            if (sTestLastDisaCount < 8)
+                sTestLastDisaChars[sTestLastDisaCount] = arg0;
             sTestLastDisaCount++;
             pc += stride;
             continue;
@@ -3243,7 +3303,23 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(sTestLastCamCount >= 4);
         EXPECT(sTestLastCumoCount >= 3);
         EXPECT(sTestLastMoveCount == 3);
+        /* Verify exact decoded northward withdrawal MOVE units & northern staircase destinations! */
+        EXPECT(sTestLastMoves[0].selector == (u16)CHAR_EVT_POSITION_AT_SLOTB
+               && sTestLastMoves[0].resolvedCharId == GRADO_CHAR_CH02_RODERICH_GUARD
+               && sTestLastMoves[0].srcX == 12 && sTestLastMoves[0].srcY == 2
+               && sTestLastMoves[0].dstX == 8 && sTestLastMoves[0].dstY == 0);
+        EXPECT(sTestLastMoves[1].selector == GRADO_CHAR_RODERICH
+               && sTestLastMoves[1].resolvedCharId == GRADO_CHAR_RODERICH
+               && sTestLastMoves[1].srcX == 13 && sTestLastMoves[1].srcY == 2
+               && sTestLastMoves[1].dstX == 9 && sTestLastMoves[1].dstY == 0);
+        EXPECT(sTestLastMoves[2].selector == (u16)CHAR_EVT_POSITION_AT_SLOTB
+               && sTestLastMoves[2].resolvedCharId == GRADO_CHAR_CH02_RODERICH_GUARD
+               && sTestLastMoves[2].srcX == 14 && sTestLastMoves[2].srcY == 2
+               && sTestLastMoves[2].dstX == 10 && sTestLastMoves[2].dstY == 0);
         EXPECT(sTestLastDisaCount == 3);
+        EXPECT(sTestLastDisaChars[0] == GRADO_CHAR_RODERICH
+               && sTestLastDisaChars[1] == GRADO_CHAR_CH02_RODERICH_GUARD
+               && sTestLastDisaChars[2] == GRADO_CHAR_CH02_RODERICH_GUARD);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL);
         EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH02_RODERICH_GUARD) == 0);
         EXPECT(msgs[n - 2] == GRADO_MSG_UI_NOTICE_CH02_ARMORY_OPEN);

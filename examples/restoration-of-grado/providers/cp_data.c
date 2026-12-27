@@ -9,8 +9,8 @@
 #undef gGreenAiEscapePoints
 
 /* CH-02 northern grand staircase exit (8,0) for AI_B_05/AI_B_0C red chest thief.
- * 13 tiles from East Vault chest (14,5) -> Turn 1 EP loots, Turn 2 EP reaches (11,4),
- * Turn 3 EP reaches (8,1), Turn 4 EP escapes north with the Angelic Robe if unstopped. */
+ * From (9,7), Turn 1 EP dashes to (13,5), Turn 2 EP loots East Vault chest (14,5),
+ * Turn 3 EP reaches (11,4), Turn 4 EP reaches (9,0), Turn 5 EP escapes north at (8,0). */
 static const struct AiEscapePt sGradoCh02RedEscapePts[] = {
     { 8, 0, FACING_UP },
     { 0xFF, 0, 0 },
