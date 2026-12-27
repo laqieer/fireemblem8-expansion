@@ -1339,87 +1339,104 @@ def _check_payload_controls(
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: talk font metrics unavailable for {_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px map bubble width check"
             )
-        # Mirror src/scene.c::GetStrTalkLenUtf8 faithfully:
-        # - [A] (0x03) adds +12px; [Yes]/[No]/[BuySell]/[ShopContinue] (0x18..0x1B) add +128px.
-        # - [Open*] (0x08..0x0F) and [Move*] (0x80 0x0A..0x11) update active_slot WITHOUT
-        #   resetting cur_px; a new bubble begins only when a visible scalar renders while
-        #   active_slot != speaking_slot, or after [CloseSpeechSlow] (0x15) / [ClearFace] (0x11)
-        #   on the speaking slot.
-        # - activeWidth = 2 + (max_px + 7) // 8 must stay <= 28 tiles (max_px <= 208px)
-        #   so PutTalkBubble keeps x in [1, 29 - width] and WIN0H in [16, 224].
+        # Run a literal 1:1 translation of src/scene.c::GetStrTalkLenUtf8 at every
+        # runtime TalkPrepNextChar bubble-open boundary (initial text, after
+        # [CloseSpeechSlow]/[ClearFace], and at the first rendered token after any
+        # speaker change) so overlapping scans across [Open*]/[Move*] + [Yes..ShopContinue]/
+        # [G]/[Tact] are bounded identically to the GBA engine.
         loc_cjk = talk_cjk_metrics.get(locale, {})
         max_gold_px, max_tact_px = _compute_talk_substitution_bounds(
             locale=locale,
             ascii_metrics=talk_ascii_metrics,
             loc_cjk=loc_cjk,
         )
-        cur_px = 0
-        max_px = 0
-        cur_active_slot: int | None = None
-        cur_speaking_slot: int | None = None
-        bubble_open = False
 
-        def _flush_map_line() -> None:
-            nonlocal cur_px, max_px
-            if cur_px > max_px:
-                max_px = cur_px
-            cur_px = 0
+        def _get_str_talk_len_utf8(
+            start_idx: int,
+            init_active: int | None,
+            init_speaking: int | None,
+        ) -> int:
+            speak_face = init_speaking
+            active_face = init_active
+            is_open = False
+            cur_len = 0
+            max_len = 24
+            for t in tokens[start_idx:]:
+                if t.kind == "end":
+                    return max(max_len, cur_len)
+                if t.kind == "control" and t.control is not None:
+                    c = t.control
+                    if c == 0x15:  # CHFE_L_CloseSpeechSlow
+                        return max(max_len, cur_len)
+                    if c in (0x01, 0x02):  # CHFE_L_NL, CHFE_L_2NL
+                        if cur_len > max_len:
+                            max_len = cur_len
+                        cur_len = 0
+                    elif c == 0x03:  # CHFE_L_A
+                        cur_len += 12
+                    elif 0x08 <= c <= 0x0F:  # CHFE_L_OpenFarLeft..OpenFarFarRight
+                        active_face = c - 0x08
+                    elif c == 0x11:  # CHFE_L_ClearFace
+                        if active_face == speak_face:
+                            return max(max_len, cur_len)
+                    elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
+                        if not is_open:
+                            return max(max_len, cur_len)
+                    elif c in (0x18, 0x19, 0x1A, 0x1B):  # Yes/No/BuySell/ShopContinue
+                        cur_len += 128
+                    continue
+                if t.kind == "extended" and t.scalar is not None:
+                    ext = t.scalar
+                    if 0x0A <= ext <= 0x11:  # MoveFarLeft..MoveFarFarRight
+                        active_face = ext - 0x0A
+                    elif ext == 0x05:  # [G]
+                        cur_len += max_gold_px
+                    elif ext == 0x20:  # [Tact]
+                        cur_len += max_tact_px
+                    continue
+                if t.kind == "scalar" and t.scalar is not None and t.scalar >= 0x20:
+                    if active_face != speak_face and active_face is not None:
+                        if not is_open:
+                            is_open = True
+                            speak_face = active_face
+                        else:
+                            return max(max_len, cur_len)
+                    w, _ = _talk_scalar_advance_and_ink(
+                        t.scalar,
+                        locale=locale,
+                        seg_id=seg_id,
+                        ascii_metrics=talk_ascii_metrics,
+                        loc_cjk=loc_cjk,
+                    )
+                    cur_len += w
+            return max(max_len, cur_len)
 
-        def _apply_speaker_transition() -> None:
-            nonlocal bubble_open, cur_speaking_slot
-            if cur_active_slot is not None and cur_active_slot != cur_speaking_slot:
-                if not bubble_open:
-                    bubble_open = True
-                    cur_speaking_slot = cur_active_slot
-                else:
-                    _flush_map_line()
-                    cur_speaking_slot = cur_active_slot
-
-        for tok in tokens:
+        max_px = _get_str_talk_len_utf8(0, None, None)
+        rt_active: int | None = None
+        rt_speaking: int | None = None
+        for idx, tok in enumerate(tokens):
             if tok.kind == "control" and tok.control is not None:
                 c = tok.control
-                if c in (0x01, 0x02):  # [NL], [NL2]
-                    _flush_map_line()
-                elif c == 0x03:  # [A]
-                    cur_px += 12
-                elif 0x08 <= c <= 0x0F:  # [OpenFarLeft]..[OpenFarFarRight]
-                    cur_active_slot = c - 0x08
-                elif c == 0x11:  # [ClearFace]
-                    if cur_active_slot == cur_speaking_slot:
-                        _flush_map_line()
-                        bubble_open = False
-                        cur_speaking_slot = None
-                elif c in (0x12, 0x13, 0x14):  # [NormalPrint], [FastPrint], [CloseSpeechFast]
-                    if not bubble_open:
-                        _flush_map_line()
-                elif c == 0x15:  # [CloseSpeechSlow]
-                    _flush_map_line()
-                    bubble_open = False
-                    cur_speaking_slot = None
-                elif c in (0x18, 0x19, 0x1A, 0x1B):  # [Yes], [No], [BuySell], [ShopContinue]
-                    _apply_speaker_transition()
-                    cur_px += 128
+                if 0x08 <= c <= 0x0F:
+                    rt_active = c - 0x08
+                elif c == 0x15 or (c == 0x11 and rt_active == rt_speaking):
+                    rt_speaking = None
+                elif c in (0x18, 0x19, 0x1A, 0x1B):
+                    if rt_active != rt_speaking or rt_speaking is None:
+                        max_px = max(max_px, _get_str_talk_len_utf8(idx, rt_active, rt_speaking))
+                        rt_speaking = rt_active
             elif tok.kind == "extended" and tok.scalar is not None:
                 ext = tok.scalar
-                if 0x0A <= ext <= 0x11:  # [MoveFarLeft]..[MoveFarFarRight]
-                    cur_active_slot = ext - 0x0A
-                elif ext == 0x05:  # [G]
-                    _apply_speaker_transition()
-                    cur_px += max_gold_px
-                elif ext == 0x20:  # [Tact]
-                    _apply_speaker_transition()
-                    cur_px += max_tact_px
+                if 0x0A <= ext <= 0x11:
+                    rt_active = ext - 0x0A
+                elif ext in (0x05, 0x20):
+                    if rt_active != rt_speaking or rt_speaking is None:
+                        max_px = max(max_px, _get_str_talk_len_utf8(idx, rt_active, rt_speaking))
+                        rt_speaking = rt_active
             elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
-                _apply_speaker_transition()
-                w, _ = _talk_scalar_advance_and_ink(
-                    tok.scalar,
-                    locale=locale,
-                    seg_id=seg_id,
-                    ascii_metrics=talk_ascii_metrics,
-                    loc_cjk=loc_cjk,
-                )
-                cur_px += w
-        _flush_map_line()
+                if rt_active != rt_speaking or rt_speaking is None:
+                    max_px = max(max_px, _get_str_talk_len_utf8(idx, rt_active, rt_speaking))
+                    rt_speaking = rt_active
         bubble_tiles = 2 + (max_px + 7) // 8
         if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
             raise GradoNarrativeError(
