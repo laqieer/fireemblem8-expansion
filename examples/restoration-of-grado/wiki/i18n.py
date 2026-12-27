@@ -1198,11 +1198,11 @@ ENDINGS_GUIDE_EXTRA: dict[str, str] = {
 
 | 前置抉择 / 结局条件 | 终章即时战场变化 |
 | --- | --- |
-| 第10章选择 **封存审判记录（`TRUTH = SEALED`）** | 地图 `(5, 5)` 额外生成敌方 **蛇发女妖 Lv13（暗影射）** |
-| 第11章选择 **优先保障帝都（`RATION = CAPITAL`）** | 地图 `(14, 5)` 额外生成敌方 **死灵骑士 Lv13（银枪）** |
-| 第15章选择 **古拉德自留研究资料（`RAUSTEN-DATA = RETAIN`）** | 地图 `(10, 4)` 额外生成敌方 **魔眼怪 Lv15（红莲之眼）** |
-| 第18章 **直接击杀罗德里希（`RODERICH = KILLED`）** | 地图 `(14, 9)` 额外生成敌方 **圣骑士 Lv14（投枪）** |
-| 第15章选择 **拒绝罗斯顿医疗监督（`RAUSTEN-MED = REFUSE`）** | **取消**我方 `(7, 11)` 友军罗斯顿医疗司祭（治愈之杖 + 复原之杖）增援！ |
+| 第10章选择 **封存审判记录（`TRUTH = SEALED`）** | 地图 `{witness_coord}` 额外生成敌方 **蛇发女妖 Lv13（暗影射）** |
+| 第11章选择 **优先保障帝都（`RATION = CAPITAL`）** | 地图 `{abandon_coord}` 额外生成敌方 **死灵骑士 Lv13（银枪）** |
+| 第15章选择 **古拉德自留研究资料（`RAUSTEN-DATA = RETAIN`）** | 地图 `{data_coord}` 额外生成敌方 **魔眼怪 Lv15（红莲之眼）** |
+| 第18章 **直接击杀罗德里希（`RODERICH = KILLED`）** | 地图 `{martyr_coord}` 额外生成敌方 **圣骑士 Lv14（投枪）** |
+| 第15章选择 **拒绝罗斯顿医疗监督（`RAUSTEN-MED = REFUSE`）** | **取消**我方 `{med_npc_coord}` 友军罗斯顿医疗司祭（治愈之杖 + 复原之杖）增援！ |
 
 ## 4 大平行国家结局与人物结局规则
 
@@ -1235,11 +1235,11 @@ There is **no hidden morality meter** and **no single "True Ending."** Instead, 
 
 | Prior Campaign Flag | Exact Ch.Final Battlefield Consequence |
 | --- | --- |
-| Ch.10 **Seal Records (`TRUTH = SEALED`)** | Spawns an extra **Lv.13 Gorgon (Shadowshot)** at `(5, 5)` |
-| Ch.11 **Feed Capital (`RATION = CAPITAL`)** | Spawns an extra **Lv.13 Wight (Silver Lance)** at `(14, 5)` |
-| Ch.15 **Retain Research (`RAUSTEN-DATA = RETAIN`)** | Spawns an extra **Lv.15 Mogall (Crimson Eye)** at `(10, 4)` |
-| Ch.18 **Roderich Killed (`RODERICH = KILLED`)** | Spawns an extra **Lv.14 Paladin (Spear)** at `(14, 9)` |
-| Ch.15 **Refuse Medical Aid (`RAUSTEN-MED = REFUSE`)** | **Cancels** the allied Rausten Medical Bishop (Physic + Restore) at `(7, 11)`! |
+| Ch.10 **Seal Records (`TRUTH = SEALED`)** | Spawns an extra **Lv.13 Gorgon (Shadowshot)** at `{witness_coord}` |
+| Ch.11 **Feed Capital (`RATION = CAPITAL`)** | Spawns an extra **Lv.13 Wight (Silver Lance)** at `{abandon_coord}` |
+| Ch.15 **Retain Research (`RAUSTEN-DATA = RETAIN`)** | Spawns an extra **Lv.15 Mogall (Crimson Eye)** at `{data_coord}` |
+| Ch.18 **Roderich Killed (`RODERICH = KILLED`)** | Spawns an extra **Lv.14 Paladin (Spear)** at `{martyr_coord}` |
+| Ch.15 **Refuse Medical Aid (`RAUSTEN-MED = REFUSE`)** | **Cancels** the allied Rausten Medical Bishop (Physic + Restore) at `{med_npc_coord}`! |
 
 ## The 4 Parallel National Endings & Character Epilogues
 
@@ -1272,11 +1272,11 @@ There is **no hidden morality meter** and **no single "True Ending."** Instead, 
 
 | 過去の選択・結果 | 終章マップへの直接変化 |
 | --- | --- |
-| 第10章 **記録を封印（`TRUTH = SEALED`）** | `(5, 5)` に敵 **ゴーゴン Lv13（シャドウショット）** が追加出現 |
-| 第11章 **帝都を優先（`RATION = CAPITAL`）** | `(14, 5)` に敵 **ワイト Lv13（ぎんの槍）** が追加出現 |
-| 第15章 **研究資料をグラドで保持（`RAUSTEN-DATA = RETAIN`）** | `(10, 4)` に敵 **ビグル Lv15（クリムゾンアイ）** が追加出現 |
-| 第18章 **ローデリヒを討伐（`RODERICH = KILLED`）** | `(14, 9)` に敵 **パラディン Lv14（スレンドスピア）** が追加出現 |
-| 第15章 **医療監督を拒否（`RAUSTEN-MED = REFUSE`）** | `(7, 11)` の友軍ロストン医療司祭（リブロー＋レスト）の参戦が**取り消される**！ |
+| 第10章 **記録を封印（`TRUTH = SEALED`）** | `{witness_coord}` に敵 **ゴーゴン Lv13（シャドウショット）** が追加出現 |
+| 第11章 **帝都を優先（`RATION = CAPITAL`）** | `{abandon_coord}` に敵 **ワイト Lv13（ぎんの槍）** が追加出現 |
+| 第15章 **研究資料をグラドで保持（`RAUSTEN-DATA = RETAIN`）** | `{data_coord}` に敵 **ビグル Lv15（クリムゾンアイ）** が追加出現 |
+| 第18章 **ローデリヒを討伐（`RODERICH = KILLED`）** | `{martyr_coord}` に敵 **パラディン Lv14（スレンドスピア）** が追加出現 |
+| 第15章 **医療監督を拒否（`RAUSTEN-MED = REFUSE`）** | `{med_npc_coord}` の友軍ロストン医療司祭（リブロー＋レスト）の参戦が**取り消される**！ |
 
 ## 4大国家エンディングと個人・ペア後日談の仕組み
 

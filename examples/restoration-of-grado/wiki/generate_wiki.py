@@ -1233,18 +1233,41 @@ def render_mechanics(g: data_loader.GradoGameData, locale: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _chfinal_consequence_coords(g: data_loader.GradoGameData) -> dict[str, str]:
+    ch_final = g.chapters_by_key["CHFINAL"]
+    waves_by_name = {w.array_name: w.units for w in ch_final.reinforcement_waves}
+
+    def _first_coord(arr_name: str) -> str:
+        units = waves_by_name.get(arr_name)
+        if not units:
+            raise ValueError(f"CHFINAL missing reinforcement wave {arr_name}")
+        return f"({units[0].x}, {units[0].y})"
+
+    med_npcs = [u for u in ch_final.npc_units if u.char_index == "GRADO_CHAR_CHFINAL_MED_NPC"]
+    if not med_npcs:
+        raise ValueError("CHFINAL missing GRADO_CHAR_CHFINAL_MED_NPC")
+    return {
+        "witness_coord": _first_coord("sGradoChFinalWitnessWave"),
+        "abandon_coord": _first_coord("sGradoChFinalAbandonWave"),
+        "data_coord": _first_coord("sGradoChFinalDataNode"),
+        "martyr_coord": _first_coord("sGradoChFinalMartyrWave"),
+        "med_npc_coord": f"({med_npcs[0].x}, {med_npcs[0].y})",
+    }
+
+
 def render_choices_endings(g: data_loader.GradoGameData, locale: str) -> str:
     u = i18n.UI[locale]
     sec_choices = {"zh-Hans": "1. 全 10 项重大政治与战略抉择总表", "en": "1. All 10 Major Strategic & Political Choices", "ja": "1. 全10種の重大政策・戦略選択一覧"}[locale]
     sec_nat = {"zh-Hans": "2. 4 大平行国家结局导览（`SCN-ENDING-*`）", "en": "2. The 4 Parallel National Endings (`SCN-ENDING-*`)", "ja": "2. 4大国家エンディング概要（`SCN-ENDING-*`）"}[locale]
     sec_var = {"zh-Hans": "3. 条件触发双人结局与个人结局差分索引", "en": "3. State-Dependent Paired & Solo Ending Variants", "ja": "3. 条件分岐ペアED・個人ED差分リスト"}[locale]
+    chfinal_coords = _chfinal_consequence_coords(g)
 
     lines = [
         f"# {u['page_choices']}",
         "",
         f"{lang_switcher(locale, 'Choices-Endings')} · [{u['back_to_portal']}]({page_name(locale)})",
         "",
-        i18n.ENDINGS_GUIDE_EXTRA[locale].strip(),
+        i18n.ENDINGS_GUIDE_EXTRA[locale].format(**chfinal_coords).strip(),
         "",
         f"## {sec_choices}",
         "",
@@ -1739,6 +1762,15 @@ def validate_pages(
                 errors.append(f"{ch_fn}: missing Area Events table")
             if ch.reinforcement_waves and f"### {u_loc['tbl_reinf_tables']}" not in ch_body:
                 errors.append(f"{ch_fn}: missing detailed Reinforcement unit tables")
+
+        choices_fn = f"{page_name(loc, 'Choices-Endings')}.md"
+        choices_body = pages.get(choices_fn)
+        if choices_body is not None:
+            for key_name, coord in _chfinal_consequence_coords(g).items():
+                if f"`{coord}`" not in choices_body:
+                    errors.append(
+                        f"{choices_fn}: missing live CHFINAL {key_name} coordinate `{coord}`"
+                    )
 
     # 5. Cross-locale leakage guard: English pages must not leak CJK outside the language switcher
     #    (and the two literal language-option names on EN Play-Guide); Japanese pages must not leak

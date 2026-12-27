@@ -649,6 +649,22 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             ch16_md = self.pages[f"Restoration-of-Grado-{slug}-Ch16.md"]
             self.assertIn("(16, 8)", ch16_md)
 
+            # Choices-Endings CH-FINAL consequence coordinates match live chfinal_events.c spawns
+            choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
+            for coord in ("(4, 2)", "(14, 5)", "(10, 4)", "(15, 5)", "(7, 11)"):
+                self.assertIn(f"`{coord}`", choices_md)
+            for stale_coord in ("(5, 5)", "(14, 9)"):
+                self.assertNotIn(f"`{stale_coord}`", choices_md)
+
+            # Spot-check #648 repositioned chapter enemy coordinates emit directly from ch*_events.c
+            self.assertIn("(11, 2)", self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"])
+            self.assertIn("(15, 1)", self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"])
+            self.assertIn("(13, 3)", self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"])
+            self.assertIn("(14, 7)", self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"])
+            self.assertIn("(4, 4)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
+            self.assertIn("(4, 2)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
+            self.assertIn("(15, 5)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
+
     def test_negative_controls_fail_loudly(self) -> None:
         # 1. Broken internal wiki links AND broken same-page / cross-page fragment links
         mut_link = dict(self.pages)
@@ -690,6 +706,14 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             mut_leak[target_fn] += "\n| `开场` | leaked |\n"
             errs = generate_wiki.validate_pages(mut_leak, self.game)
             self.assertTrue(any("unexpected CJK text" in e for e in errs), f"Expected leakage error on {target_fn}")
+
+        # 3b. Stale CH-FINAL consequence coordinate in Choices-Endings must fail loudly
+        mut_stale = dict(self.pages)
+        mut_stale["Restoration-of-Grado-EN-Choices-Endings.md"] = mut_stale[
+            "Restoration-of-Grado-EN-Choices-Endings.md"
+        ].replace("`(4, 2)`", "`(5, 5)`")
+        errs = generate_wiki.validate_pages(mut_stale, self.game)
+        self.assertTrue(any("witness_coord" in e and "`(4, 2)`" in e for e in errs), errs)
 
         # 5. Unexpected / missing map or portrait image link fails validation
         mut_img = dict(self.pages)
