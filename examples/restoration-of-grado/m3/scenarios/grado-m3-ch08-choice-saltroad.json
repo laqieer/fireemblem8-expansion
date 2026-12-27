@@ -111,141 +111,169 @@
     },
     {
       "start": 1987,
-      "end": 2220,
+      "end": 2340,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2260,
-      "end": 2265,
+      "start": 2380,
+      "end": 2385,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 2310,
-      "end": 2315,
+      "start": 2430,
+      "end": 2435,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2450,
-      "end": 2455,
+      "start": 2570,
+      "end": 2575,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2590,
-      "end": 2595,
+      "start": 2710,
+      "end": 2715,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2730,
-      "end": 2779,
+      "start": 2860,
+      "end": 2865,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2780,
-      "end": 2786,
+      "start": 2940,
+      "end": 2989,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2990,
+      "end": 2996,
       "keys": [
         "A",
         "START"
       ]
     },
     {
-      "start": 2787,
-      "end": 2860,
+      "start": 2997,
+      "end": 3070,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 2900,
-      "end": 2905,
+      "start": 3110,
+      "end": 3115,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 3020,
-      "end": 3025,
+      "start": 3230,
+      "end": 3235,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 3060,
-      "end": 3065,
+      "start": 3270,
+      "end": 3275,
       "keys": [
         "DOWN"
       ]
     },
     {
-      "start": 3100,
-      "end": 3105,
+      "start": 3310,
+      "end": 3315,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3240,
-      "end": 3245,
+      "start": 3450,
+      "end": 3455,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3380,
-      "end": 3385,
+      "start": 3590,
+      "end": 3595,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3520,
-      "end": 3525,
+      "start": 3730,
+      "end": 3735,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3660,
-      "end": 3665,
+      "start": 3840,
+      "end": 3845,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 3800,
-      "end": 3805,
+      "start": 4040,
+      "end": 4045,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4200,
+      "end": 4205,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 3940,
-      "end": 3945,
+      "start": 4340,
+      "end": 4345,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 4080,
-      "end": 4085,
+      "start": 4480,
+      "end": 4485,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 4220,
-      "end": 4225,
+      "start": 4620,
+      "end": 4625,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4760,
+      "end": 4765,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 4900,
+      "end": 4905,
       "keys": [
         "A"
       ]
@@ -317,7 +345,7 @@
     },
     {
       "name": "ch08_held_a_start_no_commit",
-      "frame": 2210,
+      "frame": 2330,
       "framebuffer": true,
       "probes": [
         {
@@ -380,7 +408,7 @@
     },
     {
       "name": "ch08_b_blocked_on_choice",
-      "frame": 2290,
+      "frame": 2410,
       "framebuffer": true,
       "probes": [
         {
@@ -443,7 +471,7 @@
     },
     {
       "name": "ch08_pending_held_a_confirm_no_commit",
-      "frame": 2850,
+      "frame": 3060,
       "framebuffer": true,
       "probes": [
         {
@@ -506,7 +534,7 @@
     },
     {
       "name": "ch08_after_b_cancel_back",
-      "frame": 2980,
+      "frame": 3190,
       "framebuffer": true,
       "probes": [
         {
@@ -569,7 +597,7 @@
     },
     {
       "name": "ch08_pending_autonomy",
-      "frame": 3180,
+      "frame": 3390,
       "framebuffer": true,
       "probes": [
         {
@@ -632,7 +660,7 @@
     },
     {
       "name": "ch08_confirmed_autonomy_to_ch09",
-      "frame": 4420,
+      "frame": 5150,
       "framebuffer": true,
       "probes": [
         {

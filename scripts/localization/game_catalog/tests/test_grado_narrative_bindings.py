@@ -2659,7 +2659,7 @@ static int find_blue_char(struct mCore *c, uint32_t unit_blue, uint8_t char_id) 
 }
 
 int main(int argc, char **argv) {
-    if (argc < 18) return 2;
+    if (argc < 21) return 2;
     const char *rom_path = argv[1];
     uint32_t proc_array = strtoul(argv[2], NULL, 0);
     uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
@@ -2667,17 +2667,20 @@ int main(int argc, char **argv) {
     uint32_t player_phase_scr = strtoul(argv[5], NULL, 0);
     uint32_t talk_scr = strtoul(argv[6], NULL, 0);
     uint32_t box_scr = strtoul(argv[7], NULL, 0);
-    uint32_t wait_input_scr = strtoul(argv[8], NULL, 0);
-    uint32_t popup_scr = strtoul(argv[9], NULL, 0);
-    uint32_t popup_got_gold = strtoul(argv[10], NULL, 0);
-    uint32_t popup_got_item = strtoul(argv[11], NULL, 0);
-    uint32_t gPopupNumber = strtoul(argv[12], NULL, 0);
-    uint32_t gPopupItem = strtoul(argv[13], NULL, 0);
-    uint32_t unit_blue = strtoul(argv[14], NULL, 0);
-    uint32_t unit_red = strtoul(argv[15], NULL, 0);
-    uint32_t bm_map_unit = strtoul(argv[16], NULL, 0);
-    uint32_t gFaces = strtoul(argv[17], NULL, 0);
-    int locale_downs = (argc >= 19) ? atoi(argv[18]) : 0;
+    uint32_t box_draw_scr = strtoul(argv[8], NULL, 0);
+    uint32_t wait_input_scr = strtoul(argv[9], NULL, 0);
+    uint32_t popup_scr = strtoul(argv[10], NULL, 0);
+    uint32_t popup_got_gold = strtoul(argv[11], NULL, 0);
+    uint32_t popup_got_item = strtoul(argv[12], NULL, 0);
+    uint32_t gPopupNumber = strtoul(argv[13], NULL, 0);
+    uint32_t gPopupItem = strtoul(argv[14], NULL, 0);
+    uint32_t unit_blue = strtoul(argv[15], NULL, 0);
+    uint32_t unit_red = strtoul(argv[16], NULL, 0);
+    uint32_t bm_map_unit = strtoul(argv[17], NULL, 0);
+    uint32_t gFaces = strtoul(argv[18], NULL, 0);
+    uint32_t cur_locale_addr = strtoul(argv[19], NULL, 0);
+    uint32_t cur_locale_valid_addr = strtoul(argv[20], NULL, 0);
+    int locale_downs = (argc >= 22) ? atoi(argv[21]) : 0;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom_path);
@@ -2776,9 +2779,11 @@ int main(int argc, char **argv) {
     }
     step(core, 0, 20);
 
-    /* Set FASTEST / INSTANT text speed in config (gPlaySt.config.textSpeed = 3 -> bits 3..4 of gPlaySt+0x40)! */
-    wr8(core, gPlaySt + 0x40u, (rd8(core, gPlaySt + 0x40u) & ~0x18u) | 0x18u);
-    uint8_t text_speed_cfg = (rd8(core, gPlaySt + 0x40u) >> 3) & 3u;
+    /* Set FASTEST / INSTANT text speed in config (PlaySt_OptionBits.textSpeed is bits 5..6 of gPlaySt+0x40). */
+    wr8(core, gPlaySt + 0x40u, (rd8(core, gPlaySt + 0x40u) & ~0x60u) | 0x60u);
+    uint8_t text_speed_cfg = (rd8(core, gPlaySt + 0x40u) >> 5) & 3u;
+    uint8_t rom_locale_id = rd8(core, cur_locale_addr);
+    uint8_t rom_locale_valid = rd8(core, cur_locale_valid_addr);
     uint32_t gold_initial = rd32(core, gPlaySt + 0x08u);
 
     /* 1. CH-01 Village 1 (5,4): must show SCN-CH01-VISIT-V1 talk then PopupScr_GotGold(1000). */
@@ -2888,6 +2893,9 @@ int main(int argc, char **argv) {
     /* Hold ZERO keys for 120 frames (2 full seconds) at INSTANT text speed! */
     step(core, 0, 120);
     int reva_box_still_open_after_120f = (find_proc(core, proc_array, box_scr) != 0) ? 1 : 0;
+    uint32_t reva_draw_proc = find_proc(core, proc_array, box_draw_scr);
+    int reva_box_draw_delay = reva_draw_proc ? (int)(int16_t)rd16(core, reva_draw_proc + 0x4Cu) : -1;
+    int reva_box_draw_chars = reva_draw_proc ? (int)(int16_t)rd16(core, reva_draw_proc + 0x4Eu) : -1;
     int reva_wait_input_after_120f = (find_proc(core, proc_array, wait_input_scr) != 0) ? 1 : 0;
     int v2_popup_premature = (find_proc(core, proc_array, popup_scr) != 0) ? 1 : 0;
     uint32_t gold_while_notice_open = rd32(core, gPlaySt + 0x08u);
@@ -2912,24 +2920,26 @@ int main(int argc, char **argv) {
     uint32_t gold_after_v2 = rd32(core, gPlaySt + 0x08u);
     int reva_after = find_blue_char(core, unit_blue, 0x07u);
 
-    printf("{\"locale_downs\": %d, \"text_speed_cfg\": %u, "
+    printf("{\"locale_downs\": %d, \"rom_locale_id\": %u, \"rom_locale_valid\": %u, \"text_speed_cfg\": %u, "
            "\"gold_initial\": %u, \"gold_after_v1\": %u, \"gold_while_notice_open\": %u, \"gold_after_v2\": %u, "
            "\"v1_talk_seen\": %d, \"v1_popup_seen\": %d, \"v1_popup_is_gold\": %d, \"v1_popup_num\": %u, "
            "\"house_talk_before_popup\": %d, \"house_saw_villager\": %d, \"house_saw_amelia\": %d, "
            "\"house_popup_seen\": %d, \"house_popup_is_item\": %d, \"house_popup_item\": %u, "
            "\"jav_before\": %d, \"jav_after\": %d, "
            "\"v2_talk_seen\": %d, \"reva_box_appeared\": %d, "
-           "\"reva_box_still_open_after_120f\": %d, \"reva_wait_input_after_120f\": %d, "
+           "\"reva_box_still_open_after_120f\": %d, \"reva_box_draw_delay\": %d, \"reva_box_draw_chars\": %d, "
+           "\"reva_wait_input_after_120f\": %d, "
            "\"v2_popup_premature\": %d, \"v2_popup_seen\": %d, \"v2_popup_is_gold\": %d, \"v2_popup_num\": %u, "
            "\"reva_before\": %d, \"reva_after\": %d}\n",
-           locale_downs, (unsigned)text_speed_cfg,
+           locale_downs, (unsigned)rom_locale_id, (unsigned)rom_locale_valid, (unsigned)text_speed_cfg,
            gold_initial, gold_after_v1, gold_while_notice_open, gold_after_v2,
            v1_talk_seen, v1_popup_seen, (v1_popup_def == popup_got_gold) ? 1 : 0, v1_popup_num,
            house_talk_before_popup, house_saw_villager, house_saw_amelia,
            house_popup_seen, (house_popup_def == popup_got_item) ? 1 : 0, (unsigned)house_popup_item,
            jav_before, jav_after,
            v2_talk_seen, reva_box_appeared,
-           reva_box_still_open_after_120f, reva_wait_input_after_120f,
+           reva_box_still_open_after_120f, reva_box_draw_delay, reva_box_draw_chars,
+           reva_wait_input_after_120f,
            v2_popup_premature, v2_popup_seen, (v2_popup_def == popup_got_gold) ? 1 : 0, v2_popup_num,
            reva_before, reva_after);
     core->deinit(core);
@@ -2970,6 +2980,7 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
             "gProcScr_PlayerPhase",
             "gProcScr_Talk",
             "gProcScr_BoxDialogue",
+            "ProcScr_BoxDialogueDrawTextExt",
             "gProcScr_TalkWaitForInput",
             "ProcScr_Popup",
             "PopupScr_GotGold",
@@ -2980,6 +2991,8 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
             "gUnitArrayRed",
             "gBmMapUnit",
             "gFaces",
+            "sCurrentLocale",
+            "sCurrentLocaleValid",
         )
         for sym in required:
             self.assertIn(sym, syms, f"missing ELF symbol {sym}")
@@ -3003,7 +3016,11 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     self.fail(f"failed to compile libmGBA CH-01 reward probe:\n{cc.stderr}")
                 self.skipTest(f"libmGBA unavailable: {cc.stderr.strip()}")
 
-            for locale_name, locale_downs in (("en", 0), ("ja", 1), ("zh-Hans", 2)):
+            for locale_name, locale_downs, expected_locale_id in (
+                ("en", 0, 0),
+                ("ja", 1, 1),
+                ("zh-Hans", 2, 2),
+            ):
                 with self.subTest(locale=locale_name):
                     res = subprocess.run(
                         [
@@ -3024,6 +3041,8 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     )
                     rep = json.loads(res.stdout)
                     dbg = f"{locale_name}: {rep}"
+                    self.assertEqual(rep["rom_locale_valid"], 1, dbg)
+                    self.assertEqual(rep["rom_locale_id"], expected_locale_id, dbg)
                     self.assertEqual(rep["text_speed_cfg"], 3, dbg)
                     # 1. Village 1: talk + Got 1000 gold popup + exact +1000G delta.
                     self.assertEqual(rep["v1_talk_seen"], 1, dbg)
@@ -3039,11 +3058,14 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     self.assertEqual(rep["house_popup_is_item"], 1, dbg)
                     self.assertEqual(rep["house_popup_item"], 0x1C, dbg)
                     self.assertEqual(rep["jav_after"], rep["jav_before"] + 1, dbg)
-                    # 3. Village 2 at INSTANT text speed: Reva join notice holds open for 120 idle frames
-                    #    waiting in gProcScr_TalkWaitForInput, then A closes it and triggers Got 500 gold!
+                    # 3. Village 2 at INSTANT text speed (delay=0, 128 chars/frame): Reva join notice holds
+                    #    open for 120 idle frames waiting in gProcScr_TalkWaitForInput, then A closes it
+                    #    and triggers Got 500 gold!
                     self.assertEqual(rep["v2_talk_seen"], 1, dbg)
                     self.assertEqual(rep["reva_box_appeared"], 1, dbg)
                     self.assertEqual(rep["reva_box_still_open_after_120f"], 1, dbg)
+                    self.assertEqual(rep["reva_box_draw_delay"], 0, dbg)
+                    self.assertEqual(rep["reva_box_draw_chars"], 0x80, dbg)
                     self.assertEqual(rep["reva_wait_input_after_120f"], 1, dbg)
                     self.assertEqual(rep["v2_popup_premature"], 0, dbg)
                     self.assertEqual(rep["gold_while_notice_open"], rep["gold_after_v1"], dbg)

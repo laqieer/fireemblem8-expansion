@@ -27,19 +27,19 @@
     { "start": 4190, "end": 4195, "keys": ["A"] },
     { "start": 4310, "end": 4315, "keys": ["A"] },
     { "start": 4480, "end": 4485, "keys": ["A"] },
-    { "start": 4620, "end": 4639, "keys": ["A"] },
-    { "start": 4640, "end": 4645, "keys": ["A", "START"] },
-    { "start": 4646, "end": 4840, "keys": ["A"] },
-    { "start": 4890, "end": 4895, "keys": ["B"] },
-    { "start": 4970, "end": 4975, "keys": ["A"] },
+    { "start": 4750, "end": 4769, "keys": ["A"] },
+    { "start": 4770, "end": 4775, "keys": ["A", "START"] },
+    { "start": 4776, "end": 4970, "keys": ["A"] },
+    { "start": 5020, "end": 5025, "keys": ["B"] },
     { "start": 5100, "end": 5105, "keys": ["A"] },
-    { "start": 5220, "end": 5225, "keys": ["B"] },
-    { "start": 5340, "end": 5345, "keys": ["DOWN"] },
-    { "start": 5380, "end": 5385, "keys": ["DOWN"] },
-    { "start": 5420, "end": 5425, "keys": ["A"] },
+    { "start": 5230, "end": 5235, "keys": ["A"] },
+    { "start": 5350, "end": 5355, "keys": ["B"] },
+    { "start": 5470, "end": 5475, "keys": ["DOWN"] },
+    { "start": 5510, "end": 5515, "keys": ["DOWN"] },
     { "start": 5550, "end": 5555, "keys": ["A"] },
-    { "start": 5670, "end": 5675, "keys": ["A"] },
-    { "start": 5840, "end": 5845, "keys": ["A"] }
+    { "start": 5680, "end": 5685, "keys": ["A"] },
+    { "start": 5800, "end": 5805, "keys": ["A"] },
+    { "start": 5970, "end": 5975, "keys": ["A"] }
   ],
   "checkpoints": [
     {
@@ -111,7 +111,7 @@
     },
     {
       "name": "ch15_med_confirmed_full",
-      "frame": 4440,
+      "frame": 4560,
       "framebuffer": false,
       "probes": [
         { "address": "gPlaySt+0x08", "size": 4 },
@@ -124,7 +124,7 @@
     },
     {
       "name": "ch15_data_held_a_no_commit",
-      "frame": 4830,
+      "frame": 4960,
       "framebuffer": false,
       "probes": [
         { "address": "gPlaySt+0x08", "size": 4 },
@@ -137,7 +137,7 @@
     },
     {
       "name": "ch15_data_pending_before_cancel",
-      "frame": 5060,
+      "frame": 5190,
       "framebuffer": false,
       "probes": [
         { "address": "gPlaySt+0x08", "size": 4 },
@@ -149,7 +149,7 @@
     },
     {
       "name": "ch15_data_after_cancel_back",
-      "frame": 5300,
+      "frame": 5430,
       "framebuffer": false,
       "probes": [
         { "address": "gPlaySt+0x08", "size": 4 },
@@ -161,7 +161,7 @@
     },
     {
       "name": "ch15_data_confirmed_retain",
-      "frame": 5950,
+      "frame": 6080,
       "framebuffer": false,
       "probes": [
         { "address": "gPlaySt+0x0E", "size": 1 },
