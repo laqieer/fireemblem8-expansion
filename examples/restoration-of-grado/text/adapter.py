@@ -1355,10 +1355,11 @@ def _check_payload_controls(
             start_idx: int,
             init_active: int | None,
             init_speaking: int | None,
+            init_open: bool = False,
         ) -> int:
             speak_face = init_speaking
             active_face = init_active
-            is_open = False
+            is_open = init_open
             cur_len = 0
             max_len = 24
             for t in tokens[start_idx:]:
@@ -1420,6 +1421,16 @@ def _check_payload_controls(
                 if 0x08 <= c <= 0x0F:
                     rt_active = c - 0x08
                 elif c == 0x15 or (c == 0x11 and rt_active == rt_speaking):
+                    rt_speaking = None
+                elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
+                    # src/scene.c::TalkInterpret recalculates activeWidth from idx + 1 with
+                    # TalkHasCorrectBubble(); check both open and fresh-bubble scans (r5066648604).
+                    is_open_here = rt_speaking is not None and rt_active == rt_speaking
+                    max_px = max(
+                        max_px,
+                        _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here),
+                        _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=False),
+                    )
                     rt_speaking = None
                 elif c in (0x18, 0x19, 0x1A, 0x1B):
                     if rt_active != rt_speaking or rt_speaking is None:

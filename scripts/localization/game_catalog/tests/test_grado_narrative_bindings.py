@@ -1516,6 +1516,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "speaker_switch_leading_g": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G] gold for twenty-eight tiles of supplies here![A][X]"),
             "speaker_switch_before_yes": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMMMMMMMMMMMM[A][OpenMidLeft][LoadFace][FID_Active][Yes][X]"),
             "tact_10byte_bound": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMMMM[Tact][A][X]"),
+            "recalc_normal_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][NormalPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "recalc_fast_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][FastPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "recalc_close_speech_fast": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][CloseSpeechFast]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():

@@ -1309,13 +1309,13 @@ static void TestMapTalkBubbleBoundsAndWin0Clamp(void)
         "\x0C\x10\x02\x01" "123456789012345678901234567890" "\x03\x00";
     static const char leftOversized[] =
         "\x09\x10\x01\x01" "123456789012345678901234567890" "\x03\x00";
-    static const int testWidths[] = { 16, 28, 29, 30, 31, 36 };
+    static const int testWidths[] = { 0, 2, 16, 28, 29, 30, 31, 36 };
     static const int testAnchors[] = { 6, 22 };
     int i, j, f;
 
     for (i = 0; i < 2; i++)
     {
-        for (j = 0; j < 6; j++)
+        for (j = 0; j < 8; j++)
         {
             ResetProcPool();
             sBanimActive = 0;
@@ -1328,6 +1328,31 @@ static void TestMapTalkBubbleBoundsAndWin0Clamp(void)
             CHECK(gLCDControlBuffer.win0_right <= 224);
             CHECK(gLCDControlBuffer.win0_left < gLCDControlBuffer.win0_right);
         }
+    }
+
+    /* Narrowing-boundary regression (r5066648638): 252 * 8px + 12px [A] = 2028px ->
+     * 2 + (2028+7)/8 = 256 tiles, which wraps to 0 if narrowed to u8 before clamping! */
+    {
+        char wrap256[4 + 252 + 2];
+        wrap256[0] = 0x0C; wrap256[1] = 0x10; wrap256[2] = 0x02; wrap256[3] = 0x01;
+        memset(wrap256 + 4, 'M', 252);
+        wrap256[4 + 252] = 0x03;
+        wrap256[4 + 253] = 0x00;
+
+        ResetProcPool();
+        sBanimActive = 0;
+        sUseLocalizedFont = 0;
+        memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+        ResetFaces();
+        InitTalk(0x80, 2, 0);
+        StartTalk(1, 1, wrap256);
+        for (f = 0; f < 40; f++)
+            StepFrame(0);
+        CHECK(sTalkState->activeWidth == 28);
+        CHECK(sTalkState->speakingWidth == 28);
+        CHECK(sTalkState->xText == 2);
+        CHECK(gLCDControlBuffer.win0_left == 16);
+        CHECK(gLCDControlBuffer.win0_right == 224);
     }
 
     ResetProcPool();
