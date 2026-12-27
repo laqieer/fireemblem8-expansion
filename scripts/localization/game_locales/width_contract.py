@@ -153,6 +153,7 @@ class RendererRequirement:
     box_nl2_clear_rows: int | None = None
     box_initial_page_rows: int | None = None
     cg_auto_right_anchors: Tuple[Tuple[int, int], ...] = ()
+    cg_box_width: int | None = None
 
 
 def _tokenize_payload(
@@ -3835,6 +3836,7 @@ def classify_targets(
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
+    compiled_direct_cg_box_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
     compiled_direct_cg_auto_right_anchors: Mapping[int, Sequence[Tuple[int, int]]] | None = None,
     compiled_direct_cg_heights: Mapping[int, int] | None = None,
@@ -3877,6 +3879,7 @@ def classify_targets(
                 int | None,
                 int | None,
                 Tuple[Tuple[int, int], ...],
+                int | None,
             ],
             set[str],
         ],
@@ -3951,6 +3954,7 @@ def classify_targets(
         box_nl2_clear_rows: int | None = None,
         box_initial_page_rows: int | None = None,
         cg_auto_right_anchors: Sequence[Tuple[int, int]] = (),
+        cg_box_width: int | None = None,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -3983,6 +3987,7 @@ def classify_targets(
             box_nl2_clear_rows,
             box_initial_page_rows,
             norm_cg_right,
+            cg_box_width,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -4172,6 +4177,7 @@ def classify_targets(
                     source,
                     max_pixels=cg_event_max_px,
                     cg_box_height=4,
+                    cg_box_width=160,
                 )
                 add(
                     target_id,
@@ -4424,19 +4430,22 @@ def classify_targets(
             for reason in reasons
         ]
         cg_widths = compiled_direct_cg_widths or {}
+        cg_box_widths = compiled_direct_cg_box_widths or {}
         cg_auto_ids = frozenset(compiled_direct_cg_auto_size or ())
         cg_auto_right_map = compiled_direct_cg_auto_right_anchors or {}
         cg_heights = compiled_direct_cg_heights or {}
     else:
         raw_cg, cg_widths = _direct_cg_target_ids(repo_root, target_count)
         cg_items = list(raw_cg.items())
+        cg_box_widths = {}
         cg_auto_ids = frozenset()
         cg_auto_right_map = {}
         cg_heights = {}
     for target_id, reason in cg_items:
         cg_limit = cg_widths.get(target_id)
         is_auto = target_id in cg_auto_ids
-        cg_right = tuple(cg_auto_right_map.get(target_id, ()))
+        cg_box_w = None if is_auto else cg_box_widths.get(target_id)
+        cg_right = tuple(cg_auto_right_map.get(target_id, ())) if is_auto else ()
         cg_h = cg_heights.get(target_id)
         add(
             target_id,
@@ -4447,6 +4456,7 @@ def classify_targets(
             cg_auto_size=is_auto,
             cg_auto_right_anchors=cg_right,
             cg_box_height=cg_h,
+            cg_box_width=cg_box_w,
         )
         add(
             target_id,
@@ -4519,6 +4529,7 @@ def classify_targets(
                 box_nl2_clear_rows,
                 box_initial_page_rows,
                 cg_auto_right_anchors,
+                cg_box_width,
             )
             for (
                 context,
@@ -4537,6 +4548,7 @@ def classify_targets(
                 box_nl2_clear_rows,
                 box_initial_page_rows,
                 cg_auto_right_anchors,
+                cg_box_width,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -4556,6 +4568,7 @@ def classify_targets(
                     -1 if kv[0][13] is None else kv[0][13],
                     -1 if kv[0][14] is None else kv[0][14],
                     kv[0][15],
+                    -1 if kv[0][16] is None else kv[0][16],
                 ),
             )
         )
@@ -4599,6 +4612,7 @@ def apply_width_contract(
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
+    compiled_direct_cg_box_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
     compiled_direct_cg_auto_right_anchors: Mapping[int, Sequence[Tuple[int, int]]] | None = None,
     compiled_direct_cg_heights: Mapping[int, int] | None = None,
@@ -4653,6 +4667,7 @@ def apply_width_contract(
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
+        compiled_direct_cg_box_widths=compiled_direct_cg_box_widths,
         compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
         compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
         compiled_direct_cg_heights=compiled_direct_cg_heights,
@@ -4828,12 +4843,14 @@ def apply_width_contract(
     def _make_choice_cursor_resolver(
         payloads_src: Sequence[bytes],
     ):
-        cache: Dict[TextRenderer, int | None] = {}
+        cache: Dict[Tuple[TextRenderer, int | None], int | None] = {}
 
         def _resolve(
             renderer: TextRenderer,
             raw_p: bytes,
             label: str,
+            *,
+            logical_box_limit: int | None = None,
         ) -> int | None:
             if renderer not in (
                 TextRenderer.CG,
@@ -4844,9 +4861,26 @@ def apply_width_contract(
                 return None
             if not _payload_has_yes_no_choice(raw_p, label):
                 return None
-            if renderer in cache:
-                return cache[renderer]
             is_measure = renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE)
+            # Only fixed-width CG boxes with a proven logical parent->boxWidth * 8
+            # pass a tighter draw compaction limit; measurement renderers stay
+            # unbounded, and screen-clipped viewports / policy caps never compact.
+            eff_limit = (
+                None
+                if is_measure
+                else (
+                    min(logical_box_limit, _SPRITE_TEXT_TILE_WIDTH_PX)
+                    if (
+                        renderer == TextRenderer.CG
+                        and logical_box_limit is not None
+                        and logical_box_limit > 0
+                    )
+                    else _SPRITE_TEXT_TILE_WIDTH_PX
+                )
+            )
+            key = (renderer, eff_limit)
+            if key in cache:
+                return cache[key]
             pairs = (
                 effective_cg_choice_pairs
                 if renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE)
@@ -4873,18 +4907,13 @@ def apply_width_contract(
                 if is_measure:
                     cursor = 16 + max(40, w0 + 18) + w1
                 else:
-                    # Bound choice compaction only by the native 32-tile SpriteText
-                    # capacity (256px), never by the visible viewport or registry cap:
-                    # StartYesNoChoiceWithLimit clamps to the logical box width
-                    # (parent->boxWidth * 8 / GetBoxDialogueVisibleTextWidth), which
-                    # can exceed a screen-clipped viewport or tighter policy cap.
                     cursor = yes_no_choice_post_cursor(
                         w0,
                         w1,
-                        limit=_SPRITE_TEXT_TILE_WIDTH_PX,
+                        limit=_SPRITE_TEXT_TILE_WIDTH_PX if eff_limit is None else eff_limit,
                     )
                 best = cursor if best is None else max(best, cursor)
-            cache[renderer] = best
+            cache[key] = best
             return best
 
         return _resolve
@@ -4916,6 +4945,11 @@ def apply_width_contract(
                     context = registry.contexts[item.context]
                     req_max_pixels = _effective_requirement_max_pixels(item, context)
                     wrap_source = f"{locale} target 0x{target_id:04X} ({item.context})"
+                    wrap_logical_limit = (
+                        item.cg_box_width
+                        if (item.renderer == TextRenderer.CG and not item.cg_auto_size)
+                        else None
+                    )
                     if item.renderer == TextRenderer.CG:
                         cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
                             rewritten,
@@ -4934,6 +4968,7 @@ def apply_width_contract(
                                     item.renderer,
                                     cg_body,
                                     wrap_source,
+                                    logical_box_limit=wrap_logical_limit,
                                 ),
                                 talk_yes_no_advance=wrap_talk_yes_no_advance,
                                 talk_buy_sell_advance=wrap_talk_buy_sell_advance,
@@ -4952,6 +4987,7 @@ def apply_width_contract(
                             item.renderer,
                             rewritten,
                             wrap_source,
+                            logical_box_limit=wrap_logical_limit,
                         ),
                         talk_yes_no_advance=wrap_talk_yes_no_advance,
                         talk_buy_sell_advance=wrap_talk_buy_sell_advance,
@@ -5463,6 +5499,11 @@ def apply_width_contract(
                 f"{locale} target 0x{target_id:04X} "
                 f"({item.context}/{item.style}/{item.renderer.value})"
             )
+            final_logical_limit = (
+                item.cg_box_width
+                if (item.renderer == TextRenderer.CG and not item.cg_auto_size)
+                else None
+            )
             stats = validate_payload_width(
                 eval_payload,
                 metrics=metrics_by_style[item.style],
@@ -5483,6 +5524,7 @@ def apply_width_contract(
                     item.renderer,
                     eval_payload,
                     final_source,
+                    logical_box_limit=final_logical_limit,
                 ),
                 choice_measure_width=(
                     resolve_final_choice_cursor(
@@ -5492,12 +5534,9 @@ def apply_width_contract(
                         eval_payload,
                         final_source,
                     )
-                    if item.renderer
-                    in (
-                        TextRenderer.CG,
-                        TextRenderer.BOX,
-                        TextRenderer.CG_MEASURE,
-                        TextRenderer.BOX_MEASURE,
+                    if (
+                        item.renderer in (TextRenderer.CG_MEASURE, TextRenderer.BOX_MEASURE)
+                        or (item.renderer == TextRenderer.CG and item.cg_auto_size)
                     )
                     else None
                 ),

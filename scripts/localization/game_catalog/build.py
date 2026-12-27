@@ -2177,6 +2177,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_cg_box_widths = (
+            renderer_observations.get("direct_cg_box_widths")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_cg_auto_size = (
             renderer_observations.get("direct_cg_auto_size")
             if renderer_observations is not None
@@ -2294,6 +2299,7 @@ def build_game_catalog(
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
             compiled_direct_cg_widths=compiled_direct_cg_widths,
+            compiled_direct_cg_box_widths=compiled_direct_cg_box_widths,
             compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
             compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
             compiled_direct_cg_heights=compiled_direct_cg_heights,
@@ -2345,6 +2351,7 @@ def build_game_catalog(
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
+                compiled_direct_cg_box_widths=compiled_direct_cg_box_widths,
                 compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
                 compiled_direct_cg_auto_right_anchors=compiled_direct_cg_auto_right_anchors,
                 compiled_direct_cg_heights=compiled_direct_cg_heights,
@@ -3206,6 +3213,11 @@ def admit_english_catalog(
             ),
             compiled_direct_cg_widths=(
                 renderer_observations["direct_cg_widths"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_box_widths=(
+                renderer_observations.get("direct_cg_box_widths")
                 if renderer_observations is not None
                 else None
             ),
