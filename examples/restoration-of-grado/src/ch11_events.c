@@ -101,10 +101,7 @@ void GradoCh11_InitOpeningState(void)
     SetCursorMapPosition(2, 6);
 }
 
-/* Per DOC-CH11: STATE-RENAIS == FULL grants +1,000G famine relief subsidy once,
- * paid strictly AFTER EventScr_CommonPrep returns so Prep save/reload cannot
- * double-pay even though normal saves omit EVFLAG_TMP(18). */
-void GradoCh11_PayPostPrepSubsidy(void)
+static int GradoCh11_ClaimPostPrepSubsidyCore(void)
 {
     u16 renais = 0;
 
@@ -112,9 +109,26 @@ void GradoCh11_PayPostPrepSubsidy(void)
         && GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH11, &renais) == GRADO_STATE_VALUE_VALID
         && renais == GRADO_RENAIS_FULL)
     {
-        gPlaySt.partyGoldAmount += 1000;
         SetFlag(EVFLAG_TMP(18));
+        return 1000;
     }
+    return 0;
+}
+
+static void GradoCh11_ClaimPostPrepSubsidy(void)
+{
+    int gold = GradoCh11_ClaimPostPrepSubsidyCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+/* Per DOC-CH11: STATE-RENAIS == FULL grants +1,000G famine relief subsidy once,
+ * paid strictly AFTER EventScr_CommonPrep returns so Prep save/reload cannot
+ * double-pay even though normal saves omit EVFLAG_TMP(18). */
+void __attribute__((used)) GradoCh11_PayPostPrepSubsidy(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh11_ClaimPostPrepSubsidyCore();
 }
 
 #define GRADO_CH11_DELIVERY_X1 17
@@ -265,10 +279,11 @@ void GradoCh11_ApplyRationChoice(u16 choice)
     gEventSlots[EVT_SLOT_C] = choice;
 }
 
-void GradoCh11_RecordClear(void)
+static int GradoCh11_RecordClearCore(int payGoldNow)
 {
     u16 existing = GRADO_RATION_UNSET;
     int i, wagonsAlive = 0;
+    int gold = 0;
     struct Unit * krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
 
     if (krahl == NULL || (krahl->state & US_DEAD))
@@ -292,10 +307,26 @@ void GradoCh11_RecordClear(void)
         if (GradoState_ReadSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, &cleared)
             != GRADO_STATE_VALUE_VALID || cleared == 0)
         {
-            gPlaySt.partyGoldAmount += 2000;
+            gold = 2000;
+            if (payGoldNow)
+                gPlaySt.partyGoldAmount += (u32)gold;
             GradoState_WriteSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, 1);
         }
     }
+    return gold;
+}
+
+static void GradoCh11_RecordClearForEvent(void)
+{
+    int gold = GradoCh11_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh11_RecordClear(void)
+{
+    (void)GradoCh11_RecordClearCore(TRUE);
 }
 
 void GradoCh11_SelectPendingRation(u16 choice)
@@ -363,8 +394,11 @@ static CONST_DATA EventScr EventScr_GradoCh11_Opening[] = {
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_TALK) TEXTEND REMA
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh11_InitOpeningState)
-    ASMC(GradoCh11_PayPostPrepSubsidy)
     FADU(16)
+    ASMC(GradoCh11_ClaimPostPrepSubsidy)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 
@@ -466,7 +500,10 @@ LABEL(0x1)
 LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_EVEN) TEXTEND REMA
 LABEL(0x3)
-    ASMC(GradoCh11_RecordClear)
+    ASMC(GradoCh11_RecordClearForEvent)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x30)
     MNC2(GRADO_CHAPTER_CH12)
     GOTO(0x18)
 LABEL(0x17)

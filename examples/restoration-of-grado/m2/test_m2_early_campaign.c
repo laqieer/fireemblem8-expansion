@@ -81,6 +81,8 @@ static int sDisplayedMsgCount = 0;
 static u16 sLastMsgBeforeGiveItem = 0;
 static int sPopupItemGotCount = 0;
 static u16 sLastPopupItem = 0;
+static int sPopupGoldGotCount = 0;
+static u32 sLastPopupGold = 0;
 static int sOverflowConvoyCount = 0;
 static u16 sLastOverflowItem = 0;
 static int sAutoRunCalledEvents = 0;
@@ -289,6 +291,8 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     sLastMsgBeforeGiveItem = 0;
     sPopupItemGotCount = 0;
     sLastPopupItem = 0;
+    sPopupGoldGotCount = 0;
+    sLastPopupGold = 0;
     sOverflowConvoyCount = 0;
     sLastOverflowItem = 0;
     sAutoRunCalledEvents = 0;
@@ -721,6 +725,20 @@ static void RunCompiledEventScr(const EventScr * scr)
             else
                 target = GetUnitFromCharId(arg0);
             TestHandleGiveItemTo(target, (u16)gEventSlots[EVT_SLOT_3]);
+        }
+        else if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTOMAIN)
+        {
+            struct Unit * target = NULL;
+            if ((s16)arg0 == CHAR_EVT_ACTIVE_UNIT)
+                target = gActiveUnit;
+            else if (arg0 == CHAR_EVT_PLAYER_LEADER)
+                target = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            else
+                target = GetUnitFromCharId(arg0);
+            EXPECT(target != NULL && UNIT_FACTION(target) == FACTION_BLUE);
+            gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+            sPopupGoldGotCount++;
+            sLastPopupGold = gEventSlots[EVT_SLOT_3];
         }
         else if (cmd == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
         {
@@ -2213,17 +2231,20 @@ static void RunTestVillageMapChangesAndPillage(void)
     duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
     EXPECT(amelia != NULL && duessel != NULL);
 
-    /* Village 1 (5,4): Visit awards 1,000G and closes terrain to TERRAIN_VILLAGE_CLOSED. */
+    /* Village 1 (5,4): Visit awards 1,000G via GIVEITEMTOMAIN popup once and closes terrain to TERRAIN_VILLAGE_CLOSED. */
     duessel->xPos = 5;
     duessel->yPos = 4;
     gActiveUnit = duessel;
     EXPECT(gBmMapTerrain[4][5] == TERRAIN_VILLAGE_REGULAR);
     EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
     goldBefore = gPlaySt.partyGoldAmount;
+    sPopupGoldGotCount = 0;
+    sLastPopupGold = 0;
     sAutoRunCalledEvents = 1;
     StartAvailableTileEvent(5, 4);
     sAutoRunCalledEvents = 0;
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+    EXPECT(sPopupGoldGotCount == 1 && sLastPopupGold == 1000);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_V1, CHAPTER_L_1, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(CheckFlag(EVFLAG_TMP(20)));
     EXPECT(IsMapChangeEnabled(2) == TRUE);
@@ -2234,18 +2255,22 @@ static void RunTestVillageMapChangesAndPillage(void)
     StartAvailableTileEvent(5, 4);
     sAutoRunCalledEvents = 0;
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+    EXPECT(sPopupGoldGotCount == 1);
 
-    /* Village 2 (11,7): non-Amelia visit grants 500G once and KEEPS (11,7) open for Amelia! */
+    /* Village 2 (11,7): non-Amelia visit grants 500G via GIVEITEMTOMAIN popup once and KEEPS (11,7) open for Amelia! */
     duessel->xPos = 11;
     duessel->yPos = 7;
     gActiveUnit = duessel;
     EXPECT(gBmMapTerrain[7][11] == TERRAIN_VILLAGE_REGULAR);
     EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
     goldBefore = gPlaySt.partyGoldAmount;
+    sPopupGoldGotCount = 0;
+    sLastPopupGold = 0;
     sAutoRunCalledEvents = 1;
     StartAvailableTileEvent(11, 7);
     sAutoRunCalledEvents = 0;
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
+    EXPECT(sPopupGoldGotCount == 1 && sLastPopupGold == 500);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) == NULL);
     EXPECT(!CheckFlag(EVFLAG_TMP(21)));
     EXPECT(IsMapChangeEnabled(3) == FALSE);
@@ -2253,7 +2278,7 @@ static void RunTestVillageMapChangesAndPillage(void)
     EXPECT(gBmMapTerrain[7][11] == TERRAIN_VILLAGE_REGULAR);
     EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
 
-    /* Amelia now visits Village 2 (11,7): recruits Reva (without doubling 500G) and closes Village 2! */
+    /* Amelia now visits Village 2 (11,7): recruits Reva (without doubling 500G or popup) and closes Village 2! */
     amelia->xPos = 11;
     amelia->yPos = 7;
     gActiveUnit = amelia;
@@ -2262,6 +2287,8 @@ static void RunTestVillageMapChangesAndPillage(void)
     StartAvailableTileEvent(11, 7);
     sAutoRunCalledEvents = 0;
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
+    EXPECT(sPopupGoldGotCount == 1);
+    EXPECT(TestMsgWasDisplayed(GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA));
     reva = GetUnitFromCharId(GRADO_CHAR_REVA);
     EXPECT(reva != NULL && UNIT_FACTION(reva) == FACTION_BLUE);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_REVA, CHAPTER_L_1, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -3717,6 +3744,8 @@ static void RunTestCh01HouseJavelinAndCh04EvacRewards(void)
         sAutoRunCalledEvents = 0;
 
         EXPECT(CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH01_VISIT_HOUSE));
+        EXPECT(sLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH01_VISIT_HOUSE);
         EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_LANCE_JAVELIN);
         EXPECT(CountUnitItemId(amelia, ITEM_LANCE_JAVELIN) == 1);
         EXPECT(CountConvoyItemId(ITEM_LANCE_JAVELIN) == 0);
@@ -3752,6 +3781,8 @@ static void RunTestCh01HouseJavelinAndCh04EvacRewards(void)
         sAutoRunCalledEvents = 0;
 
         EXPECT(CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH01_VISIT_HOUSE));
+        EXPECT(sLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH01_VISIT_HOUSE);
         EXPECT(sPopupItemGotCount == 1 && sLastPopupItem == ITEM_LANCE_JAVELIN);
         EXPECT(sOverflowConvoyCount == 1 && sLastOverflowItem == ITEM_LANCE_JAVELIN);
         EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);

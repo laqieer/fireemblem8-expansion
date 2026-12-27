@@ -719,6 +719,12 @@ static void RunEventScript(const EventScr * scr)
                     if (sGivenItemCount < 16)
                         sGivenItems[sGivenItemCount++] = item;
                 }
+                else if (sub == EVSUBCMD_GIVEITEMTOMAIN)
+                {
+                    struct Unit * dst = (arg0 == (u16)CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(arg0);
+                    EXPECT(dst != NULL && UNIT_FACTION(dst) == FACTION_BLUE);
+                    gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+                }
                 break;
 
             case EV_CMD_EARTHQUAKE:

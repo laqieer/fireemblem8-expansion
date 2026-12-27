@@ -181,13 +181,27 @@ void GradoCh13_SpawnFiniteSurge(int turnNumber)
     GradoState_WriteSymbol(GRADO_FLAG_CH13_WARN, GRADO_CHAPTER_CH13, 1);
 }
 
-void GradoCh13_VisitVillage(void)
+static int GradoCh13_ClaimVillageGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH13_VILLAGE, GRADO_CHAPTER_CH13, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 1000;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH13_VILLAGE, GRADO_CHAPTER_CH13, 1);
+    return 1000;
+}
+
+static void GradoCh13_ClaimVillageGold(void)
+{
+    int gold = GradoCh13_ClaimVillageGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh13_VisitVillage(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh13_ClaimVillageGoldCore();
 }
 
 void GradoCh13_RecordOmen(void)
@@ -252,9 +266,19 @@ int GradoCh13_ConfirmPendingWyvern(int confirmed)
     return FALSE;
 }
 
-void GradoCh13_RecordClear(void)
+static void GradoCh13_FallbackWyvernChoice(void)
+{
+    u16 existing = GRADO_WYVERN_UNSET;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH13, &existing) != GRADO_STATE_VALUE_VALID
+        || existing == GRADO_WYVERN_UNSET)
+        GradoCh13_ApplyWyvernChoice(GRADO_WYVERN_DISBAND);
+}
+
+static int GradoCh13_RecordClearCore(int payGoldNow)
 {
     u16 cleared = 0, existing = GRADO_WYVERN_UNSET;
+    int gold = 0;
     struct Unit * baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
 
     if (baldric == NULL || (baldric->state & US_DEAD))
@@ -267,9 +291,25 @@ void GradoCh13_RecordClear(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH13_CLEAR, GRADO_CHAPTER_CH13, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 1000;
+        gold = 1000;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH13_CLEAR, GRADO_CHAPTER_CH13, 1);
     }
+    return gold;
+}
+
+static void GradoCh13_RecordClearForEvent(void)
+{
+    int gold = GradoCh13_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh13_RecordClear(void)
+{
+    (void)GradoCh13_RecordClearCore(TRUE);
 }
 
 static u8 GradoCh13_SelShield(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh13_SelectPendingWyvern(GRADO_WYVERN_SHIELD);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
@@ -338,7 +378,14 @@ LABEL(0x1)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh13_ResetRuin[] = { ASMC(GradoCh13_ResetRuinFlagIfUnsealed) EVBIT_T(7) ENDA };
-static CONST_DATA EventScr EventScr_GradoCh13_Village[] = { SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_VILLAGE) TEXTEND REMA ASMC(GradoCh13_VisitVillage) EVBIT_T(7) ENDA };
+static CONST_DATA EventScr EventScr_GradoCh13_Village[] = {
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_VILLAGE) TEXTEND REMA
+    ASMC(GradoCh13_ClaimVillageGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7) ENDA
+};
 static CONST_DATA EventScr EventScr_GradoCh13_Turn3Omen[] = { ASMC(GradoCh13_RecordOmen) SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_OMEN) TEXTEND REMA EVBIT_T(7) ENDA };
 static CONST_DATA EventScr EventScr_GradoCh13_Turn4Surge[] = { ASMC(GradoCh13_SurgeT4) EVBIT_T(7) ENDA };
 static CONST_DATA EventScr EventScr_GradoCh13_Turn7Surge[] = { ASMC(GradoCh13_SurgeT7) EVBIT_T(7) ENDA };
@@ -372,7 +419,7 @@ LABEL(0x13)
     EVBIT_MODIFY(0x0)
     GOTO(0x21)
 LABEL(0x20)
-    ASMC(GradoCh13_RecordClear)
+    ASMC(GradoCh13_FallbackWyvernChoice)
 LABEL(0x21)
     ASMC(GradoCh13_ReadCommitted)
     SVAL(EVT_SLOT_1, GRADO_WYVERN_SHIELD)
@@ -387,8 +434,11 @@ LABEL(0x1)
 LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_CHOICE_WYVERN_DISBAND) TEXTEND REMA
 LABEL(0x3)
-    ASMC(GradoCh13_RecordClear)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_END_01) TEXTEND REMA
+    ASMC(GradoCh13_RecordClearForEvent)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x30)
     MNC2(GRADO_CHAPTER_CH14)
     ENDA
 };

@@ -103,13 +103,27 @@ void GradoCh09_RecruitArtur(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH09_ARTUR, GRADO_CHAPTER_CH09, 1);
 }
 
-void GradoCh09_VisitVillage(void)
+static int GradoCh09_ClaimVillageGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH09_VILLAGE, GRADO_CHAPTER_CH09, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 1000;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH09_VILLAGE, GRADO_CHAPTER_CH09, 1);
+    return 1000;
+}
+
+static void GradoCh09_ClaimVillageGold(void)
+{
+    int gold = GradoCh09_ClaimVillageGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh09_VisitVillage(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh09_ClaimVillageGoldCore();
 }
 
 int GradoCh09_IsShopOpen(void)
@@ -122,14 +136,28 @@ int GradoCh09_IsShopOpen(void)
     return FALSE;
 }
 
-void GradoCh09_VisitReliefStation(void)
+static int GradoCh09_ClaimReliefGoldCore(void)
 {
     u16 done = 0;
+
     SetFlag(EVFLAG_TMP(24));
     if (GradoState_ReadSymbol(GRADO_FLAG_CH09_SHOP_OPEN, GRADO_CHAPTER_CH09, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 500;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH09_SHOP_OPEN, GRADO_CHAPTER_CH09, 1);
+    return 500;
+}
+
+static void GradoCh09_ClaimReliefGold(void)
+{
+    int gold = GradoCh09_ClaimReliefGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void __attribute__((used)) GradoCh09_VisitReliefStation(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh09_ClaimReliefGoldCore();
 }
 
 void GradoCh09_RetakeDepot(void)
@@ -242,12 +270,20 @@ static CONST_DATA EventScr EventScr_GradoCh09_TalkArtur[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh09_VisitVillage[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH09_VILLAGE) TEXTEND REMA
-    ASMC(GradoCh09_VisitVillage) EVBIT_T(7) ENDA
+    ASMC(GradoCh09_ClaimVillageGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7) ENDA
 };
 
 static CONST_DATA EventScr EventScr_GradoCh09_ReliefStation[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH09_RELIEF) TEXTEND REMA
-    ASMC(GradoCh09_VisitReliefStation) EVBIT_T(7) ENDA
+    ASMC(GradoCh09_ClaimReliefGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7) ENDA
 };
 
 static CONST_DATA EventScr EventScr_GradoCh09_ResetDepotFlagIfUnretaken[] = {

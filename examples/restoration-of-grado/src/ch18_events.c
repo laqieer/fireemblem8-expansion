@@ -276,10 +276,11 @@ void GradoCh18_QueryShrineUnlock(void)
     gEventSlots[EVT_SLOT_C] = (u32)GradoCh18_IsCh18xUnlocked();
 }
 
-void GradoCh18_RecordClear(void)
+static int GradoCh18_RecordClearCore(int payGoldNow)
 {
     u16 existing = GRADO_DIR_UNSET, cleared = 0, duesRet = 0;
     int del = GradoCh18_CountAliveDelegates();
+    int gold = 0;
     enum GradoStateSymbol tone;
     struct Unit * rod = GetUnitFromCharId(GRADO_CHAR_RODERICH);
     struct Unit * lund = GetUnitFromCharId(GRADO_CHAR_LUND);
@@ -316,7 +317,7 @@ void GradoCh18_RecordClear(void)
         ? GRADO_FLAG_CH18_TRANSITION_SMOOTH
         : (del == 0 ? GRADO_FLAG_CH18_TRANSITION_CONFLICT : GRADO_FLAG_CH18_TRANSITION_MIXED);
     if (GradoState_RecordTransition(tone, GRADO_CHAPTER_CH18) != GRADO_STATE_VALUE_VALID)
-        return;
+        return 0;
 
     if (GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &existing) != GRADO_STATE_VALUE_VALID
         || existing == GRADO_DIR_UNSET)
@@ -324,10 +325,26 @@ void GradoCh18_RecordClear(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH18_CLEAR, GRADO_CHAPTER_CH18, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
     {
-        gPlaySt.partyGoldAmount += 2000;
+        gold = 2000;
+        if (payGoldNow)
+            gPlaySt.partyGoldAmount += (u32)gold;
         GradoState_WriteSymbol(GRADO_FLAG_CH18_CLEAR, GRADO_CHAPTER_CH18, 1);
     }
 
+    return gold;
+}
+
+static void GradoCh18_RecordClearForEvent(void)
+{
+    int gold = GradoCh18_RecordClearCore(FALSE);
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh18_RecordClear(void)
+{
+    (void)GradoCh18_RecordClearCore(TRUE);
     gEventSlots[EVT_SLOT_C] = (u32)GradoCh18_IsCh18xUnlocked();
 }
 
@@ -483,9 +500,12 @@ LABEL(0x4)
 static CONST_DATA EventScr EventScr_GradoCh18_Ending[] = {
     MUSC(SONG_VICTORY_AND_THE_FUTURE)
     CALL(EventScr_GradoCh18_FourWayPrompt)
-    ASMC(GradoCh18_RecordClear)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_END_01) TEXTEND REMA
-    /* TEXTEND runs Event1D_WaitForLockTalk and overwrites EVT_SLOT_C; re-query immediately before BEQ. */
+    ASMC(GradoCh18_RecordClearForEvent)
+    BEQ(0x32, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
+LABEL(0x32)
+    /* TEXTEND/GIVEITEMTOMAIN may overwrite EVT_SLOT_C; re-query immediately before BEQ. */
     ASMC(GradoCh18_QueryShrineUnlock)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     MNC2(GRADO_CHAPTER_CH18X)

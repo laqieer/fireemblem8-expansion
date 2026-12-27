@@ -1005,9 +1005,17 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         else if (op == EV_CMD_GIVEITEM)
         {
             struct Unit * recipient = (arg0 == (u16)CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(arg0);
-            if (recipient != NULL && gEventSlots[EVT_SLOT_3] != 0)
-                UnitAddItem(recipient, (int)MakeNewItem((int)gEventSlots[EVT_SLOT_3]));
-            tr->itemsGiven++;
+            if (sub == EVSUBCMD_GIVEITEMTOMAIN)
+            {
+                EXPECT(recipient != NULL && UNIT_FACTION(recipient) == FACTION_BLUE);
+                gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+            }
+            else if (sub == EVSUBCMD_GIVEITEMTO)
+            {
+                if (recipient != NULL && gEventSlots[EVT_SLOT_3] != 0)
+                    UnitAddItem(recipient, (int)MakeNewItem((int)gEventSlots[EVT_SLOT_3]));
+                tr->itemsGiven++;
+            }
             p += words;
         }
         else if (op == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)

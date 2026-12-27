@@ -209,13 +209,27 @@ static void GradoCh18x_CheckAllMemoriesCollected(void)
          && total >= 5) ? 1 : 0;
 }
 
-void GradoCh18x_OpenChest(void)
+static int GradoCh18x_ClaimChestGoldCore(void)
 {
     u16 done = 0;
+
     if (GradoState_ReadSymbol(GRADO_FLAG_CH18X_CHEST, GRADO_CHAPTER_CH18X, &done) == GRADO_STATE_VALUE_VALID && done != 0)
-        return;
-    gPlaySt.partyGoldAmount += 1500;
+        return 0;
     GradoState_WriteSymbol(GRADO_FLAG_CH18X_CHEST, GRADO_CHAPTER_CH18X, 1);
+    return 1500;
+}
+
+static void GradoCh18x_ClaimChestGold(void)
+{
+    int gold = GradoCh18x_ClaimChestGoldCore();
+
+    gEventSlots[EVT_SLOT_3] = (u32)gold;
+    gEventSlots[EVT_SLOT_C] = (gold > 0) ? 1u : 0u;
+}
+
+void GradoCh18x_OpenChest(void)
+{
+    gPlaySt.partyGoldAmount += (u32)GradoCh18x_ClaimChestGoldCore();
 }
 
 void GradoCh18x_RecordCollapseWarn(void)
@@ -325,7 +339,10 @@ LABEL(0x9) EVBIT_T(7) ENDA
 
 CONST_DATA EventScr EventScr_GradoCh18x_Chest[] = {
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_CHEST) TEXTEND REMA
-    ASMC(GradoCh18x_OpenChest)
+    ASMC(GradoCh18x_ClaimChestGold)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
     SVAL(EVT_SLOT_3, ITEM_ELIXIR)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7) ENDA

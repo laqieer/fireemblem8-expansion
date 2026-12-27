@@ -840,6 +840,16 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
             continue;
         }
 
+        if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTOMAIN)
+        {
+            s16 pid = (s16)arg0;
+            struct Unit * target = (pid == CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(pid);
+            EXPECT(target != NULL && UNIT_FACTION(target) == FACTION_BLUE);
+            gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+            pc += stride;
+            continue;
+        }
+
         if (cmd == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)
         {
             sLastNextChapter = (int)arg0;

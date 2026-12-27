@@ -1824,6 +1824,21 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
             continue;
         }
 
+        if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTOMAIN)
+        {
+            struct Unit * target = NULL;
+            if ((s16)arg0 == CHAR_EVT_ACTIVE_UNIT)
+                target = gActiveUnit;
+            else if (arg0 == CHAR_EVT_PLAYER_LEADER)
+                target = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            else
+                target = GetUnitFromCharId(arg0);
+            EXPECT(target != NULL && UNIT_FACTION(target) == FACTION_BLUE);
+            gPlaySt.partyGoldAmount += gEventSlots[EVT_SLOT_3];
+            pc += stride;
+            continue;
+        }
+
         pc += stride;
     }
 
@@ -2974,6 +2989,7 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(CheckFlag(EVFLAG_TMP(21)));
         EXPECT(sTestCallEventCount == 1);
         EXPECT(sTestLastCalledEvent == (const u16 *)EventScr_GradoCh02_OpenChest);
+        EXPECT(sTestLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH02_CHEST);
         EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
         EXPECT(CountUnitItemId(amelia, ITEM_BOOSTER_HP) == 1);
         EXPECT(CountConvoyItemId(ITEM_BOOSTER_HP) == 0);
@@ -3012,6 +3028,7 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
         EXPECT(CheckFlag(EVFLAG_TMP(21)));
         EXPECT(sTestCallEventCount == 1);
         EXPECT(sTestLastCalledEvent == (const u16 *)EventScr_GradoCh02_OpenChest);
+        EXPECT(sTestLastMsgBeforeGiveItem == GRADO_MSG_SCN_CH02_CHEST);
         EXPECT(sTestTileChangeCount == 1 && sTestLastTileChangeId == 0);
         EXPECT(sTestGiveItemOverflowCount == 1);
         EXPECT(CountUnitItemId(amelia, ITEM_LANCE_IRON) == UNIT_ITEM_COUNT);
