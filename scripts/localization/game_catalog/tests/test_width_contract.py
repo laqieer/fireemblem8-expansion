@@ -1663,15 +1663,18 @@ class WidthContractTests(unittest.TestCase):
             yes_no_choice_post_cursor,
         )
 
-        # 1. Verify exact GetYesNoChoiceLabelLayout + StartYesNoChoice pixel arithmetic:
-        #    normal: firstX=16, step=max(40, w0+8), secondX=16+step, cursor=secondX+w1.
+        # 1. Verify exact GetYesNoChoiceLabelLayout + StartYesNoChoiceWithLimit pixel arithmetic:
+        #    normal: firstX=16, step=max(40, w0+18), secondX=16+step, cursor=secondX+w1.
         self.assertEqual(yes_no_choice_post_cursor(0, 0), 56)       # 16 + 40 + 0
         self.assertEqual(yes_no_choice_post_cursor(16, 11), 67)     # EN Yes(16)/No(11): 16 + 40 + 11
         self.assertEqual(yes_no_choice_post_cursor(16, 19), 75)     # EN Ask(16)/Exit(19): 16 + 40 + 19
         self.assertEqual(yes_no_choice_post_cursor(18, 27), 83)     # JA はい(18)/いいえ(27): 16 + 40 + 27
-        self.assertEqual(yes_no_choice_post_cursor(40, 20), 84)     # wide first: step=48, 16 + 48 + 20
-        self.assertEqual(yes_no_choice_post_cursor(120, 120), 256)  # right=264>256 -> shift firstX=8, cursor=256
-        self.assertEqual(yes_no_choice_post_cursor(160, 120), 288)  # right=304>256 -> clamp firstX=0, cursor=168+120
+        self.assertEqual(yes_no_choice_post_cursor(26, 26), 86)     # ZH 是的(26)/不要(26): step=44, 16 + 44 + 26
+        self.assertEqual(yes_no_choice_post_cursor(26, 26, limit=72), 72)  # tight 72px box shifts firstX=2, secondX=46
+        self.assertEqual(yes_no_choice_post_cursor(26, 26, limit=64), 64)  # ultra-tight 64px box compacts step=38
+        self.assertEqual(yes_no_choice_post_cursor(40, 20), 94)     # wide first: step=58, 16 + 58 + 20
+        self.assertEqual(yes_no_choice_post_cursor(120, 120), 256)  # right=274>256 -> shift/compact to 256
+        self.assertEqual(yes_no_choice_post_cursor(160, 120), 288)  # right=314>256 -> clamp firstX=0, step=168, cursor=288
 
         # 2. CG rendering in a 160px viewport with 6px 'A' glyphs (20 * 6px = 120px):
         ascii_w = {c: 6 for c in range(0x20, 0x7F)}
@@ -2024,17 +2027,30 @@ class WidthContractTests(unittest.TestCase):
 
         for choice_byte, label in ((b"\x18", "Yes"), (b"\x19", "No")):
             with self.subTest(choice=label):
-                # 1. Exact finding case: A[Yes]/[No][X] with 6px 'A' -> auto box width = ((6+7)//8)*8 = 8px,
-                #    so 67px choice labels MUST be rejected as clipped!
-                with self.assertRaisesRegex(TextWidthContractError, r"67px.*8px"):
+                # 1. With issue #658 GetCgTextBoxDimensions() sizing for choice labels,
+                #    A[Yes]/[No][X] expands auto box width to ((67+7)//8)*8 = 72px -> ADMITTED!
+                validate_payload_width(
+                    b"A" + choice_byte + b"\x00",
+                    metrics=cg_metrics,
+                    max_pixels=224,
+                    source_name=f"cg-auto-short-{label}-sized",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                    choice_post_cursor=en_cursor,
+                )
+                # 1b. Right-aligned anchor at x=10 with 86px zh-Hans choices widens boxWidth
+                #     to 11 tiles (88px), wrapping past left edge (visible=0px) -> REJECTED!
+                zh_cursor = yes_no_choice_post_cursor(26, 26)  # 86px
+                with self.assertRaisesRegex(TextWidthContractError, r"24px.*exceeding 0px"):
                     validate_payload_width(
-                        b"A" + choice_byte + b"\x00",
+                        b"AAAA" + choice_byte + b"\x00",
                         metrics=cg_metrics,
                         max_pixels=224,
-                        source_name=f"cg-auto-short-{label}-clip",
+                        source_name=f"cg-auto-right-anchor-{label}-wrap",
                         renderer=TextRenderer.CG,
                         cg_auto_size=True,
-                        choice_post_cursor=en_cursor,
+                        cg_auto_right_anchors=((10, 0),),
+                        choice_post_cursor=zh_cursor,
                     )
                 # 2. Sufficiently wide prompt: 12 * 6px = 72px -> auto box width = 72px >= 67px -> ADMITTED!
                 validate_payload_width(
@@ -2057,26 +2073,26 @@ class WidthContractTests(unittest.TestCase):
                         cg_auto_size=True,
                         choice_post_cursor=en_cursor,
                     )
-                # 4. Rounding boundary: 11 * 6px = 66px -> ((66+7)//8)*8 = 72px >= 67px -> ADMITTED,
-                #    while 10 * 6px = 60px -> ((60+7)//8)*8 = 64px < 67px -> REJECTED!
-                validate_payload_width(
-                    b"A" * 11 + choice_byte + b"\x00",
-                    metrics=cg_metrics,
-                    max_pixels=224,
-                    source_name=f"cg-auto-round-up-{label}-ok",
-                    renderer=TextRenderer.CG,
-                    cg_auto_size=True,
-                    choice_post_cursor=en_cursor,
-                )
-                with self.assertRaisesRegex(TextWidthContractError, r"67px.*64px"):
+                # 4. Short prompt with choice suffix overflowing the choice-sized 72px box -> REJECTED!
+                with self.assertRaisesRegex(TextWidthContractError, r"79px.*72px"):
                     validate_payload_width(
-                        b"A" * 10 + choice_byte + b"\x00",
+                        b"A" * 10 + choice_byte + b"BB\x00",
                         metrics=cg_metrics,
                         max_pixels=224,
-                        source_name=f"cg-auto-round-64-{label}-clip",
+                        source_name=f"cg-auto-short-suffix-{label}-clip",
                         renderer=TextRenderer.CG,
                         cg_auto_size=True,
                         choice_post_cursor=en_cursor,
+                    )
+                # 4b. Talk choice advance > 0x80 rejects overflow when wide localized choices exceed 128px.
+                with self.assertRaisesRegex(TextWidthContractError, r"256px.*240px"):
+                    validate_payload_width(
+                        b"A" * 16 + choice_byte + b"\x00",
+                        metrics=cg_metrics,
+                        max_pixels=240,
+                        source_name=f"talk-wide-choice-{label}-overflow",
+                        renderer=TextRenderer.TALK,
+                        talk_choice_advance=160,
                     )
 
         # 5. [A] continuation: GetCgTextBoxDimensions resets w=0 after [A] (+8), sizing box to 48px,

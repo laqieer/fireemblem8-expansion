@@ -1957,6 +1957,32 @@ void TalkShiftClearAll_OnIdle(struct Proc* proc) {
     return;
 }
 
+#ifdef FE8_TEXT_UTF8_ENABLED
+static int GetTalkChoiceRequiredWidth(const struct ChoiceEntryInfo * choices)
+{
+    char choiceBuf[64];
+    int firstWidth;
+    int secondWidth;
+    int step;
+
+    if (choices == NULL)
+        return 0;
+
+    firstWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choices[0].msgid, choiceBuf, sizeof(choiceBuf)));
+    secondWidth = GetStringTextLen(
+        GetStringFromIndexInBufferWithLimit(
+            choices[1].msgid, choiceBuf, sizeof(choiceBuf)));
+
+    step = 40;
+    if (step < firstWidth + 18)
+        step = firstWidth + 18;
+
+    return 16 + step + secondWidth;
+}
+#endif
+
 static void GetTalkChoiceLabelLayout(
     int limit,
     int origin,
@@ -1967,11 +1993,12 @@ static void GetTalkChoiceLabelLayout(
     int *step)
 {
     int right;
+    int minStep;
 
     *firstX = origin + 16;
     *step = 40;
-    if (*step < firstWidth + 8)
-        *step = firstWidth + 8;
+    if (*step < firstWidth + 18)
+        *step = firstWidth + 18;
     *secondX = *firstX + *step;
 
     right = *secondX + secondWidth;
@@ -1981,22 +2008,56 @@ static void GetTalkChoiceLabelLayout(
         if (*firstX < origin)
             *firstX = origin;
         *secondX = *firstX + *step;
+        right = *secondX + secondWidth;
+        if (right > limit)
+        {
+            minStep = firstWidth + 8;
+            *step = limit - *firstX - secondWidth;
+            if (*step < minStep)
+                *step = minStep;
+            *secondX = *firstX + *step;
+        }
     }
 }
 
 //! FE8U = 0x08007DE8
 void StartTalkChoice(const struct ChoiceEntryInfo* choices, struct Text* text, u16 * tm, int defaultChoice, int color, ProcPtr parent) {
     struct TalkChoiceProc* proc;
+#if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    char firstBuf[64];
+    char secondBuf[64];
+    const char * firstStr;
+    const char * secondStr;
+#endif
     int firstX;
     int secondX;
     int step;
     int firstWidth;
     int secondWidth;
+    int limit;
 
+#if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    firstStr = GetStringFromIndexInBufferWithLimit(
+        choices[0].msgid, firstBuf, sizeof(firstBuf));
+    secondStr = GetStringFromIndexInBufferWithLimit(
+        choices[1].msgid, secondBuf, sizeof(secondBuf));
+    firstWidth = GetStringTextLen(firstStr);
+    secondWidth = GetStringTextLen(secondStr);
+#else
     firstWidth = GetStringTextLen(GetStringFromIndex(choices[0].msgid));
     secondWidth = GetStringTextLen(GetStringFromIndex(choices[1].msgid));
+#endif
+
+    limit = text->tile_width * 8;
+    if (!CheckTalkFlag(TALK_FLAG_NOBUBBLE) && sTalkState->activeWidth > 2)
+    {
+        int bubbleLimit = (sTalkState->activeWidth - 2) * 8;
+        if (bubbleLimit < limit)
+            limit = bubbleLimit;
+    }
+
     GetTalkChoiceLabelLayout(
-        text->tile_width * 8,
+        limit,
         Text_GetCursor(text),
         firstWidth,
         secondWidth,
@@ -2004,11 +2065,19 @@ void StartTalkChoice(const struct ChoiceEntryInfo* choices, struct Text* text, u
         &secondX,
         &step);
 
+#if defined(MODERN) || FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    Text_InsertDrawString(
+        text, firstX, color, firstStr);
+
+    Text_InsertDrawString(
+        text, secondX, color, secondStr);
+#else
     Text_InsertDrawString(
         text, firstX, color, GetStringFromIndex(choices[0].msgid));
 
     Text_InsertDrawString(
         text, secondX, color, GetStringFromIndex(choices[1].msgid));
+#endif
 
     PutText(text, tm);
 
@@ -2826,10 +2895,19 @@ static int GetStrTalkLenUtf8(const char *str, s8 isBubbleOpen)
 
             case CHFE_L_Yes:
             case CHFE_L_No:
+            {
+                int choiceWidth = GetTalkChoiceRequiredWidth(gYesNoTalkChoice);
+                currentLineLen += (choiceWidth > 0x80) ? choiceWidth : 0x80;
+                break;
+            }
+
             case CHFE_L_BuySell:
             case CHFE_L_ShopContinue:
-                currentLineLen += 0x80;
+            {
+                int choiceWidth = GetTalkChoiceRequiredWidth(gBuySellTalkChoice);
+                currentLineLen += (choiceWidth > 0x80) ? choiceWidth : 0x80;
                 break;
+            }
             }
 
             str = next;
