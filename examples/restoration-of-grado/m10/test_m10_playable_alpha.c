@@ -167,6 +167,7 @@ static int sBwlSramZeroNegControl = 0;
 static int sDefeatTalkNonLordNegControl = 0;
 static int sCompiledGoldRewardPathsVerified = 0;
 static int sTransitiveDoublePayNegControlPassed = 0;
+static int sMidMapEnemyFocusEventsVerified = 0;
 static u32 sEvBits = 0u;
 static int sForcedTileCmd = 0;
 
@@ -823,6 +824,9 @@ struct ExecTrace
     int itemsGiven;
     int goldPopupCount;
     u32 goldPopupTotal;
+    u16 cameraCharBeforeFirstText;
+    u16 cursorCharBeforeFirstText;
+    int cursorClearedBeforeFirstText;
 };
 
 static struct ExecTrace * sActiveTrace = NULL;
@@ -907,10 +911,39 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                  || op == EV_CMD_FADE || op == EV_CMD_COLORFADE
                  || op == EV_CMD_SETTEXTTYPE || op == EV_CMD_STALL
                  || op == EV_CMD_CLEARSCREEN || op == EV_CMD_PLAYSE
-                 || op == EV_CMD_EARTHQUAKE || op == EV_CMD_CAMERACONTROL
+                 || op == EV_CMD_EARTHQUAKE
                  || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARTEXTBOX
-                 || op == EV_CMD_DISPLAYCURSOR || op == EV_CMD_MOVE_CURSOR)
+                 || op == EV_CMD_MOVE_CURSOR)
         {
+            p += words;
+        }
+        else if (op == EV_CMD_CAMERACONTROL)
+        {
+            if (sub == EVSUBCMD_CAMERA_CHAR || sub == EVSUBCMD_CAMERA2_CHAR)
+            {
+                struct Unit * target = GetUnitFromCharId(arg0);
+                /* Mirror real src/eventscr.c::Event26_CameraControl: missing unit is EVC_ERROR! */
+                EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
+                if (tr->textCount == 0)
+                    tr->cameraCharBeforeFirstText = arg0;
+            }
+            p += words;
+        }
+        else if (op == EV_CMD_DISPLAYCURSOR)
+        {
+            if (sub == EVSUBCMD_CURSOR_UNIT || sub == EVSUBCMD_CURSOR_FLASHING_UNIT)
+            {
+                struct Unit * target = GetUnitFromCharId(arg0);
+                /* Mirror real src/eventscr.c::Event3B_DisplayCursor: missing unit is EVC_ERROR! */
+                EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
+                if (tr->textCount == 0)
+                    tr->cursorCharBeforeFirstText = arg0;
+            }
+            else if (sub == EVSUBCMD_CURE)
+            {
+                if (tr->textCount == 0)
+                    tr->cursorClearedBeforeFirstText = 1;
+            }
             p += words;
         }
         else if (op == EV_CMD_EVSET)
@@ -3703,6 +3736,198 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
     sTransitiveDoublePayNegControlPassed = 1;
 }
 
+/* =========================================================================
+ * Compiled EventScr Mid-Map Enemy Camera/Cursor Focus Regression (#663)
+ * Verifies all 6 mid-map enemy dialogue events across CH-00/01/03/04 emit
+ * alive-guarded CAMERA_CAHR(pid) + CUMO_CHAR(pid) + CURE targeting the exact
+ * speaking enemy BEFORE TEXTSHOW, and skip cleanly (0 camera/cursor/text, no
+ * EVC_ERROR) when that enemy is dead or removed.
+ * ========================================================================= */
+static const EventScr * FindChapterTurnEventScr(u8 chapterIndex, int turn, int faction)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(chapterIndex);
+    const EventListScr * p;
+    int guard = 0;
+
+    EXPECT(grp != NULL && grp->turnBasedEvents != NULL);
+    p = grp->turnBasedEvents;
+    while (guard++ < 128)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (cmdId == EVT_LIST_CMD_TURN)
+        {
+            u32 arg = (u32)p[2];
+            int t = (int)(arg & 0xFFu);
+            int fac = (int)((arg >> 16) & 0xFFFFu);
+            if (t == turn && fac == faction)
+            {
+                EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                return (const EventScr *)(uintptr_t)p[1];
+            }
+        }
+        p += wlen;
+    }
+    FailTest("FindChapterTurnEventScr: turn event not found", __LINE__);
+    return NULL;
+}
+
+static const EventScr * FindChapterMiscAfevScr(u8 chapterIndex, u16 triggerFlag)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(chapterIndex);
+    const EventListScr * p;
+    int guard = 0;
+
+    EXPECT(grp != NULL && grp->miscBasedEvents != NULL);
+    p = grp->miscBasedEvents;
+    while (guard++ < 128)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (cmdId == EVT_LIST_CMD_FLAG && (u32)p[2] == (u32)triggerFlag)
+        {
+            EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+            return (const EventScr *)(uintptr_t)p[1];
+        }
+        p += wlen;
+    }
+    FailTest("FindChapterMiscAfevScr: AFEV event not found", __LINE__);
+    return NULL;
+}
+
+static void EnsureRedEnemyAliveAt(u8 charId, s8 x, s8 y)
+{
+    struct Unit * u = GetUnitFromCharId(charId);
+    if (u == NULL)
+    {
+        struct UnitDefinition d;
+        memset(&d, 0, sizeof(d));
+        d.charIndex = charId;
+        d.allegiance = FACTION_ID_RED;
+        d.level = 5;
+        d.xPosition = x;
+        d.yPosition = y;
+        u = LoadUnit(&d);
+    }
+    EXPECT(u != NULL);
+    u->xPos = x;
+    u->yPos = y;
+    u->curHP = u->maxHP > 0 ? u->maxHP : 20;
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+}
+
+static void VerifyMidMapEnemyFocusEvent(
+    u8 chapterIndex,
+    const EventScr * scr,
+    u8 speakerPid,
+    u16 expectedMsg,
+    int placeActiveNearSpeaker)
+{
+    struct ExecTrace tr;
+    struct Unit * spk;
+
+    /* 1. Alive positive control: CAMERA_CAHR + CUMO_CHAR + CURE target exact speaker BEFORE TEXTSHOW. */
+    SetupIsolatedChapterForGoldAudit(chapterIndex);
+    EnsureRedEnemyAliveAt(speakerPid, 13, 5);
+    if (placeActiveNearSpeaker)
+    {
+        gActiveUnit->xPos = 11;
+        gActiveUnit->yPos = 5;
+    }
+    memset(&tr, 0, sizeof(tr));
+    tr.mnc2Target = -1;
+    RunEventScr(scr, &tr);
+    EXPECT(tr.cameraCharBeforeFirstText == speakerPid);
+    EXPECT(tr.cursorCharBeforeFirstText == speakerPid);
+    EXPECT(tr.cursorClearedBeforeFirstText == 1);
+    EXPECT(CountTextShown(&tr, expectedMsg) == 1);
+
+    /* 2. Dead/removed negative control: skips camera/cursor/text cleanly without EVC_ERROR! */
+    SetupIsolatedChapterForGoldAudit(chapterIndex);
+    EnsureRedEnemyAliveAt(speakerPid, 13, 5);
+    spk = GetUnitFromCharId(speakerPid);
+    EXPECT(spk != NULL);
+    spk->curHP = 0;
+    spk->state |= US_DEAD;
+    if (placeActiveNearSpeaker)
+    {
+        gActiveUnit->xPos = 11;
+        gActiveUnit->yPos = 5;
+    }
+    memset(&tr, 0, sizeof(tr));
+    tr.mnc2Target = -1;
+    RunEventScr(scr, &tr);
+    EXPECT(tr.cameraCharBeforeFirstText == 0);
+    EXPECT(tr.cursorCharBeforeFirstText == 0);
+    EXPECT(tr.textCount == 0);
+}
+
+static void RunCompiledMidMapEnemyFocusContract(void)
+{
+    int verified = 0;
+
+    /* 1. CH-00 Turn 2 Reinforce Warn (Boss Raider) */
+    VerifyMidMapEnemyFocusEvent(
+        CHAPTER_L_PROLOGUE,
+        FindChapterTurnEventScr(CHAPTER_L_PROLOGUE, 2, FACTION_BLUE),
+        GRADO_CHAR_BOSS_CH00_RAIDER,
+        GRADO_MSG_SCN_CH00_REINFORCE_WARN,
+        0);
+    verified++;
+
+    /* 2. CH-00 Turn 4 Boss Aggro (Boss Raider) */
+    VerifyMidMapEnemyFocusEvent(
+        CHAPTER_L_PROLOGUE,
+        FindChapterTurnEventScr(CHAPTER_L_PROLOGUE, 4, FACTION_RED),
+        GRADO_CHAR_BOSS_CH00_RAIDER,
+        GRADO_MSG_SCN_CH00_BOSS_AGGRO,
+        0);
+    verified++;
+
+    /* 3. CH-01 PostAction Residue Omen (X6 Residue Soldier) */
+    VerifyMidMapEnemyFocusEvent(
+        CHAPTER_L_1,
+        FindChapterMiscAfevScr(CHAPTER_L_1, 0),
+        GRADO_CHAR_CH01_RESIDUE_SOLDIER,
+        GRADO_MSG_SCN_CH01_OMEN_WISPER,
+        1);
+    verified++;
+
+    /* 4. CH-01 Turn 5 Boss Aggro (Boss Garr) */
+    VerifyMidMapEnemyFocusEvent(
+        CHAPTER_L_1,
+        FindChapterTurnEventScr(CHAPTER_L_1, 5, FACTION_RED),
+        GRADO_CHAR_BOSS_CH01_GARR,
+        GRADO_MSG_SCN_CH01_BOSS_AGGRO,
+        0);
+    verified++;
+
+    /* 5. CH-03 Turn 2 Reinforce Warn (Baldric) */
+    VerifyMidMapEnemyFocusEvent(
+        CHAPTER_L_3,
+        FindChapterTurnEventScr(CHAPTER_L_3, 2, FACTION_BLUE),
+        GRADO_CHAR_BALDRIC,
+        GRADO_MSG_SCN_CH03_REINFORCE_WARN,
+        0);
+    verified++;
+
+    /* 6. CH-04 Turn 3 Boss Aggro (Boss Hagen) */
+    VerifyMidMapEnemyFocusEvent(
+        CHAPTER_L_4,
+        FindChapterTurnEventScr(CHAPTER_L_4, 3, FACTION_RED),
+        GRADO_CHAR_BOSS_CH04_HAGEN,
+        GRADO_MSG_SCN_CH04_BOSS_AGGRO,
+        0);
+    verified++;
+
+    EXPECT(verified == 6);
+    sMidMapEnemyFocusEventsVerified = verified;
+}
+
 int main(void)
 {
     int i;
@@ -3712,6 +3937,7 @@ int main(void)
     RunPathC_FourDirectionsAndFullTables();
     RunArmoryShoppingPlanRegressions();
     RunCompiledAllChaptersGoldRewardContract();
+    RunCompiledMidMapEnemyFocusContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -3760,6 +3986,7 @@ int main(void)
     printf("  \"armory_one_owned_final_elixirs\": %d,\n", sArmoryOneOwnedFinalElixirs);
     printf("  \"compiled_gold_reward_paths_verified\": %d,\n", sCompiledGoldRewardPathsVerified);
     printf("  \"transitive_double_pay_neg_control_passed\": %s,\n", sTransitiveDoublePayNegControlPassed ? "true" : "false");
+    printf("  \"midmap_enemy_focus_events_verified\": %d,\n", sMidMapEnemyFocusEventsVerified);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

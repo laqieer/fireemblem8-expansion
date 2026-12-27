@@ -574,14 +574,27 @@ void GradoCh00_RecordReinforceWarn(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH00_WARN, CHAPTER_L_PROLOGUE, 1);
 }
 
+static void GradoCh00_SlotCRaiderActive(void)
+{
+    struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
+
+    gEventSlots[EVT_SLOT_C] =
+        (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0) ? 1 : 0;
+}
+
 void GradoCh00_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
 
-    if (boss != NULL && (boss->state & US_DEAD) == 0)
+    if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0)
     {
         boss->ai1 = AI_A_00;
         boss->ai2 = AI_B_00;
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
     }
     SetFlag(EVFLAG_TMP(10));
 }
@@ -911,10 +924,17 @@ static CONST_DATA EventScr EventScr_GradoCh00_Opening[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh00_Turn2Warn[] = {
     ASMC(GradoCh00_RecordReinforceWarn)
+    ASMC(GradoCh00_SlotCRaiderActive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_BOSS_CH00_RAIDER)
+    CUMO_CHAR(GRADO_CHAR_BOSS_CH00_RAIDER)
+    STAL(45)
+    CURE
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -929,10 +949,16 @@ static CONST_DATA EventScr EventScr_GradoCh00_Turn4AggroAndReinforce[] = {
     ASMC(GradoCh00_SpawnReinforceWave1)
     ASMC(GradoCh00_SpawnReinforceWave2)
     ASMC(GradoCh00_SwitchBossToAggro)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_BOSS_CH00_RAIDER)
+    CUMO_CHAR(GRADO_CHAR_BOSS_CH00_RAIDER)
+    STAL(45)
+    CURE
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_BOSS_AGGRO)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

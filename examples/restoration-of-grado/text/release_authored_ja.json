@@ -157,7 +157,7 @@
     "SCN-CH01-VISIT-V1": "[OpenMidRight][LoadFace][FID_VillagerMan2]どうか……これが村中で[NL]集めたお金です。[....][A][NL2]もう徴発は勘弁して下さい。[A][OpenMidLeft][LoadFace][FID_Active]徴発はしない。[....][NL]残りは俺たちが引き受ける。[A][X]",
     "SCN-CH01-TALK-REVA": "[OpenLeft][LoadFace][FID_GradoReva]止まりな。[....]軍服の奴は[NL]この庭に入れる気はない。[A][OpenMidLeft][LoadFace][FID_Amelia]レーヴァ？ 私だよ、アメリア！[NL]一緒に育ったじゃない！[A][OpenLeft]……アメリア。[....]あんたまで[NL]本当に軍人になったのかい。[A][OpenMidLeft]ここを守りたいの。[....][NL]でも一人じゃ守りきれない。[A][OpenLeft]この弓で村を養ってきたんだ。[NL]いいよ、ついて行ってやる。[A][NL2]その言葉が本物か見てやるよ。[A][X]",
     "SCN-CH01-VISIT-V2-OTHER": "[OpenMidRight][LoadFace][FID_VillagerMan2]この資金を守りに使ってくれ。[....][NL]家の弓手はアメリアしか信じない。[A][OpenMidLeft][LoadFace][FID_Active]わかった。[NL]必ず街道を守り抜く。[A][X]",
-    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier1]……全隊、玉座に敬礼……[....][NL]敬礼……敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]旧軍の号令を唱え続けてる……[....][NL]でも、目が誰も見ていない。[A][X]",
+    "SCN-CH01-OMEN-WISPER": "[OpenMidRight][LoadFace][FID_Soldier2]……全隊、玉座に敬礼……[....][NL]敬礼……敬礼……[A][OpenMidLeft][LoadFace][FID_Amelia]旧軍の号令を唱え続けてる……[....][NL]でも、目が誰も見ていない。[A][X]",
     "SCN-CH01-REINFORCE-WARN": "北東の砦に山賊の気配がある。[NL]東の高台からも魔物が[A][NL2]這い出してくる。[A][X]",
     "SCN-CH01-BOSS-AGGRO": "[OpenMidRight][LoadFace][FID_GradoGarr]道を張ってたってもうからねえ！[....][NL]突っ込め！ 兵隊どもを斬って[A][NL2]食糧をいただくぞ！[A][X]",
     "SCN-CH01-BATTLE-GARR.AMELIA": "[OpenMidLeft][LoadFace][FID_GradoGarr]小娘が道を塞ぐ気か？[....][NL]こっちは食糧で雇われたんだ！[A][ClearFace][OpenMidRight][LoadFace][FID_Amelia]あなたを雇った者は、[NL]村の人を駒にしているだけよ！[A][X]",
