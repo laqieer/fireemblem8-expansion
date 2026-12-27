@@ -639,3 +639,90 @@ class GradoVisualAssetTests(unittest.TestCase):
                     native = (Path(directory) / "selected.bin").read_bytes()
                     self.assertEqual(native[:2], bytes((size, size if size == 15 else 12)))
                     self.assertEqual(int.from_bytes(native[2:4], "little"), first_tile)
+
+    def test_odo_skin_palette_is_warm_peach_and_synced_with_opanim(self):
+        """TC-GRADO-ODO-SKIN-001: Odo's skin uses a dedicated warm FE8 peach ramp
+        disjoint from his metallic gold armor trim and synced with OpAnimFaceOdo."""
+        odo_dir = ROOT / "graphics/portraits/grado/odo"
+        op_dir = ROOT / "graphics/op_anim/grado"
+
+        def parse_jasc(path: Path) -> list[tuple[int, int, int]]:
+            lines = path.read_text(encoding="ascii").splitlines()
+            self.assertEqual(lines[:3], ["JASC-PAL", "0100", "16"])
+            return [tuple(int(v) for v in line.split()) for line in lines[3:19]]
+
+        odo_pal = parse_jasc(odo_dir / "odo.pal")
+        op_pal = parse_jasc(op_dir / "OpAnimFaceOdo.pal")
+        # Entries 1..15 are identical GBA RGB555 colors (every channel 8-aligned).
+        self.assertEqual(odo_pal[1:], op_pal[1:])
+        for idx in range(1, 16):
+            self.assertTrue(all(ch % 8 == 0 for ch in odo_pal[idx]), f"non-RGB555 entry {idx}: {odo_pal[idx]}")
+
+        # Dedicated warm FE8 peach skin ramp (13=light, 10=midtone, 9=shadow)
+        # strictly distinct from yellow-gold armor trim (14=bright gold, 12=mid gold).
+        skin_light = odo_pal[13]
+        skin_mid = odo_pal[10]
+        skin_shadow = odo_pal[9]
+        gold_bright = odo_pal[14]
+        gold_mid = odo_pal[12]
+
+        self.assertGreaterEqual(skin_light[0], 224)
+        self.assertGreaterEqual(skin_light[0] - skin_light[1], 32, f"skin light too yellow/green: {skin_light}")
+        self.assertGreaterEqual(skin_light[2], 128, f"skin light blue too low (jaundiced): {skin_light}")
+        self.assertGreaterEqual(skin_mid[0], 208)
+        self.assertGreaterEqual(skin_mid[0] - skin_mid[1], 48, f"skin midtone too yellow/green: {skin_mid}")
+        self.assertGreaterEqual(skin_mid[2], 96, f"skin midtone blue too low: {skin_mid}")
+        self.assertGreater(skin_shadow[0], skin_shadow[1])
+        self.assertGreater(skin_shadow[1], skin_shadow[2])
+        # Gold trim stays metallic gold (high R and G, low B).
+        self.assertGreaterEqual(gold_bright[0] - gold_bright[2], 120)
+        self.assertGreaterEqual(gold_mid[0] - gold_mid[2], 100)
+
+        with Image.open(odo_dir / "odo.png") as odo, Image.open(op_dir / "OpAnimFaceOdo.png") as op:
+            self.assertEqual(odo.mode, "P")
+            self.assertEqual(op.mode, "P")
+            odo_png_pal = [tuple(odo.getpalette()[i:i + 3]) for i in range(0, 48, 3)]
+            op_png_pal = [tuple(op.getpalette()[i:i + 3]) for i in range(0, 48, 3)]
+            self.assertEqual(odo_png_pal, odo_pal)
+            self.assertEqual(op_png_pal, op_pal)
+
+            # Face, neck, chibi face, blink frames, and mouth frames must never use
+            # gold armor trim indices (12, 14) on skin pixels.
+            skin_boxes = (
+                ("main_face", (28, 18, 52, 44)),
+                ("main_neck", (33, 50, 39, 57)),
+                ("chibi_face", (102, 26, 113, 41)),
+                ("eye_open", (108, 50, 126, 62)),
+                ("eye_closed", (108, 66, 126, 78)),
+                ("mouth_closed", (12, 82, 30, 93)),
+                ("mouth_open", (44, 82, 62, 93)),
+                ("mouth_half", (76, 82, 94, 93)),
+            )
+            for label, (x0, y0, x1, y1) in skin_boxes:
+                vals = [odo.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
+                self.assertIn(13, vals, f"{label} missing warm skin light index 13")
+                self.assertIn(10, vals, f"{label} missing warm skin midtone index 10")
+                self.assertNotIn(14, vals, f"{label} leaked yellow gold index 14 onto skin")
+                self.assertNotIn(12, vals, f"{label} leaked mustard gold index 12 onto skin")
+
+            # Armor gold trim regions must keep metallic gold indices (12, 14) and zero skin light (13).
+            armor_gold_boxes = (
+                ("gorget_trim", (32, 59, 46, 69)),
+                ("right_pauldron_trim", (66, 66, 78, 78)),
+            )
+            for label, (x0, y0, x1, y1) in armor_gold_boxes:
+                vals = [odo.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
+                self.assertIn(14, vals, f"{label} lost bright gold index 14")
+                self.assertIn(12, vals, f"{label} lost mid gold index 12")
+                self.assertNotIn(13, vals, f"{label} leaked skin light index 13 onto armor trim")
+
+            # OpAnimFaceOdo top 64x64 non-zero pixels match odo.png (dx=-6, dy=0) 100%.
+            matched = 0
+            for y in range(64):
+                for x in range(64):
+                    v = op.getpixel((x, y))
+                    if v != 0:
+                        self.assertEqual(v, odo.getpixel((x - 6, y)), f"OpAnimFaceOdo mismatch at ({x},{y})")
+                        matched += 1
+            self.assertGreater(matched, 2000)
+
