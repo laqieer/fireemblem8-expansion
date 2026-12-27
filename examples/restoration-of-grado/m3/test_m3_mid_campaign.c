@@ -1975,8 +1975,18 @@ static void RunTestReviewRegressions(void)
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
     EXPECT(HasConvoyAccess() == TRUE);
     gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
-    EXPECT(HasConvoyAccess() == FALSE);
+    EXPECT(IsVanillaConvoylessChapter(CHAPTER_L_PROLOGUE) == FALSE);
+    EXPECT(GradoNative_HasConvoyAccess() == TRUE);
+    EXPECT(HasConvoyAccess() == TRUE);
+    EXPECT(SupplyUsability(NULL, 0) == MENU_ENABLED);
     gPlaySt.chapterIndex = CHAPTER_L_1;
+    EXPECT(IsVanillaConvoylessChapter(CHAPTER_L_1) == FALSE);
+    EXPECT(GradoNative_HasConvoyAccess() == TRUE);
+    EXPECT(HasConvoyAccess() == TRUE);
+    EXPECT(SupplyUsability(NULL, 0) == MENU_ENABLED);
+    gPlaySt.chapterIndex = CHAPTER_CASTLE_FRELIA;
+    EXPECT(IsVanillaConvoylessChapter(CHAPTER_CASTLE_FRELIA) == TRUE);
+    EXPECT(GradoNative_HasConvoyAccess() == FALSE);
     EXPECT(HasConvoyAccess() == FALSE);
 
     /* 3. Finding 4935865878: REAL CheckBattleDefeatTalk(pid) gate succeeds for all 4 core axes

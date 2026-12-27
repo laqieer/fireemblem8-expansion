@@ -188,12 +188,13 @@ const char * GetChapterTitleName(unsigned chIndex);
 u8 IsDifficultMode(void);
 
 #if defined(MODERN)
-static inline bool8 IsVanillaCh5xIsolatedChapter(int chapterIndex)
+static inline bool8 IsVanillaChapterMetadataMatch(
+    int chapterIndex,
+    char c0,
+    char c1,
+    char c2)
 {
     const struct ROMChapterData * chapter;
-
-    if (chapterIndex != 5)
-        return FALSE;
 
     chapter = GetROMChapterStruct((unsigned)chapterIndex);
     if (chapter == NULL)
@@ -205,13 +206,44 @@ static inline bool8 IsVanillaCh5xIsolatedChapter(int chapterIndex)
     if (chapter->internalName == NULL)
         return TRUE;
 
-    return (bool8)(chapter->internalName[0] == 'I'
-        && chapter->internalName[1] == '0'
-        && chapter->internalName[2] == '5'
+    return (bool8)(chapter->internalName[0] == c0
+        && chapter->internalName[1] == c1
+        && chapter->internalName[2] == c2
         && chapter->internalName[3] == '\0');
+}
+
+static inline bool8 IsVanillaCh5xIsolatedChapter(int chapterIndex)
+{
+    if (chapterIndex != 5)
+        return FALSE;
+
+    return IsVanillaChapterMetadataMatch(chapterIndex, 'I', '0', '5');
+}
+
+static inline bool8 IsVanillaConvoylessChapter(int chapterIndex)
+{
+    switch (chapterIndex)
+    {
+    case 0: /* CHAPTER_L_PROLOGUE ("L00") */
+        return IsVanillaChapterMetadataMatch(chapterIndex, 'L', '0', '0');
+
+    case 1: /* CHAPTER_L_1 ("L01") */
+        return IsVanillaChapterMetadataMatch(chapterIndex, 'L', '0', '1');
+
+    case 5: /* CHAPTER_L_5X ("I05") */
+        return IsVanillaCh5xIsolatedChapter(chapterIndex);
+
+    case 0x38: /* CHAPTER_CASTLE_FRELIA ("C00") */
+        return IsVanillaChapterMetadataMatch(chapterIndex, 'C', '0', '0');
+
+    default:
+        return FALSE;
+    }
 }
 #else
 #define IsVanillaCh5xIsolatedChapter(chapterIndex) ((chapterIndex) == 5)
+#define IsVanillaConvoylessChapter(chapterIndex) \
+    (((chapterIndex) == 0) || ((chapterIndex) == 1) || ((chapterIndex) == 5) || ((chapterIndex) == 0x38))
 #endif
 
 #endif // GUARD_CHAPTERDATA_H

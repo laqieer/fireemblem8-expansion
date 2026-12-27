@@ -346,13 +346,15 @@
       "id": "project-input-selection",
       "title": "Explicit project input providers and isolated profiles",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/313"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/313",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/659"
       ],
       "reference": "docs/project_selection.md",
       "status": "current",
       "required_cases": [
         "TC-PROJECT-SELECTION-001",
-        "TC-CORE-CH5X-ISOLATION-001"
+        "TC-CORE-CH5X-ISOLATION-001",
+        "TC-CORE-CONVOY-CHAPTER-001"
       ]
     },
     {
@@ -7540,6 +7542,39 @@
       "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
       "cleanup": "The unittest removes its transient build directory automatically.",
       "limitations": "Host tests cover the four core C callers and Grado M3 integration; full ROM builds verify end-to-end target linking.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v",
+          "evidence": "scripts/modernize/tests/ch5x_isolation_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign.GradoM3MidCampaignTests.test_m3_native_c_suite_proves_all_six_contracts -v",
+          "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CORE-CONVOY-CHAPTER-001",
+      "title": "Restrict vanilla convoyless slot checks to vanilla chapter metadata and route full-hand map drops to Supply",
+      "feature_id": "project-input-selection",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/659"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-core-convoy-chapter-001-restrict-vanilla-convoyless-slot-checks-to-vanilla-chapter-metadata-and-route-full-hand-map-drops-to-supply",
+      "profiles": [
+        "Modern host-native build (-DMODERN=1) compiling src/bmcontainer.c, src/convoymenu.c, src/bmgold.c, src/prep_sallycursor.c, and src/bmdifficulty.c",
+        "Archival C89 negative control (without -DMODERN) and Restoration of Grado M3 native suite"
+      ],
+      "purpose": "Verify non-vanilla chapters occupying slots 0, 1, 5, or 0x38 grant Supply convoy access and route full-inventory map item drops to gSendToConvoyMenuDef while vanilla FE8 chapters preserve convoyless behavior.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler.",
+      "actions": "Run the Ch5x/convoy isolation native unittest and the Restoration of Grado M3 native suite.",
+      "expected_result": "Custom chapters on slots 0 (GRADO_CH00), 1 (GRADO_CH01), 5 (GRADO_CH05), and 0x38 return HasConvoyAccess() == TRUE on map and world map, enable SupplyUsability(), and route HandleNewItemGetFromDrop()/ConvoyMenuProc_StarMenu() to gSendToConvoyMenuDef (0x867) storing sent items in gConvoyItemArray.",
+      "negative_control": "Vanilla FE8 L00, L01, I05, and C00 metadata (hasPrepScreen FALSE), NULL/zeroed chapter pointers, archival non-MODERN builds, and full 100-item convoys return HasConvoyAccess() == FALSE or route to gConvoyMenuDef (0x866) discard.",
+      "interactions": "Extends GetROMChapterStruct() metadata matching in include/chapterdata.h with no project-name hardcoding or new compile flags.",
+      "save_compatibility": "No save layout, migration, compatibility epoch, or configuration identity change.",
+      "cleanup": "The unittest removes its transient build directory automatically.",
+      "limitations": "Host tests cover real src/bmcontainer.c, src/convoymenu.c, and Grado M3 providers; target ROM verification covers end-to-end map pickup.",
       "automation": [
         {
           "command": "python3 -m unittest scripts.modernize.tests.test_ch5x_isolation_native -v",
