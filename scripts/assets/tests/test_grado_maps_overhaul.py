@@ -1819,17 +1819,16 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             errs.append(f"{ch_tc1} ({cx0},{cy0}) severed corner scrap {g1[cy0][cx0]} (span {len(xs)}x{len(ys)})")
 
             # Every indoor TERRAIN_FLOOR_REGULAR / TERRAIN_STAIRS cell across ALL 22 maps must belong to
-            # the chapter's main passable component (accounting for MapChange doors/bridges/walls) (#670).
+            # the chapter's main ground-passable component (derived from TerrainTable_MovCost_CommonT1Normal > 0
+            # plus MapChange overlays, excluding impassable TERRAIN_ROOF / TERRAIN_PEAK / TERRAIN_RIVER / walls) (#670).
             all_mcs = parse_map_change_tiles()
-            passable_indoor_net = {
-                "TERRAIN_PLAINS", "TERRAIN_ROAD", "TERRAIN_SAND", "TERRAIN_DESERT",
-                "TERRAIN_FOREST", "TERRAIN_MOUNTAIN", "TERRAIN_PEAK", "TERRAIN_BRIDGE_REGULAR",
-                "TERRAIN_STAIRS", "TERRAIN_DOOR", "TERRAIN_FLOOR_REGULAR", "TERRAIN_THRONE",
-                "TERRAIN_GATE_CASTLE", "TERRAIN_FORT", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_HOUSE",
-                "TERRAIN_VENDOR", "TERRAIN_ARMORY", "TERRAIN_ARENA_REGULAR", "TERRAIN_PILLAR",
-                "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY", "TERRAIN_WALL_DAMAGED", "TERRAIN_SNAG",
-                "TERRAIN_ROOF",
-            }
+            mov_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))
+            t1_mov = next(
+                p["normal"]["values"]
+                for p in mov_doc["profiles"]
+                if p["normal"]["symbol"] == "TerrainTable_MovCost_CommonT1Normal"
+            )
+            passable_indoor_net = {terr for terr, cost in t1_mov.items() if cost > 0}
             for ch_reach, tup_reach in EXPECTED_TILESETS.items():
                 tc_reach = self.tile_configs[TILE_CONFIG_ID_TO_NUM[tup_reach[3]]]
                 g_reach = grids[ch_reach]
@@ -2151,6 +2150,15 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("CH11 (9,12) south-closed river elbow 629 on south map border" in e for e in e670))
         self.assertTrue(any("CH11 (19,12) severed corner scrap" in e for e in e670))
         self.assertTrue(any("CH04 (17,12) severed corner scrap" in e for e in e670))
+
+        # Roof-enclosed unreachable indoor floor must also fail closed (TERRAIN_ROOF has movecost -1)
+        bad_670_roof = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_670_roof["CH06"][0][17] = 849  # TERRAIN_ROOF
+        bad_670_roof["CH06"][1][16] = 849  # TERRAIN_ROOF
+        bad_670_roof["CH06"][1][17] = 527  # TERRAIN_FLOOR_REGULAR enclosed on all 4 sides by TERRAIN_ROOF
+        bad_670_roof["CH06"][1][18] = 849  # TERRAIN_ROOF
+        bad_670_roof["CH06"][2][17] = 849  # TERRAIN_ROOF
+        self.assertTrue(any("CH06 (17,1) unreachable sealed indoor cell" in e for e in _audit_maps_004(bad_670_roof)))
 
     def test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival(self) -> None:
         """TC-GRADO-CHAPTER-FEASIBILITY-001 (#647): verify zero impossible village races,
