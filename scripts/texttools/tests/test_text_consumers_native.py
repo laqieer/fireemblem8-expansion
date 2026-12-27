@@ -637,7 +637,9 @@ class TextConsumerNativeTests(unittest.TestCase):
         self._run_goal_display_clamp_host_test("modern", modern=True)
         self._run_goal_display_clamp_host_test("archival", modern=False)
 
-    def _run_banim_talk_face_host_test(self, mode_name: str, archival: bool):
+    def _run_banim_talk_face_host_test(
+        self, mode_name: str, archival: bool, locale_mask: str = "0x07u"
+    ):
         common = [
             "cc",
             "-std=gnu89",
@@ -655,7 +657,7 @@ class TextConsumerNativeTests(unittest.TestCase):
             "-fdata-sections",
             "-DMODERN=1",
             "-DNONMATCHING=1",
-            "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u",
+            f"-DFE8_EXPANSION_ENABLED_LOCALE_MASK={locale_mask}",
             "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
             "-I",
             ROOT / "include",
@@ -698,8 +700,9 @@ class TextConsumerNativeTests(unittest.TestCase):
         )
 
     def test_banim_talk_single_face_eviction_and_reload(self):
-        self._run_banim_talk_face_host_test("modern", archival=False)
-        self._run_banim_talk_face_host_test("archival", archival=True)
+        self._run_banim_talk_face_host_test("modern", archival=False, locale_mask="0x07u")
+        self._run_banim_talk_face_host_test("modern_en", archival=False, locale_mask="0x01u")
+        self._run_banim_talk_face_host_test("archival", archival=True, locale_mask="0x07u")
 
     def test_choice_label_buffer_capacity_with_real_decoder(self):
         from scripts.localization.game_catalog.c_emitter import render_declarations

@@ -597,6 +597,24 @@ static s8 RewindForBanimFaceReload(ProcPtr proc)
 
 #define TALK_FLAG_RECALC_WIDTH_CLAMPED (1 << 9)
 
+static int GetDisplayedTalkTextClearWidth(void) {
+    int width = (sTalkState->speakingWidth > 2)
+        ? (int)sTalkState->speakingWidth - 2
+        : (int)sTalkState->activeWidth - 2;
+    int maxCols = 32 - (int)sTalkState->xText;
+
+    if (width < 0) {
+        width = 0;
+    }
+    if (maxCols < 0) {
+        maxCols = 0;
+    }
+    if (width > maxCols) {
+        width = maxCols;
+    }
+    return width;
+}
+
 static u8 MeasureClampedTalkBubbleWidth(const char *str, s8 isBubbleOpen, s8 trackClampedReopen) {
     int width = 2 + Div(GetStrTalkLen(str, isBubbleOpen) + 7, 8);
 
@@ -1963,7 +1981,11 @@ void TalkShiftClearAll_OnInit(struct Proc* proc) {
 
     TileMap_FillRect(
         gBG0TilemapBuffer + TILEMAP_INDEX(sTalkState->xText, sTalkState->yText + 4),
+#ifndef FE8_ARCHIVAL_BUILD
+        GetDisplayedTalkTextClearWidth(),
+#else
         sTalkState->activeWidth - 2,
+#endif
         sTalkState->lines * 2,
         0
     );
@@ -2216,7 +2238,11 @@ void TalkShiftClear_OnInit(struct Proc* proc) {
 
     TileMap_FillRect(
         gBG0TilemapBuffer + TILEMAP_INDEX(sTalkState->xText, sTalkState->yText + 4),
+#ifndef FE8_ARCHIVAL_BUILD
+        GetDisplayedTalkTextClearWidth(),
+#else
         sTalkState->activeWidth - 2,
+#endif
         sTalkState->lines * 2,
         0
     );
@@ -2251,7 +2277,11 @@ void TalkShiftClear_OnIdle(struct Proc* proc) {
 
         TileMap_FillRect(
             gBG0TilemapBuffer + TILEMAP_INDEX(sTalkState->xText, sTalkState->yText + (sTalkState->lines - 1) * 2),
+#ifndef FE8_ARCHIVAL_BUILD
+            GetDisplayedTalkTextClearWidth(),
+#else
             sTalkState->activeWidth - 2,
+#endif
             2,
             0
         );
