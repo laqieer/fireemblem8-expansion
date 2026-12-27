@@ -77,6 +77,8 @@ Flashcart-safety and EZ-FLASH OMEGA procedures are
 [`TC-FLASHCART-003`](flashcart.md#tc-flashcart-003-ez-flash-omega-composite-build-gate-and-hardware-check).
 The feature-gated map unit stat debug menu procedure is
 [`TC-UNITSTAT-001`](unit-stat-debug-menu.md#tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map).
+The default-enabled MuzaiPixel CJK missing-glyph fallback procedure is
+[`TC-FONTS-MUZAIPIXEL-001`](muzaipixel-fallback.md#tc-fonts-muzaipixel-001-resolve-fehrr-missing-cjk-glyphs-from-muzaipixel-by-default-and-preserve-febuildergba-fallback-when-disabled).
 Community asset-adapter procedures are in
 [`asset-authoring.md`](asset-authoring.md), rule-driven map quality lint and
 auto-repair procedures are in [`map-lint.md`](map-lint.md), and repository delivery-policy

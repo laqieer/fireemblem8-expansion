@@ -544,6 +544,36 @@
 #pragma GCC diagnostic pop
 #endif
 
+/* --- MuzaiPixel fallback for FEHRR-missing CJK glyphs (issue #655) ------- */
+
+/*
+ * Selects DWNfonts/MuzaiPixel (OFL-1.1) 2bpp pixel glyphs (1, modern default)
+ * instead of FEBuilderGBA-rasterized Noto Sans CJK glyphs (0) strictly for
+ * CJK scalars absent from FEHRR. Standalone/archival compiles keep 0 because
+ * the archival lane has no localized CJK font tables.
+ */
+#ifndef FE8_EXPANSION_MUZAIPIXEL_FALLBACK
+#define FE8_EXPANSION_MUZAIPIXEL_FALLBACK 0
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
+#if (FE8_EXPANSION_MUZAIPIXEL_FALLBACK != 0) \
+    && (FE8_EXPANSION_MUZAIPIXEL_FALLBACK != 1)
+#error "FE8_EXPANSION_MUZAIPIXEL_FALLBACK must be 0 or 1"
+#endif
+
+#if FE8_EXPANSION_MUZAIPIXEL_FALLBACK && !FE8_EXPANSION_MODERN_BUILD
+#error "FE8_EXPANSION_MUZAIPIXEL_FALLBACK=1 requires the modern expansion build"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
+#endif
+
 /* Defence in depth: the same relationships expansion_config.py rejects at
  * configure time are hard compile errors here, so a hand-passed -D (or a
  * future include-only consumer) can never build a sample with no registry,

@@ -80,7 +80,8 @@
       "flashcart-autosave-suppression",
       "flashcart-safe-rom-header",
       "ezflash-omega-profile",
-      "map-unit-stat-debug-menu"
+      "map-unit-stat-debug-menu",
+      "muzaipixel-missing-glyphs"
     ],
     "deferred_issues": []
   },
@@ -1245,6 +1246,18 @@
       "status": "current",
       "required_cases": [
         "TC-UNITSTAT-001"
+      ]
+    },
+    {
+      "id": "muzaipixel-missing-glyphs",
+      "title": "Default-enabled MuzaiPixel CJK missing-glyph fallback gate",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/655"
+      ],
+      "reference": "docs/cjk_fonts.md",
+      "status": "current",
+      "required_cases": [
+        "TC-FONTS-MUZAIPIXEL-001"
       ]
     }
   ],
@@ -8281,6 +8294,43 @@
         {
           "command": "python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v",
           "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-FONTS-MUZAIPIXEL-001",
+      "title": "Resolve FEHRR-missing CJK glyphs from MuzaiPixel by default and preserve FEBuilderGBA fallback when disabled",
+      "feature_id": "muzaipixel-missing-glyphs",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/655"
+      ],
+      "document": "docs/test-cases/muzaipixel-fallback.md",
+      "anchor": "tc-fonts-muzaipixel-001-resolve-fehrr-missing-cjk-glyphs-from-muzaipixel-by-default-and-preserve-febuildergba-fallback-when-disabled",
+      "profiles": [
+        "Modern AAPCS debug/release localized CJK source builds (EXPANSION_ENABLED_LOCALES=en,ja,zh-Hans MODERN_ROM_SIZE=32M) with EXPANSION_MUZAIPIXEL_FALLBACK=1 vs 0",
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary with EXPANSION_MUZAIPIXEL_FALLBACK=1 vs 0"
+      ],
+      "purpose": "Verify EXPANSION_MUZAIPIXEL_FALLBACK defaults to 1, resolves strictly FEHRR-missing CJK scalars to authentic GBA 2bpp MuzaiPixel glyphs and measured advance widths while leaving FEHRR-backed glyphs unchanged, and restores FEBuilderGBA fallback glyphs byte-for-byte when set to 0.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, and modern arm-none-eabi toolchain.",
+      "actions": "Run test_muzaipixel, MuzaiPixelFallbackFlagTests, make -f cjk_fonts.mk cjk-fonts-muzaipixel-check, and build_grado_fonts.py check.",
+      "expected_result": "EXPANSION_MUZAIPIXEL_FALLBACK resolves to 1 by default; offline verification confirms cjk=1 glyph (69B) and grado=23 glyphs (1,587B) with exact FEHRR-missing scalar partition, complete System 4-connected outlines, Talk 1px right drop-shadows, and OFL-1.1 license pins; host C LocalizedFont_Lookup() and ARM measure_selected_fonts() resolve MuzaiPixel bitmaps/widths at 1 while preserving FEHRR glyphs unchanged.",
+      "negative_control": "With EXPANSION_MUZAIPIXEL_FALLBACK=0 (--disable-muzaipixel-fallback), config_fingerprint changes deterministically, all gLocalizedFont*Muzai* symbols compile out of localized_font_data.o, and LocalizedFont_Lookup() + measure_selected_fonts() return the committed FEBuilderGBA fallback glyphs/widths byte-for-byte; tampered bitmaps, XML entity declarations, edge-clipping strokes, non-binary flag values, and explicit make legacy EXPANSION_MUZAIPIXEL_FALLBACK=1 fail closed.",
+      "interactions": "Independent of gameplay/flashcart/debugtools/autoplay flags and Latin/European fonts; weak zero-count defaults keep custom FE8_PROJECT_FONT_REPLACEMENTS providers without MuzaiPixel tables linking cleanly.",
+      "save_compatibility": "No save layout or EXPANSION_SAVE_COMPAT_EPOCH change (2 default, 256 Grado); saves interchange between 1 and 0.",
+      "cleanup": "Temporary build and test sandboxes are deleted automatically on teardown.",
+      "limitations": "Offline checks validate committed compact 2bpp packs and pins; raw .kbitx regeneration uses explicit bootstrap + generate.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.fonttools.muzaipixel.tests.test_muzaipixel -v",
+          "evidence": "scripts/fonttools/muzaipixel/tests/test_muzaipixel.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.modernize.tests.test_expansion_config.MuzaiPixelFallbackFlagTests -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        },
+        {
+          "command": "make -f cjk_fonts.mk cjk-fonts-muzaipixel-check",
+          "evidence": "scripts/fonttools/muzaipixel/cli.py"
         }
       ]
     }

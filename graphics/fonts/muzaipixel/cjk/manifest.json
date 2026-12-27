@@ -1,0 +1,118 @@
+{
+  "assets": {
+    "ja.system": {
+      "bitmap": null,
+      "codepoints": null,
+      "glyph_count": 0,
+      "glyphs": [],
+      "locale": "ja",
+      "runtime_style": "system",
+      "widths": null
+    },
+    "ja.talk": {
+      "bitmap": null,
+      "codepoints": null,
+      "glyph_count": 0,
+      "glyphs": [],
+      "locale": "ja",
+      "runtime_style": "talk",
+      "widths": null
+    },
+    "zh-Hans.system": {
+      "bitmap": null,
+      "codepoints": null,
+      "glyph_count": 0,
+      "glyphs": [],
+      "locale": "zh-Hans",
+      "runtime_style": "system",
+      "widths": null
+    },
+    "zh-Hans.talk": {
+      "bitmap": {
+        "byte_count": 64,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "header_path": "graphics/fonts/muzaipixel/cjk/muzaipixel_overrides.h",
+        "sha256": "020799e11cd7967a88161ed391ace0c6fbe0ef90fcd166791d839b2b1f849917",
+        "stride_bytes": 64,
+        "symbol": "gLocalizedFontZhHansTalkMuzaiBitmaps"
+      },
+      "codepoints": {
+        "byte_count": 4,
+        "format": "sorted unique little-endian uint32 Unicode scalars",
+        "header_path": "graphics/fonts/muzaipixel/cjk/muzaipixel_overrides.h",
+        "sha256": "8168f04c4e07493eb5ec3bd7710393f9812f649b21432b85bf3fe51f506abf97",
+        "symbol": "gLocalizedFontZhHansTalkMuzaiCodepoints"
+      },
+      "glyph_count": 1,
+      "glyphs": [
+        {
+          "packed_sha256": "020799e11cd7967a88161ed391ace0c6fbe0ef90fcd166791d839b2b1f849917",
+          "scalar": "U+FF05",
+          "width": 8
+        }
+      ],
+      "locale": "zh-Hans",
+      "runtime_style": "talk",
+      "widths": {
+        "byte_count": 1,
+        "format": "one unsigned byte per glyph; valid range 1..16",
+        "header_path": "graphics/fonts/muzaipixel/cjk/muzaipixel_overrides.h",
+        "sha256": "beead77994cf573341ec17b58bbf7eb34d2711c993c1d976b128b3188dc1829a",
+        "symbol": "gLocalizedFontZhHansTalkMuzaiWidths"
+      }
+    }
+  },
+  "contract": {
+    "feature_gate": "EXPANSION_MUZAIPIXEL_FALLBACK",
+    "header": {
+      "byte_count": 1788,
+      "path": "graphics/fonts/muzaipixel/cjk/muzaipixel_overrides.h",
+      "sha256": "9ed132d91d18e987555b0254e7205c194210db2c8b8ea90f98e28107a3d7e5e5"
+    },
+    "policy": "override strictly FEHRR-missing CJK scalars when FE8_EXPANSION_MUZAIPIXEL_FALLBACK == 1; retain FEBuilderGBA fallback baseline when 0; never override FEHRR-backed glyphs",
+    "target": "cjk"
+  },
+  "kind": "fe8-muzaipixel-missing-glyph-overrides",
+  "rom_budget": {
+    "bytes_per_glyph": 69,
+    "four_byte_aligned_blob_bytes": 72,
+    "payload_bytes": 69,
+    "total_override_glyphs": 1
+  },
+  "schema_version": 1,
+  "sources": {
+    "corpora": {
+      "ja.system": {
+        "path": "fonts/cjk/corpora/ja.system.txt",
+        "sha256": "ee18f297f6dba3a91206f7471d1dbd68b7c46502f153933920d040aa2f16bb5c"
+      },
+      "ja.talk": {
+        "path": "fonts/cjk/corpora/ja.talk.txt",
+        "sha256": "a5dadd248809ebbb76b7d0e6e6f2cdd6ad991bf76ec2ed7d2cb82eedca5bd474"
+      },
+      "zh-Hans.system": {
+        "path": "fonts/cjk/corpora/zh-Hans.system.txt",
+        "sha256": "5f90828f81d0770319e5da893222a887c14e43f08f2ac58e5874fc59d806faec"
+      },
+      "zh-Hans.talk": {
+        "path": "fonts/cjk/corpora/zh-Hans.talk.txt",
+        "sha256": "6b3edd15e210252c3564de1e5dfef80e93dcb30d6150c33d06ce6ccf3034fb8b"
+      }
+    },
+    "fehrr_priority": {
+      "path": "fonts/cjk/fehrr-sources.json",
+      "sha256": "ea0ce5e5ca5cc61d385faf10212b810cbea2e0a07b4d3634ebe6f7e339473b5e"
+    },
+    "font_source": {
+      "commit": "59e79de047d344c7675944424e56bb9a1ab5503c",
+      "kbitx_sha256": "a0c3e472657c7c987475a70476b3a169cdc427894196bc18598bba3e91bb5b55",
+      "path": "fonts/muzaipixel/font-source.json",
+      "sha256": "244c9c4c65e954c18e1182a177c4bda4a84f2e32e8549c4006ccb65d2aaa3955"
+    },
+    "license": {
+      "license_id": "OFL-1.1",
+      "path": "fonts/muzaipixel/licenses/MuzaiPixel-OFL-1.1.txt",
+      "sha256": "cc482aac0176398913f63f115e296db6535a75cb467db3972fde3a7b8f5d192a"
+    }
+  }
+}

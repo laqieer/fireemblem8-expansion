@@ -1,0 +1,288 @@
+{
+  "assets": {
+    "ja.system": {
+      "bitmap": {
+        "byte_count": 512,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "3913b97ba2dbe48d46c1ac360bf665d27414daff5a4b1bea56b90e793f43acde",
+        "stride_bytes": 64,
+        "symbol": "gLocalizedFontJaSystemMuzaiBitmaps"
+      },
+      "codepoints": {
+        "byte_count": 32,
+        "format": "sorted unique little-endian uint32 Unicode scalars",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "ca69538f6f50f5422db59c173f9a129f493aa180d7c5d22960b43f2a08e0fb30",
+        "symbol": "gLocalizedFontJaSystemMuzaiCodepoints"
+      },
+      "glyph_count": 8,
+      "glyphs": [
+        {
+          "packed_sha256": "9c71cb96798dfc529d2980fa6ffad6da4d8a36abcf2127b8bb7322735ef005dd",
+          "scalar": "U+5FBD",
+          "width": 9
+        },
+        {
+          "packed_sha256": "31232dfc6aa720e3ab18c76427c9301b2fde2a649c52c1d2e06399191c56ae3f",
+          "scalar": "U+67B7",
+          "width": 9
+        },
+        {
+          "packed_sha256": "abb901cdb51d638e6bcc6be3b847bed42429dd545b0636f4c31c897b4a6f097a",
+          "scalar": "U+67F5",
+          "width": 9
+        },
+        {
+          "packed_sha256": "7b855ed760f855c35b6cf8c9c9ddcfd05c7e966d044ffe7f88c2649e98f4c17d",
+          "scalar": "U+6900",
+          "width": 9
+        },
+        {
+          "packed_sha256": "eb13a3d008ff151ac101c73f61e09176e78d37c08d41567cc5ef1887a143f705",
+          "scalar": "U+717D",
+          "width": 9
+        },
+        {
+          "packed_sha256": "5778899c125efdc44e0ade7f8ff9cb4a65a0bd6e9f7df0eedd8502ef3b336696",
+          "scalar": "U+7AD9",
+          "width": 9
+        },
+        {
+          "packed_sha256": "7053c702e3f0cedf4f317dcbc69d291d2fde969e0df134695369103f04434a1f",
+          "scalar": "U+8F45",
+          "width": 9
+        },
+        {
+          "packed_sha256": "a5fab5c10ae2302b9bd37896007866324ce0280865a6df61ff0982faa131e93a",
+          "scalar": "U+9949",
+          "width": 9
+        }
+      ],
+      "locale": "ja",
+      "runtime_style": "system",
+      "widths": {
+        "byte_count": 8,
+        "format": "one unsigned byte per glyph; valid range 1..16",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "a01bd6d7c4521a8132395250da445216e0ceacc3d8abd937a11d6d9383f2576e",
+        "symbol": "gLocalizedFontJaSystemMuzaiWidths"
+      }
+    },
+    "ja.talk": {
+      "bitmap": {
+        "byte_count": 768,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "7a53925090f941af34b1d9ff5d4c867f5ce9839674456b04cf5ae68f3a1bdea6",
+        "stride_bytes": 64,
+        "symbol": "gLocalizedFontJaTalkMuzaiBitmaps"
+      },
+      "codepoints": {
+        "byte_count": 48,
+        "format": "sorted unique little-endian uint32 Unicode scalars",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "91c4af238d3766c1e5e539ba51a6c5091268e91b25ad24f4450cba5643739d67",
+        "symbol": "gLocalizedFontJaTalkMuzaiCodepoints"
+      },
+      "glyph_count": 12,
+      "glyphs": [
+        {
+          "packed_sha256": "f40df89fdc46d24c8a2ad24098b7e6f8f949925fd5b05744f4a34fd6ff8a8b2a",
+          "scalar": "U+5B9B",
+          "width": 9
+        },
+        {
+          "packed_sha256": "0efaa8c6ed72c85bccf0936b8b62163ffec6f2421c7388187d1937fcd742985b",
+          "scalar": "U+5FBD",
+          "width": 9
+        },
+        {
+          "packed_sha256": "ce4164323878b68ecd9c0b1d9eb3253872f59536a3165509154845ad0103993d",
+          "scalar": "U+67B7",
+          "width": 9
+        },
+        {
+          "packed_sha256": "df4796767558bd7c5fc3838d6823106007a6c9ee79e96839f0a3e470ba195136",
+          "scalar": "U+67F5",
+          "width": 9
+        },
+        {
+          "packed_sha256": "1b15f1be48f73b86c7accc341ee49643f0e24fb7a12c1b9ec44002a67d893a9c",
+          "scalar": "U+6900",
+          "width": 9
+        },
+        {
+          "packed_sha256": "88808cfaf8a673cb2adb1aa76e3e892a5d411acf8f0f98a9d5f147d75db12afb",
+          "scalar": "U+6ABB",
+          "width": 9
+        },
+        {
+          "packed_sha256": "8043d675315f0620db0d732befa36c56f17ec3a2b47927acf0dcf6e093cf3ab5",
+          "scalar": "U+717D",
+          "width": 9
+        },
+        {
+          "packed_sha256": "d8d16980a0772d29b22af3e39056f28fcaa0f84b360f324f14db32cbbc8b62bd",
+          "scalar": "U+7AD9",
+          "width": 9
+        },
+        {
+          "packed_sha256": "63e6e97f07d96d6fd6942b76165938461a0af0c6187c2751e65fd2f92c1a7795",
+          "scalar": "U+7C7E",
+          "width": 9
+        },
+        {
+          "packed_sha256": "925982e3a10d7ce678810266c3489d648f350d6f34e8420b6795f0306f255491",
+          "scalar": "U+81BF",
+          "width": 9
+        },
+        {
+          "packed_sha256": "ffca8032b5d4f01198f237ad90efff6854b805fe1b5fbb69854b43886af5f0c6",
+          "scalar": "U+8F45",
+          "width": 9
+        },
+        {
+          "packed_sha256": "041b0b2fc419ce6e97e287a45966977a40882bd9638b18caa0f687148f8c8727",
+          "scalar": "U+9949",
+          "width": 9
+        }
+      ],
+      "locale": "ja",
+      "runtime_style": "talk",
+      "widths": {
+        "byte_count": 12,
+        "format": "one unsigned byte per glyph; valid range 1..16",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "a47ce7c8f003cef37f08925543bcf795c44c1b816be10513dc5125a22ccf8b52",
+        "symbol": "gLocalizedFontJaTalkMuzaiWidths"
+      }
+    },
+    "zh-Hans.system": {
+      "bitmap": {
+        "byte_count": 64,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "8720c3bfb14ea7b95d42438925f95ac0bb4fd99bdc87ea3662061b95b15c25cc",
+        "stride_bytes": 64,
+        "symbol": "gLocalizedFontZhHansSystemMuzaiBitmaps"
+      },
+      "codepoints": {
+        "byte_count": 4,
+        "format": "sorted unique little-endian uint32 Unicode scalars",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "d604d616bb589b4bd1426836a95c2ea66a9016e13c3b12ce49d0a4673c07c76e",
+        "symbol": "gLocalizedFontZhHansSystemMuzaiCodepoints"
+      },
+      "glyph_count": 1,
+      "glyphs": [
+        {
+          "packed_sha256": "8720c3bfb14ea7b95d42438925f95ac0bb4fd99bdc87ea3662061b95b15c25cc",
+          "scalar": "U+00A7",
+          "width": 7
+        }
+      ],
+      "locale": "zh-Hans",
+      "runtime_style": "system",
+      "widths": {
+        "byte_count": 1,
+        "format": "one unsigned byte per glyph; valid range 1..16",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "ca358758f6d27e6cf45272937977a748fd88391db679ceda7dc7bf1f005ee879",
+        "symbol": "gLocalizedFontZhHansSystemMuzaiWidths"
+      }
+    },
+    "zh-Hans.talk": {
+      "bitmap": {
+        "byte_count": 128,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "e60b867b6f23ea325bbf7b9047684ca2c8575edc1bec059694eb46bc4f1dfc3f",
+        "stride_bytes": 64,
+        "symbol": "gLocalizedFontZhHansTalkMuzaiBitmaps"
+      },
+      "codepoints": {
+        "byte_count": 8,
+        "format": "sorted unique little-endian uint32 Unicode scalars",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "26f351fa20b5ef7b344674aafcd032a2b907f418dd0a6b790adf76429c823a03",
+        "symbol": "gLocalizedFontZhHansTalkMuzaiCodepoints"
+      },
+      "glyph_count": 2,
+      "glyphs": [
+        {
+          "packed_sha256": "156a40b46b76b0383dd88f3e460dd75a3bca647ffafc4a53a7db93b1f321472a",
+          "scalar": "U+00A7",
+          "width": 6
+        },
+        {
+          "packed_sha256": "020799e11cd7967a88161ed391ace0c6fbe0ef90fcd166791d839b2b1f849917",
+          "scalar": "U+FF05",
+          "width": 8
+        }
+      ],
+      "locale": "zh-Hans",
+      "runtime_style": "talk",
+      "widths": {
+        "byte_count": 2,
+        "format": "one unsigned byte per glyph; valid range 1..16",
+        "header_path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+        "sha256": "557c754d26e2667287367a856ea5fcd584f35ab796d24a6a875d1648a4637d23",
+        "symbol": "gLocalizedFontZhHansTalkMuzaiWidths"
+      }
+    }
+  },
+  "contract": {
+    "feature_gate": "EXPANSION_MUZAIPIXEL_FALLBACK",
+    "header": {
+      "byte_count": 15969,
+      "path": "graphics/fonts/muzaipixel/grado/muzaipixel_overrides.h",
+      "sha256": "978f5961acbb4a4e4dc1f6224d3377f080ee7fe1e8738b0bd923510e292c0aa0"
+    },
+    "policy": "override strictly FEHRR-missing CJK scalars when FE8_EXPANSION_MUZAIPIXEL_FALLBACK == 1; retain FEBuilderGBA fallback baseline when 0; never override FEHRR-backed glyphs",
+    "target": "grado"
+  },
+  "kind": "fe8-muzaipixel-missing-glyph-overrides",
+  "rom_budget": {
+    "bytes_per_glyph": 69,
+    "four_byte_aligned_blob_bytes": 1592,
+    "payload_bytes": 1587,
+    "total_override_glyphs": 23
+  },
+  "schema_version": 1,
+  "sources": {
+    "corpora": {
+      "ja.system": {
+        "path": "examples/restoration-of-grado/fonts/corpora/ja.system.txt",
+        "sha256": "24db90ec9ecfbff2667142380787a9cff570e63128423527fe024838655a82d7"
+      },
+      "ja.talk": {
+        "path": "examples/restoration-of-grado/fonts/corpora/ja.talk.txt",
+        "sha256": "41dab2925d1f00235247143542cc02e59854e02495d4a3c1a0627613d1c8204b"
+      },
+      "zh-Hans.system": {
+        "path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.system.txt",
+        "sha256": "f13294198f88bcffa50384311364cf551b4a4a48dc1a9064aae75884fe92ec23"
+      },
+      "zh-Hans.talk": {
+        "path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.talk.txt",
+        "sha256": "78a7e13549b0cfec8dd9b6f720ae176197c82e7671e4cc58249e024c31cf8a3e"
+      }
+    },
+    "fehrr_priority": {
+      "path": "examples/restoration-of-grado/fonts/fehrr-sources.json",
+      "sha256": "a2062604f1e367075c8c5e9e38731eb76886b341eb4bf5d827d6b79ed2b426ba"
+    },
+    "font_source": {
+      "commit": "59e79de047d344c7675944424e56bb9a1ab5503c",
+      "kbitx_sha256": "a0c3e472657c7c987475a70476b3a169cdc427894196bc18598bba3e91bb5b55",
+      "path": "fonts/muzaipixel/font-source.json",
+      "sha256": "244c9c4c65e954c18e1182a177c4bda4a84f2e32e8549c4006ccb65d2aaa3955"
+    },
+    "license": {
+      "license_id": "OFL-1.1",
+      "path": "fonts/muzaipixel/licenses/MuzaiPixel-OFL-1.1.txt",
+      "sha256": "cc482aac0176398913f63f115e296db6535a75cb467db3972fde3a7b8f5d192a"
+    }
+  }
+}

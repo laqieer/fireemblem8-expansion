@@ -28,6 +28,7 @@ FEHRR_ROOT ?= ../FEHRR
 
 .PHONY: cjk-fonts-prepare-observations
 .PHONY: cjk-fonts-check cjk-fonts-test cjk-fonts-generate-inventory
+.PHONY: cjk-fonts-muzaipixel-bootstrap cjk-fonts-muzaipixel-generate cjk-fonts-muzaipixel-check
 .PHONY: cjk-fonts-refresh-provenance
 .PHONY: cjk-fonts-import-fehrr
 .PHONY: cjk-fonts-split-runtime
@@ -54,11 +55,21 @@ ifneq ($(strip $(CJK_USE_DEFAULT_COMPILE_CONTEXT)),)
 		EXPANSION_ENABLED_LOCALES="$(CJK_OBSERVE_LOCALES)"
 endif
 
-cjk-fonts-check: cjk-fonts-prepare-observations
+cjk-fonts-check: cjk-fonts-prepare-observations cjk-fonts-muzaipixel-check
 	$(PYTHON) -m scripts.fonttools.cjk check $(CJK_SELECTED_OBS_ARGS)
+
+cjk-fonts-muzaipixel-bootstrap:
+	$(PYTHON) -m scripts.fonttools.muzaipixel bootstrap
+
+cjk-fonts-muzaipixel-generate: cjk-fonts-muzaipixel-bootstrap
+	$(PYTHON) -m scripts.fonttools.muzaipixel generate
+
+cjk-fonts-muzaipixel-check:
+	$(PYTHON) -m scripts.fonttools.muzaipixel check
 
 cjk-fonts-test:
 	$(PYTHON) -m unittest discover -s scripts/fonttools/cjk/tests -p 'test_*.py' -v
+	$(PYTHON) -m unittest discover -s scripts/fonttools/muzaipixel/tests -p 'test_*.py' -v
 
 cjk-fonts-generate-inventory: cjk-fonts-prepare-observations
 	$(PYTHON) -m scripts.fonttools.cjk generate-inventory $(CJK_SELECTED_OBS_ARGS)

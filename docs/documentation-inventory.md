@@ -157,6 +157,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/test-cases/audio.md | laqieer | current | Indexed optional HQ PCM mixer procedure, profiles, negatives, and audio criterion (issue #83)
 - docs/test-cases/flashcart.md | laqieer | current | Indexed flashcart-safety and EZ-FLASH OMEGA tester procedures (issue #558)
 - docs/test-cases/unit-stat-debug-menu.md | laqieer | current | Indexed map unit stat debug menu tester procedure TC-UNITSTAT-001 (issue #578)
+- docs/test-cases/muzaipixel-fallback.md | laqieer | current | Indexed MuzaiPixel CJK missing-glyph fallback tester procedure TC-FONTS-MUZAIPIXEL-001 (issue #655)
 - docs/test-cases/patch-release.md | laqieer | current | Indexed BPS artifact validation/application and fail-closed input procedures (issue #49)
 - docs/test-cases/autoplay.md | laqieer | current | Controller smoke, bounded termination, Charge delegation, and accelerated-fidelity procedures (issues #85/#86/#87/#88)
 - docs/test-cases/asset-authoring.md | laqieer | current | Indexed source-asset adapter procedure, controls, runtime evidence, and cleanup (issue #62)
@@ -231,6 +232,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - scripts/shiftcheck/tas/README.md | laqieer | subsystem-reference | Full-game TAS shiftability validation reference
 - scripts/texttools/multilang_codec/README.md | laqieer | subsystem-reference | Deterministic multilingual Huffman codec format, decoder contract, and focused tests
 - fonts/cjk/THIRD_PARTY_NOTICES.md | laqieer | subsystem-reference | Vendored Noto CJK font copyright, license, source, and immutable pin notices
+- fonts/muzaipixel/THIRD_PARTY_NOTICES.md | laqieer | subsystem-reference | MuzaiPixel OFL-1.1 missing-glyph subset copyright, license, source, and immutable pin notices (issue #655)
 - tools/gba-playtest/README.md | laqieer | subsystem-reference | Headless libmGBA playtest fingerprint tooling reference
 <!-- DOCS-INVENTORY:END -->
 

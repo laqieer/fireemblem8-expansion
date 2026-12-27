@@ -122,12 +122,18 @@ class _ArmObject:
             self._fail("font data section has an unsupported kind")
         return self._bytes(section.offset, section.size)
 
-    def symbol(self, name):
+    def optional_symbol(self, name):
         symbols = [symbol for table in self.tables.values() for symbol in table
                    if symbol.name == name and symbol.section != 0 and symbol.kind == 1]
-        if len(symbols) != 1:
+        if len(symbols) > 1:
+            self._fail(f"ambiguous font object symbol {name!r}")
+        return symbols[0] if symbols else None
+
+    def symbol(self, name):
+        sym = self.optional_symbol(name)
+        if sym is None:
             self._fail(f"expected exactly one defined font object symbol {name!r}")
-        return symbols[0]
+        return sym
 
     def symbol_bytes(self, symbol):
         return self._data_bytes(symbol.section, symbol.value, symbol.size)
@@ -211,7 +217,47 @@ def read_localized_widths(
             or any(value > 0x10FFFF or 0xD800 <= value <= 0xDFFF for value in scalars)
             or any(not 1 <= width <= 16 for width in widths)):
         raise CompiledFontError(f"{font_object}: invalid compiled localized metrics for {stem}")
-    return dict(zip(scalars, widths))
+    width_map = dict(zip(scalars, widths))
+
+    muzai_flag_sym = layout.optional_symbol("gSelectedTextMuzaiPixelFallback")
+    muzai_enabled = 0
+    if muzai_flag_sym is not None:
+        flag_bytes = layout.symbol_bytes(muzai_flag_sym)
+        if len(flag_bytes) != 4:
+            raise CompiledFontError(f"{layout_object}: invalid gSelectedTextMuzaiPixelFallback size")
+        muzai_enabled = struct.unpack("<I", flag_bytes)[0]
+    if muzai_enabled:
+        m_count_sym = font.optional_symbol(stem + "MuzaiGlyphCount")
+        if m_count_sym is not None:
+            m_count_data = font.symbol_bytes(m_count_sym)
+            if len(m_count_data) != 4:
+                raise CompiledFontError(
+                    f"{font_object}: invalid compiled MuzaiPixel glyph count for {stem}"
+                )
+            m_count = struct.unpack("<I", m_count_data)[0]
+            if m_count > 0:
+                m_codepoints = font.symbol_bytes(font.symbol(stem + "MuzaiCodepoints"))
+                m_widths = font.symbol_bytes(font.symbol(stem + "MuzaiWidths"))
+                m_bitmaps = font.symbol_bytes(font.symbol(stem + "MuzaiBitmaps"))
+                if (
+                    len(m_codepoints) != m_count * scalar_size
+                    or len(m_widths) != m_count * width_size
+                    or len(m_bitmaps) != m_count * bitmap_stride
+                ):
+                    raise CompiledFontError(
+                        f"{font_object}: compiled MuzaiPixel font lengths differ for {stem}"
+                    )
+                m_scalars = struct.unpack("<" + "I" * m_count, m_codepoints)
+                if (
+                    m_scalars != tuple(sorted(set(m_scalars)))
+                    or any(value > 0x10FFFF or 0xD800 <= value <= 0xDFFF for value in m_scalars)
+                    or any(not 1 <= width <= 16 for width in m_widths)
+                ):
+                    raise CompiledFontError(
+                        f"{font_object}: invalid compiled MuzaiPixel metrics for {stem}"
+                    )
+                width_map.update(zip(m_scalars, m_widths))
+    return width_map
 
 
 def measure_selected_fonts(context_path: Path, *, output_dir: Path) -> SelectedFontMetrics:
@@ -240,6 +286,7 @@ def measure_selected_fonts(context_path: Path, *, output_dir: Path) -> SelectedF
         "    __builtin_offsetof(struct Glyph, width), sizeof(((struct Glyph *)0)->width)\n"
         "};\n"
         "const unsigned int gSelectedTextLocaleMask = FE8_EXPANSION_ENABLED_LOCALE_MASK;\n"
+        "const unsigned int gSelectedTextMuzaiPixelFallback = FE8_EXPANSION_MUZAIPIXEL_FALLBACK;\n"
         "#ifdef FE8_LOCALIZED_FONT_ENABLED\n"
         "const unsigned int gSelectedTextLocalizedLayout[] = {\n"
         "    sizeof(u32), sizeof(u8), LOCALIZED_FONT_BITMAP_STRIDE\n"
