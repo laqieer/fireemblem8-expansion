@@ -1510,6 +1510,18 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
+            # Positive control (r5066896443): NumberToStringAscii caps output at 6 digits + optional '-',
+            # so 17 'M's (136px) + [G] + [A] (12px) fits cleanly within 208px (28 tiles).
+            ok_gold_bound = Path(td_s) / "ok_gold_6digit_bound"
+            shutil.copytree(text_dir, ok_gold_bound)
+            sample_gold_bound = "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMMMMM[G][A][X]"
+            for loc in ("en", "ja", "zh-Hans"):
+                cp = ok_gold_bound / f"catalog.{loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_gold_bound
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_gold_bound, repo_root=ROOT)
+
             for ctrl_slug, ctrl_tok in (
                 ("normal_print", "[NormalPrint]"),
                 ("fast_print_0x13", "[FastPrint0x13]"),
@@ -1546,6 +1558,22 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
                 self.adapter.validate_grado_bindings(ok_tact, repo_root=ROOT)
 
+                # Positive control (r5066896471): GetStrTalkLenUtf8 measures [G] recursively with a
+                # 24px floor (so [G][A] is >= 36px / 7 tiles even for 1-digit numbers), while M[A]
+                # measures 24px (5 tiles), so all three 0x12..0x14 controls resize and clear cleanly.
+                ok_gold_min = Path(td_s) / f"ok_gold_min24_{ctrl_slug}"
+                shutil.copytree(text_dir, ok_gold_min)
+                _enable_0x13(ok_gold_min)
+                sample_gold_min = (
+                    f"[OpenMidLeft][LoadFace][FID_Active][G][A]{ctrl_tok}M[A][X]"
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    cp = ok_gold_min / f"catalog.{loc}.json"
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_gold_min
+                    cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                self.adapter.validate_grado_bindings(ok_gold_min, repo_root=ROOT)
+
         # Negative controls:
         # 1) Plain oversized lines (>= 29 tiles / > 208px) in en, ja, zh-Hans fail closed.
         # 2) Same-speaker [OpenMidRight] reselection splitting an oversized line must NOT
@@ -1580,9 +1608,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "shorter_tact_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][NormalPrint]MMMMMMM[A][X]"),
             "shorter_tact_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint0x13]MMMMMMM[A][X]"),
             "shorter_tact_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][CloseSpeechFast]MMMMMMM[A][X]"),
-            "nonmax_gold_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint]MMMMM[A][X]"),
-            "nonmax_gold_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13]MMMMM[A][X]"),
-            "nonmax_gold_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast]MMMMM[A][X]"),
+            "nonmax_gold_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint]MMMM[A][X]"),
+            "nonmax_gold_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13]MMMM[A][X]"),
+            "nonmax_gold_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast]MMMM[A][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():

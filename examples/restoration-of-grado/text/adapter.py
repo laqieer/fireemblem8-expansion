@@ -718,8 +718,8 @@ def _load_grado_talk_font_metrics(
 
 # include/bmio.h & src/bmio.c::TrySetTacticianName: sizeof(gPlaySt.playerName) - 1 = 10 encoded bytes.
 _TACTICIAN_NAME_MAX_BYTES = 10
-# src/bmlib.c::NumberToStringAscii formats up to 10 unsigned decimal digits (4294967295).
-_GOLD_NUMBER_MAX_DIGITS = 10
+# src/bmlib.c::NumberToStringAscii formats up to 6 decimal positions (numOff <= 5) plus optional '-'.
+_GOLD_NUMBER_MAX_DIGITS = 6
 
 
 def _compute_talk_substitution_widths(
@@ -1421,7 +1421,9 @@ def _check_payload_controls(
                         if 0x0A <= ext <= 0x11:  # MoveFarLeft..MoveFarFarRight
                             active_face = ext - 0x0A
                         elif ext == 0x05:  # [G]
-                            cur_len += gold_px
+                            # src/scene.c::GetStrTalkLenUtf8 recurses into GetStrTalkLenUtf8(buf, ...)
+                            # whose initial maxLineLen is 24px (measurement only; runtime cursor advances gold_px).
+                            cur_len += max(24, gold_px)
                         elif ext == 0x20:  # [Tact]
                             cur_len += tact_px
                         continue
