@@ -25,7 +25,30 @@
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
 #define CLASS_CHANGE_NAME_CAPACITY 64
 #define CLASS_CHANGE_NAME_TILE_X 14
+#define CLASS_CHANGE_NAME_TILE_Y 1
 #define CLASS_CHANGE_NAME_TILE_WIDTH 16
+#define CLASS_CHANGE_NAME_CHR 0x1A0
+#define CLASS_CHANGE_NAME_VRAM_OFFSET (CLASS_CHANGE_NAME_CHR * CHR_SIZE)
+#define CLASS_CHANGE_NAME_PAL 5
+#define CLASS_CHANGE_NAME_RENDERED_NONE 0xFFFF
+
+extern struct Font *gActiveFont;
+static EWRAM_DATA struct Font sClassChgNameFont;
+
+static struct Font *ClassChgSel_InitClassNameFont(struct ProcPromoSel *proc)
+{
+    struct Font *prevFont = gActiveFont;
+    struct Text classNameText;
+
+    InitTextFont(
+        &sClassChgNameFont,
+        (void *)(BG_VRAM + CLASS_CHANGE_NAME_VRAM_OFFSET),
+        CLASS_CHANGE_NAME_CHR,
+        CLASS_CHANGE_NAME_PAL);
+    InitText(&classNameText, CLASS_CHANGE_NAME_TILE_WIDTH);
+    proc->_u3e = CLASS_CHANGE_NAME_RENDERED_NONE;
+    return prevFont;
+}
 #endif
 
 void EndBanimTerrain(void *);
@@ -47,7 +70,7 @@ void ChangeClassDescription(u32 msg) {
 
 void LoadClassReelFontPalette(struct ProcPromoSel *proc, int class_id) {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    struct Text classNameText;
+    struct Font *prevFont;
     char str[CLASS_CHANGE_NAME_CAPACITY];
 #else
     int i;
@@ -65,9 +88,10 @@ void LoadClassReelFontPalette(struct ProcPromoSel *proc, int class_id) {
         class->nameTextId, (char *)str, (u32)sizeof(str));
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    prevFont = ClassChgSel_InitClassNameFont(proc);
     proc->u46 = GetStringTextLen(str);
-    InitText(&classNameText, CLASS_CHANGE_NAME_TILE_WIDTH);
-    proc->_u3e = classNameText.chr_position;
+    if (prevFont != NULL)
+        SetTextFont(prevFont);
 #else
     for (i = 0; i < 20 /* sizeof(str) */ && str[i] != '\0'; i++) {
         struct ClassDisplayFont *font = GetClassDisplayFontInfo(str[i]);
@@ -86,37 +110,77 @@ void LoadClassNameInClassReelFont(struct ProcPromoSel *proc) {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
     struct Text classNameText;
     char str[CLASS_CHANGE_NAME_CAPACITY];
+    u8 idx = proc->main_select;
+    u16 classNum = proc->jid[idx];
+    u32 xOffs = 0x74;
+
+    if (proc->_u3e != classNum) {
+        const struct ClassData *class = GetClassData(classNum);
+        struct Font *prevFont = gActiveFont;
+        int textWidth;
+        int cursorX;
+        int maxWidth;
+
+        GetStringFromIndexInBufferWithLimit(
+            class->nameTextId, (char *)str, (u32)sizeof(str));
+
+        if (sClassChgNameFont.vramDest != (void *)(BG_VRAM + CLASS_CHANGE_NAME_VRAM_OFFSET)
+            || sClassChgNameFont.palid != CLASS_CHANGE_NAME_PAL) {
+            InitTextFont(
+                &sClassChgNameFont,
+                (void *)(BG_VRAM + CLASS_CHANGE_NAME_VRAM_OFFSET),
+                CLASS_CHANGE_NAME_CHR,
+                CLASS_CHANGE_NAME_PAL);
+        } else {
+            SetTextFont(&sClassChgNameFont);
+        }
+
+        textWidth = GetStringTextLen(str);
+        maxWidth = CLASS_CHANGE_NAME_TILE_WIDTH * 8;
+        cursorX = (int)xOffs - CLASS_CHANGE_NAME_TILE_X * 8;
+        if (cursorX + textWidth > maxWidth)
+            cursorX = maxWidth - textWidth;
+        if (cursorX < 0)
+            cursorX = 0;
+
+        TileMap_FillRect(
+            TILEMAP_LOCATED(
+                gBG0TilemapBuffer,
+                CLASS_CHANGE_NAME_TILE_X,
+                CLASS_CHANGE_NAME_TILE_Y),
+            CLASS_CHANGE_NAME_TILE_WIDTH,
+            2,
+            0);
+        classNameText.chr_position = 0;
+        classNameText.tile_width = CLASS_CHANGE_NAME_TILE_WIDTH;
+        classNameText.db_id = 0;
+        classNameText.db_enabled = FALSE;
+        classNameText.is_printing = FALSE;
+        ClearText(&classNameText);
+        Text_SetColor(&classNameText, TEXT_COLOR_SYSTEM_WHITE);
+        Text_SetCursor(&classNameText, cursorX);
+        Text_DrawString(&classNameText, str);
+        PutText(
+            &classNameText,
+            TILEMAP_LOCATED(
+                gBG0TilemapBuffer,
+                CLASS_CHANGE_NAME_TILE_X,
+                CLASS_CHANGE_NAME_TILE_Y));
+        BG_EnableSyncByMask(BG0_SYNC_BIT);
+        proc->_u3e = classNum;
+
+        if (prevFont != NULL)
+            SetTextFont(prevFont);
+    }
 #else
     s8 str[0x20];
     s32 index;
-#endif
     u8 idx = proc->main_select;
     u16 classNum = proc->jid[idx];
     u32 xOffs = 0x74;
     const struct ClassData *class = GetClassData(classNum);
     GetStringFromIndexInBufferWithLimit(
         class->nameTextId, (char *)str, (u32)sizeof(str));
-#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    TileMap_FillRect(
-        TILEMAP_LOCATED(gBG0TilemapBuffer, CLASS_CHANGE_NAME_TILE_X, 0),
-        CLASS_CHANGE_NAME_TILE_WIDTH,
-        2,
-        0);
-    classNameText.chr_position = proc->_u3e;
-    classNameText.tile_width = CLASS_CHANGE_NAME_TILE_WIDTH;
-    classNameText.db_id = 0;
-    classNameText.db_enabled = FALSE;
-    classNameText.is_printing = FALSE;
-    ClearText(&classNameText);
-    Text_SetColor(&classNameText, TEXT_COLOR_SYSTEM_WHITE);
-    Text_SetCursor(
-        &classNameText, xOffs - CLASS_CHANGE_NAME_TILE_X * 8);
-    Text_DrawString(&classNameText, str);
-    PutText(
-        &classNameText,
-        TILEMAP_LOCATED(gBG0TilemapBuffer, CLASS_CHANGE_NAME_TILE_X, 0));
-    BG_EnableSyncByMask(BG0_SYNC_BIT);
-#else
     for (index = 0; index < 0x14 && str[index] != '\0'; index++) {
         struct ClassDisplayFont *font = GetClassDisplayFontInfo(str[index]);
         if (font) {
@@ -328,9 +392,11 @@ void Make6C_PromotionMenuSelect(struct ProcPromoSel* proc) {
 
 void ClassChgSel_InitDescAndBg(struct ProcPromoSel *proc) {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    struct Text classNameText;
+    struct Font *prevFont;
 #endif
+#ifndef FE8_TEXT_CONSUMER_HOST_TEST
     u16 tmp;
+#endif
 
     ResetTextFont();
     ResetText();
@@ -347,6 +413,7 @@ void ClassChgSel_InitDescAndBg(struct ProcPromoSel *proc) {
 
     BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT | BG2_SYNC_BIT | BG3_SYNC_BIT);
 
+#ifndef FE8_TEXT_CONSUMER_HOST_TEST
     tmp = REG_BG0CNT;
     tmp &= 0xFFFC;
     REG_BG0CNT = tmp + 1;
@@ -359,10 +426,13 @@ void ClassChgSel_InitDescAndBg(struct ProcPromoSel *proc) {
     tmp = REG_BG3CNT;
     tmp &= 0xFFFC;
     REG_BG3CNT = tmp + 1;
+#endif
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-    InitText(&classNameText, CLASS_CHANGE_NAME_TILE_WIDTH);
-    proc->_u3e = classNameText.chr_position;
+    prevFont = ClassChgSel_InitClassNameFont(proc);
+    if (prevFont != NULL)
+        SetTextFont(prevFont);
+    LoadClassNameInClassReelFont(proc);
 #endif
 }
 

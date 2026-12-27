@@ -463,6 +463,65 @@ class TextConsumerNativeTests(unittest.TestCase):
         self._run_classreel_host_test("cjk", "0x07u")
         self._run_classreel_host_test("en_only", "0x01u")
 
+    def _run_classchg_host_test(self, mode_name: str, locale_mask: str):
+        common = [
+            "cc",
+            "-std=gnu89",
+            "-Wall",
+            "-Wextra",
+            "-Werror=implicit-function-declaration",
+            "-Werror=declaration-after-statement",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-address-of-packed-member",
+            "-Wno-unused-parameter",
+            "-no-pie",
+            "-fsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DMODERN=1",
+            "-DNONMATCHING=1",
+            f"-DFE8_EXPANSION_ENABLED_LOCALE_MASK={locale_mask}",
+            "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
+            "-I",
+            ROOT / "include",
+        ]
+        classchg_object = BUILD_DIR / f"classchg_sel.{mode_name}.o"
+        self._run(
+            common
+            + [
+                "-c",
+                ROOT / "src" / "classchg-sel.c",
+                "-o",
+                classchg_object,
+            ]
+        )
+
+        sources = [TEST_DIR / "classchg_cjk_host_test.c"]
+        if locale_mask != "0x01u":
+            sources.append(ROOT / "src" / "text_utf8.c")
+
+        binary = BUILD_DIR / f"classchg_cjk_host_test_{mode_name}"
+        self._run(
+            common
+            + sources
+            + [
+                classchg_object,
+                "-Wl,--gc-sections",
+                "-Wl,--unresolved-symbols=ignore-all",
+                "-o",
+                binary,
+            ]
+        )
+        result = self._run([binary])
+        self.assertEqual(
+            result.stdout.strip(), "classchg_cjk_host_test: ok"
+        )
+
+    def test_cjk_class_change_avoids_ui_vram_clobber_and_flicker(self):
+        self._run_classchg_host_test("cjk", "0x07u")
+        self._run_classchg_host_test("en_only", "0x01u")
+
     def _run_support_remaining_host_test(self, mode_name: str, locale_mask: str):
         common = [
             "cc",

@@ -721,6 +721,70 @@ The unittest cleans its own transient build directory on teardown. Host tests
 verify proc lifecycle, palette preservation, and draw cadence against minimal
 stubs; full-frame GBA rendering remains covered by modern ROM builds.
 
+## TC-CORE-CJK-CLASSCHG-001: Keep CJK Class Change screen free of class-name flicker and description-box VRAM corruption
+
+- **Feature / originating issue:** `localized-text-input-ui` /
+  [#667](https://github.com/laqieer/fireemblem8-expansion/issues/667).
+- **Supported configuration or artifact:** modern host-native text-consumer
+  profile (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u` CJK profile and `0x01u`
+  English-only negative control); modern AAPCS CJK/multi-locale ROMs (e.g.
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`).
+- **Prerequisites and clean starting state:** clean source checkout with Python
+  3 and a host C compiler. Do not run concurrent text-consumer host tests in
+  the same checkout because they share the transient host build directory.
+
+### Actions
+
+1. Run:
+
+   ```sh
+   python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_change_avoids_ui_vram_clobber_and_flicker -v
+   ```
+
+2. Verify `ClassChgSel_InitDescAndBg`, `LoadClassReelFontPalette`, and
+   `LoadClassNameInClassReelFont` against real compiled `src/classchg-sel.c`
+   under both `FE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u` and `0x01u`.
+
+### Expected result
+
+In the CJK/localized profile, `ClassChgSel_InitDescAndBg` and
+`LoadClassReelFontPalette` initialize a dedicated `sClassChgNameFont` at
+disjoint BG VRAM `BG_VRAM + 0x3400..0x37FF` (tiles `0x1A0..0x1BF`, BG palette
+5 `Pal_Text`) without allocating out of `sTalkFont` (`0x2000..0x2EFF`) or
+clobbering `Img_ClassChangeSelectUi` (`0x3000..0x337F`). The initial class name
+renders once on BG0 at `(14, 1)` before fade-in, subsequent idle frames in
+`LoadBattleSpritesForBranchScreen` perform zero VRAM clears/draws, switching
+`main_select` redraws once into `0x3400..0x37FF` even after confirm-menu
+interactions change `gActiveFont` to `gFontClassChgMenu` or `gFontClassChg`,
+wide class names clamp `cursorX >= 0`, and `gActiveFont` is always restored.
+
+### Negative control
+
+In the English-only (`FE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u`) control built
+from the same `src/classchg-sel.c`, `LoadClassReelFontPalette` preserves
+vanilla `Decompress(&Img_ClassReelFont, OBJ_VRAM0 + 0x1000)` and
+`ApplyPalettes(Pal_ClassReelFont, 0x14, 2)`, and `LoadClassNameInClassReelFont`
+submits per-frame class-reel OBJ sprites via `PutSpriteExt`.
+
+### Interactions and save compatibility
+
+Uses the existing `FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED` build guard and
+`src/classchg-sel.c` proc lifecycle with no new compile flag, save field,
+migration, or archival-lane impact.
+
+### Automation
+
+- `python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_cjk_class_change_avoids_ui_vram_clobber_and_flicker -v`
+  — `scripts/texttools/tests/classchg_cjk_host_test.c`.
+
+### Cleanup and limitations
+
+The unittest cleans its own transient build directory on teardown. Host tests
+verify real compiled VRAM bounds, palette selection, active-font preservation,
+and draw cadence against minimal stubs; full-frame GBA rendering and
+`Img_ClassChangeSelectUi` tile integrity are additionally verified on live
+modern ROMs via `libmGBA`.
+
 ## TC-CORE-CJK-SUPPORT-001: Order support remaining count by active runtime locale
 
 - **Feature / originating issue:** `localized-text-input-ui` /
