@@ -533,13 +533,15 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/63",
         "https://github.com/laqieer/fireemblem8-expansion/issues/499",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/612"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/612",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/649"
       ],
       "reference": "docs/portrait_packages.md",
       "status": "current",
       "required_cases": [
         "TC-PORTRAIT-GENERATED-MOUTH-001",
-        "TC-GRADO-PORTRAIT-MOUTH-001"
+        "TC-GRADO-PORTRAIT-MOUTH-001",
+        "TC-GRADO-ODO-SKIN-001"
       ]
     },
     {
@@ -8234,6 +8236,50 @@
         {
           "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveBattleFaceTests -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-ODO-SKIN-001",
+      "title": "Keep Odo's portrait and OP Face Montage on a natural warm FE8 peach skin ramp separate from gold armor trim",
+      "feature_id": "formatted-portrait-package",
+      "issues": [
+        "#649"
+      ],
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/649"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-odo-skin-001-keep-odos-portrait-and-op-face-montage-on-a-natural-warm-fe8-peach-skin-ramp-separate-from-gold-armor-trim",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (MODERN_CONFIG=release and unified MODERN_CONFIG=debug)",
+        "Restoration of Grado trilingual Wiki portrait GIF pipeline (examples/restoration-of-grado/wiki/generate_wiki.py)"
+      ],
+      "purpose": "Ensure Odo's portrait and coupled OP Face Montage render his skin in a healthy warm FE8 GBA peach ramp instead of sharing the yellow-green metallic gold armor trim indices.",
+      "prerequisites": "Clean checkout with graphics/portraits/grado/odo/odo.{png,pal}, graphics/op_anim/grado/OpAnimFaceOdo.{png,pal}, Python 3 with Pillow, and tools/gbagfx/gbagfx.",
+      "actions": "Run test_odo_skin_palette_is_warm_peach_and_synced_with_opanim, test_original_early_portrait_packages_generate_complete_valid_components, and test_generate_wiki, and inspect Odo in-game via DebugTools Face Viewer (#12) or Wiki odo_full.gif.",
+      "expected_result": "Odo's main face, ear, neck, minimug, eye-blink frames, 3-frame talking mouths, and OpAnimFaceOdo all use the dedicated 8-aligned warm peach skin indices (13=(248,208,152), 10=(232,168,112), 9=(192,120,72)) with zero leakage from yellow gold trim indices (12, 14), while armor gold trim preserves metallic gold indices (12, 14) and zero skin light (13).",
+      "negative_control": "Pre-fix odo.{png,pal} paints skin pixels with gold trim indices 14=(248,224,96) and 12=(200,176,88) (R-G=24, B<=96), failing the warm-skin and trim-separation assertions.",
+      "interactions": "Project-scoped Restoration of Grado graphic assets only; zero-byte impact on default core modern/release/archival ROMs and no compile-time flag.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Temporary build and unittest scratch directories are deleted automatically on teardown.",
+      "limitations": "Automated checks enforce RGB555 alignment, warm-peach channel margins, skin-vs-armor index separation, eye/mouth alignment, and 100% OpAnimFaceOdo pixel/palette parity; subjective aesthetic preference is supplemented by 6x magnified side-by-side inspection.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_visuals.GradoVisualAssetTests.test_odo_skin_palette_is_warm_peach_and_synced_with_opanim -v",
+          "evidence": "scripts/assets/tests/test_grado_visuals.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_visuals.GradoVisualAssetTests.test_original_early_portrait_packages_generate_complete_valid_components -v",
+          "evidence": "scripts/assets/tests/test_grado_visuals.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_title_opening_op.GradoTitleOpeningOpTests.test_grado_uncut_op_movie_graphics_and_lord_names_invariants -v",
+          "evidence": "scripts/assets/tests/test_grado_title_opening_op.py"
+        },
+        {
+          "command": "python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     }

@@ -639,3 +639,125 @@ class GradoVisualAssetTests(unittest.TestCase):
                     native = (Path(directory) / "selected.bin").read_bytes()
                     self.assertEqual(native[:2], bytes((size, size if size == 15 else 12)))
                     self.assertEqual(int.from_bytes(native[2:4], "little"), first_tile)
+
+    def test_odo_skin_palette_is_warm_peach_and_synced_with_opanim(self):
+        """TC-GRADO-ODO-SKIN-001: Odo's skin uses a dedicated warm FE8 peach ramp
+        disjoint from his metallic gold armor trim and synced with OpAnimFaceOdo."""
+        odo_dir = ROOT / "graphics/portraits/grado/odo"
+        op_dir = ROOT / "graphics/op_anim/grado"
+
+        def parse_jasc(path: Path) -> list[tuple[int, int, int]]:
+            lines = path.read_text(encoding="ascii").splitlines()
+            self.assertEqual(lines[:3], ["JASC-PAL", "0100", "16"])
+            return [tuple(int(v) for v in line.split()) for line in lines[3:19]]
+
+        odo_pal = parse_jasc(odo_dir / "odo.pal")
+        op_pal = parse_jasc(op_dir / "OpAnimFaceOdo.pal")
+        # Entries 1..15 are identical GBA RGB555 colors (every channel 8-aligned).
+        self.assertEqual(odo_pal[1:], op_pal[1:])
+        for idx in range(1, 16):
+            self.assertTrue(all(ch % 8 == 0 for ch in odo_pal[idx]), f"non-RGB555 entry {idx}: {odo_pal[idx]}")
+
+        # Dedicated warm FE8 peach skin ramp (13=light, 10=midtone, 9=shadow)
+        # strictly distinct from yellow-gold armor trim (14=bright gold, 12=mid gold, 8=dark gold).
+        skin_light = odo_pal[13]
+        skin_mid = odo_pal[10]
+        skin_shadow = odo_pal[9]
+        gold_bright = odo_pal[14]
+        gold_mid = odo_pal[12]
+        gold_shadow = odo_pal[8]
+
+        self.assertEqual(skin_light, (248, 208, 152))
+        self.assertEqual(skin_mid, (232, 168, 112))
+        self.assertEqual(skin_shadow, (192, 120, 72))
+        self.assertEqual(gold_bright, (248, 224, 96))
+        self.assertEqual(gold_mid, (200, 176, 88))
+        self.assertEqual(gold_shadow, (152, 128, 80))
+
+        with Image.open(odo_dir / "odo.png") as odo, Image.open(op_dir / "OpAnimFaceOdo.png") as op:
+            self.assertEqual(odo.mode, "P")
+            self.assertEqual(op.mode, "P")
+            odo_png_pal = [tuple(odo.getpalette()[i:i + 3]) for i in range(0, 48, 3)]
+            op_png_pal = [tuple(op.getpalette()[i:i + 3]) for i in range(0, 48, 3)]
+            self.assertEqual(odo_png_pal, odo_pal)
+            self.assertEqual(op_png_pal, op_pal)
+
+            # Face, neck, chibi face, blink frames, and mouth frames must use warm skin
+            # indices (13, 10, 9) and never leak gold armor trim indices (8, 12, 14).
+            skin_boxes = (
+                ("main_face", (28, 18, 52, 44)),
+                ("main_neck", (33, 50, 39, 57)),
+                ("chibi_face", (102, 26, 113, 41)),
+                ("eye_open", (108, 50, 126, 62)),
+                ("eye_closed", (108, 66, 126, 78)),
+                ("mouth_closed", (12, 82, 30, 93)),
+                ("mouth_open", (44, 82, 62, 93)),
+                ("mouth_half", (76, 82, 94, 93)),
+            )
+            for label, (x0, y0, x1, y1) in skin_boxes:
+                vals = [odo.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
+                self.assertIn(13, vals, f"{label} missing warm skin light index 13")
+                self.assertIn(10, vals, f"{label} missing warm skin midtone index 10")
+                self.assertIn(9, vals, f"{label} missing warm skin shadow index 9")
+                self.assertNotIn(14, vals, f"{label} leaked yellow gold index 14 onto skin")
+                self.assertNotIn(12, vals, f"{label} leaked mustard gold index 12 onto skin")
+                self.assertNotIn(8, vals, f"{label} leaked olive gold shadow index 8 onto skin")
+
+            # Armor gold trim regions must keep metallic gold indices (8, 12, 14) and zero skin light (13).
+            armor_gold_boxes = (
+                ("gorget_trim", (32, 59, 46, 69)),
+                ("right_pauldron_trim", (66, 66, 78, 78)),
+            )
+            for label, (x0, y0, x1, y1) in armor_gold_boxes:
+                vals = [odo.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
+                self.assertIn(14, vals, f"{label} lost bright gold index 14")
+                self.assertIn(12, vals, f"{label} lost mid gold index 12")
+                self.assertIn(8, vals, f"{label} lost dark gold shadow index 8")
+                self.assertNotIn(13, vals, f"{label} leaked skin light index 13 onto armor trim")
+
+            # Full bidirectional 64x120 OpAnimFaceOdo parity against odo.png:
+            # 1) Top 64x64: columns x < 16 are clipped outside the OAM window (0);
+            #    columns 16..63 match odo.png shifted by dx=-6, dy=0 identically.
+            top_nonzero = 0
+            for y in range(64):
+                for x in range(64):
+                    expected = 0 if x < 16 else odo.getpixel((x - 6, y))
+                    actual = op.getpixel((x, y))
+                    self.assertEqual(
+                        actual,
+                        expected,
+                        f"OpAnimFaceOdo top mismatch at ({x},{y}): got {actual}, expected {expected}",
+                    )
+                    if actual != 0:
+                        top_nonzero += 1
+            self.assertGreater(top_nonzero, 2000)
+
+            # 2) Lower 64x56 (y=64..119, 56 8x8 OAM tiles): every active tile
+            #    matches its exact 8x8 source tile in odo.png and every unused tile is 0.
+            lower_tile_map = {
+                (4, 8): (58, 8),
+                (0, 9): (58, 16), (4, 9): (58, 24),
+                (0, 10): (58, 32), (4, 10): (58, 40), (5, 10): (66, 40),
+                (0, 11): (58, 48), (1, 11): (66, 48), (4, 11): (58, 56), (5, 11): (66, 56),
+                (2, 12): (10, 64), (3, 12): (18, 64), (6, 12): (10, 72), (7, 12): (18, 72),
+                (0, 13): (26, 64), (1, 13): (34, 64), (2, 13): (42, 64), (3, 13): (50, 64),
+                (4, 13): (26, 72), (5, 13): (34, 72), (6, 13): (42, 72), (7, 13): (50, 72),
+                (0, 14): (58, 64), (1, 14): (66, 64), (4, 14): (58, 72), (5, 14): (66, 72),
+            }
+            lower_nonzero = 0
+            for ty in range(8, 15):
+                for tx in range(8):
+                    src = lower_tile_map.get((tx, ty))
+                    for py in range(8):
+                        for px in range(8):
+                            actual = op.getpixel((tx * 8 + px, ty * 8 + py))
+                            expected = 0 if src is None else odo.getpixel((src[0] + px, src[1] + py))
+                            self.assertEqual(
+                                actual,
+                                expected,
+                                f"OpAnimFaceOdo lower tile ({tx},{ty}) mismatch at ({px},{py})",
+                            )
+                            if actual != 0:
+                                lower_nonzero += 1
+            self.assertGreater(lower_nonzero, 1000)
+
