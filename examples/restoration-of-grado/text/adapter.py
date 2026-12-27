@@ -1275,23 +1275,66 @@ def _check_payload_controls(
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: talk font metrics unavailable for {_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px map bubble width check"
             )
-        # Mirror src/scene.c::GetStrTalkLenUtf8: [A] (0x03) adds +12px to the active line,
-        # and activeWidth = 2 + (max_len + 7) // 8 must stay <= 28 tiles (max_len <= 208px)
-        # so PutTalkBubble keeps x in [1, 29 - width] and WIN0H in [16, 224].
+        # Mirror src/scene.c::GetStrTalkLenUtf8 faithfully:
+        # - [A] (0x03) adds +12px; [Yes]/[No]/[BuySell]/[ShopContinue] (0x18..0x1B) add +128px.
+        # - [Open*] (0x08..0x0F) and [Move*] (0x80 0x0A..0x11) update active_slot WITHOUT
+        #   resetting cur_px; a new bubble begins only when a visible scalar renders while
+        #   active_slot != speaking_slot, or after [CloseSpeechSlow] (0x15) / [ClearFace] (0x11)
+        #   on the speaking slot.
+        # - activeWidth = 2 + (max_px + 7) // 8 must stay <= 28 tiles (max_px <= 208px)
+        #   so PutTalkBubble keeps x in [1, 29 - width] and WIN0H in [16, 224].
         loc_cjk = talk_cjk_metrics.get(locale, {})
         cur_px = 0
         max_px = 0
+        cur_active_slot: int | None = None
+        cur_speaking_slot: int | None = None
+        bubble_open = False
+
+        def _flush_map_line() -> None:
+            nonlocal cur_px, max_px
+            if cur_px > max_px:
+                max_px = cur_px
+            cur_px = 0
+
         for tok in tokens:
             if tok.kind == "control" and tok.control is not None:
-                if tok.control == 0x03:
+                c = tok.control
+                if c in (0x01, 0x02):  # [NL], [NL2]
+                    _flush_map_line()
+                elif c == 0x03:  # [A]
                     cur_px += 12
-                elif tok.control in (0x01, 0x02, 0x11, 0x15) or (0x08 <= tok.control <= 0x0F):
-                    if cur_px > max_px:
-                        max_px = cur_px
-                    cur_px = 0
-            elif tok.kind == "extended" and tok.scalar in (0x05, 0x20):
-                cur_px += 60 if tok.scalar == 0x05 else 64
+                elif 0x08 <= c <= 0x0F:  # [OpenFarLeft]..[OpenFarFarRight]
+                    cur_active_slot = c - 0x08
+                elif c == 0x11:  # [ClearFace]
+                    if cur_active_slot == cur_speaking_slot:
+                        _flush_map_line()
+                        bubble_open = False
+                        cur_speaking_slot = None
+                elif c in (0x12, 0x13, 0x14):  # [NormalPrint], [FastPrint], [CloseSpeechFast]
+                    if not bubble_open:
+                        _flush_map_line()
+                elif c == 0x15:  # [CloseSpeechSlow]
+                    _flush_map_line()
+                    bubble_open = False
+                    cur_speaking_slot = None
+                elif c in (0x18, 0x19, 0x1A, 0x1B):  # [Yes], [No], [BuySell], [ShopContinue]
+                    cur_px += 128
+            elif tok.kind == "extended" and tok.scalar is not None:
+                ext = tok.scalar
+                if 0x0A <= ext <= 0x11:  # [MoveFarLeft]..[MoveFarFarRight]
+                    cur_active_slot = ext - 0x0A
+                elif ext == 0x05:  # [G]
+                    cur_px += 60
+                elif ext in (0x06, 0x20):  # [userString], [Tact]
+                    cur_px += 64
             elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
+                if cur_active_slot is not None and cur_active_slot != cur_speaking_slot:
+                    if not bubble_open:
+                        bubble_open = True
+                        cur_speaking_slot = cur_active_slot
+                    else:
+                        _flush_map_line()
+                        cur_speaking_slot = cur_active_slot
                 sc = tok.scalar
                 if sc == LEGACY_SJIS_SPACE_SCALAR:
                     cur_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
@@ -1309,8 +1352,7 @@ def _check_payload_controls(
                             f"{locale}:{seg_id}: non-ASCII U+{sc:04X} is absent from {locale} talk font"
                         )
                     cur_px += metric_cjk[0] if isinstance(metric_cjk, tuple) else metric_cjk
-        if cur_px > max_px:
-            max_px = cur_px
+        _flush_map_line()
         bubble_tiles = 2 + (max_px + 7) // 8
         if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
             raise GradoNarrativeError(
