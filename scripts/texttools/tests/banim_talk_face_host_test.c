@@ -1293,6 +1293,65 @@ static void TestFaceChangeResetsMouthCountdownImmediately(void)
     CHECK(gFaces[0]->faceId == 2);
     CHECK(MouthIsAmelia());
 }
+static void TestMapTalkBubbleBoundsAndWin0Clamp(void)
+{
+    /* Oversized map dialogue (30 * 8px = 240px + 12px [A] = 252px -> unclamped width=34)
+     * on OpenMidRight (xAnchor=22, kind=1) and OpenMidLeft (xAnchor=6, kind=0) must clamp
+     * to width<=28, x>=1, x+width<=29 so WIN0H never underflows (left > right) or clips BG0. */
+    static const char rightOversized[] =
+        "\x0C\x10\x02\x01" "123456789012345678901234567890" "\x03\x00";
+    static const char leftOversized[] =
+        "\x09\x10\x01\x01" "123456789012345678901234567890" "\x03\x00";
+    static const int testWidths[] = { 16, 28, 29, 30, 31, 36 };
+    static const int testAnchors[] = { 6, 22 };
+    int i, j, f;
+
+    for (i = 0; i < 2; i++)
+    {
+        for (j = 0; j < 6; j++)
+        {
+            ResetProcPool();
+            sBanimActive = 0;
+            memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+            ResetFaces();
+            InitTalk(0x80, 2, 0);
+            PutTalkBubble(testAnchors[i], 8, testWidths[j], 6);
+            CHECK(sTalkState->xText >= 2);
+            CHECK(gLCDControlBuffer.win0_left >= 16);
+            CHECK(gLCDControlBuffer.win0_right <= 224);
+            CHECK(gLCDControlBuffer.win0_left < gLCDControlBuffer.win0_right);
+        }
+    }
+
+    ResetProcPool();
+    sBanimActive = 0;
+    sUseLocalizedFont = 0;
+    memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    StartTalk(1, 1, rightOversized);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
+    CHECK(sTalkState->activeWidth == 28);
+    CHECK(sTalkState->speakingWidth == 28);
+    CHECK(sTalkState->xText == 2);
+    CHECK(gLCDControlBuffer.win0_left == 16);
+    CHECK(gLCDControlBuffer.win0_right == 224);
+
+    ResetProcPool();
+    sBanimActive = 0;
+    memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
+    ResetFaces();
+    InitTalk(0x80, 2, 0);
+    StartTalk(1, 1, leftOversized);
+    for (f = 0; f < 40; f++)
+        StepFrame(0);
+    CHECK(sTalkState->activeWidth == 28);
+    CHECK(sTalkState->speakingWidth == 28);
+    CHECK(sTalkState->xText == 2);
+    CHECK(gLCDControlBuffer.win0_left == 16);
+    CHECK(gLCDControlBuffer.win0_right == 224);
+}
 #endif
 
 int main(void)
@@ -1307,6 +1366,7 @@ int main(void)
     TestCloseSpeechFastSameWidthConcatenatesInRuntime();
     TestMapModePreservesMultiFaceCoexistence();
     TestFaceChangeResetsMouthCountdownImmediately();
+    TestMapTalkBubbleBoundsAndWin0Clamp();
 #endif
     if (sFailures != 0)
         return 1;

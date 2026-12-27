@@ -1473,6 +1473,36 @@ class GradoNarrativeNativeTests(unittest.TestCase):
         self.assertEqual(m10_res.get("compiled_gold_reward_paths_verified"), total_give_gold)
         self.assertIs(m10_res.get("transitive_double_pay_neg_control_passed"), True)
 
+    def test_map_talk_bubble_width_limit_enforced_across_all_locales(self):
+        """Regression #665 / TC-TALK-BUBBLE-BOUNDS-001:
+        Every talk_dialogue_240 segment in en/ja/zh-Hans must fit strictly within
+        <= 208px (28 tiles including [A]'s +12px in src/scene.c::GetStrTalkLenUtf8)
+        so PutTalkBubble never clips off-screen or wraps WIN0H left > right."""
+        text_dir = ROOT / "examples/restoration-of-grado/text"
+        self.adapter.validate_grado_bindings(text_dir, repo_root=ROOT)
+
+        # Negative controls: an oversized line (>= 29 tiles / > 208px) on a map talk
+        # segment in en, ja, or zh-Hans must fail validate_grado_bindings closed.
+        oversized_samples = {
+            "en": "[OpenMidRight][LoadFace][FID_VillagerOldMan]This single map speech bubble line is deliberately far too long for twenty-eight tiles![A][X]",
+            "ja": "[OpenMidRight][LoadFace][FID_VillagerOldMan]これは二十八タイルを超える長すぎる会話テスト行なのですよ本当に！[A][X]",
+            "zh-Hans": "[OpenMidRight][LoadFace][FID_VillagerOldMan]你们真的是来击退山贼、保护村子的吗？[A][X]",
+        }
+        with tempfile.TemporaryDirectory() as td_s:
+            for bad_loc, bad_text in oversized_samples.items():
+                bad_dir = Path(td_s) / bad_loc
+                shutil.copytree(text_dir, bad_dir)
+                cp = bad_dir / f"catalog.{bad_loc}.json"
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                doc["strings"]["SCN-CH01-VISIT-HOUSE"] = bad_text
+                cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    self.adapter.GradoNarrativeError,
+                    r"map talk-bubble width .* exceeds 208px",
+                    msg=bad_loc,
+                ):
+                    self.adapter.validate_grado_bindings(bad_dir, repo_root=ROOT)
+
 
 _DEFAULT_PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
 _DEFAULT_PRIMARY_ELF = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
@@ -2656,7 +2686,7 @@ static int find_blue_char(struct mCore *c, uint32_t unit_blue, uint8_t char_id) 
 }
 
 int main(int argc, char **argv) {
-    if (argc < 21) return 2;
+    if (argc < 23) return 2;
     const char *rom_path = argv[1];
     uint32_t proc_array = strtoul(argv[2], NULL, 0);
     uint32_t gPlaySt = strtoul(argv[3], NULL, 0);
@@ -2677,7 +2707,9 @@ int main(int argc, char **argv) {
     uint32_t gFaces = strtoul(argv[18], NULL, 0);
     uint32_t cur_locale_addr = strtoul(argv[19], NULL, 0);
     uint32_t cur_locale_valid_addr = strtoul(argv[20], NULL, 0);
-    int locale_downs = (argc >= 22) ? atoi(argv[21]) : 0;
+    uint32_t lcd_ctrl_addr = strtoul(argv[21], NULL, 0);
+    uint32_t bg0_tm_addr = strtoul(argv[22], NULL, 0);
+    int locale_downs = (argc >= 24) ? atoi(argv[23]) : 0;
 
     mLogSetDefaultLogger(&gNullLogger);
     struct mCore *core = mCoreFind(rom_path);
@@ -2829,6 +2861,7 @@ int main(int argc, char **argv) {
 
     int house_talk_before_popup = 0, house_saw_villager = 0, house_saw_amelia = 0;
     int house_popup_seen = 0;
+    int house_win0_valid = 0, house_win0_left = -1, house_win0_right = -1, house_bg0_nonzero_tiles = 0;
     uint32_t house_popup_def = 0;
     uint16_t house_popup_item = 0;
     for (int f = 0; f < 1600; f++) {
@@ -2844,6 +2877,25 @@ int main(int argc, char **argv) {
                 }
             }
             if (find_proc(core, proc_array, wait_input_scr) != 0) {
+                /* Verify live WIN0H (gLCDControlBuffer+0x2C: win0_right, +0x2D: win0_left)
+                 * and non-blank BG0 text tiles inside the open VillagerOldMan speech bubble (#665). */
+                uint8_t wr = rd8(core, lcd_ctrl_addr + 0x2Cu);
+                uint8_t wl = rd8(core, lcd_ctrl_addr + 0x2Du);
+                if (house_saw_villager && !house_saw_amelia) {
+                    house_win0_left = (int)wl;
+                    house_win0_right = (int)wr;
+                    if (wl >= 16 && wr <= 224 && wl < wr)
+                        house_win0_valid = 1;
+                    int nz = 0;
+                    for (int ty = 3; ty <= 7; ty++) {
+                        for (int tx = 2; tx <= 27; tx++) {
+                            if (rd16(core, bg0_tm_addr + (uint32_t)((ty * 32 + tx) * 2)) != 0)
+                                nz++;
+                        }
+                    }
+                    if (nz > house_bg0_nonzero_tiles)
+                        house_bg0_nonzero_tiles = nz;
+                }
                 step(core, KEY_A, 3);
                 step(core, 0, 10);
             }
@@ -2921,6 +2973,7 @@ int main(int argc, char **argv) {
            "\"gold_initial\": %u, \"gold_after_v1\": %u, \"gold_while_notice_open\": %u, \"gold_after_v2\": %u, "
            "\"v1_talk_seen\": %d, \"v1_popup_seen\": %d, \"v1_popup_is_gold\": %d, \"v1_popup_num\": %u, "
            "\"house_talk_before_popup\": %d, \"house_saw_villager\": %d, \"house_saw_amelia\": %d, "
+           "\"house_win0_valid\": %d, \"house_win0_left\": %d, \"house_win0_right\": %d, \"house_bg0_nonzero_tiles\": %d, "
            "\"house_popup_seen\": %d, \"house_popup_is_item\": %d, \"house_popup_item\": %u, "
            "\"jav_before\": %d, \"jav_after\": %d, "
            "\"v2_talk_seen\": %d, \"reva_box_appeared\": %d, "
@@ -2932,6 +2985,7 @@ int main(int argc, char **argv) {
            gold_initial, gold_after_v1, gold_while_notice_open, gold_after_v2,
            v1_talk_seen, v1_popup_seen, (v1_popup_def == popup_got_gold) ? 1 : 0, v1_popup_num,
            house_talk_before_popup, house_saw_villager, house_saw_amelia,
+           house_win0_valid, house_win0_left, house_win0_right, house_bg0_nonzero_tiles,
            house_popup_seen, (house_popup_def == popup_got_item) ? 1 : 0, (unsigned)house_popup_item,
            jav_before, jav_after,
            v2_talk_seen, reva_box_appeared,
@@ -2990,6 +3044,8 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
             "gFaces",
             "sCurrentLocale",
             "sCurrentLocaleValid",
+            "gLCDControlBuffer",
+            "gBG0TilemapBuffer",
         )
         for sym in required:
             self.assertIn(sym, syms, f"missing ELF symbol {sym}")
@@ -3047,10 +3103,13 @@ class GradoNarrativeLiveCh01RewardTests(unittest.TestCase):
                     self.assertEqual(rep["v1_popup_is_gold"], 1, dbg)
                     self.assertEqual(rep["v1_popup_num"], 1000, dbg)
                     self.assertEqual(rep["gold_after_v1"], rep["gold_initial"] + 1000, dbg)
-                    # 2. Central House: VillagerOldMan + Active Amelia talk BEFORE Got Javelin popup.
+                    # 2. Central House: VillagerOldMan + Active Amelia talk BEFORE Got Javelin popup,
+                    #    with valid on-screen WIN0H (16 <= left < right <= 224) and non-blank BG0 text (#665).
                     self.assertEqual(rep["house_talk_before_popup"], 1, dbg)
                     self.assertEqual(rep["house_saw_villager"], 1, dbg)
                     self.assertEqual(rep["house_saw_amelia"], 1, dbg)
+                    self.assertEqual(rep["house_win0_valid"], 1, dbg)
+                    self.assertGreater(rep["house_bg0_nonzero_tiles"], 0, dbg)
                     self.assertEqual(rep["house_popup_seen"], 1, dbg)
                     self.assertEqual(rep["house_popup_is_item"], 1, dbg)
                     self.assertEqual(rep["house_popup_item"], 0x1C, dbg)

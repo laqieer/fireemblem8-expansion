@@ -883,6 +883,11 @@ s8 TalkPrepNextChar(ProcPtr proc) {
         } else {
             sTalkState->activeWidth = 2 + Div(GetStrTalkLen(sTalkState->strBackup, 0) + 7, 8);
         }
+#ifndef FE8_ARCHIVAL_BUILD
+        if (sTalkState->activeWidth > 28) {
+            sTalkState->activeWidth = 28;
+        }
+#endif
 
         ClearTalkBubble();
 
@@ -2318,6 +2323,20 @@ void PutTalkBubble(int xAnchor, int yAnchor, int width, int height) {
 
             break;
     }
+
+#ifndef FE8_ARCHIVAL_BUILD
+    if (kind == 0 || kind == 1) {
+        if (width > 28) {
+            width = 28;
+        }
+        if (x < 1) {
+            x = 1;
+        }
+        if (x + width > 29) {
+            x = 29 - width;
+        }
+    }
+#endif
 
     sTalkState->xText = x + 1;
     sTalkState->yText = y + 1;

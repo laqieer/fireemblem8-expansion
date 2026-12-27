@@ -133,6 +133,11 @@ _MAX_BANIM_PHYSICAL_FACE_SLOTS = 1
 # (width - 2) * 8 = 18 * 8 = 144px). Map-only bubble-resize/close controls (0x12..0x15),
 # 240px choice menus (0x18..0x1B), and [Move*] (0x80 0x0A..0x11) are disallowed in banim.
 _BANIM_TALK_BUBBLE_MAX_WIDTH_PX = 144
+# Map speech bubble inner Win0 text width (src/scene.c:TalkPrepNextChar computes
+# activeWidth = 2 + Div(GetStrTalkLen(...) + 7, 8) with +12px for [A] (0x03), and
+# PutTalkBubble requires width <= 28 so x stays in [1, 29 - width] and WIN0H stays
+# in [16, 224] without clipping off-screen or wrapping WIN0H left > right).
+_MAP_TALK_BUBBLE_MAX_WIDTH_PX = 208
 _BANIM_DISALLOWED_SINGLE_BYTE_CONTROLS: frozenset[int] = frozenset((
     0x12, 0x13, 0x14, 0x15,  # [NormalPrint], [FastPrint], [CloseSpeechFast], [CloseSpeechSlow]
     0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
@@ -1264,6 +1269,53 @@ def _check_payload_controls(
                 f"{locale}:{seg_id}: rendered banim talk-font glyph bitmap reaches x={bt_ink_end_px - 1} "
                 f"(extent {bt_ink_end_px}px, advance {bt_width_px}px), exceeding "
                 f"{_BANIM_TALK_BUBBLE_MAX_WIDTH_PX}px inner speech-bubble Win0 limit"
+            )
+    elif renderer == "talk_dialogue_240":
+        if talk_ascii_metrics is None or talk_cjk_metrics is None:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: talk font metrics unavailable for {_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px map bubble width check"
+            )
+        # Mirror src/scene.c::GetStrTalkLenUtf8: [A] (0x03) adds +12px to the active line,
+        # and activeWidth = 2 + (max_len + 7) // 8 must stay <= 28 tiles (max_len <= 208px)
+        # so PutTalkBubble keeps x in [1, 29 - width] and WIN0H in [16, 224].
+        loc_cjk = talk_cjk_metrics.get(locale, {})
+        cur_px = 0
+        max_px = 0
+        for tok in tokens:
+            if tok.kind == "control" and tok.control is not None:
+                if tok.control == 0x03:
+                    cur_px += 12
+                elif tok.control in (0x01, 0x02, 0x11, 0x15) or (0x08 <= tok.control <= 0x0F):
+                    if cur_px > max_px:
+                        max_px = cur_px
+                    cur_px = 0
+            elif tok.kind == "extended" and tok.scalar in (0x05, 0x20):
+                cur_px += 60 if tok.scalar == 0x05 else 64
+            elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
+                sc = tok.scalar
+                if sc == LEGACY_SJIS_SPACE_SCALAR:
+                    cur_px += 6 if locale == "en" else LEGACY_SJIS_SPACE_WIDTH
+                elif sc < 0x80:
+                    metric = talk_ascii_metrics.get(sc)
+                    if metric is None:
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: ASCII U+{sc:04X} is absent from talk font"
+                        )
+                    cur_px += metric[0]
+                else:
+                    metric_cjk = loc_cjk.get(sc)
+                    if metric_cjk is None:
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: non-ASCII U+{sc:04X} is absent from {locale} talk font"
+                        )
+                    cur_px += metric_cjk[0] if isinstance(metric_cjk, tuple) else metric_cjk
+        if cur_px > max_px:
+            max_px = cur_px
+        bubble_tiles = 2 + (max_px + 7) // 8
+        if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: map talk-bubble width {max_px}px ({bubble_tiles} tiles) exceeds "
+                f"{_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px (28-tile PutTalkBubble / WIN0H safe limit)"
             )
 
     return {

@@ -1247,6 +1247,89 @@ Automated checks cover all 38 `GIVEITEMTOMAIN` gold paths, all `ui_notice` and
 CH-01 execution at `textSpeed == 3`; subjective literary polish across human
 playthroughs remains separate.
 
+## TC-TALK-BUBBLE-BOUNDS-001: Keep map Talk speech bubbles inside 28 tiles so WIN0H never inverts or clips BG0 text
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#665](https://github.com/laqieer/fireemblem8-expansion/issues/665).
+- **Supported configuration or artifact:** Default modern core ROM and
+  `FE8_PROJECT=restoration-of-grado` `FE8_PROJECT_PROFILE=primary` (`en`, `ja`,
+  `zh-Hans`; default `en`; 32 MiB; epoch 256).
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler, modern `arm-none-eabi` toolchain, and `libmGBA`
+  for live ROM verification.
+
+### Actions
+
+1. Run the host C `src/scene.c` regression verifying `TalkPrepNextChar` and
+   `PutTalkBubble` clamp map speech bubbles to `width <= 28`, `x >= 1`,
+   `x + width <= 29`, and `16 <= win0_left < win0_right <= 224`:
+
+   ```sh
+   python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native -v
+   ```
+
+2. Validate the 208px / 28-tile map speech-bubble contract across all 1,011
+   Restoration of Grado segments in `en`, `ja`, and `zh-Hans` (including
+   negative controls for oversized lines):
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_map_talk_bubble_width_limit_enforced_across_all_locales -v
+   ```
+
+3. Rebuild the primary Restoration of Grado 32 MiB release ROM and run
+   `GradoNarrativeLiveCh01RewardTests` across `en`, `ja`, and `zh-Hans` to
+   verify CH-01 Central House renders non-blank `BG0` text tiles inside valid
+   on-screen `WIN0H` bounds (`16 <= win0_left < win0_right <= 224`):
+
+   ```sh
+   make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)
+   GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v
+   ```
+
+### Expected result
+
+- `PutTalkBubble` and `TalkPrepNextChar` never produce `x < 1`,
+  `x + width > 29`, or an inverted `WIN0H` (`win0_left >= win0_right`) for map
+  dialogue bubbles on left or right anchors.
+- All 1,011 Restoration of Grado segments across `en`, `ja`, and `zh-Hans`
+  (including all 19 reflowed segments such as `zh-Hans` `SCN-CH01-VISIT-HOUSE`)
+  fit strictly within `<= 208px` (`<= 28` tiles including `[A]`'s `+12px`) with
+  zero new CJK glyphs.
+- Live headless `libmGBA` across `en`, `ja`, and `zh-Hans` renders non-blank
+  `BG0` glyphs inside `16 <= gLCDControlBuffer.win0_left < win0_right <= 224`
+  during CH-01 Central House (`SCN-CH01-VISIT-HOUSE`).
+
+### Negative control
+
+- Introducing any line exceeding `208px` / `28` tiles (including `[A]`'s
+  `+12px`, such as pre-fix `zh-Hans` `SCN-CH01-VISIT-HOUSE` at `231px` / `31`
+  tiles) fails `adapter.py validate` closed.
+- Archival `FE8_ARCHIVAL_BUILD` codegen in `src/scene.c` is untouched.
+
+### Interactions and save compatibility
+
+Core safety clamp is guarded by `#ifndef FE8_ARCHIVAL_BUILD`; Grado text reflow
+uses zero new CJK glyphs, no compile-time flag, and no save-format or
+compatibility-epoch change.
+
+### Automation
+
+- `python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native -v`
+  — `scripts/texttools/tests/banim_talk_face_host_test.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_map_talk_bubble_width_limit_enforced_across_all_locales -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeLiveCh01RewardTests -v`
+  — live headless `libmGBA` CH-01 `en`/`ja`/`zh-Hans` probe.
+
+### Cleanup and limitations
+
+Temporary build and unittest sandboxes are deleted automatically on teardown.
+Automated checks cover both the core `src/scene.c` clamp for arbitrary widths
+and static + live verification of all Restoration of Grado `talk_dialogue_240`
+segments across `en`, `ja`, and `zh-Hans`.
+
+
 
 
 
