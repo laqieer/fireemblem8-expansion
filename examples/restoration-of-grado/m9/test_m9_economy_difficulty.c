@@ -836,9 +836,27 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             break;
         else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
                  || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_FADE || op == EV_CMD_SETTEXTTYPE
-                 || op == EV_CMD_STALL || op == EV_CMD_CAMERACONTROL || op == EV_CMD_EARTHQUAKE
-                 || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARSCREEN)
+                 || op == EV_CMD_STALL || op == EV_CMD_CAMERACONTROL || op == EV_CMD_DISPLAYCURSOR
+                 || op == EV_CMD_EARTHQUAKE || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARSCREEN)
         {
+            if ((op == EV_CMD_CAMERACONTROL
+                    && (sub == EVSUBCMD_CAMERA_CHAR || sub == EVSUBCMD_CAMERA2_CHAR))
+                || (op == EV_CMD_DISPLAYCURSOR
+                    && (sub == EVSUBCMD_CURSOR_UNIT || sub == EVSUBCMD_CURSOR_FLASHING_UNIT)))
+            {
+                struct Unit * target = GetUnitFromCharId((int)(s16)arg0);
+                EXPECT(target != NULL
+                    && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0
+                    && target->curHP > 0);
+            }
+            p += words;
+        }
+        else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_ALIVE)
+        {
+            struct Unit * target = GetUnitFromCharId((int)(s16)arg0);
+            gEventSlots[EVT_SLOT_C] = (target != NULL
+                && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0
+                && target->curHP > 0) ? 1u : 0u;
             p += words;
         }
         else if (op == EV_CMD_TILE_CHANGE && sub == EVSUBCMD_TILECHANGE)
