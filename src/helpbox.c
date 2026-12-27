@@ -1343,7 +1343,9 @@ void GetBoxDialogueSize(const char* str, int* wOut, int* hOut) {
             case CHFE_L_Yes:
             case CHFE_L_No:
             {
+#ifdef MODERN
                 int choiceWidth;
+#endif
 
                 if (*wOut < w)
                     *wOut = w;
@@ -1351,8 +1353,6 @@ void GetBoxDialogueSize(const char* str, int* wOut, int* hOut) {
                 choiceWidth = GetYesNoChoiceRequiredWidth(gHelpbox_2);
                 if (*wOut < choiceWidth)
                     *wOut = choiceWidth;
-#else
-                (void)choiceWidth;
 #endif
                 w = 0;
                 break;

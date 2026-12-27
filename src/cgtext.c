@@ -14,7 +14,6 @@
 #include "sysutil.h"
 #include "cgtext.h"
 #include "localized_game_text.h"
-#include "localized_game_text.h"
 #include "text_utf8.h"
 #include "constants/songs.h"
 
