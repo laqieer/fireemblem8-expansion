@@ -1659,6 +1659,11 @@ def _check_orphan_translations(
 # Single-source Trilingual Wiki Framework Portal Generator & Validator
 # ---------------------------------------------------------------------------
 
+def _quote_repo_url_path(rel_path: str) -> str:
+    """Percent-encode a repo-relative path or ref for safe Markdown/URL embedding while preserving '/'."""
+    return urllib.parse.quote(rel_path, safe="/")
+
+
 def _wiki_doc_url(
     canonical_doc: str,
     locale: str,
@@ -1667,10 +1672,17 @@ def _wiki_doc_url(
     branch: str,
 ) -> tuple[str, bool]:
     """Return ``(blob_url, is_translated_in_locale)`` for a repository doc."""
+    encoded_branch = _quote_repo_url_path(branch)
     loc_map = canonical_to_locales.get(canonical_doc)
     if loc_map and locale in loc_map:
-        return f"{repo_url.rstrip('/')}/blob/{branch}/{loc_map[locale]}", True
-    return f"{repo_url.rstrip('/')}/blob/{branch}/{canonical_doc}", locale == CANONICAL_LOCALE
+        return (
+            f"{repo_url.rstrip('/')}/blob/{encoded_branch}/{_quote_repo_url_path(loc_map[locale])}",
+            True,
+        )
+    return (
+        f"{repo_url.rstrip('/')}/blob/{encoded_branch}/{_quote_repo_url_path(canonical_doc)}",
+        locale == CANONICAL_LOCALE,
+    )
 
 
 def _esc_md_cell(text: str) -> str:
@@ -1711,7 +1723,10 @@ def render_wiki_framework_pages(root: str) -> dict[str, str]:
     en_suffix = portal.get("english_only_suffix", {"en": "", "ja": "（英語）", "zh-Hans": "（英文）"})
     issues_url = f"{repo_url}/issues/new/choose"
     template_url = f"{repo_url}/generate"
-    banner_url = f"{repo_url}/raw/{branch}/{portal['social_preview_image']}"
+    banner_url = (
+        f"{repo_url}/raw/{_quote_repo_url_path(branch)}/"
+        f"{_quote_repo_url_path(portal['social_preview_image'])}"
+    )
 
     pages: dict[str, str] = {}
 
@@ -1975,9 +1990,9 @@ def _check_wiki_portal(
     findings: list[Finding] = []
     canonical_to_locales, path_to_canonical, _ = build_locale_maps(manifest)
     repo_url = portal["repo_url"].rstrip("/")
-    branch = portal["branch"]
-    blob_prefix = f"{repo_url}/blob/{branch}/"
-    raw_prefix = f"{repo_url}/raw/{branch}/"
+    encoded_branch = _quote_repo_url_path(portal["branch"])
+    blob_prefix = f"{repo_url}/blob/{encoded_branch}/"
+    raw_prefix = f"{repo_url}/raw/{encoded_branch}/"
     home_pages = portal["home_pages"]
     projects_pages = portal["projects_pages"]
 
@@ -2291,8 +2306,9 @@ def _check_wiki_portal(
                         f"generated wiki {tr_fn} section #{en_s.index} external/repo URLs diverge from {en_fn}",
                     ))
                 for _ln, url in tr_wext:
-                    if url.startswith(blob_prefix):
-                        rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(blob_prefix):].split("#", 1)[0])))
+                    if url.startswith(blob_prefix) or url.startswith(raw_prefix):
+                        prefix = blob_prefix if url.startswith(blob_prefix) else raw_prefix
+                        rel = _normalize_repo_rel(posixpath.normpath(urllib.parse.unquote(url[len(prefix):].split("#", 1)[0])))
                         canonical = path_to_canonical.get(rel, rel)
                         expected_mirror = canonical_to_locales.get(canonical, {}).get(loc)
                         if expected_mirror and rel != expected_mirror:

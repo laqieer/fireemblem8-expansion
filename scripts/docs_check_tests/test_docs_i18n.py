@@ -1257,6 +1257,48 @@ class MultilingualDocsMutationTests(unittest.TestCase):
             any("links to missing repo file 'preview/does-not-exist.png'" in f.message for f in self._run_check()),
         )
 
+        # 1b. Parentheses in banner or doc filenames are percent-encoded so missing
+        #     `README.md)banner.png` cannot truncate to `README.md`, while an existing
+        #     `preview/social-preview(large).png` resolves and validates cleanly.
+        mut_paren_missing = json.loads(json.dumps(orig))
+        mut_paren_missing["social_preview_image"] = "README.md)banner.png"
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_paren_missing, indent=2) + "\n")
+        paren_missing_findings = self._run_check()
+        self.assertTrue(
+            any("links to missing repo file 'README.md)banner.png'" in f.message for f in paren_missing_findings),
+            paren_missing_findings,
+        )
+
+        mut_doc_paren_missing = json.loads(json.dumps(orig))
+        mut_doc_paren_missing["quickstart_links"].append(
+            {
+                "doc": "README.md)missing.md",
+                "label": {"en": "Paren", "ja": "括弧", "zh-Hans": "括号"},
+            }
+        )
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_doc_paren_missing, indent=2) + "\n")
+        doc_paren_findings = self._run_check()
+        self.assertTrue(
+            any("links to missing repo file 'README.md)missing.md'" in f.message for f in doc_paren_findings),
+            doc_paren_findings,
+        )
+
+        paren_img_rel = "preview/social-preview(large).png"
+        with open(os.path.join(self.root, "preview/social-preview.png"), "rb") as src_fh:
+            png_bytes = src_fh.read()
+        with open(os.path.join(self.root, paren_img_rel), "wb") as dst_fh:
+            dst_fh.write(png_bytes)
+        self.addCleanup(
+            lambda: os.path.exists(os.path.join(self.root, paren_img_rel))
+            and os.remove(os.path.join(self.root, paren_img_rel))
+        )
+        mut_paren_ok = json.loads(json.dumps(orig))
+        mut_paren_ok["social_preview_image"] = paren_img_rel
+        _write(self.root, docs_i18n.WIKI_PORTAL_PATH, json.dumps(mut_paren_ok, indent=2) + "\n")
+        self.assertEqual(self._run_check(), [])
+        rendered_paren = docs_i18n.render_wiki_framework_pages(self.root)["Home.md"]
+        self.assertIn("/raw/master/preview/social-preview%28large%29.png)", rendered_paren)
+
         # 2. Traversal, non-image extension, or query/fragment in social_preview_image fails closed.
         for bad_img in ("../escape.png", "/abs/banner.png", "docs/guide.md", "preview/social-preview.png?raw=1"):
             mut_bad = json.loads(json.dumps(orig))
