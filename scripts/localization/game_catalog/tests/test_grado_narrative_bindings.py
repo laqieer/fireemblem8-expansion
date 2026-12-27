@@ -1499,12 +1499,28 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
             self.adapter.validate_grado_bindings(ok_dir, repo_root=ROOT)
 
-            for ctrl_name in ("NormalPrint", "FastPrint", "CloseSpeechFast"):
-                ok_sw = Path(td_s) / f"ok_switch_{ctrl_name}"
+            # In textdefs.txt, [FastPrint] maps to 0x1D (CHFE_L_FastPrint2, no bubble resize),
+            # while the three src/scene.c width-recalculation controls (0x12..0x14) are
+            # [NormalPrint] (0x12), 0x13 (CHFE_L_FastPrint), and [CloseSpeechFast] (0x14).
+            # Register [FastPrint0x13] = 19 in temp textdefs.txt copies to exercise 0x13 end-to-end.
+            def _enable_0x13(td_copy: Path) -> None:
+                td_defs = td_copy / "textdefs.txt"
+                td_defs.write_text(
+                    td_defs.read_text(encoding="utf-8") + "\n[FastPrint0x13] = 19\n",
+                    encoding="utf-8",
+                )
+
+            for ctrl_slug, ctrl_tok in (
+                ("normal_print", "[NormalPrint]"),
+                ("fast_print_0x13", "[FastPrint0x13]"),
+                ("close_speech_fast", "[CloseSpeechFast]"),
+            ):
+                ok_sw = Path(td_s) / f"ok_switch_{ctrl_slug}"
                 shutil.copytree(text_dir, ok_sw)
+                _enable_0x13(ok_sw)
                 # Both speakers have identical 128px lines (18 tiles), separated by ctrl + speaker switch.
                 sample = (
-                    f"[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMM[A][{ctrl_name}]"
+                    f"[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMM[A]{ctrl_tok}"
                     "[OpenMidLeft][LoadFace][FID_Active]MMMMMMMMMMMMMM[A][X]"
                 )
                 for loc in ("en", "ja", "zh-Hans"):
@@ -1514,6 +1530,22 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
                 self.adapter.validate_grado_bindings(ok_sw, repo_root=ROOT)
 
+                # Correlated positive control: max [Tact] is <= 14 tiles (80px), so a 24-tile
+                # follow-up line (20 * 'M' = 160px + 12px) can never match any attainable name width.
+                ok_tact = Path(td_s) / f"ok_tact_resize_{ctrl_slug}"
+                shutil.copytree(text_dir, ok_tact)
+                _enable_0x13(ok_tact)
+                sample_tact = (
+                    f"[OpenMidLeft][LoadFace][FID_Active][Tact][A]{ctrl_tok}"
+                    "MMMMMMMMMMMMMMMMMMMM[A][X]"
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    cp = ok_tact / f"catalog.{loc}.json"
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    doc["strings"]["SCN-CH01-VISIT-HOUSE"] = sample_tact
+                    cp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                self.adapter.validate_grado_bindings(ok_tact, repo_root=ROOT)
+
         # Negative controls:
         # 1) Plain oversized lines (>= 29 tiles / > 208px) in en, ja, zh-Hans fail closed.
         # 2) Same-speaker [OpenMidRight] reselection splitting an oversized line must NOT
@@ -1522,6 +1554,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
         #    +128px in GetStrTalkLenUtf8 and must reject lines whose text + 128px > 208px (r5066436408).
         # 4) Speaker switch followed immediately by leading [G] substitution must count [G]
         #    toward the new speaker's line rather than flushing it away (r5066489404).
+        # 5) Shorter attainable [Tact] names and non-maximum [G] numbers that match the
+        #    follow-up bubble width across 0x12..0x14 ([NormalPrint]/[FastPrint0x13]/[CloseSpeechFast])
+        #    retain the bubble and overflow its inner width (r5066805421), and [FastPrint] (0x1D)
+        #    does not resize/reopen the bubble.
         oversized_samples = {
             "en_plain": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]This single map speech bubble line is deliberately far too long for twenty-eight tiles![A][X]"),
             "ja_plain": ("ja", "[OpenMidRight][LoadFace][FID_VillagerOldMan]これは二十八タイルを超える長すぎる会話テスト行なのですよ本当に！[A][X]"),
@@ -1534,17 +1570,25 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "speaker_switch_leading_g": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G] gold for twenty-eight tiles of supplies here![A][X]"),
             "speaker_switch_before_yes": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMMMMMMMMMMMM[A][OpenMidLeft][LoadFace][FID_Active][Yes][X]"),
             "tact_10byte_bound": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]MMMMMMMMMMMMMMMM[Tact][A][X]"),
+            "fast_print_0x1d_no_resize": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint]MMMMMMMMMMMMMMMMMMMM[A][X]"),
             "recalc_normal_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][NormalPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
-            "recalc_fast_print": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][FastPrint]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
+            "recalc_fast_print_0x13": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][FastPrint0x13]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
             "recalc_close_speech_fast": ("en", "[OpenMidRight][LoadFace][FID_VillagerOldMan]Hi.[A][OpenMidLeft][LoadFace][FID_Active][G][CloseSpeechFast]MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM[A][X]"),
             "retained_cursor_tact_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][NormalPrint][Tact][Tact][A][X]"),
-            "retained_cursor_tact_fast_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][FastPrint][Tact][Tact][A][X]"),
+            "retained_cursor_tact_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][FastPrint0x13][Tact][Tact][A][X]"),
             "retained_cursor_tact_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][Tact][A][CloseSpeechFast][Tact][Tact][A][X]"),
+            "shorter_tact_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][NormalPrint]MMMMMMM[A][X]"),
+            "shorter_tact_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][FastPrint0x13]MMMMMMM[A][X]"),
+            "shorter_tact_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][Tact][A][CloseSpeechFast]MMMMMMM[A][X]"),
+            "nonmax_gold_match_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint]MMMMM[A][X]"),
+            "nonmax_gold_match_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13]MMMMM[A][X]"),
+            "nonmax_gold_match_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast]MMMMM[A][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():
                 bad_dir = Path(td_s) / case_name
                 shutil.copytree(text_dir, bad_dir)
+                _enable_0x13(bad_dir)
                 cp = bad_dir / f"catalog.{bad_loc}.json"
                 doc = json.loads(cp.read_text(encoding="utf-8"))
                 doc["strings"]["SCN-CH01-VISIT-HOUSE"] = bad_text

@@ -722,27 +722,34 @@ _TACTICIAN_NAME_MAX_BYTES = 10
 _GOLD_NUMBER_MAX_DIGITS = 10
 
 
-def _compute_talk_substitution_bounds(
+def _compute_talk_substitution_widths(
     *,
     locale: str,
     ascii_metrics: Mapping[int, tuple[int, int]],
     loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
-) -> tuple[int, int]:
-    """Return (max_gold_px, max_tact_px) derived from compiled Talk font metrics and C byte budgets."""
-    max_digit_px = max(
-        (ascii_metrics[ord(d)][0] for d in "0123456789" if ord(d) in ascii_metrics),
-        default=8,
-    )
-    max_gold_px = _GOLD_NUMBER_MAX_DIGITS * max_digit_px
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Return sorted tuples (gold_widths, tact_widths) of all attainable pixel widths."""
+    digit_widths = sorted(
+        {ascii_metrics[ord(d)][0] for d in "0123456789" if ord(d) in ascii_metrics}
+    ) or [8]
+    gold_dp: list[set[int]] = [set() for _ in range(_GOLD_NUMBER_MAX_DIGITS + 1)]
+    gold_dp[0].add(0)
+    for k in range(1, _GOLD_NUMBER_MAX_DIGITS + 1):
+        gold_dp[k].update(p + w for p in gold_dp[k - 1] for w in digit_widths)
+    gold_set: set[int] = set().union(*gold_dp[1:])
+    if ord("-") in ascii_metrics:
+        dash_w = ascii_metrics[ord("-")][0]
+        gold_set.update(g + dash_w for g in list(gold_set))
+    gold_widths = tuple(sorted(gold_set))
 
-    # Exact byte-budget knapsack over _TACTICIAN_NAME_MAX_BYTES (10) for mixed ASCII/UTF-8 names.
-    max_by_blen: dict[int, int] = {}
+    # Exact subset-sum DP over _TACTICIAN_NAME_MAX_BYTES (0..10 UTF-8 bytes) for
+    # all attainable mixed ASCII/UTF-8 tactician-name widths.
+    widths_by_blen: dict[int, set[int]] = {}
     for sc, (w, _ink) in ascii_metrics.items():
-        if 0x20 <= sc < 0x7F and w > max_by_blen.get(1, 0):
-            max_by_blen[1] = w
+        if 0x20 <= sc < 0x7F:
+            widths_by_blen.setdefault(1, set()).add(w)
     if locale != "en":
-        if 16 > max_by_blen.get(3, 0):  # U+3000 is 3 UTF-8 bytes, 16px synthesized spacing
-            max_by_blen[3] = 16
+        widths_by_blen.setdefault(3, set()).add(16)  # U+3000 is 3 UTF-8 bytes, 16px synthesized spacing
         for sc, metric_cjk in loc_cjk.items():
             if sc < 0x80:
                 continue
@@ -750,16 +757,30 @@ def _compute_talk_substitution_bounds(
             if blen > _TACTICIAN_NAME_MAX_BYTES:
                 continue
             w = metric_cjk[0] if isinstance(metric_cjk, tuple) else metric_cjk
-            if w > max_by_blen.get(blen, 0):
-                max_by_blen[blen] = w
-    dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
+            widths_by_blen.setdefault(blen, set()).add(w)
+    tact_dp: list[set[int]] = [set() for _ in range(_TACTICIAN_NAME_MAX_BYTES + 1)]
+    tact_dp[0].add(0)
     for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
-        best = dp[b - 1]
-        for blen, w in max_by_blen.items():
-            if blen <= b and dp[b - blen] + w > best:
-                best = dp[b - blen] + w
-        dp[b] = best
-    return max_gold_px, dp[_TACTICIAN_NAME_MAX_BYTES]
+        for blen, ws in widths_by_blen.items():
+            if blen <= b and tact_dp[b - blen]:
+                tact_dp[b].update(p + w for p in tact_dp[b - blen] for w in ws)
+    tact_widths = tuple(sorted(set().union(*tact_dp)))
+    return gold_widths, tact_widths
+
+
+def _compute_talk_substitution_bounds(
+    *,
+    locale: str,
+    ascii_metrics: Mapping[int, tuple[int, int]],
+    loc_cjk: Mapping[int, int] | Mapping[int, tuple[int, int]],
+) -> tuple[int, int]:
+    """Return worst-case (max_gold_px, max_tact_px) from attainable width sets."""
+    gold_widths, tact_widths = _compute_talk_substitution_widths(
+        locale=locale,
+        ascii_metrics=ascii_metrics,
+        loc_cjk=loc_cjk,
+    )
+    return gold_widths[-1], tact_widths[-1]
 
 
 def _talk_scalar_advance_and_ink(
@@ -1350,160 +1371,180 @@ def _check_payload_controls(
         #   cannot overflow (speaking_width - 2) * 8), whereas a speaker switch
         #   or width change reopens cleanly without combining separate speakers.
         loc_cjk = talk_cjk_metrics.get(locale, {})
-        max_gold_px, max_tact_px = _compute_talk_substitution_bounds(
+        gold_widths, tact_widths = _compute_talk_substitution_widths(
             locale=locale,
             ascii_metrics=talk_ascii_metrics,
             loc_cjk=loc_cjk,
         )
 
-        def _get_str_talk_len_utf8(
-            start_idx: int,
-            init_active: int | None,
-            init_speaking: int | None,
-            init_open: bool = False,
-        ) -> int:
-            speak_face = init_speaking
-            active_face = init_active
-            is_open = init_open
-            cur_len = 0
-            max_len = 24
-            for t in tokens[start_idx:]:
-                if t.kind == "end":
-                    return max(max_len, cur_len)
-                if t.kind == "control" and t.control is not None:
-                    c = t.control
-                    if c == 0x15:  # CHFE_L_CloseSpeechSlow
+        def _px_to_tiles(px: int) -> int:
+            return max(3, 2 + (px + 7) // 8)
+
+        def _verify_talk_runtime(gold_px: int, tact_px: int) -> None:
+            def _get_str_talk_len_utf8(
+                start_idx: int,
+                init_active: int | None,
+                init_speaking: int | None,
+                init_open: bool = False,
+            ) -> int:
+                speak_face = init_speaking
+                active_face = init_active
+                is_open = init_open
+                cur_len = 0
+                max_len = 24
+                for t in tokens[start_idx:]:
+                    if t.kind == "end":
                         return max(max_len, cur_len)
-                    if c in (0x01, 0x02):  # CHFE_L_NL, CHFE_L_2NL
-                        if cur_len > max_len:
-                            max_len = cur_len
-                        cur_len = 0
-                    elif c == 0x03:  # CHFE_L_A
-                        cur_len += 12
-                    elif 0x08 <= c <= 0x0F:  # CHFE_L_OpenFarLeft..OpenFarFarRight
-                        active_face = c - 0x08
-                    elif c == 0x11:  # CHFE_L_ClearFace
-                        if active_face == speak_face:
+                    if t.kind == "control" and t.control is not None:
+                        c = t.control
+                        if c == 0x15:  # CHFE_L_CloseSpeechSlow
                             return max(max_len, cur_len)
+                        if c in (0x01, 0x02):  # CHFE_L_NL, CHFE_L_2NL
+                            if cur_len > max_len:
+                                max_len = cur_len
+                            cur_len = 0
+                        elif c == 0x03:  # CHFE_L_A
+                            cur_len += 12
+                        elif 0x08 <= c <= 0x0F:  # CHFE_L_OpenFarLeft..OpenFarFarRight
+                            active_face = c - 0x08
+                        elif c == 0x11:  # CHFE_L_ClearFace
+                            if active_face == speak_face:
+                                return max(max_len, cur_len)
+                        elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
+                            if not is_open:
+                                return max(max_len, cur_len)
+                        elif c in (0x18, 0x19, 0x1A, 0x1B):  # Yes/No/BuySell/ShopContinue
+                            cur_len += 128
+                        continue
+                    if t.kind == "extended" and t.scalar is not None:
+                        ext = t.scalar
+                        if 0x0A <= ext <= 0x11:  # MoveFarLeft..MoveFarFarRight
+                            active_face = ext - 0x0A
+                        elif ext == 0x05:  # [G]
+                            cur_len += gold_px
+                        elif ext == 0x20:  # [Tact]
+                            cur_len += tact_px
+                        continue
+                    if t.kind == "scalar" and t.scalar is not None and t.scalar >= 0x20:
+                        if active_face != speak_face and active_face is not None:
+                            if not is_open:
+                                is_open = True
+                                speak_face = active_face
+                            else:
+                                return max(max_len, cur_len)
+                        w, _ = _talk_scalar_advance_and_ink(
+                            t.scalar,
+                            locale=locale,
+                            seg_id=seg_id,
+                            ascii_metrics=talk_ascii_metrics,
+                            loc_cjk=loc_cjk,
+                        )
+                        cur_len += w
+                return max(max_len, cur_len)
+
+            init_px = _get_str_talk_len_utf8(0, None, None, init_open=False)
+            max_px = init_px
+            rt_active: int | None = None
+            rt_speaking: int | None = None
+            rt_active_w = _px_to_tiles(init_px)
+            rt_speaking_w = 0
+            line_cursor_px = 0
+
+            def _has_correct_bubble() -> bool:
+                return (
+                    rt_speaking is not None
+                    and rt_speaking == rt_active
+                    and rt_speaking_w == rt_active_w
+                )
+
+            def _prep_rendered_token(tok_idx: int) -> None:
+                nonlocal max_px, rt_speaking, rt_active_w, rt_speaking_w, line_cursor_px
+                if not _has_correct_bubble() and rt_active is not None:
+                    px = _get_str_talk_len_utf8(tok_idx, rt_active, rt_speaking, init_open=False)
+                    if px > max_px:
+                        max_px = px
+                    rt_active_w = _px_to_tiles(px)
+                    rt_speaking = rt_active
+                    rt_speaking_w = rt_active_w
+                    line_cursor_px = 0
+
+            def _check_retained_cursor(advance_px: int, *, temporary_px: int = 0) -> None:
+                nonlocal line_cursor_px
+                line_cursor_px += advance_px
+                if rt_speaking is not None and rt_speaking_w > 2:
+                    inner_limit_px = (rt_speaking_w - 2) * 8
+                    if line_cursor_px + temporary_px > inner_limit_px:
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: map talk-bubble width {line_cursor_px + temporary_px}px exceeds "
+                            f"{inner_limit_px}px retained bubble inner width "
+                            f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
+                        )
+
+            for idx, tok in enumerate(tokens):
+                if tok.kind == "control" and tok.control is not None:
+                    c = tok.control
+                    if c in (0x01, 0x02):  # [NL], [NL2]
+                        line_cursor_px = 0
+                    elif c == 0x03:  # [A]
+                        _check_retained_cursor(0, temporary_px=12)
+                    elif 0x08 <= c <= 0x0F:
+                        rt_active = c - 0x08
+                    elif c == 0x15 or (c == 0x11 and rt_active == rt_speaking):
+                        rt_speaking = None
+                        rt_speaking_w = 0
+                        line_cursor_px = 0
                     elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
-                        if not is_open:
-                            return max(max_len, cur_len)
-                    elif c in (0x18, 0x19, 0x1A, 0x1B):  # Yes/No/BuySell/ShopContinue
-                        cur_len += 128
-                    continue
-                if t.kind == "extended" and t.scalar is not None:
-                    ext = t.scalar
-                    if 0x0A <= ext <= 0x11:  # MoveFarLeft..MoveFarFarRight
-                        active_face = ext - 0x0A
+                        is_open_here = _has_correct_bubble()
+                        px = _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here)
+                        if px > max_px:
+                            max_px = px
+                        rt_active_w = _px_to_tiles(px)
+                    elif c in (0x18, 0x19, 0x1A, 0x1B):
+                        _prep_rendered_token(idx)
+                        _check_retained_cursor(128)
+                elif tok.kind == "extended" and tok.scalar is not None:
+                    ext = tok.scalar
+                    if 0x0A <= ext <= 0x11:
+                        rt_active = ext - 0x0A
                     elif ext == 0x05:  # [G]
-                        cur_len += max_gold_px
+                        _prep_rendered_token(idx)
+                        _check_retained_cursor(gold_px)
                     elif ext == 0x20:  # [Tact]
-                        cur_len += max_tact_px
-                    continue
-                if t.kind == "scalar" and t.scalar is not None and t.scalar >= 0x20:
-                    if active_face != speak_face and active_face is not None:
-                        if not is_open:
-                            is_open = True
-                            speak_face = active_face
-                        else:
-                            return max(max_len, cur_len)
+                        _prep_rendered_token(idx)
+                        _check_retained_cursor(tact_px)
+                elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
+                    _prep_rendered_token(idx)
                     w, _ = _talk_scalar_advance_and_ink(
-                        t.scalar,
+                        tok.scalar,
                         locale=locale,
                         seg_id=seg_id,
                         ascii_metrics=talk_ascii_metrics,
                         loc_cjk=loc_cjk,
                     )
-                    cur_len += w
-            return max(max_len, cur_len)
-
-        def _px_to_tiles(px: int) -> int:
-            return max(3, 2 + (px + 7) // 8)
-
-        init_px = _get_str_talk_len_utf8(0, None, None, init_open=False)
-        max_px = init_px
-        rt_active: int | None = None
-        rt_speaking: int | None = None
-        rt_active_w = _px_to_tiles(init_px)
-        rt_speaking_w = 0
-        line_cursor_px = 0
-
-        def _has_correct_bubble() -> bool:
-            return (
-                rt_speaking is not None
-                and rt_speaking == rt_active
-                and rt_speaking_w == rt_active_w
-            )
-
-        def _prep_rendered_token(tok_idx: int) -> None:
-            nonlocal max_px, rt_speaking, rt_active_w, rt_speaking_w, line_cursor_px
-            if not _has_correct_bubble() and rt_active is not None:
-                px = _get_str_talk_len_utf8(tok_idx, rt_active, rt_speaking, init_open=False)
-                if px > max_px:
-                    max_px = px
-                rt_active_w = _px_to_tiles(px)
-                rt_speaking = rt_active
-                rt_speaking_w = rt_active_w
-                line_cursor_px = 0
-
-        def _check_retained_cursor(advance_px: int) -> None:
-            nonlocal line_cursor_px
-            line_cursor_px += advance_px
-            if rt_speaking is not None and rt_speaking_w > 2:
-                inner_limit_px = (rt_speaking_w - 2) * 8
-                if line_cursor_px > inner_limit_px:
-                    raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: map talk-bubble width {line_cursor_px}px exceeds "
-                        f"{inner_limit_px}px retained bubble inner width "
-                        f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
-                    )
-
-        for idx, tok in enumerate(tokens):
-            if tok.kind == "control" and tok.control is not None:
-                c = tok.control
-                if c in (0x01, 0x02):  # [NL], [NL2]
-                    line_cursor_px = 0
-                elif 0x08 <= c <= 0x0F:
-                    rt_active = c - 0x08
-                elif c == 0x15 or (c == 0x11 and rt_active == rt_speaking):
-                    rt_speaking = None
-                    rt_speaking_w = 0
-                    line_cursor_px = 0
-                elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
-                    is_open_here = _has_correct_bubble()
-                    px = _get_str_talk_len_utf8(idx + 1, rt_active, rt_speaking, init_open=is_open_here)
-                    if px > max_px:
-                        max_px = px
-                    rt_active_w = _px_to_tiles(px)
-                elif c in (0x18, 0x19, 0x1A, 0x1B):
-                    _prep_rendered_token(idx)
-                    _check_retained_cursor(128)
-            elif tok.kind == "extended" and tok.scalar is not None:
-                ext = tok.scalar
-                if 0x0A <= ext <= 0x11:
-                    rt_active = ext - 0x0A
-                elif ext == 0x05:  # [G]
-                    _prep_rendered_token(idx)
-                    _check_retained_cursor(max_gold_px)
-                elif ext == 0x20:  # [Tact]
-                    _prep_rendered_token(idx)
-                    _check_retained_cursor(max_tact_px)
-            elif tok.kind == "scalar" and tok.scalar is not None and tok.scalar >= 0x20:
-                _prep_rendered_token(idx)
-                w, _ = _talk_scalar_advance_and_ink(
-                    tok.scalar,
-                    locale=locale,
-                    seg_id=seg_id,
-                    ascii_metrics=talk_ascii_metrics,
-                    loc_cjk=loc_cjk,
+                    _check_retained_cursor(w)
+            bubble_tiles = 2 + (max_px + 7) // 8
+            if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: map talk-bubble width {max_px}px ({bubble_tiles} tiles) exceeds "
+                    f"{_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px (28-tile PutTalkBubble / WIN0H safe limit)"
                 )
-                _check_retained_cursor(w)
-        bubble_tiles = 2 + (max_px + 7) // 8
-        if max_px > _MAP_TALK_BUBBLE_MAX_WIDTH_PX or bubble_tiles > 28:
-            raise GradoNarrativeError(
-                f"{locale}:{seg_id}: map talk-bubble width {max_px}px ({bubble_tiles} tiles) exceeds "
-                f"{_MAP_TALK_BUBBLE_MAX_WIDTH_PX}px (28-tile PutTalkBubble / WIN0H safe limit)"
-            )
+
+        has_recalc_ctrl = any(
+            t.kind == "control" and t.control in (0x12, 0x13, 0x14) for t in tokens
+        )
+        if has_recalc_ctrl:
+            # When 0x12..0x14 is present, bubble retention depends on exact tile-width
+            # equality (speaking_width == active_width), so check every attainable
+            # correlated (gold_px, tact_px) width pair rather than maximum widths only.
+            has_gold = any(t.kind == "extended" and t.scalar == 0x05 for t in tokens)
+            has_tact = any(t.kind == "extended" and t.scalar == 0x20 for t in tokens)
+            gold_candidates = gold_widths if has_gold else (gold_widths[-1],)
+            tact_candidates = tact_widths if has_tact else (tact_widths[-1],)
+            for gold_px in gold_candidates:
+                for tact_px in tact_candidates:
+                    _verify_talk_runtime(gold_px, tact_px)
+        else:
+            _verify_talk_runtime(gold_widths[-1], tact_widths[-1])
 
     return {
         "face_operands": tuple(face_operands),
