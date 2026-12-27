@@ -1631,6 +1631,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             "choice_retains_open_narrow_gold_normal_print": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][NormalPrint][Yes][X]"),
             "choice_retains_open_narrow_gold_fast_print_0x13": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][FastPrint0x13][Yes][X]"),
             "choice_retains_open_narrow_gold_close_speech_fast": ("en", "[OpenMidLeft][LoadFace][FID_Active][G][A][CloseSpeechFast][Yes][X]"),
+            "choice_after_nl2_nl_keeps_cursor": ("en", "[OpenMidLeft][LoadFace][FID_Active]Hi.[NL2][Yes][NL]MMMMMMMMMMMMM[A][X]"),
         }
         with tempfile.TemporaryDirectory() as td_s:
             for case_name, (bad_loc, bad_text) in oversized_samples.items():

@@ -1574,6 +1574,8 @@ def _check_payload_controls(
             rt_speaking: int | None = None
             rt_active_w = min(28, _px_to_tiles(init_px))
             rt_speaking_w = 0
+            line_active = 0
+            put_lines = 0
             line_cursor_px = 0
 
             def _has_correct_bubble() -> bool:
@@ -1584,7 +1586,8 @@ def _check_payload_controls(
                 )
 
             def _prep_rendered_token(tok_idx: int) -> None:
-                nonlocal max_px, rt_speaking, rt_active_w, rt_speaking_w, line_cursor_px
+                nonlocal max_px, rt_speaking, rt_active_w, rt_speaking_w
+                nonlocal line_active, put_lines, line_cursor_px
                 if not _has_correct_bubble() and rt_active is not None:
                     px = _get_str_talk_len_utf8(tok_idx, rt_active, rt_speaking, init_open=False)
                     if px > max_px:
@@ -1592,7 +1595,13 @@ def _check_payload_controls(
                     rt_active_w = min(28, _px_to_tiles(px))
                     rt_speaking = rt_active
                     rt_speaking_w = rt_active_w
+                    line_active = 0
+                    put_lines = 0
                     line_cursor_px = 0
+                if line_active >= 2:  # src/scene.c:920 TalkShiftClear (2-line map Talk bubble)
+                    line_active = 1
+                    line_cursor_px = 0
+                put_lines = 1
 
             def _check_retained_cursor(advance_px: int, *, temporary_px: int = 0) -> None:
                 nonlocal line_cursor_px
@@ -1609,7 +1618,14 @@ def _check_payload_controls(
             for idx, tok in enumerate(tokens):
                 if tok.kind == "control" and tok.control is not None:
                     c = tok.control
-                    if c in (0x01, 0x02):  # [NL], [NL2]
+                    if c == 0x01:  # [NL] — src/scene.c:1135 advances only when putLines==1 or lineActive==1
+                        if put_lines == 1 or line_active == 1:
+                            line_active += 1
+                            line_cursor_px = 0
+                        put_lines = 0
+                    elif c == 0x02:  # [NL2] — src/scene.c:2352 ClearTalkText resets lineActive/putLines/cursor
+                        line_active = 0
+                        put_lines = 0
                         line_cursor_px = 0
                     elif c == 0x03:  # [A]
                         _check_retained_cursor(0, temporary_px=12)
@@ -1620,6 +1636,8 @@ def _check_payload_controls(
                         # TalkHasCorrectBubble() is true (matching both slot and width).
                         rt_speaking = None
                         rt_speaking_w = 0
+                        line_active = 0
+                        put_lines = 0
                         line_cursor_px = 0
                     elif c in (0x12, 0x13, 0x14):  # NormalPrint/FastPrint/CloseSpeechFast
                         is_open_here = _has_correct_bubble()
@@ -1631,9 +1649,9 @@ def _check_payload_controls(
                         # src/scene.c:1294-1354 & StartTalkChoice: choice controls draw directly
                         # into the currently open bubble without calling TalkPrepNextChar.
                         first_w, second_w = yes_no_pair_w if c in (0x18, 0x19) else buy_sell_pair_w
-                        if rt_speaking is None or rt_speaking_w <= 2:
+                        if rt_speaking is None or rt_speaking_w <= 2 or line_active >= 2:
                             raise GradoNarrativeError(
-                                f"{locale}:{seg_id}: map talk-bubble width choice control without open bubble "
+                                f"{locale}:{seg_id}: map talk-bubble width choice control without valid open line "
                                 f"(exceeds 208px / 28-tile PutTalkBubble / WIN0H safe limit)"
                             )
                         bubble_inner = (rt_speaking_w - 2) * 8
