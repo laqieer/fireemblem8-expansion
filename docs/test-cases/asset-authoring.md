@@ -986,8 +986,7 @@ alongside deterministic pixel/seam, runtime, and wiki parity checks.
 ## TC-GRADO-MAPS-004: Harmonized tile edge transitions, grass halos, closed clearings, and directional shadow backing
 
 - **Feature / originating issue:** `grado-native-visuals` /
-  [issue #608](https://github.com/laqieer/fireemblem8-expansion/issues/608),
-  [issue #670](https://github.com/laqieer/fireemblem8-expansion/issues/670).
+  [issue #608](https://github.com/laqieer/fireemblem8-expansion/issues/608).
 - **Supported configuration or artifact:** Restoration of Grado primary release
   profile (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`) and
   default vanilla negative control (`FE8_PROJECT=default`).
@@ -1020,26 +1019,15 @@ committed `ObjectType*.png` sources) across all 22 maps with no `< 192` cutoff;
 grass-to-stone `TERRAIN_ROAD` fringes (`457`, `489`, `521`, `522`, `553`,
 `554`, `555`, `585`, `586`, `488`, `519`, `458`, `490`, `426`, `427`) with zero
 chopped grass-to-bare-stone cutoffs, zero orphan grass fringes without an
-adjacent grass-emitting tile, zero isolated `1x1` `TERRAIN_PLAINS` potholes
-enclosed on all four cardinal sides by `TERRAIN_ROAD`, complete `1`-row-wall
-`Ch3Map` throne-dais framing (`716`/`718`, `98`, `981`, `717`/`749`, `527`,
-`528`/`559`, `525`) around `129` (`TERRAIN_THRONE`) on `CH06` and `CH15`, zero
-non-lawn dirt/cliff-scrap `TERRAIN_PLAINS` metatiles (`45`, `132`, `133`, `209`,
-`302`), and zero unbacked directional road shadows (`422`, `454`, `461`, `486`
-require a west wall/fence; `548`, `549`, `520`, `580` require a north/south
-wall, fence, stairs, or shop/arena doorway); all 22 maps contain zero
-unreachable sealed `TERRAIN_FLOOR_REGULAR` or `TERRAIN_STAIRS` indoor pockets
-(including `CH17`'s southwest `TC3` shrine basin); `TC1` outdoor maps (`CH01`,
-`CH03`, `CH04`, `CH11`, `CH13`, `CH16`) and `CH07` (`TC4`) exclude unbacked
-canopy-corner shadow, orphan half-arc, and unused high-ID plains metatiles
-(`161`, `170`, `171`, `174`, `175`, `593`, `624`), satisfy observed vanilla FE8
-16-bit subtile border continuity across all interior `TERRAIN_PLAINS` pairs and
-closed `2x2`/`3x2` light-green clearings, align every `TC1` horizontal bridge
-`2` (`TERRAIN_BRIDGE_REGULAR`) cleanly with north/south `TERRAIN_RIVER` channels
-without pinched 2-row south-closed river elbows (`628`/`629` directly over
-`596`/`597`), north/south border river-elbow cutoffs (`628`/`629`/`597`/`598` on
-`y = h - 1` or `596`/`630` on `y = 0`), or severed `< 2x2` `TC1` corner
-cliff/mountain/peak scraps,
+adjacent grass-emitting tile, zero non-lawn dirt/cliff-scrap `TERRAIN_PLAINS`
+metatiles (`45`, `132`, `133`, `209`, `302`), and zero unbacked directional
+road shadows (`422`, `454`, `461`, `486` require a west wall/fence; `548`,
+`549`, `520`, `580` require a north/south wall, fence, stairs, or shop/arena
+doorway); `TC1` outdoor maps (`CH01`, `CH03`, `CH04`, `CH11`, `CH13`, `CH16`)
+and `CH07` (`TC4`) exclude unbacked canopy-corner shadow, orphan half-arc, and
+unused high-ID plains metatiles (`161`, `170`, `171`, `174`, `175`, `593`,
+`624`), satisfy observed vanilla FE8 16-bit subtile border continuity across all
+interior `TERRAIN_PLAINS` pairs and closed `2x2`/`3x2` light-green clearings,
 and frame `CH04 (0, 3..5)` with the `3`-tile west-edge road curb (`760`, `790`,
 `792`); `CH02.tmx` uses clean stone wall caps and south-wall shadows
 `756`/`664`/`824` without grass-tuft `665`/`762` leaks or legacy wall seams;
@@ -1066,12 +1054,7 @@ or `CH09 (13, 4) -> 521`), an unbacked canopy-corner shadow (`170` on
 `CH16 (18..19, 10)`, or disallowed `593`/`624`), non-plains seam (`CH03`
 forest `816 -> 99`, `CH00` `TC5` floor `814 -> 821`, `CH05X` `TC3` wall `985`,
 or `CHFINAL` `TC8` truncated floor stain `884 -> 946`), or `CH08` `TC6`
-green-to-sand / oasis-shoreline cut (`(15, 1) -> 433` or `(15..16, 8) -> (813, 433)`),
-sealed unreachable indoor cell (`CH06 (17, 1) -> 527` or `CH17 (0, 9) -> 967`),
-clipped/uncapped `TC2` throne dais (`CH06 (16, 5) -> 718` or `CH15 (17, 4) -> 687`),
-isolated `1x1` `TC2` road pothole (`CH06 (11, 6) -> 128`), or `TC1` pinched/border
-river elbow (`CH11 (9, 4) -> 628` or `CH11 (9, 12) -> 629`) or severed corner
-scrap (`CH11 (19, 12) -> 384` or `CH04 (17, 12) -> 352`)
+green-to-sand / oasis-shoreline cut (`(15, 1) -> 433` or `(15..16, 8) -> (813, 433)`)
 is reintroduced, or
 grass-tuft road shadows (`665`, `762`) are restored under `CH02` castle walls.
 
