@@ -1,0 +1,689 @@
+"""Verification for Restoration of Grado 8 original character battle animation palettes (#679 / TC-GRADO-BANIM-PALETTES-001)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[3]
+GRADO_DIR = ROOT / "examples/restoration-of-grado"
+STOCK_PAL_DIR = ROOT / "graphics/banim/character_palette"
+GRADO_PAL_DIR = STOCK_PAL_DIR / "grado"
+PRIMARY_ROM = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"
+PRIMARY_ELF = ROOT / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
+GBAGFX = ROOT / "tools/gbagfx/gbagfx"
+
+if str(GRADO_DIR / "assets/static") not in sys.path:
+    sys.path.insert(0, str(GRADO_DIR / "assets/static"))
+import build_grado_banim_palettes as pal_gen  # noqa: E402
+
+# Stock generic class .agbpal stems for distinctness checks across all 23 classes
+CLASS_GENERIC_PAL: dict[str, str] = {
+    "CLASS_ARMOR_KNIGHT": "banim_armm_sp1",
+    "CLASS_GENERAL": "banim_genm_al1",
+    "CLASS_GREAT_KNIGHT": "banim_grkm_sw1",
+    "CLASS_CAVALIER": "banim_sokm_sp1",
+    "CLASS_PALADIN": "banim_pakm_sw1",
+    "CLASS_ARCHER_F": "banim_arcf_ar1",
+    "CLASS_SNIPER_F": "banim_snif_ar1",
+    "CLASS_RANGER_F": "banim_forf_ar1",
+    "CLASS_THIEF": "banim_thim_sw1",
+    "CLASS_ASSASSIN": "banim_asnm_sw1",
+    "CLASS_ROGUE": "banim_rogm_sw1",
+    "CLASS_MAGE_F": "banim_magf_mg1",
+    "CLASS_SAGE_F": "banim_sagf_mg1",
+    "CLASS_MAGE_KNIGHT_F": "banim_mgkf_mg1_2",
+    "CLASS_WYVERN_RIDER": "banim_drkm_sp1",
+    "CLASS_WYVERN_LORD": "banim_drmm_sp1_2",
+    "CLASS_WYVERN_KNIGHT": "banim_wykm_sp1",
+    "CLASS_FIGHTER": "banim_figm_ax1",
+    "CLASS_HERO": "banim_bram_sw1",
+    "CLASS_WARRIOR": "banim_warm_ax1",
+    "CLASS_CLERIC": "banim_prif_ro1",
+    "CLASS_BISHOP_F": "banim_bisf_mg1",
+    "CLASS_VALKYRIE": "banim_valf_mg1_2",
+}
+
+EXPECTED_PROVIDERS = {
+    "src/banim_pal_chara.c=examples/restoration-of-grado/providers/banim_pal_chara.c",
+    "src/classchg-data.c=examples/restoration-of-grado/providers/classchg-data.c",
+    "src/data/data_banim_pal.c=examples/restoration-of-grado/providers/data_banim_pal.c",
+}
+
+
+def _parse_enum_constants(header_path: Path, prefix: str) -> dict[str, int]:
+    text = header_path.read_text(encoding="utf-8")
+    out: dict[str, int] = {}
+    for m in re.finditer(rf"\b({prefix}\w+)\s*=\s*(0x[0-9A-Fa-f]+|\d+)", text):
+        out[m.group(1)] = int(m.group(2), 0)
+    return out
+
+
+def _eval_make_var(var_name: str, project: str, profile: str | None = None) -> list[str]:
+    cmd = [
+        "make", "-sf", "project_selection.mk",
+        f"--eval=probe:;@printf '%s\\n' '$({var_name})'",
+        "probe",
+        f"FE8_PROJECT={project}",
+    ]
+    if profile is not None:
+        cmd.append(f"FE8_PROJECT_PROFILE={profile}")
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
+    return res.stdout.strip().split()
+
+
+def _lz77_decompress(blob: bytes, offset: int = 0) -> bytes:
+    if blob[offset] != 0x10:
+        raise ValueError(f"Expected LZ77 magic 0x10 at offset 0x{offset:X}, got 0x{blob[offset]:02X}")
+    size = int.from_bytes(blob[offset + 1 : offset + 4], "little")
+    out = bytearray()
+    pos = offset + 4
+    while len(out) < size:
+        flags = blob[pos]
+        pos += 1
+        for bit in range(8):
+            if len(out) >= size:
+                break
+            if flags & (0x80 >> bit):
+                hi, lo = blob[pos], blob[pos + 1]
+                pos += 2
+                length = ((hi >> 4) & 0xF) + 3
+                disp = (((hi & 0xF) << 8) | lo) + 1
+                for _ in range(length):
+                    out.append(out[-disp])
+            else:
+                out.append(blob[pos])
+                pos += 1
+    return bytes(out)
+
+
+def _decode_banks(raw: bytes) -> list[list[int]]:
+    if len(raw) != 160:
+        raise AssertionError(f"Expected 160-byte 5-bank .agbpal, got {len(raw)}")
+    return [
+        [struct.unpack_from("<H", raw, b * 32 + i * 2)[0] for i in range(16)]
+        for b in range(5)
+    ]
+
+
+def _elf_symbols(elf_path: Path) -> dict[str, int]:
+    res = subprocess.run(
+        ["arm-none-eabi-nm", "-n", "--defined-only", str(elf_path)],
+        cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
+    )
+    syms: dict[str, int] = {}
+    for line in res.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 3:
+            syms[parts[2]] = int(parts[0], 16)
+    return syms
+
+
+def _read_obj_section(obj_path: Path, section_name: str) -> bytes:
+    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tf:
+        tmp = Path(tf.name)
+    try:
+        subprocess.run(
+            ["arm-none-eabi-objcopy", "-O", "binary", "-j", section_name, str(obj_path), str(tmp)],
+            cwd=ROOT, capture_output=True, check=True, timeout=30,
+        )
+        return tmp.read_bytes()
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_obj_symbols_with_sizes(obj_path: Path) -> dict[str, tuple[int, int]]:
+    res = subprocess.run(
+        ["arm-none-eabi-nm", "-S", "--defined-only", str(obj_path)],
+        cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
+    )
+    out: dict[str, tuple[int, int]] = {}
+    for line in res.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 4:
+            out[parts[3]] = (int(parts[0], 16), int(parts[1], 16))
+    return out
+
+
+class GradoBanimPaletteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.char_ids = _parse_enum_constants(ROOT / "include/constants/characters.h", "CHARACTER_")
+        cls.class_ids = _parse_enum_constants(ROOT / "include/constants/classes.h", "CLASS_")
+
+    def test_24_grado_banim_palettes_format_banks_and_determinism(self) -> None:
+        """All 24 Grado .agbpal files match the deterministic generator, follow FE8 5-bank rules, and round-trip through gbagfx."""
+        self.assertEqual(len(pal_gen.GRADO_BANIM_PALETTE_SPECS), 24)
+        self.assertEqual(pal_gen.check_all(), [])
+
+        # Confirm exact coverage of all 8 original playable Grado characters x 3 promotion-tree classes
+        by_char: dict[str, list[pal_gen.GradoBanimPaletteSpec]] = {}
+        seen_indices: set[int] = set()
+        seen_symbols: set[str] = set()
+        for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
+            by_char.setdefault(spec.slug, []).append(spec)
+            self.assertNotIn(spec.table_index, seen_indices)
+            self.assertNotIn(spec.symbol, seen_symbols)
+            seen_indices.add(spec.table_index)
+            seen_symbols.add(spec.symbol)
+
+        self.assertEqual(
+            set(by_char.keys()),
+            {"odo", "perrin", "reva", "rein", "vera", "falk", "halric", "elna"},
+        )
+        self.assertEqual(seen_indices, set(range(108, 132)))
+        for slug, specs in by_char.items():
+            self.assertEqual(len(specs), 3, f"{slug} must have base + 2 promoted palettes")
+            self.assertEqual([s.config_slot for s in specs], [1, 3, 4])
+
+        # Verify each .agbpal binary structure, 5-bank faction swaps, distinctness, and LZ77 round-trip
+        gbagfx_ready = GBAGFX.is_file() and os.access(GBAGFX, os.X_OK)
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-banim-pal-", dir=ROOT / "build") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
+                with self.subTest(symbol=spec.symbol):
+                    p = GRADO_PAL_DIR / f"{spec.symbol}.agbpal"
+                    self.assertTrue(p.is_file(), f"Missing palette source {p}")
+                    raw = p.read_bytes()
+                    banks = _decode_banks(raw)
+                    # No high-bit flags in any bank
+                    for bi, bank in enumerate(banks):
+                        for ci, col in enumerate(bank):
+                            self.assertEqual(col & 0x8000, 0, f"{spec.symbol} bank {bi}[{ci}] has bit 15 set")
+                    # Bank 4 (Independent / ApplyBanimUniquePalette) == Bank 0
+                    self.assertEqual(banks[4], banks[0])
+                    # Index 0 background & index 15 dark outline stay consistent across all 5 banks
+                    for bi in range(5):
+                        self.assertEqual(banks[bi][0], banks[0][0])
+                        self.assertEqual(pal_gen.bgr555_to_rgb(banks[bi][15]), (40, 40, 40))
+
+                    # Faction banks 1 (Enemy), 2 (NPC), 3 (P4) only modify declared faction_indices
+                    fac_set = set(spec.faction_indices)
+                    self.assertGreater(len(fac_set), 0)
+                    for bi in (1, 2, 3):
+                        diff_idxs = {i for i in range(16) if banks[bi][i] != banks[0][i]}
+                        self.assertTrue(
+                            diff_idxs.issubset(fac_set),
+                            f"{spec.symbol} bank {bi} unexpectedly altered non-faction indices {diff_idxs - fac_set}",
+                        )
+                        self.assertGreater(len(diff_idxs), 0, f"{spec.symbol} bank {bi} must swap faction colors")
+
+                    # Bank 0 must differ from both the inherited vanilla character template and the generic class palette
+                    tmpl_banks = _decode_banks((STOCK_PAL_DIR / f"{spec.template}.agbpal").read_bytes())
+                    self.assertNotEqual(banks[0], tmpl_banks[0], f"{spec.symbol} still equals vanilla {spec.template}")
+                    gen_path = ROOT / "graphics/banim" / f"{CLASS_GENERIC_PAL[spec.class_macro]}.agbpal"
+                    gen_raw = gen_path.read_bytes()
+                    gen_b0 = [struct.unpack_from("<H", gen_raw, i * 2)[0] for i in range(16)]
+                    self.assertNotEqual(banks[0], gen_b0, f"{spec.symbol} still equals generic {spec.class_macro}")
+
+                    if gbagfx_ready:
+                        lz_out = tmp_path / f"{spec.symbol}.agbpal.lz"
+                        subprocess.run([str(GBAGFX), str(p), str(lz_out)], check=True, capture_output=True, timeout=15)
+                        self.assertEqual(_lz77_decompress(lz_out.read_bytes()), raw)
+
+    def test_authored_palettes_reflect_shipped_portraits_and_op_arts(self) -> None:
+        """Each original Grado character's Bank 0 palette carries the signature hue families of its shipped portrait/art."""
+        def b0_rgb(symbol: str) -> list[tuple[int, int, int]]:
+            banks = _decode_banks((GRADO_PAL_DIR / f"{symbol}.agbpal").read_bytes())
+            return [pal_gen.bgr555_to_rgb(c) for c in banks[0]]
+
+        # 1. Odo: cobalt-blue primary plate (B > R+40, B > G+20) + imperial gold trim (R>200, G>180, B<140) + crimson General cape
+        odo_kn = b0_rgb("banim_pal_grado_odo_kn")
+        self.assertGreater(odo_kn[5][2], odo_kn[5][0] + 60)  # cobalt mid blue
+        self.assertGreater(odo_kn[9][0], 200)
+        self.assertGreater(odo_kn[9][1], 180)
+        self.assertLess(odo_kn[9][2], 140)  # gold trim
+        odo_gn = b0_rgb("banim_pal_grado_odo_gn")
+        self.assertGreater(odo_gn[4][0], odo_gn[4][2] + 80)  # crimson cape
+        self.assertGreater(odo_gn[13][2], odo_gn[13][0] + 60)  # cobalt plate
+
+        # 2. Perrin: crimson-red hair & armor (R > G+80, R > B+80) + crisp white mantle/saddle (R,G,B >= 230)
+        per_cv = b0_rgb("banim_pal_grado_perrin_cv")
+        self.assertGreater(per_cv[6][0], per_cv[6][1] + 100)  # crimson hair
+        self.assertGreater(per_cv[9][0], per_cv[9][1] + 100)  # crimson plate
+        self.assertTrue(all(ch >= 232 for ch in per_cv[3]))   # white mantle/saddle
+        per_pl = b0_rgb("banim_pal_grado_perrin_pl")
+        self.assertTrue(all(ch >= 240 for ch in per_pl[6]))   # white Paladin cape
+
+        # 3. Reva: warm chestnut-amber hair (R > G > B) + deep forest-green cloak (G > R and G > B)
+        rev_ar = b0_rgb("banim_pal_grado_reva_ar")
+        self.assertTrue(rev_ar[6][0] > rev_ar[6][1] > rev_ar[6][2])  # amber hair
+        self.assertTrue(rev_ar[12][1] > rev_ar[12][0] and rev_ar[12][1] > rev_ar[12][2])  # forest green
+
+        # 4. Rein: deep indigo-navy hair & cloak (B > R and B > G) + burgundy/wine accent (R > G+60)
+        rei_th = b0_rgb("banim_pal_grado_rein_th")
+        self.assertTrue(rei_th[6][2] > rei_th[6][0] and rei_th[6][2] > rei_th[6][1])    # indigo hair
+        self.assertTrue(rei_th[11][2] > rei_th[11][0] and rei_th[11][2] > rei_th[11][1])  # navy cloak
+        self.assertGreater(rei_th[13][0], rei_th[13][1] + 70)  # burgundy trim
+
+        # 5. Vera: royal-purple hair (R>G, B>G) + crimson inner tunic + gold trim + deep cobalt outer robe
+        ver_mg = b0_rgb("banim_pal_grado_vera_mg")
+        self.assertTrue(ver_mg[6][0] > ver_mg[6][1] + 40 and ver_mg[6][2] > ver_mg[6][1] + 60)  # purple hair
+        self.assertGreater(ver_mg[9][0], ver_mg[9][1] + 100)  # crimson inner tunic
+        self.assertTrue(ver_mg[11][0] >= 220 and ver_mg[11][1] >= 160 and ver_mg[11][2] <= 96)  # gold trim
+        self.assertGreater(ver_mg[13][2], ver_mg[13][0] + 80)  # cobalt outer robe
+
+        # 6. Falk: dark steel-blue armor/wyvern (B > R, low-mid value) + bold crimson trim (R > G+100)
+        fal_wr = b0_rgb("banim_pal_grado_falk_wr")
+        self.assertGreater(fal_wr[3][0], fal_wr[3][1] + 100)  # crimson trim
+        self.assertTrue(fal_wr[12][2] > fal_wr[12][0] and fal_wr[12][2] <= 144)  # dark steel-blue
+
+        # 7. Halric: warm chestnut hair & rust-brown leather (R > G > B) + warm sand-beige Warrior tunic
+        hal_fg = b0_rgb("banim_pal_grado_halric_fg")
+        self.assertTrue(hal_fg[6][0] > hal_fg[6][1] > hal_fg[6][2])
+        self.assertTrue(hal_fg[13][0] > hal_fg[13][1] > hal_fg[13][2])
+        hal_wr = b0_rgb("banim_pal_grado_halric_wr")
+        self.assertTrue(hal_wr[8][0] >= 220 and hal_wr[8][1] >= 200 and hal_wr[8][2] >= 150)  # sand-beige
+
+        # 8. Elna: warm golden-blonde hair (R >= 220, G >= 150, B <= 96) + pure white robe + crimson trim
+        eln_cl = b0_rgb("banim_pal_grado_elna_cl")
+        self.assertTrue(eln_cl[5][0] >= 240 and eln_cl[5][1] >= 190 and eln_cl[5][2] <= 104)  # golden blonde
+        self.assertTrue(all(ch >= 240 for ch in eln_cl[11]))   # pure white robe
+        self.assertGreater(eln_cl[13][0], eln_cl[13][1] + 80)  # crimson trim
+
+    def test_project_profile_selection_and_isolation(self) -> None:
+        """All 4 playable Grado profiles wire the 3 palette providers; default and reference profiles exclude them."""
+        for prof in ("primary", "en-backup", "ja-backup", "zh-Hans-backup"):
+            with self.subTest(profile=prof):
+                repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", prof))
+                self.assertTrue(EXPECTED_PROVIDERS.issubset(repls), f"{prof} missing palette providers")
+
+        default_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "default"))
+        ref_repls = set(_eval_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "reference"))
+        self.assertTrue(EXPECTED_PROVIDERS.isdisjoint(default_repls))
+        self.assertTrue(EXPECTED_PROVIDERS.isdisjoint(ref_repls))
+
+    def test_arm_compiled_providers_and_stock_negative_control(self) -> None:
+        """Compiling Grado providers emits 132 palette entries and all 24 character/class bindings; stock src/ fails the Grado check."""
+        arm_gcc = shutil.which("arm-none-eabi-gcc")
+        if arm_gcc is None:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        def compile_c(src: Path, out_obj: Path) -> None:
+            cmd = [
+                arm_gcc, "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork",
+                "-std=gnu11", "-ffreestanding", "-fno-builtin", "-fno-common",
+                "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1",
+                "-Iinclude", "-I.", "-O2", "-c", str(src), "-o", str(out_obj),
+            ]
+            res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(res.returncode, 0, f"Failed to compile {src}:\n{res.stderr}")
+
+        def resolve_from_classchg_obj(obj_path: Path) -> tuple[bytes, bytes, bytes]:
+            syms = _read_obj_symbols_with_sizes(obj_path)
+            data = _read_obj_section(obj_path, ".data")
+            promo_off, promo_sz = syms["gPromoJidLut"]
+            cfg_off, cfg_sz = syms["gAnimCharaPalConfig"]
+            it_off, it_sz = syms["gAnimCharaPalIt"]
+            self.assertEqual(cfg_sz, 0x100 * 7)
+            self.assertEqual(it_sz, 0x100 * 7)
+            return (
+                data[promo_off : promo_off + promo_sz],
+                data[cfg_off : cfg_off + cfg_sz],
+                data[it_off : it_off + it_sz],
+            )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-banim-arm-", dir=ROOT / "build") as tmp_dir:
+            td = Path(tmp_dir)
+            grado_cc_o = td / "grado_classchg.o"
+            stock_cc_o = td / "stock_classchg.o"
+            grado_pal_o = td / "grado_banim_pal_chara.o"
+
+            compile_c(GRADO_DIR / "providers/classchg-data.c", grado_cc_o)
+            compile_c(ROOT / "src/classchg-data.c", stock_cc_o)
+            compile_c(GRADO_DIR / "providers/banim_pal_chara.c", grado_pal_o)
+
+            # 1. Verify banim_pal_chara.o header count (132) and table size (132 * 16 = 2112 <= 4096)
+            head_raw = _read_obj_section(grado_pal_o, ".data.banim_pal_head")
+            tbl_raw = _read_obj_section(grado_pal_o, ".data.banim_pal_ptr_table")
+            num_entries, block_size = struct.unpack("<II", head_raw[:8])
+            self.assertEqual(num_entries, 132)
+            self.assertEqual(len(tbl_raw), 132 * 16)
+            self.assertLessEqual(8 + len(tbl_raw), 0x1000)
+            self.assertGreater(block_size, 0x32E0)
+
+            # 2. Verify gPromoJidLut is byte-identical to stock
+            g_promo, g_cfg, g_it = resolve_from_classchg_obj(grado_cc_o)
+            s_promo, s_cfg, s_it = resolve_from_classchg_obj(stock_cc_o)
+            self.assertEqual(g_promo, s_promo)
+
+            # 3. Verify all 24 Grado (character, class) entries resolve to 108..131 (1-based 0x6D..0x84)
+            overridden_pids: set[int] = set()
+            for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
+                pid = self.char_ids[spec.character_macro]
+                jid = self.class_ids[spec.class_macro]
+                overridden_pids.add(pid)
+                row_cfg = list(g_cfg[(pid - 1) * 7 : pid * 7])
+                row_it = list(g_it[(pid - 1) * 7 : pid * 7])
+                self.assertEqual(row_cfg[spec.config_slot], jid, f"{spec.symbol}: class mismatch")
+                self.assertEqual(row_it[spec.config_slot], spec.table_index + 1, f"{spec.symbol}: palette index mismatch")
+
+                # Negative control: stock src/classchg-data.c must NOT map any of the 24 to Grado indices 108..131
+                s_row_cfg = list(s_cfg[(pid - 1) * 7 : pid * 7])
+                s_row_it = list(s_it[(pid - 1) * 7 : pid * 7])
+                matched_stock = [s_row_it[i] - 1 for i in range(7) if s_row_cfg[i] == jid and s_row_it[i] > 0]
+                self.assertTrue(
+                    all(idx < 108 for idx in matched_stock),
+                    f"Stock negative control unexpectedly mapped {spec.symbol} to Grado index",
+                )
+
+            # 4. Verify all other 248 character rows (including all 18 returning Grado allies) remain byte-identical to stock
+            for pid in range(1, 257):
+                if pid in overridden_pids:
+                    continue
+                off = (pid - 1) * 7
+                self.assertEqual(g_cfg[off : off + 7], s_cfg[off : off + 7], f"Unexpected gAnimCharaPalConfig drift on pid 0x{pid:02X}")
+                self.assertEqual(g_it[off : off + 7], s_it[off : off + 7], f"Unexpected gAnimCharaPalIt drift on pid 0x{pid:02X}")
+
+    def test_built_primary_rom_pinned_layout_and_lz77_payloads(self) -> None:
+        """Built Grado primary ROM pins banim_pal_head at 0x08EF8000 (132 entries, exact size) and embeds all 24 LZ77 palettes."""
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM") == "1"
+        if not (PRIMARY_ROM.is_file() and PRIMARY_ELF.is_file()):
+            if require_live:
+                self.fail(f"GRADO_REQUIRE_LIVE_ROM=1 but missing {PRIMARY_ROM} / {PRIMARY_ELF}")
+            self.skipTest("Built Grado primary ROM/ELF not present in host-only mode")
+
+        syms = _elf_symbols(PRIMARY_ELF)
+        rom = PRIMARY_ROM.read_bytes()
+
+        self.assertEqual(syms["_banim_pal_start"], 0x08EF8000)
+        self.assertEqual(syms["banim_pal_head"], 0x08EF8000)
+        self.assertEqual(syms["character_battle_animation_palette_table"], 0x08EF8008)
+
+        actual_span = syms["_banim_pal_end"] - syms["_banim_pal_start"]
+        head_off = syms["banim_pal_head"] - 0x08000000
+        num_entries, head_size = struct.unpack_from("<II", rom, head_off)
+        self.assertEqual(num_entries, 132)
+        self.assertEqual(head_size, actual_span, f"banim_pal_head.size 0x{head_size:X} != linked _banim_pal_size 0x{actual_span:X}")
+
+        tbl_off = syms["character_battle_animation_palette_table"] - 0x08000000
+        cfg_off = syms["gAnimCharaPalConfig"] - 0x08000000
+        it_off = syms["gAnimCharaPalIt"] - 0x08000000
+
+        # Verify every one of the 108 preserved stock entries (0..107) still decompresses to 160 bytes
+        for idx in range(108):
+            ptr = struct.unpack_from("<I", rom, tbl_off + idx * 16 + 12)[0]
+            self.assertGreaterEqual(ptr, 0x08EF9000)
+            self.assertEqual(len(_lz77_decompress(rom, ptr - 0x08000000)), 160)
+
+        # Verify every one of the 24 Grado (character, class) entries end-to-end through ROM tables + LZ77
+        for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
+            with self.subTest(symbol=spec.symbol):
+                pid = self.char_ids[spec.character_macro]
+                jid = self.class_ids[spec.class_macro]
+                row_cfg = rom[cfg_off + (pid - 1) * 7 : cfg_off + pid * 7]
+                row_it = rom[it_off + (pid - 1) * 7 : it_off + pid * 7]
+                matched = [row_it[i] - 1 for i in range(7) if row_cfg[i] == jid]
+                self.assertEqual(matched, [spec.table_index])
+
+                ent_off = tbl_off + spec.table_index * 16
+                abbr_raw = rom[ent_off : ent_off + 12].split(b"\x00", 1)[0].decode("ascii")
+                pal_ptr = struct.unpack_from("<I", rom, ent_off + 12)[0]
+                self.assertEqual(abbr_raw, spec.abbr)
+                self.assertEqual(pal_ptr, syms[spec.symbol])
+                decompressed = _lz77_decompress(rom, pal_ptr - 0x08000000)
+                expected = (GRADO_PAL_DIR / f"{spec.symbol}.agbpal").read_bytes()
+                self.assertEqual(decompressed, expected)
+
+    def test_live_libmgba_battle_and_promotion_palettes(self) -> None:
+        """Live ARM7TDMI libmGBA proves battle (Player Bank 0 + NPC Bank 2) and ClassChgSel promotion previews load exact Grado palettes into GBA OBJ Palette RAM."""
+        require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM") == "1"
+        if not (PRIMARY_ROM.is_file() and PRIMARY_ELF.is_file()):
+            if require_live:
+                self.fail(f"GRADO_REQUIRE_LIVE_ROM=1 but missing {PRIMARY_ROM} / {PRIMARY_ELF}")
+            self.skipTest("Built Grado primary ROM/ELF not present in host-only mode")
+
+        playtest_dir = ROOT / "tools/gba-playtest"
+        m9_dir = GRADO_DIR / "m9"
+        for p in (playtest_dir, m9_dir):
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
+        import gba_playtest  # type: ignore[import-not-found]
+        import probe_bindings  # type: ignore[import-not-found]
+        import verify_m9_slice as m9  # type: ignore[import-not-found]
+
+        resolver = probe_bindings.ElfSymbolResolver(PRIMARY_ELF)
+
+        # Build a clean epoch-256 Grado suspend SRAM with animationType = 0 (full battle animations ON)
+        # and autoEndTurns = 0 (auto end player phase once all blue units wait).
+        def build_banim_sram(
+            *,
+            cx: int,
+            cy: int,
+            blue: list[bytes],
+            red: list[bytes],
+            green: list[bytes] = (),
+        ) -> bytes:
+            sram = bytearray(
+                m9._build_grado_m9_sram(
+                    ROOT,
+                    1,  # CH-01 open plains around (2..9, 2..5)
+                    party_gold=2000,
+                    suspend_spec={"turn": 1, "cx": cx, "cy": cy, "blue": blue, "red": red},
+                )
+            )
+            # Clear animationType bits (17..18 -> PLAY_ANIMCONF_ON=0) and disableAutoEndTurns bit (14)
+            # in both game & suspend PlaySt.config (offset +0x40)
+            for base_off in (0x3FC4, 0x00D4):
+                cfg = struct.unpack_from("<I", sram, base_off + 0x40)[0]
+                cfg &= ~((3 << 17) | (1 << 14))
+                struct.pack_into("<I", sram, base_off + 0x40, cfg)
+            # Populate greenUnits in suspend block 0 (offset 0x00D4 + 0x153C)
+            for i, ud in enumerate(green):
+                sram[0x00D4 + 0x153C + i * 0x34 : 0x00D4 + 0x153C + (i + 1) * 0x34] = ud
+            # Recompute suspend block 0 & game block 0 checksums
+            for rel in ("tools/gba-playtest/tests",):
+                if str(ROOT / rel) not in sys.path:
+                    sys.path.insert(0, str(ROOT / rel))
+            import sram_fixture  # type: ignore[import-not-found]
+            sram_fixture._write_debug_save_block_info(sram, 0, kind=0, offset=0x3FC4, size=0x0DC8)
+            sram_fixture._write_debug_save_block_info(sram, 3, kind=1, offset=0x00D4, size=0x1F78)
+            return bytes(sram)
+
+        def run_probes(
+            td: Path,
+            name: str,
+            sram_bytes: bytes,
+            frames: list[dict[str, Any]],
+            checkpoints: list[dict[str, Any]],
+        ) -> dict[str, dict[str, int]]:
+            sram_p = td / f"{name}.sav"
+            sram_p.write_bytes(sram_bytes)
+            sp = td / f"{name}.json"
+            sp.write_text(
+                json.dumps({"schema_version": 1, "name": name, "frames": frames, "checkpoints": checkpoints}),
+                encoding="utf-8",
+            )
+            cap = gba_playtest.capture(
+                PRIMARY_ROM,
+                gba_playtest.load_scenario(sp, symbol_resolver=resolver),
+                sram_image=sram_p,
+            )
+            return {
+                cp["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in cp["probes"]}
+                for cp in cap["checkpoints"]
+            }
+
+        def pal_probes(base_addr: int) -> list[dict[str, Any]]:
+            return [{"address": f"0x{base_addr + i * 2:08X}", "size": 2} for i in range(16)]
+
+        def extract_pal(probe_map: dict[str, int], base_addr: int) -> list[int]:
+            return [probe_map[f"0x{base_addr + i * 2:08x}"] & 0x7FFF for i in range(16)]
+
+        def expected_bank(symbol: str, bank_idx: int) -> list[int]:
+            return _decode_banks((GRADO_PAL_DIR / f"{symbol}.agbpal").read_bytes())[bank_idx]
+
+        ilance = (45 << 8) | 0x14      # ITEM_LANCE_IRON
+        iaxe = (45 << 8) | 0x1F        # ITEM_AXE_IRON
+        isword = (46 << 8) | 0x01      # ITEM_SWORD_IRON
+        ifire = (40 << 8) | 0x38       # ITEM_ANIMA_FIRE
+        master_seal = (1 << 8) | 0x88  # ITEM_MASTERSEAL
+
+        boot_resume = m9._emu_boot_frames(resume_suspend=True)
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-banim-live-", dir=ROOT / "build") as tmp_dir:
+            td = Path(tmp_dir)
+
+            # ------------------------------------------------------------------
+            # Case A & B: Live Player-Phase Combat (Bank 0) for:
+            #   - Odo (CHARACTER_GILLIAM, CLASS_ARMOR_KNIGHT, table idx 108)
+            #     [previously inherited vanilla Gilliam's teal palette]
+            #   - Vera (CHARACTER_SYRENE, CLASS_MAGE_F, table idx 120)
+            #     [previously fell back to generic Mage F palette]
+            # ------------------------------------------------------------------
+            for cname, pid, jid, wpn, exp_pal_idx, exp_sym in (
+                ("odo_battle_bank0", self.char_ids["CHARACTER_GILLIAM"], self.class_ids["CLASS_ARMOR_KNIGHT"], ilance, 108, "banim_pal_grado_odo_kn"),
+                ("vera_battle_bank0", self.char_ids["CHARACTER_SYRENE"], self.class_ids["CLASS_MAGE_F"], ifire, 120, "banim_pal_grado_vera_mg"),
+            ):
+                with self.subTest(live_case=cname):
+                    sram_b = build_banim_sram(
+                        cx=4, cy=4,
+                        blue=[m9._pack_suspend_unit(pid, jid, 5, 4, 4, 30, 30, 12, 10, 10, 12, 8, 5, wpn)],
+                        red=[m9._pack_suspend_unit(0x88, 0x3D, 3, 5, 4, 30, 30, 8, 6, 6, 4, 2, 0, iaxe, ai1=3, ai2=3)],
+                    )
+                    # Select blue unit at (4,4) -> A (action menu: Attack) -> A (Attack) -> A (weapon) -> A (target)
+                    frames = boot_resume + [
+                        {"start": 1400, "end": 1405, "keys": ["A"]},
+                        {"start": 1450, "end": 1455, "keys": ["A"]},
+                        {"start": 1500, "end": 1505, "keys": ["A"]},
+                        {"start": 1550, "end": 1555, "keys": ["A"]},
+                        {"start": 1600, "end": 1605, "keys": ["A"]},
+                    ]
+                    probes = (
+                        [
+                            {"address": "gBanimUniquePal+0x00", "size": 2},
+                            {"address": "gBanimUniquePal+0x02", "size": 2},
+                            {"address": "gBanimFactionPal+0x00", "size": 2},
+                            {"address": "gBanimFactionPal+0x02", "size": 2},
+                        ]
+                        + pal_probes(0x050002E0)  # PAL_OBJ(7) = POS_L unit
+                        + pal_probes(0x05000320)  # PAL_OBJ(9) = POS_R unit
+                    )
+                    cps = run_probes(
+                        td, cname, sram_b, frames,
+                        [{"name": "mid_battle", "frame": 1720, "framebuffer": False, "probes": probes}],
+                    )
+                    pm = cps["mid_battle"]
+                    pal_l = struct.unpack("<h", struct.pack("<H", pm["gbanimuniquepal+0x00"]))[0]
+                    pal_r = struct.unpack("<h", struct.pack("<H", pm["gbanimuniquepal+0x02"]))[0]
+                    if pal_l == exp_pal_idx:
+                        hw_pal = extract_pal(pm, 0x050002E0)
+                    elif pal_r == exp_pal_idx:
+                        hw_pal = extract_pal(pm, 0x05000320)
+                    else:
+                        self.fail(f"{cname}: expected gBanimUniquePal=={exp_pal_idx}, got L={pal_l}, R={pal_r}")
+                    exp_b0 = expected_bank(exp_sym, 0)
+                    self.assertEqual(hw_pal[1:], exp_b0[1:], f"{cname}: live OBJ Palette RAM mismatch")
+
+            # ------------------------------------------------------------------
+            # Case C: Live Enemy-Phase Combat against Green NPC (Bank 2) for:
+            #   - Rein (CHARACTER_INNES, CLASS_THIEF, table idx 117)
+            # ------------------------------------------------------------------
+            with self.subTest(live_case="rein_npc_battle_bank2"):
+                sram_npc = build_banim_sram(
+                    cx=2, cy=2,
+                    blue=[m9._pack_suspend_unit(0x12, 0x47, 5, 2, 2, 30, 30, 10, 10, 10, 8, 6, 8, ilance)],
+                    red=[m9._pack_suspend_unit(0x88, 0x3D, 5, 5, 4, 30, 30, 10, 8, 8, 5, 2, 0, iaxe, ai1=0, ai2=0)],
+                    green=[m9._pack_suspend_unit(self.char_ids["CHARACTER_INNES"], self.class_ids["CLASS_THIEF"], 5, 4, 4, 30, 30, 8, 8, 12, 5, 2, 5, isword, ai1=3, ai2=3)],
+                )
+                # Select Amelia at (2,2), press UP (wraps directly to Wait past Supply) -> auto end player phase -> Enemy attacks adjacent Green NPC Rein!
+                frames_npc = boot_resume + [
+                    {"start": 1400, "end": 1405, "keys": ["A"]},   # select Amelia
+                    {"start": 1450, "end": 1455, "keys": ["A"]},   # open unit menu
+                    {"start": 1500, "end": 1505, "keys": ["UP"]},  # wrap directly to Wait
+                    {"start": 1550, "end": 1555, "keys": ["A"]},   # Wait -> auto end player phase -> Enemy Phase!
+                ]
+                probes_npc = (
+                    [
+                        {"address": "gBanimUniquePal+0x00", "size": 2},
+                        {"address": "gBanimUniquePal+0x02", "size": 2},
+                        {"address": "gBanimFactionPal+0x00", "size": 2},
+                        {"address": "gBanimFactionPal+0x02", "size": 2},
+                    ]
+                    + pal_probes(0x050002E0)
+                    + pal_probes(0x05000320)
+                )
+                cps_npc = run_probes(
+                    td, "rein_npc_battle_bank2", sram_npc, frames_npc,
+                    [
+                        {"name": f"ep_f{f}", "frame": f, "framebuffer": False, "probes": probes_npc}
+                        for f in (1760, 1820, 1880, 1940, 2000)
+                    ],
+                )
+                matched_npc = False
+                exp_npc_b2 = expected_bank("banim_pal_grado_rein_th", 2)
+                for cp_name in ("ep_f1760", "ep_f1820", "ep_f1880", "ep_f1940", "ep_f2000"):
+                    pm = cps_npc[cp_name]
+                    pal_l = struct.unpack("<h", struct.pack("<H", pm["gbanimuniquepal+0x00"]))[0]
+                    pal_r = struct.unpack("<h", struct.pack("<H", pm["gbanimuniquepal+0x02"]))[0]
+                    fac_l = pm["gbanimfactionpal+0x00"]
+                    fac_r = pm["gbanimfactionpal+0x02"]
+                    if pal_l == 117 and fac_l == 2 and extract_pal(pm, 0x050002E0)[1:] == exp_npc_b2[1:]:
+                        matched_npc = True
+                        break
+                    if pal_r == 117 and fac_r == 2 and extract_pal(pm, 0x05000320)[1:] == exp_npc_b2[1:]:
+                        matched_npc = True
+                        break
+                self.assertTrue(matched_npc, f"rein_npc_battle_bank2: Rein NPC Bank 2 palette not observed in {cps_npc}")
+
+            # ------------------------------------------------------------------
+            # Case D: Live Promotion Class-Change Preview (ClassChgSel) for:
+            #   - Perrin (CHARACTER_FORDE, Lv10 CLASS_CAVALIER + Master Seal)
+            #     Option 0: CLASS_PALADIN (charPalId == 112 -> banim_pal_grado_perrin_pl)
+            #     Option 1: CLASS_GREAT_KNIGHT (charPalId == 113 -> banim_pal_grado_perrin_gk)
+            # ------------------------------------------------------------------
+            with self.subTest(live_case="perrin_promo_preview_both_branches"):
+                gunk_81_addr = _elf_symbols(PRIMARY_ELF)["gUnk_81"]
+                char_pal_addr = f"0x{gunk_81_addr + 0x08:08X}"
+                sram_pr = build_banim_sram(
+                    cx=2, cy=2,
+                    blue=[m9._pack_suspend_unit(self.char_ids["CHARACTER_FORDE"], self.class_ids["CLASS_CAVALIER"], 10, 2, 2, 28, 28, 12, 10, 12, 10, 5, 6, master_seal, ilance)],
+                    red=[m9._pack_suspend_unit(0x49, 0x3D, 7, 14, 9, 28, 28, 10, 8, 8, 6, 2, 0, ilance, ai1=3, ai2=3)],
+                )
+                frames_pr = boot_resume + [
+                    {"start": 1400, "end": 1405, "keys": ["A"]},     # select Perrin
+                    {"start": 1460, "end": 1465, "keys": ["A"]},     # Unit Action Menu (Item top)
+                    {"start": 1520, "end": 1525, "keys": ["A"]},     # enter Item Menu
+                    {"start": 1580, "end": 1585, "keys": ["A"]},     # select Master Seal
+                    {"start": 1640, "end": 1645, "keys": ["A"]},     # Use -> opens ClassChgSel on Paladin!
+                    {"start": 1940, "end": 1945, "keys": ["DOWN"]},  # switch preview to Great Knight!
+                ]
+                # struct AnimBuffer gUnk_81: offset 0x08 is s16 charPalId; oam2Pal = 0xA -> PAL_OBJ(0xA) = 0x05000340
+                probes_pr = [
+                    {"address": char_pal_addr, "size": 2},
+                ] + pal_probes(0x05000340)
+                cps_pr = run_probes(
+                    td, "perrin_promo_preview", sram_pr, frames_pr,
+                    [
+                        {"name": "promo_paladin", "frame": 1900, "framebuffer": False, "probes": probes_pr},
+                        {"name": "promo_great_knight", "frame": 2040, "framebuffer": False, "probes": probes_pr},
+                    ],
+                )
+                pl_id = struct.unpack("<h", struct.pack("<H", cps_pr["promo_paladin"][char_pal_addr.lower()]))[0]
+                gk_id = struct.unpack("<h", struct.pack("<H", cps_pr["promo_great_knight"][char_pal_addr.lower()]))[0]
+                self.assertEqual(pl_id, 112, f"Expected Paladin charPalId=112, got {pl_id}")
+                self.assertEqual(gk_id, 113, f"Expected Great Knight charPalId=113, got {gk_id}")
+                self.assertEqual(
+                    extract_pal(cps_pr["promo_paladin"], 0x05000340)[1:],
+                    expected_bank("banim_pal_grado_perrin_pl", 0)[1:],
+                )
+                self.assertEqual(
+                    extract_pal(cps_pr["promo_great_knight"], 0x05000340)[1:],
+                    expected_bank("banim_pal_grado_perrin_gk", 0)[1:],
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

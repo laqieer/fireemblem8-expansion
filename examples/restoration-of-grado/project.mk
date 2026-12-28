@@ -4,6 +4,9 @@ FE8_PROJECT_DEFAULT_PROFILE := primary
 _GRADO_PROFILE := $(or $(FE8_PROJECT_PROFILE),$(FE8_PROJECT_DEFAULT_PROFILE))
 
 _GRADO_VISUAL_CODE_REPLACEMENTS := \
+	src/banim_pal_chara.c=examples/restoration-of-grado/providers/banim_pal_chara.c \
+	src/classchg-data.c=examples/restoration-of-grado/providers/classchg-data.c \
+	src/data/data_banim_pal.c=examples/restoration-of-grado/providers/data_banim_pal.c \
 	src/cg.c=examples/restoration-of-grado/providers/cg.c \
 	src/eventscr2.c=examples/restoration-of-grado/providers/eventscr2.c \
 	src/data/data_opanim_gfx.c=examples/restoration-of-grado/providers/data_opanim_gfx.c \
