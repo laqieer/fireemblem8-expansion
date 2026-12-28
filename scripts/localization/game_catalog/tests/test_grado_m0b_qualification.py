@@ -204,14 +204,14 @@ class GradoM0bQualificationTests(unittest.TestCase):
         self.assertIn("contradicting_epoch_override", prof_rep["negative_controls"])
 
         corpus_rep = self.mod.check_corpus_and_glyphs(ROOT)
-        self.assertEqual(corpus_rep["segment_count"], 1017)
+        self.assertEqual(corpus_rep["segment_count"], 1019)
         self.assertEqual(corpus_rep["lqa_status"], "ai-lqa-accepted")
         self.assertEqual(
             corpus_rep["authored_original_portraits"],
             ["CHAR-ODO", "CHAR-PERRIN", "CHAR-RODERICH", "NPC-CH02-INGRID"],
         )
         for loc in ("en", "ja", "zh-Hans"):
-            self.assertEqual(corpus_rep["huffman_roundtrip"][loc]["segments"], 1017)
+            self.assertEqual(corpus_rep["huffman_roundtrip"][loc]["segments"], 1019)
             self.assertGreater(corpus_rep["huffman_roundtrip"][loc]["compressed_bytes"], 0)
 
     def test_rom_budget_parity_and_negative_controls(self):
@@ -796,7 +796,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
             rel_txt = rendered[text_copy / "release_texts.txt"]
             rel_map = json.loads(rendered[text_copy / "release_mapping.json"])
             self.assertIn("## GRADO_RETIRED_03F9\n[X]", rel_txt)
-            self.assertEqual(len(rel_map["rows"]), 1017)
+            self.assertEqual(len(rel_map["rows"]), 1019)
             self.assertEqual(rel_map["rows"][-1]["source"]["translation_key"], "GRADO-RETIRED-03F9")
 
         # Project-defined control token [FID_GradoIngrid] is flagged as an

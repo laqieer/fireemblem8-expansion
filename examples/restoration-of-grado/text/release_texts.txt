@@ -3052,3 +3052,9 @@ Visit the relief station first[NL]to reopen this vendor.[X]
 
 ## GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED
 This vendor closed after[NL]refusing medical cooperation.[X]
+
+## GRADO_MSG_UI_NAME_ENEMY_MERCENARY
+Mercs[X]
+
+## GRADO_MSG_UI_DESC_ENEMY_MERCENARY
+Hired mercenaries carrying out[NL]clandestine orders for an employer.[X]

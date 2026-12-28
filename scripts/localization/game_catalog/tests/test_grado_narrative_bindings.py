@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1018)
-        self.assertEqual(info["segment_count"], 1017)
+        self.assertEqual(info["target_count"], 1020)
+        self.assertEqual(info["segment_count"], 1019)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1018
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1020
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1018
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1020
             )
-            self.assertEqual(len(ret_entries), 1018)
+            self.assertEqual(len(ret_entries), 1020)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1018)
+            self.assertEqual(len(parsed_msgs), 1020)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -977,7 +977,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1018)
+            self.assertEqual(en_report["target_count"], 1020)
             self.assertEqual(en_report["reference_admission"]["event_message_count"], 353)
             self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 353)
             self.assertEqual(en_report["reference_admission"]["direct_call_count"], 470)
@@ -1043,10 +1043,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1018)
+            self.assertEqual(build.target_count, 1020)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1018)
+                self.assertEqual(len(bundle.entries), 1020)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1062,7 +1062,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1018)
+            self.assertEqual(rep_json["target_count"], 1020)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently
@@ -1281,6 +1281,18 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
                 with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
+
+    def test_generic_enemy_slots_do_not_leak_vanilla_binks_or_pablo_descriptions(self):
+        chars = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]
+        rel_map = json.loads((GRADO_TEXT_DIR / "release_mapping.json").read_text(encoding="utf-8"))["rows"]
+        key_to_tid = {r["source"]["translation_key"]: int(r["target_id"], 16) for r in rel_map}
+        by_cid = {c.get("characterId", i): c for i, c in enumerate(chars, start=1)}
+        for cid in (0x66, 0x67, 0xFC, *range(0x80, 0xAE)):
+            if cid in by_cid:
+                self.assertNotIn(by_cid[cid].get("descTextId"), (0x02AB, 0x02B0), msg=f"cid=0x{cid:02X}")
+        for cid in (0x91, 0x93, 0x9B):
+            self.assertEqual(by_cid[cid]["nameTextId"], key_to_tid["UI-NAME-ENEMY-MERCENARY"])
+            self.assertEqual(by_cid[cid]["descTextId"], key_to_tid["UI-DESC-ENEMY-MERCENARY"])
 
     def test_npc_protect_reward_dialogues_all_chapters_and_trilingual_parity(self):
         """TC-GRADO-NPC-REWARD-TALK-001 (#643): every NPC protection reward has trilingual

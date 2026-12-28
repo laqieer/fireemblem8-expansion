@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1017,
+  "segment_count": 1019,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国的葬礼[X]",
     "UI-TITLE-CH-02": "第2章 没有皇帝的帝国[X]",
@@ -1021,6 +1021,8 @@
     "UI-DESC-CH02-ARMORY-CLOSED-T5": "帝都武器店尚未开放。[NL]第5回合起开放。[X]",
     "UI-NOTICE-CH02-ARMORY-OPEN": "西南方的帝都武器店现已开放！[NL]派遣单位前往即可购买装备。[A][X]",
     "UI-DESC-CH09-VENDOR-CLOSED": "请先访问救济站，[NL]再使用此道具店。[X]",
-    "UI-DESC-CH15-VENDOR-CLOSED": "已拒绝医疗合作，[NL]神殿道具店已关闭。[X]"
+    "UI-DESC-CH15-VENDOR-CLOSED": "已拒绝医疗合作，[NL]神殿道具店已关闭。[X]",
+    "UI-NAME-ENEMY-MERCENARY": "佣兵队[X]",
+    "UI-DESC-ENEMY-MERCENARY": "受雇于幕后势力、执行秘密[NL]任务的佣兵队成员。[X]"
   }
 }

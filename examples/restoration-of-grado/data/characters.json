@@ -3719,8 +3719,8 @@
     },
     {
       "characterId": 145,
-      "nameTextId": 591,
-      "descTextId": 683,
+      "nameTextId": 4431,
+      "descTextId": 4432,
       "defaultClass": "CLASS_MERCENARY",
       "miniPortrait": 3,
       "baseLevel": 1,
@@ -3752,7 +3752,7 @@
     },
     {
       "characterId": 147,
-      "nameTextId": 591,
+      "nameTextId": 4431,
       "defaultClass": "CLASS_MERCENARY",
       "miniPortrait": 3,
       "growth": {
@@ -3764,7 +3764,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 683
+      "descTextId": 4432
     },
     {
       "characterId": 148,
@@ -3880,7 +3880,7 @@
     },
     {
       "characterId": 155,
-      "nameTextId": 591,
+      "nameTextId": 4431,
       "defaultClass": "CLASS_MYRMIDON",
       "miniPortrait": 3,
       "growth": {
@@ -3892,7 +3892,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 688
+      "descTextId": 4432
     },
     {
       "characterId": 156,
