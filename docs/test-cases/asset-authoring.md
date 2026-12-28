@@ -1362,6 +1362,89 @@ Project-scoped under `examples/restoration-of-grado/` and `graphics/map/grado/` 
 Temporary build and emulator scratch directories are removed automatically on test exit. All gameplay, terrain, menu, help-box, withdrawal, area-event, and Thief loot/escape behaviors are deterministically verified in host C suites and live ARM7TDMI `libmGBA`.
 
 
+## TC-GRADO-BANIM-PALETTES-001: Verify character battle animation palettes for the 8 new original Grado characters across all base and promoted classes
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #679](https://github.com/laqieer/fireemblem8-expansion/issues/679).
+- **Supported configuration or artifact:** Restoration of Grado playable release
+  profiles (`FE8_PROJECT=restoration-of-grado`, `FE8_PROJECT_PROFILE=primary`,
+  `en-backup`, `ja-backup`, `zh-Hans-backup`; `MODERN_CONFIG=release` and
+  `MODERN_CONFIG=debug`); negative controls `FE8_PROJECT=default` and
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, `tools/gbagfx/gbagfx`, the supported modern `arm-none-eabi`
+  toolchain, and headless `libmGBA` (for live ROM verification).
+
+### Actions
+
+1. Run
+   `python3 examples/restoration-of-grado/assets/static/build_grado_banim_palettes.py --check`.
+2. Build
+   `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs expansion-modern-rom -j$(nproc)`.
+3. Run
+   `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_banim_palettes -v`
+   (omit `GRADO_REQUIRE_LIVE_ROM=1` for host-only palette/provider/ARM checks
+   without a built ROM).
+
+### Expected result
+
+All 24 uncompressed 5-bank (`160`-byte) GBA BGR555 `.agbpal` sources under
+`graphics/banim/character_palette/grado/` match
+`examples/restoration-of-grado/assets/static/build_grado_banim_palettes.py`
+byte-for-byte, cover all 8 new original Grado playable characters (`Odo`,
+`Perrin`, `Reva`, `Rein`, `Vera`, `Falk`, `Halric`, `Elna`) across their
+complete Tier-1 and dual Tier-2 promotion trees (`[1]=base`, `[3]=promo1`,
+`[4]=promo2`), carry zero high-bit colors, preserve `Bank 4 == Bank 0` and dark
+index-15 outlines, swap only class faction-colored indices across Banks `1..3`
+(Enemy red, NPC green, Link Arena P4 slate) while retaining each character's
+portrait/OP-art hair, skin, and secondary colors, differ from both generic
+class Bank 0 and inherited vanilla character palettes, and round-trip cleanly
+through `gbagfx` LZ77 compression. In the built `primary` ELF/ROM,
+`banim_pal_head` sits at pinned `0x08EF8000` with `number == 132` and
+`size == (_banim_pal_end - _banim_pal_start)`,
+`character_battle_animation_palette_table` sits at `0x08EF8008` preserving all
+108 stock entries (`0..107`) intact and appending Grado indices `108..131`
+(`1`-based `0x6D..0x84`), all 24 `(character, class)` pairs resolve to exact
+LZ77-compressed ROM payloads, and all returning FE8 allies retain identical
+vanilla palette mappings. In live headless `libmGBA`, real Player-Phase battle
+(`Odo` Armor Knight and `Vera` Mage F), real Enemy-Phase Green NPC battle
+(`Rein` Thief Bank 2), and real `ClassChgSel` Master Seal promotion previews
+(`Perrin` Paladin and Great Knight) write the exact Grado custom palettes into
+GBA hardware OBJ Palette RAM (`0x050002E0`/`0x05000320`/`0x05000340`).
+
+### Negative control
+
+`FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+exclude `providers/banim_pal_chara.c`, `providers/classchg-data.c`, and
+`providers/data_banim_pal.c`, keeping stock `src/` 108-entry tables untouched;
+stock `src/classchg-data.c` fails the 24-entry Grado palette mapping check
+(Odo/Perrin/Halric point to vanilla indices `< 108`, while Reva/Rein/Vera/Falk/Elna
+miss their Grado classes).
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and
+`graphics/banim/character_palette/grado/` via `_GRADO_VISUAL_CODE_REPLACEMENTS`
+in `examples/restoration-of-grado/project.mk`. Dependencies: `none`. Conflicts:
+`none`. Zero EWRAM/IWRAM delta, zero floating ROM delta, zero save-format or
+compatibility-epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`), and zero
+archival-lane impact.
+
+### Automation
+
+- `python3 examples/restoration-of-grado/assets/static/build_grado_banim_palettes.py --check`
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_banim_palettes -v`
+
+### Cleanup and limitations
+
+Temporary build and emulator scratch directories under `build/` are deleted
+automatically on test exit. Subjective pixel-art harmony of the 24 sprites
+against shipped portraits and OP character illustrations is additionally
+verified via composite sprite-sheet visual inspection alongside automated
+BGR555 hue-family, ROM-layout, and live GBA hardware OBJ Palette RAM checks.
+
+
+
 
 
 

@@ -8592,6 +8592,39 @@
           "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-BANIM-PALETTES-001",
+      "title": "Verify character battle animation palettes for the 8 new original Grado characters across all base and promoted classes",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/679"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-banim-palettes-001-verify-character-battle-animation-palettes-for-the-8-new-original-grado-characters-across-all-base-and-promoted-classes",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; MODERN_CONFIG=release and debug)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove all 8 new original Grado playable characters (Odo, Perrin, Reva, Rein, Vera, Falk, Halric, Elna) have authored portrait/art-matched 5-bank character battle animation palettes across their full Tier-1 and dual Tier-2 promotion trees, properly pinned at 0x08EF8000 and loaded live into GBA hardware OBJ Palette RAM during combat and ClassChgSel promotion previews.",
+      "prerequisites": "Clean repository checkout with Python 3, tools/gbagfx/gbagfx, the modern arm-none-eabi toolchain, and headless libmGBA for live ROM checks.",
+      "actions": "Run build_grado_banim_palettes.py --check, build the Restoration of Grado primary release ROM, and run GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_banim_palettes -v.",
+      "expected_result": "All 24 160-byte 5-bank .agbpal sources match build_grado_banim_palettes.py with zero high-bit colors, Bank 4 == Bank 0, faction-only Bank 1..3 swaps, portrait/art-aligned Bank 0 color families distinct from generic and vanilla templates, and byte-exact gbagfx LZ77 round-trip; the built primary ELF/ROM pins banim_pal_head at 0x08EF8000 (132 entries, exact _banim_pal_size) preserving stock indices 0..107 and embedding all 24 LZ77 payloads at indices 108..131; and live headless libmGBA proves Player-Phase battle (Odo, Vera Bank 0), Enemy-Phase Green NPC battle (Rein Bank 2), and ClassChgSel Master Seal promotion previews (Perrin Paladin and Great Knight) load exact Grado palettes into GBA OBJ Palette RAM.",
+      "negative_control": "FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference omit all three Grado palette providers and preserve stock 108-entry tables; stock src/classchg-data.c fails the 24-entry Grado character/class mapping check.",
+      "interactions": "Project-scoped via _GRADO_VISUAL_CODE_REPLACEMENTS in examples/restoration-of-grado/project.mk; dependencies: none; conflicts: none; zero EWRAM/IWRAM or floating ROM delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary build and emulator scratch directories under build/ are deleted automatically on test exit.",
+      "limitations": "Deterministic BGR555 structure, ELF/ROM layout, and live GBA OBJ Palette RAM assertions cover all functional behavior; subjective sprite color harmony against portraits/OP arts is verified by supplementary composite visual inspection.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/assets/static/build_grado_banim_palettes.py --check",
+          "evidence": "examples/restoration-of-grado/assets/static/build_grado_banim_palettes.py"
+        },
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_banim_palettes -v",
+          "evidence": "scripts/assets/tests/test_grado_banim_palettes.py"
+        }
+      ]
     }
   ]
 }
