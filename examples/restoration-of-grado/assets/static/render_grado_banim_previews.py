@@ -8,6 +8,16 @@ to emit one deterministic animated GIF per character showing their shipped
 portrait alongside animated Base Class (Player Bank 0), Base Class (Green NPC
 Bank 2), Promotion 1 (Player Bank 0), and Promotion 2 (Player Bank 0).
 
+Matches FE8's runtime battle-animation renderer (`src/banim-ekrmain.c` and
+`src/animedrv.c`):
+  - Composites synchronized rear (`BANIM_MODE_NORMAL_ATK_PRIORITY_L`, mode 1)
+    and front (`BANIM_MODE_NORMAL_ATK`, mode 0) layers at each sampled tick.
+  - Parses and applies GBA OAM 8.8 fixed-point affine transforms
+    (`banim_frame_affine` when `attr0 & 0x0100`, including double-size
+    `attr0 & 0x0200` boxes and `(attr1 >> 9) & 0x1F` matrix indices).
+  - Derives shared per-class canvas bounds dynamically from the union of all
+    OAM extents across both layers so zero sprite pixels are clipped.
+
 Usage:
     python3 examples/restoration-of-grado/assets/static/render_grado_banim_previews.py \
         --out-dir build/grado-banim-previews
@@ -16,6 +26,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import struct
@@ -107,6 +118,16 @@ SPRITE_COL_W = 186
 CANVAS_W = PORTRAIT_COL_W + SPRITE_COL_W * 4
 CANVAS_H = 196
 
+FrameStep = tuple[int, str, str]          # (duration_ticks, sheet_name, oam_frame_label)
+AffineMatrix = tuple[int, int, int, int]  # signed 8.8 fixed-point (pa, pb, pc, pd)
+OamEntry = tuple[int, int, int, int, int] # (attr0, attr1, attr2, dx, dy)
+
+
+@dataclass(frozen=True)
+class OamFrameData:
+    affines: tuple[AffineMatrix, ...]
+    oams: tuple[OamEntry, ...]
+
 
 def _require_imaging_deps() -> None:
     if np is None or Image is None or ImageDraw is None:
@@ -116,11 +137,36 @@ def _require_imaging_deps() -> None:
         )
 
 
+def _signed16(val: int) -> int:
+    val &= 0xFFFF
+    return val - 0x10000 if val >= 0x8000 else val
+
+
+def _oam_box_size(a0: int, a1: int) -> tuple[int, int, int, int]:
+    """Return (tex_w, tex_h, box_w, box_h) accounting for GBA affine double-size (attr0 bits 8..9)."""
+    shape = (a0 >> 14) & 3
+    size = (a1 >> 14) & 3
+    ow, oh = OAM_DIMS[(shape, size)]
+    if (a0 & 0x0300) == 0x0300:
+        return ow, oh, ow * 2, oh * 2
+    return ow, oh, ow, oh
+
+
+def _parse_mode_frames(mode_block: str) -> list[FrameStep]:
+    frames: list[FrameStep] = []
+    for match in re.finditer(
+        r"banim_code_frame\s+(\d+)\s*,\s*(\w+)\s*,\s*\d+\s*,\s*(\w+)\s*-",
+        mode_block,
+    ):
+        frames.append((int(match.group(1)), match.group(2), match.group(3)))
+    return frames
+
+
 def parse_attack_sequence(
     class_macro: str,
     repo_root: Path = REPO_ROOT,
-) -> tuple[list[tuple[int, str, str]], dict[str, list[tuple[int, int, int, int, int]]]]:
-    """Parse (duration_ticks, sheet_name, oam_frame_label) and OAM lists for the primary attack mode."""
+) -> tuple[list[FrameStep], list[FrameStep], dict[str, OamFrameData]]:
+    """Parse synchronized front (mode 0) and rear (mode 1) attack sequences plus OAM/affine blocks."""
     if class_macro not in CLASS_MOTION_STEM:
         raise ValueError(f"Unsupported class macro for preview rendering: {class_macro}")
     stem = CLASS_MOTION_STEM[class_macro]
@@ -129,19 +175,15 @@ def parse_attack_sequence(
     if ".section .data.script" not in text:
         raise ValueError(f"Missing .section .data.script in {motion_path}")
     script_section = text.split(".section .data.script", 1)[1]
-    mode_block = script_section.split("banim_code_end_mode", 1)[0]
+    mode_blocks = script_section.split("banim_code_end_mode")
 
-    frames: list[tuple[int, str, str]] = []
-    for match in re.finditer(
-        r"banim_code_frame\s+(\d+)\s*,\s*(\w+)\s*,\s*\d+\s*,\s*(\w+)\s*-",
-        mode_block,
-    ):
-        frames.append((int(match.group(1)), match.group(2), match.group(3)))
-    if not frames:
-        raise ValueError(f"No banim_code_frame entries found in {motion_path}")
+    front_frames = _parse_mode_frames(mode_blocks[0])
+    if not front_frames:
+        raise ValueError(f"No front-layer banim_code_frame entries found in {motion_path}")
+    rear_frames = _parse_mode_frames(mode_blocks[1]) if len(mode_blocks) > 2 else []
 
-    oam_cache: dict[str, list[tuple[int, int, int, int, int]]] = {}
-    for _, _, frame_label in frames:
+    oam_cache: dict[str, OamFrameData] = {}
+    for _, _, frame_label in front_frames + rear_frames:
         if frame_label in oam_cache:
             continue
         oam_block = re.search(
@@ -151,8 +193,21 @@ def parse_attack_sequence(
         )
         if not oam_block:
             raise ValueError(f"Missing OAM frame label {frame_label!r} in {motion_path}")
-        oams: list[tuple[int, int, int, int, int]] = []
+        affines: list[AffineMatrix] = []
+        oams: list[OamEntry] = []
         for line in oam_block.group(1).splitlines():
+            am = re.search(
+                r"banim_frame_affine\s+([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)",
+                line,
+            )
+            if am:
+                affines.append((
+                    _signed16(int(am.group(1), 0)),
+                    _signed16(int(am.group(2), 0)),
+                    _signed16(int(am.group(3), 0)),
+                    _signed16(int(am.group(4), 0)),
+                ))
+                continue
             om = re.search(
                 r"banim_frame_oam\s+([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)",
                 line,
@@ -165,8 +220,168 @@ def parse_attack_sequence(
                     int(om.group(4), 0),
                     int(om.group(5), 0),
                 ))
-        oam_cache[frame_label] = oams
-    return frames, oam_cache
+        oam_cache[frame_label] = OamFrameData(affines=tuple(affines), oams=tuple(oams))
+    return front_frames, rear_frames, oam_cache
+
+
+def _sample_timeline(timeline: list[FrameStep], target_t: float) -> FrameStep:
+    acc = 0.0
+    for item in timeline:
+        acc += max(1, item[0])
+        if target_t < acc:
+            return item
+    return timeline[-1]
+
+
+def _draw_oam_layer(
+    canvas: Any,
+    sheet: Any,
+    frame_data: OamFrameData,
+    cx: int,
+    cy: int,
+) -> None:
+    """Composite one OAM frame layer onto `canvas` with GBA priority order and affine transforms."""
+    height, width = canvas.shape
+    for a0, a1, a2, ox, oy in reversed(frame_data.oams):
+        ow, oh, box_w, box_h = _oam_box_size(a0, a1)
+        tid = a2 & 0x3FF
+        tx0, ty0 = tid % 32, tid // 32
+        patch = sheet[ty0 * 8 : ty0 * 8 + oh, tx0 * 8 : tx0 * 8 + ow]
+        dx, dy = cx + ox, cy + oy
+
+        if a0 & 0x0100:
+            # GBA OAM Affine sprite: attr1 bits 13..9 select affine matrix index (no H/V flip)
+            mat_idx = (a1 >> 9) & 0x1F
+            if mat_idx >= len(frame_data.affines):
+                raise ValueError(
+                    f"Affine OAM references matrix index {mat_idx}, "
+                    f"but frame defines only {len(frame_data.affines)} affine matrix/matrices"
+                )
+            pa, pb, pc, pd = frame_data.affines[mat_idx]
+            half_bw = box_w // 2
+            half_bh = box_h // 2
+            half_ow = ow // 2
+            half_oh = oh // 2
+            for py in range(box_h):
+                yy = dy + py
+                if not (0 <= yy < height):
+                    continue
+                ry = py - half_bh
+                for px in range(box_w):
+                    xx = dx + px
+                    if not (0 <= xx < width):
+                        continue
+                    rx = px - half_bw
+                    src_x = ((pa * rx + pb * ry) >> 8) + half_ow
+                    src_y = ((pc * rx + pd * ry) >> 8) + half_oh
+                    if 0 <= src_x < ow and 0 <= src_y < oh:
+                        v = patch[src_y, src_x]
+                        if v != 0:
+                            canvas[yy, xx] = v
+        else:
+            rendered = patch
+            if (a1 >> 12) & 1:
+                rendered = rendered[:, ::-1]
+            if (a1 >> 13) & 1:
+                rendered = rendered[::-1, :]
+            for py in range(rendered.shape[0]):
+                yy = dy + py
+                if not (0 <= yy < height):
+                    continue
+                for px in range(rendered.shape[1]):
+                    xx = dx + px
+                    if not (0 <= xx < width):
+                        continue
+                    v = rendered[py, px]
+                    if v != 0:
+                        canvas[yy, xx] = v
+
+
+def render_class_animation_index_frames(
+    class_macro: str,
+    *,
+    n_steps: int = 24,
+    repo_root: Path = REPO_ROOT,
+) -> list[Any]:
+    """Render `n_steps` dual-layer, affine-accurate, unclipped 4bpp index frames for `class_macro`."""
+    _require_imaging_deps()
+    if n_steps < 2:
+        raise ValueError(f"n_steps must be >= 2, got {n_steps}")
+
+    front_seq, rear_seq, oam_cache = parse_attack_sequence(class_macro, repo_root=repo_root)
+    front_timeline = [(20, front_seq[0][1], front_seq[0][2])] + front_seq + [(16, front_seq[0][1], front_seq[0][2])]
+    rear_timeline = (
+        [(20, rear_seq[0][1], rear_seq[0][2])] + rear_seq + [(16, rear_seq[0][1], rear_seq[0][2])]
+        if rear_seq
+        else []
+    )
+    total_ticks = sum(max(1, dur) for dur, _, _ in front_timeline)
+
+    sampled_pairs: list[tuple[FrameStep, FrameStep | None]] = []
+    for step_idx in range(n_steps):
+        target_t = (step_idx * total_ticks) / n_steps
+        f_step = _sample_timeline(front_timeline, target_t)
+        r_step = _sample_timeline(rear_timeline, target_t) if rear_timeline else None
+        sampled_pairs.append((f_step, r_step))
+
+    min_x = 0
+    min_y = 0
+    max_x = 1
+    max_y = 1
+    have_oam = False
+    for f_step, r_step in sampled_pairs:
+        for step in (r_step, f_step):
+            if step is None:
+                continue
+            for a0, a1, _, ox, oy in oam_cache[step[2]].oams:
+                _, _, box_w, box_h = _oam_box_size(a0, a1)
+                if not have_oam:
+                    min_x, min_y = ox, oy
+                    max_x, max_y = ox + box_w, oy + box_h
+                    have_oam = True
+                else:
+                    min_x = min(min_x, ox)
+                    min_y = min(min_y, oy)
+                    max_x = max(max_x, ox + box_w)
+                    max_y = max(max_y, oy + box_h)
+    if not have_oam:
+        raise RuntimeError(f"No OAM pieces found in sampled frames for {class_macro}")
+
+    width = max_x - min_x
+    height = max_y - min_y
+    cx = -min_x
+    cy = -min_y
+    sheet_cache: dict[str, Any] = {}
+
+    def get_sheet(sheet_name: str) -> Any:
+        if sheet_name not in sheet_cache:
+            sheet_path = repo_root / f"graphics/banim/{sheet_name}.png"
+            with Image.open(sheet_path) as sheet_im:
+                sheet_cache[sheet_name] = np.array(sheet_im) & 0xF
+        return sheet_cache[sheet_name]
+
+    rendered_maps: list[Any] = []
+    for f_step, r_step in sampled_pairs:
+        canvas = np.zeros((height, width), dtype=np.uint8)
+        if r_step is not None and r_step[2] != f_step[2]:
+            _draw_oam_layer(canvas, get_sheet(r_step[1]), oam_cache[r_step[2]], cx, cy)
+        _draw_oam_layer(canvas, get_sheet(f_step[1]), oam_cache[f_step[2]], cx, cy)
+        rendered_maps.append(canvas)
+
+    union = np.zeros((height, width), dtype=bool)
+    for im in rendered_maps:
+        union |= (im > 0)
+    nz = np.argwhere(union)
+    if len(nz) == 0:
+        raise RuntimeError(f"Empty rendered animation for {class_macro}")
+    y0, x0 = nz.min(axis=0)
+    y1, x1 = nz.max(axis=0)
+    pad = 4
+    crop_y0 = max(0, int(y0) - pad)
+    crop_x0 = max(0, int(x0) - pad)
+    crop_y1 = min(height - 1, int(y1) + pad)
+    crop_x1 = min(width - 1, int(x1) + pad)
+    return [im[crop_y0 : crop_y1 + 1, crop_x0 : crop_x1 + 1] for im in rendered_maps]
 
 
 def render_class_animation_frames(
@@ -180,14 +395,8 @@ def render_class_animation_frames(
 ) -> list[Any]:
     """Sample `n_steps` aligned RGB frames across idle + primary attack animation for one class/palette bank."""
     _require_imaging_deps()
-    if n_steps < 2:
-        raise ValueError(f"n_steps must be >= 2, got {n_steps}")
     if not (0 <= bank <= 4):
         raise ValueError(f"Palette bank must be in 0..4, got {bank}")
-
-    seq, oam_cache = parse_attack_sequence(class_macro, repo_root=repo_root)
-    timeline = [(20, seq[0][1], seq[0][2])] + seq + [(16, seq[0][1], seq[0][2])]
-    total_ticks = sum(max(1, dur) for dur, _, _ in timeline)
 
     raw_pal = agbpal_path.read_bytes()
     if len(raw_pal) != 160:
@@ -202,68 +411,24 @@ def render_class_animation_frames(
             (((val >> 10) & 31) * 255) // 31,
         )
 
-    height, width = 128, 168
-    cx, cy = 96, 88
-    sheet_cache: dict[str, Any] = {}
+    idx_frames = render_class_animation_index_frames(
+        class_macro,
+        n_steps=n_steps,
+        repo_root=repo_root,
+    )
+    return [Image.fromarray(lut[im], "RGB") for im in idx_frames]
 
-    def render_index_frame(sheet_name: str, frame_label: str) -> Any:
-        if sheet_name not in sheet_cache:
-            sheet_path = repo_root / f"graphics/banim/{sheet_name}.png"
-            with Image.open(sheet_path) as sheet_im:
-                sheet_cache[sheet_name] = np.array(sheet_im) & 0xF
-        sheet = sheet_cache[sheet_name]
-        imap = np.zeros((height, width), dtype=np.uint8)
-        for a0, a1, a2, ox, oy in reversed(oam_cache[frame_label]):
-            shape = (a0 >> 14) & 3
-            size = (a1 >> 14) & 3
-            hflip = (a1 >> 12) & 1
-            vflip = (a1 >> 13) & 1
-            tid = a2 & 0x3FF
-            ow, oh = OAM_DIMS[(shape, size)]
-            tx0, ty0 = tid % 32, tid // 32
-            patch = sheet[ty0 * 8 : ty0 * 8 + oh, tx0 * 8 : tx0 * 8 + ow]
-            if hflip:
-                patch = patch[:, ::-1]
-            if vflip:
-                patch = patch[::-1, :]
-            dx, dy = cx + ox, cy + oy
-            for py in range(patch.shape[0]):
-                yy = dy + py
-                if not (0 <= yy < height):
-                    continue
-                for px in range(patch.shape[1]):
-                    xx = dx + px
-                    if not (0 <= xx < width):
-                        continue
-                    v = patch[py, px]
-                    if v != 0:
-                        imap[yy, xx] = v
-        return imap
 
-    sampled: list[Any] = []
-    for step_idx in range(n_steps):
-        target_t = (step_idx * total_ticks) / n_steps
-        acc = 0.0
-        chosen = timeline[-1]
-        for item in timeline:
-            acc += max(1, item[0])
-            if target_t < acc:
-                chosen = item
-                break
-        sampled.append(render_index_frame(chosen[1], chosen[2]))
-
-    union = np.zeros((height, width), dtype=bool)
-    for im in sampled:
-        union |= (im > 0)
-    nz = np.argwhere(union)
-    if len(nz) == 0:
-        raise RuntimeError(f"Empty rendered animation for {class_macro}")
-    y0, x0 = nz.min(axis=0)
-    y1, x1 = nz.max(axis=0)
-    pad = 4
-    y0, x0 = max(0, int(y0) - pad), max(0, int(x0) - pad)
-    y1, x1 = min(height - 1, int(y1) + pad), min(width - 1, int(x1) + pad)
-    return [Image.fromarray(lut[im[y0 : y1 + 1, x0 : x1 + 1]], "RGB") for im in sampled]
+def _fit_sprite_to_panel(spr: Any, max_w: int, max_h: int) -> Any:
+    """Scale `spr` cleanly to fit inside `(max_w, max_h)` without clipping any pixels."""
+    if spr.width * 2 <= max_w and spr.height * 2 <= max_h:
+        return spr.resize((spr.width * 2, spr.height * 2), Image.NEAREST)
+    if spr.width <= max_w and spr.height <= max_h:
+        return spr
+    ratio = min(max_w / spr.width, max_h / spr.height)
+    new_w = max(1, int(round(spr.width * ratio)))
+    new_h = max(1, int(round(spr.height * ratio)))
+    return spr.resize((new_w, new_h), Image.NEAREST)
 
 
 def render_character_preview_gif(
@@ -308,6 +473,9 @@ def render_character_preview_gif(
         for sp, bank, _ in panels_meta
     ]
 
+    max_panel_w = SPRITE_COL_W - 12
+    max_panel_h = CANVAS_H - 36
+
     gif_frames = []
     for step_idx in range(n_steps):
         frame = Image.new("RGB", (CANVAS_W, CANVAS_H), BG_RGB)
@@ -318,9 +486,7 @@ def render_character_preview_gif(
             x0 = PORTRAIT_COL_W + col_idx * SPRITE_COL_W
             draw.line([(x0, 6), (x0, CANVAS_H - 6)], fill=(60, 66, 78))
             draw.text((x0 + 8, 10), label, fill=(215, 225, 240))
-            spr = seq_imgs[step_idx]
-            scale = 2 if (spr.width * 2 <= SPRITE_COL_W - 12 and spr.height * 2 <= CANVAS_H - 36) else 1
-            spr_scaled = spr.resize((spr.width * scale, spr.height * scale), Image.NEAREST)
+            spr_scaled = _fit_sprite_to_panel(seq_imgs[step_idx], max_panel_w, max_panel_h)
             px = x0 + (SPRITE_COL_W - spr_scaled.width) // 2
             py = 28 + (CANVAS_H - 34 - spr_scaled.height) // 2
             frame.paste(spr_scaled, (px, py))

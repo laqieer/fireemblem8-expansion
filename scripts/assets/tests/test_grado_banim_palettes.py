@@ -798,15 +798,107 @@ class GradoBanimPaletteTests(unittest.TestCase):
                 )
 
     def test_preview_gif_renderer_emits_animated_four_panel_gifs(self) -> None:
-        """render_grado_banim_previews.py renders multi-frame 4-panel animated GIFs and rejects unknown slugs."""
+        """render_grado_banim_previews.py composites synchronized rear+front layers, avoids OAM clipping, applies GBA affine matrices, and rejects unknown slugs."""
         if preview_gen.Image is None or preview_gen.np is None:
             self.skipTest("Pillow and NumPy not available")
+        np_mod = preview_gen.np
 
+        # 1. Rear-layer compositing regression (Odo Armor Knight frame 7 front + frame 16 rear)
+        front_seq, rear_seq, oam_cache = preview_gen.parse_attack_sequence("CLASS_ARMOR_KNIGHT")
+        self.assertEqual(len(front_seq), len(rear_seq))
+        rear_step = next(
+            (f, r) for f, r in zip(front_seq, rear_seq)
+            if r[2] == "banim_armm_sp1_oam_frame_16_r"
+        )
+        f_step, r_step = rear_step
+        self.assertGreater(len(oam_cache[r_step[2]].oams), 0)
+        with preview_gen.Image.open(ROOT / f"graphics/banim/{f_step[1]}.png") as sh_f:
+            sheet_f = np_mod.array(sh_f) & 0xF
+        with preview_gen.Image.open(ROOT / f"graphics/banim/{r_step[1]}.png") as sh_r:
+            sheet_r = np_mod.array(sh_r) & 0xF
+        front_only = np_mod.zeros((256, 256), dtype=np_mod.uint8)
+        both_layers = np_mod.zeros((256, 256), dtype=np_mod.uint8)
+        preview_gen._draw_oam_layer(front_only, sheet_f, oam_cache[f_step[2]], 128, 128)
+        preview_gen._draw_oam_layer(both_layers, sheet_r, oam_cache[r_step[2]], 128, 128)
+        preview_gen._draw_oam_layer(both_layers, sheet_f, oam_cache[f_step[2]], 128, 128)
+        rear_added_pixels = int(((both_layers > 0) & (front_only == 0)).sum())
+        self.assertGreater(rear_added_pixels, 0, "Rear-layer pieces in banim_armm_sp1_oam_frame_16_r were not composited")
+        # Confirm front pixels still take priority over rear pixels wherever both are opaque
+        self.assertTrue(bool((both_layers[front_only > 0] == front_only[front_only > 0]).all()))
+
+        # 2. Zero-clipping dynamic canvas bounds across tall/wide animations (Wyvern Rider/Lord/Knight, General, Hero)
+        for cls_macro in (
+            "CLASS_WYVERN_RIDER",
+            "CLASS_WYVERN_LORD",
+            "CLASS_WYVERN_KNIGHT",
+            "CLASS_GENERAL",
+            "CLASS_HERO",
+        ):
+            with self.subTest(unclipped_class=cls_macro):
+                idx_frames = preview_gen.render_class_animation_index_frames(cls_macro, n_steps=24)
+                self.assertEqual(len(idx_frames), 24)
+                # Verify that no non-transparent pixel touches the outer border of the unclipped cropped union
+                # (because render_class_animation_index_frames computes exact OAM bounds before padding/cropping,
+                # every single pixel from every OAM piece fits strictly inside the pre-crop canvas)
+                f_seq, r_seq, cache = preview_gen.parse_attack_sequence(cls_macro)
+                ft = [(20, f_seq[0][1], f_seq[0][2])] + f_seq + [(16, f_seq[0][1], f_seq[0][2])]
+                rt = [(20, r_seq[0][1], r_seq[0][2])] + r_seq + [(16, r_seq[0][1], r_seq[0][2])] if r_seq else []
+                tot = sum(max(1, d) for d, _, _ in ft)
+                for step_i, rendered in enumerate(idx_frames):
+                    target_t = (step_i * tot) / 24
+                    fs = preview_gen._sample_timeline(ft, target_t)
+                    rs = preview_gen._sample_timeline(rt, target_t) if rt else None
+                    # Render the same step onto an oversized 512x512 reference canvas and assert identical opaque pixel count
+                    ref = np_mod.zeros((512, 512), dtype=np_mod.uint8)
+                    if rs is not None and rs[2] != fs[2]:
+                        with preview_gen.Image.open(ROOT / f"graphics/banim/{rs[1]}.png") as sh:
+                            preview_gen._draw_oam_layer(ref, np_mod.array(sh) & 0xF, cache[rs[2]], 256, 256)
+                    with preview_gen.Image.open(ROOT / f"graphics/banim/{fs[1]}.png") as sh:
+                        preview_gen._draw_oam_layer(ref, np_mod.array(sh) & 0xF, cache[fs[2]], 256, 256)
+                    self.assertEqual(
+                        int((rendered > 0).sum()),
+                        int((ref > 0).sum()),
+                        f"{cls_macro} step {step_i} clipped visible sprite pixels",
+                    )
+
+        # 3. GBA affine transform regression (Reva Archer F frame 6: banim_frame_affine 221, 127, -127, 221, 1)
+        af_front, _, af_cache = preview_gen.parse_attack_sequence("CLASS_ARCHER_F")
+        aff_step = next(f for f in af_front if f[2] == "banim_arcf_ar1_oam_frame_6_r")
+        aff_data = af_cache[aff_step[2]]
+        self.assertEqual(aff_data.affines, ((221, 127, -127, 221),))
+        aff_oam = next(o for o in aff_data.oams if o[0] & 0x0100)
+        with preview_gen.Image.open(ROOT / f"graphics/banim/{aff_step[1]}.png") as sh_af:
+            sheet_af = np_mod.array(sh_af) & 0xF
+        affine_canvas = np_mod.zeros((128, 128), dtype=np_mod.uint8)
+        plain_canvas = np_mod.zeros((128, 128), dtype=np_mod.uint8)
+        preview_gen._draw_oam_layer(
+            affine_canvas,
+            sheet_af,
+            preview_gen.OamFrameData(affines=aff_data.affines, oams=(aff_oam,)),
+            64,
+            64,
+        )
+        # Negative control: clearing attr0 affine bit (0x0100) renders an unrotated flipped sprite instead
+        plain_oam = (aff_oam[0] & ~0x0100, aff_oam[1], aff_oam[2], aff_oam[3], aff_oam[4])
+        preview_gen._draw_oam_layer(
+            plain_canvas,
+            sheet_af,
+            preview_gen.OamFrameData(affines=(), oams=(plain_oam,)),
+            64,
+            64,
+        )
+        self.assertGreater(int((affine_canvas > 0).sum()), 0)
+        self.assertFalse(
+            bool((affine_canvas == plain_canvas).all()),
+            "Affine OAM rendered identically to unrotated non-affine sprite",
+        )
+
+        # 4. End-to-end 4-panel animated GIF generation + unknown-slug negative control
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-banim-preview-", dir=ROOT / "build") as tmp_dir:
             out_dir = Path(tmp_dir)
-            written = preview_gen.render_all_previews(out_dir, characters=["odo", "vera"], n_steps=12)
-            self.assertEqual([p.name for p in written], ["grado_banim_odo.gif", "grado_banim_vera.gif"])
+            written = preview_gen.render_all_previews(out_dir, characters=["odo", "falk"], n_steps=12)
+            self.assertEqual([p.name for p in written], ["grado_banim_odo.gif", "grado_banim_falk.gif"])
             for gif_path in written:
                 with self.subTest(gif=gif_path.name):
                     with preview_gen.Image.open(gif_path) as im:
@@ -816,8 +908,7 @@ class GradoBanimPaletteTests(unittest.TestCase):
                         frames = []
                         for i in range(im.n_frames):
                             im.seek(i)
-                            frames.append(preview_gen.np.array(im.convert("RGB")))
-                    # Confirm every one of the 4 class columns animates across frames
+                            frames.append(np_mod.array(im.convert("RGB")))
                     for col_idx in range(4):
                         x0 = preview_gen.PORTRAIT_COL_W + col_idx * preview_gen.SPRITE_COL_W
                         x1 = x0 + preview_gen.SPRITE_COL_W
