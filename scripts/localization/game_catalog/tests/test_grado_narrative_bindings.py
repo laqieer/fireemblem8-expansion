@@ -1260,6 +1260,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("ja_ch00_notice_mismatch", "ja", "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE", "軍旗を守る兵の隊長を倒せ。[NL]葬列を守り抜けば報酬を得られる。[A][X]", "does not match boss unit-card name"),
                 ("en_ch00_notice_mismatch", "en", "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE", "Defeat the banner guard's leader.[A][NL2]Protect the funeral procession[NL]to earn a survival reward.[A][X]", "does not match boss unit-card name"),
                 ("zh_ch04_civ_mismatch", "zh-Hans", "UI-NAME-NPC-CH04-CIVILIAN", "平民[X]", "inconsistent with description"),
+                ("zh_ch02_dais_npc_persuade", "zh-Hans", "SCN-CH02-OPEN-01.PART4", "目标：制压议事厅裁决台。[NL]可与奥多、佩兰对话招降。[A][X]", "inconsistent translation '招降'"),
                 ("ja_ch02_dais_mismatch", "ja", "UI-OBJ-CH-02", "議事堂を制圧[X]", "CH-02 dais wording"),
                 ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
                 ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),

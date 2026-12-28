@@ -2220,6 +2220,7 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("虎眼石", "虎目石"),
         ("西尔瓦", "希鲁巴"),
         ("希尔瓦", "希鲁巴"),
+        ("招降", "说服加入 (NPCs Odo/Perrin are green units, not enemies)"),
         ("卡尔佩里恩", "珀卡拉"),
         ("艾尔温", "埃尔文 (UI-NAME-NPC-ELWIN)"),
         ("维加德", "彼加尔德 (base FE8 0x24c)"),
