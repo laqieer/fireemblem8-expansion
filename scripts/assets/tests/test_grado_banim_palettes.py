@@ -154,6 +154,72 @@ def _read_obj_symbols_with_sizes(obj_path: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
+def _read_banim_pal_table_entries(obj_path: Path) -> list[tuple[bytes, str]]:
+    """Extract ordered (12-byte tag, target symbol) entries from compiled .data.banim_pal_ptr_table."""
+    tbl_raw = _read_obj_section(obj_path, ".data.banim_pal_ptr_table")
+    if len(tbl_raw) % 16 != 0:
+        raise AssertionError(f"Unexpected .data.banim_pal_ptr_table size {len(tbl_raw)}")
+    res = subprocess.run(
+        ["arm-none-eabi-objdump", "-r", "-j", ".data.banim_pal_ptr_table", str(obj_path)],
+        cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
+    )
+    relocs: dict[int, str] = {}
+    for line in res.stdout.splitlines():
+        m = re.match(r"^\s*([0-9A-Fa-f]+)\s+R_ARM_ABS32\s+(\S+)\s*$", line)
+        if m:
+            relocs[int(m.group(1), 16)] = m.group(2)
+    entries: list[tuple[bytes, str]] = []
+    for idx in range(len(tbl_raw) // 16):
+        ent_off = idx * 16
+        tag12 = tbl_raw[ent_off : ent_off + 12]
+        ptr_off = ent_off + 12
+        if ptr_off not in relocs:
+            raise AssertionError(f"Missing R_ARM_ABS32 relocation at table index {idx} (offset 0x{ptr_off:X})")
+        entries.append((tag12, relocs[ptr_off]))
+    return entries
+
+
+def _compile_arm_obj(arm_gcc: str, src: Path, out_obj: Path) -> None:
+    cmd = [
+        arm_gcc, "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork",
+        "-std=gnu11", "-ffreestanding", "-fno-builtin", "-fno-common",
+        "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1",
+        "-Iinclude", "-I.", "-O2", "-c", str(src), "-o", str(out_obj),
+    ]
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+    if res.returncode != 0:
+        raise AssertionError(f"Failed to compile {src}:\n{res.stderr}")
+
+
+def _parse_incbin_bindings(src_path: Path) -> dict[str, str]:
+    """Parse (symbol -> incbin path) bindings from a data_banim_pal.c translation unit."""
+    text = src_path.read_text(encoding="utf-8")
+    out: dict[str, str] = {}
+    for m in re.finditer(r"\b(banim_pal_\w+)\s*\[\]\s*=\s*INCBIN_U8\(\s*\"([^\"]+)\"\s*\)", text):
+        sym, path = m.group(1), m.group(2)
+        if sym in out:
+            raise AssertionError(f"Duplicate symbol {sym} in {src_path}")
+        out[sym] = path
+    return out
+
+
+def _assert_stock_palette_table_preserved(
+    stock_entries: list[tuple[bytes, str]],
+    candidate_entries: list[tuple[bytes, str]],
+) -> None:
+    if len(candidate_entries) < len(stock_entries):
+        raise AssertionError(
+            f"Candidate palette table shrank ({len(candidate_entries)} < {len(stock_entries)})"
+        )
+    for idx, (stock_tag, stock_sym) in enumerate(stock_entries):
+        cand_tag, cand_sym = candidate_entries[idx]
+        if cand_tag != stock_tag or cand_sym != stock_sym:
+            raise AssertionError(
+                f"Stock palette table entry {idx} drifted: "
+                f"expected ({stock_tag!r}, {stock_sym!r}), got ({cand_tag!r}, {cand_sym!r})"
+            )
+
+
 class GradoBanimPaletteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -304,20 +370,10 @@ class GradoBanimPaletteTests(unittest.TestCase):
         self.assertTrue(EXPECTED_PROVIDERS.isdisjoint(ref_repls))
 
     def test_arm_compiled_providers_and_stock_negative_control(self) -> None:
-        """Compiling Grado providers emits 132 palette entries and all 24 character/class bindings; stock src/ fails the Grado check."""
+        """Compiling Grado providers preserves all 108 stock tags/relocations/bindings and emits all 24 Grado bindings; swapped stock pointers and stock src/ fail."""
         arm_gcc = shutil.which("arm-none-eabi-gcc")
         if arm_gcc is None:
             self.skipTest("arm-none-eabi-gcc not available")
-
-        def compile_c(src: Path, out_obj: Path) -> None:
-            cmd = [
-                arm_gcc, "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork",
-                "-std=gnu11", "-ffreestanding", "-fno-builtin", "-fno-common",
-                "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1",
-                "-Iinclude", "-I.", "-O2", "-c", str(src), "-o", str(out_obj),
-            ]
-            res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
-            self.assertEqual(res.returncode, 0, f"Failed to compile {src}:\n{res.stderr}")
 
         def resolve_from_classchg_obj(obj_path: Path) -> tuple[bytes, bytes, bytes]:
             syms = _read_obj_symbols_with_sizes(obj_path)
@@ -339,12 +395,15 @@ class GradoBanimPaletteTests(unittest.TestCase):
             grado_cc_o = td / "grado_classchg.o"
             stock_cc_o = td / "stock_classchg.o"
             grado_pal_o = td / "grado_banim_pal_chara.o"
+            stock_pal_o = td / "stock_banim_pal_chara.o"
 
-            compile_c(GRADO_DIR / "providers/classchg-data.c", grado_cc_o)
-            compile_c(ROOT / "src/classchg-data.c", stock_cc_o)
-            compile_c(GRADO_DIR / "providers/banim_pal_chara.c", grado_pal_o)
+            _compile_arm_obj(arm_gcc, GRADO_DIR / "providers/classchg-data.c", grado_cc_o)
+            _compile_arm_obj(arm_gcc, ROOT / "src/classchg-data.c", stock_cc_o)
+            _compile_arm_obj(arm_gcc, GRADO_DIR / "providers/banim_pal_chara.c", grado_pal_o)
+            _compile_arm_obj(arm_gcc, ROOT / "src/banim_pal_chara.c", stock_pal_o)
 
-            # 1. Verify banim_pal_chara.o header count (132) and table size (132 * 16 = 2112 <= 4096)
+            # 1. Verify banim_pal_chara.o header count (132), table size (132 * 16 <= 4096),
+            #    exact preservation of all 108 stock (tag, relocation target) pairs, and exact 24 Grado entries
             head_raw = _read_obj_section(grado_pal_o, ".data.banim_pal_head")
             tbl_raw = _read_obj_section(grado_pal_o, ".data.banim_pal_ptr_table")
             num_entries, block_size = struct.unpack("<II", head_raw[:8])
@@ -352,6 +411,37 @@ class GradoBanimPaletteTests(unittest.TestCase):
             self.assertEqual(len(tbl_raw), 132 * 16)
             self.assertLessEqual(8 + len(tbl_raw), 0x1000)
             self.assertGreater(block_size, 0x32E0)
+
+            stock_entries = _read_banim_pal_table_entries(stock_pal_o)
+            grado_entries = _read_banim_pal_table_entries(grado_pal_o)
+            self.assertEqual(len(stock_entries), 108)
+            self.assertEqual(len(grado_entries), 132)
+            _assert_stock_palette_table_preserved(stock_entries, grado_entries)
+
+            # Negative control: swapping any two stock entries must fail preservation verification
+            swapped_entries = list(grado_entries)
+            swapped_entries[2], swapped_entries[59] = swapped_entries[59], swapped_entries[2]
+            with self.assertRaises(AssertionError):
+                _assert_stock_palette_table_preserved(stock_entries, swapped_entries)
+
+            # Verify all 24 appended Grado entries (108..131) match exact 12-byte tags and symbols
+            for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
+                tag12, sym = grado_entries[spec.table_index]
+                self.assertEqual(tag12, spec.abbr.encode("ascii").ljust(12, b"\x00"))
+                self.assertEqual(sym, spec.symbol)
+
+            # Verify providers/data_banim_pal.c preserves all 108 stock symbol->file bindings and adds exact 24 Grado bindings
+            stock_incbins = _parse_incbin_bindings(ROOT / "src/data/data_banim_pal.c")
+            grado_incbins = _parse_incbin_bindings(GRADO_DIR / "providers/data_banim_pal.c")
+            self.assertEqual(len(stock_incbins), 108)
+            self.assertEqual(len(grado_incbins), 132)
+            for sym, stock_path in stock_incbins.items():
+                self.assertEqual(grado_incbins.get(sym), stock_path, f"Stock data_banim_pal binding drifted for {sym}")
+            for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
+                self.assertEqual(
+                    grado_incbins.get(spec.symbol),
+                    f"graphics/banim/character_palette/grado/{spec.symbol}.agbpal.lz",
+                )
 
             # 2. Verify gPromoJidLut is byte-identical to stock
             g_promo, g_cfg, g_it = resolve_from_classchg_obj(grado_cc_o)
@@ -387,12 +477,15 @@ class GradoBanimPaletteTests(unittest.TestCase):
                 self.assertEqual(g_it[off : off + 7], s_it[off : off + 7], f"Unexpected gAnimCharaPalIt drift on pid 0x{pid:02X}")
 
     def test_built_primary_rom_pinned_layout_and_lz77_payloads(self) -> None:
-        """Built Grado primary ROM pins banim_pal_head at 0x08EF8000 (132 entries, exact size) and embeds all 24 LZ77 palettes."""
+        """Built Grado primary ROM pins banim_pal_head at 0x08EF8000 (132 entries, exact size), preserves all 108 stock entries byte-for-byte, and embeds all 24 LZ77 Grado palettes."""
         require_live = os.environ.get("GRADO_REQUIRE_LIVE_ROM") == "1"
         if not (PRIMARY_ROM.is_file() and PRIMARY_ELF.is_file()):
             if require_live:
                 self.fail(f"GRADO_REQUIRE_LIVE_ROM=1 but missing {PRIMARY_ROM} / {PRIMARY_ELF}")
             self.skipTest("Built Grado primary ROM/ELF not present in host-only mode")
+
+        arm_gcc = shutil.which("arm-none-eabi-gcc")
+        self.assertIsNotNone(arm_gcc, "arm-none-eabi-gcc required to verify stock palette table against built ROM")
 
         syms = _elf_symbols(PRIMARY_ELF)
         rom = PRIMARY_ROM.read_bytes()
@@ -411,11 +504,30 @@ class GradoBanimPaletteTests(unittest.TestCase):
         cfg_off = syms["gAnimCharaPalConfig"] - 0x08000000
         it_off = syms["gAnimCharaPalIt"] - 0x08000000
 
-        # Verify every one of the 108 preserved stock entries (0..107) still decompresses to 160 bytes
-        for idx in range(108):
-            ptr = struct.unpack_from("<I", rom, tbl_off + idx * 16 + 12)[0]
+        # Compile stock src/banim_pal_chara.c to obtain authoritative stock (tag, symbol) table
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-banim-stock-", dir=ROOT / "build") as tmp_dir:
+            stock_pal_o = Path(tmp_dir) / "stock_banim_pal_chara.o"
+            _compile_arm_obj(arm_gcc, ROOT / "src/banim_pal_chara.c", stock_pal_o)
+            stock_entries = _read_banim_pal_table_entries(stock_pal_o)
+        stock_incbins = _parse_incbin_bindings(ROOT / "src/data/data_banim_pal.c")
+        self.assertEqual(len(stock_entries), 108)
+
+        # Verify every one of the 108 preserved stock entries (0..107): exact 12-byte tag,
+        # exact ELF symbol pointer, and exact byte-for-byte LZ77 payload matching stock .agbpal source
+        for idx, (exp_tag12, exp_sym) in enumerate(stock_entries):
+            ent_off = tbl_off + idx * 16
+            rom_tag12 = rom[ent_off : ent_off + 12]
+            ptr = struct.unpack_from("<I", rom, ent_off + 12)[0]
+            self.assertEqual(rom_tag12, exp_tag12, f"Stock entry {idx} ({exp_sym}) tag mismatch")
+            self.assertEqual(ptr, syms[exp_sym], f"Stock entry {idx} ({exp_sym}) pointer mismatch")
             self.assertGreaterEqual(ptr, 0x08EF9000)
-            self.assertEqual(len(_lz77_decompress(rom, ptr - 0x08000000)), 160)
+            src_agbpal = ROOT / stock_incbins[exp_sym].removesuffix(".lz")
+            self.assertEqual(
+                _lz77_decompress(rom, ptr - 0x08000000),
+                src_agbpal.read_bytes(),
+                f"Stock entry {idx} ({exp_sym}) ROM payload bytes differ from {src_agbpal}",
+            )
 
         # Verify every one of the 24 Grado (character, class) entries end-to-end through ROM tables + LZ77
         for spec in pal_gen.GRADO_BANIM_PALETTE_SPECS:
