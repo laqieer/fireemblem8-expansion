@@ -822,10 +822,10 @@ class GradoM0bQualificationTests(unittest.TestCase):
         # Positive control: compiled real engine src/scene.c + src/helpbox.c + src/cgtext.c +
         # src/text_utf8.c + src/localized_font.c + Grado font data across all 390 real Grado segments.
         rep = self.mod.check_native_render_probe(ROOT)
-        self.assertEqual(rep["probed_records"], 3051)
+        self.assertEqual(rep["probed_records"], 3057)
         self.assertEqual(rep["talk_records"], 1059)
-        self.assertEqual(rep["box_records"], 1617)
-        self.assertEqual(rep["system_records"], 375)
+        self.assertEqual(rep["box_records"], 1620)
+        self.assertEqual(rep["system_records"], 378)
         self.assertEqual(rep["authored_original_face_mask"], 0xF)
         self.assertGreater(rep["faces_decoded"], 200)
         self.assertGreater(rep["controls_verified"], 1000)
