@@ -9,7 +9,7 @@
 #include "helpbox.h"
 #include "constants/msg.h"
 
-const struct CharacterData gGradoNarrativeCharacters[55] = {
+const struct CharacterData gGradoNarrativeCharacters[56] = {
     [0] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA },
     [1] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_DUESSEL },
     [2] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_NATASHA },
@@ -58,13 +58,14 @@ const struct CharacterData gGradoNarrativeCharacters[55] = {
     [45] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_CAELLACH, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_CAELLACH },
     [46] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_RIEV, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_RIEV },
     [47] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_GLEN, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_GLEN },
-    [48] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
-    [49] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
-    [50] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1 },
-    [51] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4 },
-    [52] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5 },
-    [53] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED },
-    [54] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED },
+    [48] = { .nameTextId = GRADO_MSG_UI_NAME_ENEMY_MERCENARY, .descTextId = GRADO_MSG_UI_DESC_ENEMY_MERCENARY },
+    [49] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
+    [50] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
+    [51] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T1 },
+    [52] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T4 },
+    [53] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH02_ARMORY_CLOSED_T5 },
+    [54] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED },
+    [55] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED },
 };
 
 const struct CharacterEndingEnt gGradoNarrativeEndingConsumers[123] = {

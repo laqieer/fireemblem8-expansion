@@ -19332,6 +19332,44 @@
         "rationale": "Typed Restoration of Grado narrative segment UI-DESC-CH15-VENDOR-CLOSED.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x114F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-ENEMY-MERCENARY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#677:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_ENEMY_MERCENARY",
+        "source_key": "UI-NAME-ENEMY-MERCENARY",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-ENEMY-MERCENARY.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1150",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-ENEMY-MERCENARY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#677:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_ENEMY_MERCENARY",
+        "source_key": "UI-DESC-ENEMY-MERCENARY",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-ENEMY-MERCENARY.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

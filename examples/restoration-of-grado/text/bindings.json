@@ -1461,9 +1461,23 @@
       "surface": "character_desc_192",
       "graphic_carrier": false,
       "note": "Closed CH-15 Rausten Temple Vendor MenuFrozenHelpBox text after MED=REFUSE."
+    },
+    {
+      "segment_id": "UI-NAME-ENEMY-MERCENARY",
+      "owner": "GENERIC-ENEMY-MERCENARY",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "Generic hired mercenary unit-card name shared across CH-05, CH-06, and CH-10."
+    },
+    {
+      "segment_id": "UI-DESC-ENEMY-MERCENARY",
+      "owner": "GENERIC-ENEMY-MERCENARY",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Generic hired mercenary help-box description replacing vanilla Binks/Pablo text leaks."
     }
   ],
-  "target_count": 1018,
+  "target_count": 1020,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -19821,6 +19835,36 @@
       "source_ref": "laqieer/fireemblem8-expansion#669:examples/restoration-of-grado/providers/bmmenu.c#VendorCommandEffect",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-NAME-ENEMY-MERCENARY",
+      "kind": "ui_name",
+      "chapter": "CH-05",
+      "msg_id": "0x03FA",
+      "macro": "GRADO_MSG_UI_NAME_ENEMY_MERCENARY",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "source_ref": "laqieer/fireemblem8-expansion#677:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40",
+      "speakers": [
+        "SYSTEM"
+      ]
+    },
+    {
+      "segment_id": "UI-DESC-ENEMY-MERCENARY",
+      "kind": "ui_desc",
+      "chapter": "CH-05",
+      "msg_id": "0x03FB",
+      "macro": "GRADO_MSG_UI_DESC_ENEMY_MERCENARY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "source_ref": "laqieer/fireemblem8-expansion#677:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192",
+      "speakers": [
+        "SYSTEM"
+      ]
     }
   ]
 }

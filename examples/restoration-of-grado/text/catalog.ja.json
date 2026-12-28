@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1017,
+  "segment_count": 1019,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1021,6 +1021,8 @@
     "UI-DESC-CH02-ARMORY-CLOSED-T5": "帝都武器屋はまだ閉まっています。[NL]5ターン目に開きます。[X]",
     "UI-NOTICE-CH02-ARMORY-OPEN": "南西の帝都武器屋が開きました！[NL]ユニットを向かわせて利用できます。[A][X]",
     "UI-DESC-CH09-VENDOR-CLOSED": "先に救護所を訪問すると、[NL]道具屋が再開します。[X]",
-    "UI-DESC-CH15-VENDOR-CLOSED": "医療協力を断ったため、[NL]道具屋は閉まっています。[X]"
+    "UI-DESC-CH15-VENDOR-CLOSED": "医療協力を断ったため、[NL]道具屋は閉まっています。[X]",
+    "UI-NAME-ENEMY-MERCENARY": "傭兵隊[X]",
+    "UI-DESC-ENEMY-MERCENARY": "何者かに金で雇われ、裏の任務を[NL]請け負う傭兵隊の一員。[X]"
   }
 }

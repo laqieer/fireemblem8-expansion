@@ -715,14 +715,14 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
         (0x8B, 0x0255, 0x02B1, "CLASS_REVENANT",   1),  # CH-01/06/09/11 Monster (Revenant/Mogall)
         (0x8E, 0x024E, 0x02AA, "CLASS_ARCHER",     4),  # CH-03 Camp Archer (Grado Remnant)
         (0x90, 0x0255, 0x02B1, "CLASS_REVENANT",   1),  # CH-04 Chasm Monster (Revenant/Bael/Mogall/Gargoyle)
-        (0x91, 0x024F, 0x02AB, "CLASS_MERCENARY",  3),  # CH-05 Arsonist Rogue
+        (0x91, msg_ids["UI-NAME-ENEMY-MERCENARY"], msg_ids["UI-DESC-ENEMY-MERCENARY"], "CLASS_MERCENARY",  3),  # CH-05 Arsonist Mercenary
         (0x92, 0x0255, 0x02B1, "CLASS_BONEWALKER", 1),  # CH-05X Resonance Phantom/Monster
-        (0x93, 0x024F, 0x02AB, "CLASS_MERCENARY",  3),  # CH-06 Border Ambusher
+        (0x93, msg_ids["UI-NAME-ENEMY-MERCENARY"], msg_ids["UI-DESC-ENEMY-MERCENARY"], "CLASS_MERCENARY",  3),  # CH-06 Border Ambusher
         (0x94, 0x024E, 0x02AA, "CLASS_WYVERN_RIDER", 4),# CH-07 Wavering Wyvern Guard
         (0x95, 0x024D, 0x02A9, "CLASS_WYVERN_RIDER", 4),# CH-07 Hardline Wyvern Soldier
         (0x96, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-08 Salt Road Rebel/Brigand
         (0x99, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-09 Camp Rioter/Brigand
-        (0x9B, 0x024F, 0x02B0, "CLASS_MYRMIDON",   3),  # CH-10 Trial Assassin
+        (0x9B, msg_ids["UI-NAME-ENEMY-MERCENARY"], msg_ids["UI-DESC-ENEMY-MERCENARY"], "CLASS_MYRMIDON",   3),  # CH-10 Trial Assassin
         (0x9D, 0x02DE, 0x02AD, "CLASS_BRIGAND",    3),  # CH-11 Famine Raider/Brigand
         (0x9E, 0x0255, 0x02B1, "CLASS_BONEWALKER", 1),  # CH-12 Summoned Shade/Monster
         (0x9F, 0x024E, 0x02AA, "CLASS_WYVERN_RIDER", 4),# CH-13 Old-Guard Wyvern Remnant
