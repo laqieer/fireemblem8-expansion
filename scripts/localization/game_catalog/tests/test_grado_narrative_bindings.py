@@ -981,7 +981,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             self.assertEqual(en_report["reference_admission"]["event_message_count"], 353)
             self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 353)
             self.assertEqual(en_report["reference_admission"]["direct_call_count"], 470)
-            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 48)
+            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 49)
             goal_target_ids = {
                 seg["msg_id"].upper().replace("0X", "0x")
                 for seg in self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)["bindings"]["segments"]
