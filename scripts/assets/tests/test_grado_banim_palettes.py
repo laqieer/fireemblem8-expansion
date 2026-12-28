@@ -25,6 +25,7 @@ GBAGFX = ROOT / "tools/gbagfx/gbagfx"
 if str(GRADO_DIR / "assets/static") not in sys.path:
     sys.path.insert(0, str(GRADO_DIR / "assets/static"))
 import build_grado_banim_palettes as pal_gen  # noqa: E402
+import render_grado_banim_previews as preview_gen  # noqa: E402
 
 # Stock generic class .agbpal stems for distinctness checks across all 23 classes
 CLASS_GENERIC_PAL: dict[str, str] = {
@@ -795,6 +796,36 @@ class GradoBanimPaletteTests(unittest.TestCase):
                     extract_pal(cps_pr["promo_great_knight"], 0x05000340)[1:],
                     expected_bank("banim_pal_grado_perrin_gk", 0)[1:],
                 )
+
+    def test_preview_gif_renderer_emits_animated_four_panel_gifs(self) -> None:
+        """render_grado_banim_previews.py renders multi-frame 4-panel animated GIFs and rejects unknown slugs."""
+        if preview_gen.Image is None or preview_gen.np is None:
+            self.skipTest("Pillow and NumPy not available")
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-banim-preview-", dir=ROOT / "build") as tmp_dir:
+            out_dir = Path(tmp_dir)
+            written = preview_gen.render_all_previews(out_dir, characters=["odo", "vera"], n_steps=12)
+            self.assertEqual([p.name for p in written], ["grado_banim_odo.gif", "grado_banim_vera.gif"])
+            for gif_path in written:
+                with self.subTest(gif=gif_path.name):
+                    with preview_gen.Image.open(gif_path) as im:
+                        self.assertTrue(getattr(im, "is_animated", False))
+                        self.assertEqual(im.size, (preview_gen.CANVAS_W, preview_gen.CANVAS_H))
+                        self.assertGreaterEqual(im.n_frames, 4)
+                        frames = []
+                        for i in range(im.n_frames):
+                            im.seek(i)
+                            frames.append(preview_gen.np.array(im.convert("RGB")))
+                    # Confirm every one of the 4 class columns animates across frames
+                    for col_idx in range(4):
+                        x0 = preview_gen.PORTRAIT_COL_W + col_idx * preview_gen.SPRITE_COL_W
+                        x1 = x0 + preview_gen.SPRITE_COL_W
+                        unique_col_frames = len({f[28:, x0:x1].tobytes() for f in frames})
+                        self.assertGreater(unique_col_frames, 1, f"{gif_path.name} panel {col_idx} did not animate")
+
+            with self.assertRaises(ValueError):
+                preview_gen.render_all_previews(out_dir, characters=["unknown_char"])
 
 
 if __name__ == "__main__":
