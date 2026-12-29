@@ -2999,6 +2999,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             "CLASS_PHANTOM",
         }
         monster_mini_portraits = {1, 4, 7}  # 1=dragon head, 4=red monster eye, 7=blue phantom eye
+        red_human_soldier_slots = {0x89, 0x8A, 0x8E, 0x94, 0x95, 0x9F, 0xA2, 0xA6, 0xAA}
         # Named CH-17 fallen-general phantoms intentionally pair human general classes/class-cards with miniPortrait=4.
         named_phantom_human_bosses = {
             "GRADO_CHAR_PHANTOM_VALTER",
@@ -3078,6 +3079,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                                 f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
                                 f"human character uses monster miniPortrait={mp}"
                             )
+                        if num in red_human_soldier_slots and mp != 3:
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"red human soldier slot has miniPortrait={mp} != 3 (red soldier helmet)"
+                            )
                         for it_sym in u.get("items", []):
                             it = item_by_id.get(it_sym)
                             if it and it.get("weaponType") == "ITYPE_MONSTER" and not is_monster_spawn:
@@ -3155,13 +3161,19 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         e_human = _audit_species(mut_human, char_by_num)
         self.assertTrue(any("human character spawned with monster class CLASS_REVENANT" in e for e in e_human), e_human)
 
-        # 4. Human soldier with monster miniPortrait=4, and non-dragon monster with dragon miniPortrait=1.
+        # 4. Human soldier with monster miniPortrait=4, wrong-faction non-monster miniPortrait=2,
+        # and non-dragon monster with dragon miniPortrait=1 must all fail closed.
         mut_chars = {k: dict(v) for k, v in char_by_num.items()}
         mut_chars[0xAA]["miniPortrait"] = 4
         mut_chars[0x92]["miniPortrait"] = 1
         e_mp = _audit_species({"CH05X": chapter_units["CH05X"], "CH18": chapter_units["CH18"]}, mut_chars)
         self.assertTrue(any("0xAA" in e and "monster miniPortrait=4" in e for e in e_mp), e_mp)
         self.assertTrue(any("0x92" in e and "miniPortrait=1 != 4" in e for e in e_mp), e_mp)
+
+        mut_wrong_faction = {k: dict(v) for k, v in char_by_num.items()}
+        mut_wrong_faction[0xAA]["miniPortrait"] = 2  # allied/green soldier helmet on red enemy slot
+        e_wf = _audit_species({"CH18": chapter_units["CH18"]}, mut_wrong_faction)
+        self.assertTrue(any("0xAA" in e and "miniPortrait=2 != 3" in e for e in e_wf), e_wf)
 
 
 if __name__ == "__main__":
