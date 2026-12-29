@@ -89,8 +89,9 @@ class VillageVisitClosureNativeTests(unittest.TestCase):
             # Negative control: revert EvCheck06_VILL to pre-fix body (missing return).
             src_text = EVENTINFO_C.read_text(encoding="utf-8")
             broken_text, n = re.subn(
-                r"(int\s+EvCheck06_VILL\s*\(struct EventInfo\s*\*\s*info\)\s*\{)(.*?)(\n\})",
-                r"\1\n    EvCheck05_LOCA(info);\n    info->givenMoney = 3;\3",
+                r"(int\s+EvCheck06_VILL\s*\(struct EventInfo\s*\*\s*info\)\s*\{)"
+                r"\s*#ifdef\s+MODERN\b.*?#endif\s*(\})",
+                r"\1\n    EvCheck05_LOCA(info);\n    info->givenMoney = 3;\n\2",
                 src_text,
                 count=1,
                 flags=re.DOTALL,
@@ -105,6 +106,11 @@ class VillageVisitClosureNativeTests(unittest.TestCase):
                 neg_res.returncode,
                 0,
                 "pre-fix missing-return EvCheck06_VILL unexpectedly passed under -O2 -DMODERN=1",
+            )
+            self.assertIn(
+                "FAIL (line ",
+                neg_res.stderr,
+                f"expected runtime assertion failure in negative control, got:\n{neg_res.stdout}\n{neg_res.stderr}",
             )
 
     def test_arm_modern_evcheck06_vill_has_no_missing_return_warning(self) -> None:
