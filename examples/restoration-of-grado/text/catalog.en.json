@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1019,
+  "segment_count": 1034,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -1023,6 +1023,21 @@
     "UI-DESC-CH09-VENDOR-CLOSED": "Visit the relief station first[NL]to reopen this vendor.[X]",
     "UI-DESC-CH15-VENDOR-CLOSED": "This vendor closed after[NL]refusing medical cooperation.[X]",
     "UI-NAME-ENEMY-MERCENARY": "Mercs[X]",
-    "UI-DESC-ENEMY-MERCENARY": "Hired mercenaries carrying out[NL]clandestine orders for an employer.[X]"
+    "UI-DESC-ENEMY-MERCENARY": "Hired mercenaries carrying out[NL]clandestine orders for an employer.[X]",
+    "SCN-M3-DEATH-VANESSA": "[OpenMidRight][LoadFace][FID_Vanessa]The skies of Frelia...[NL]I won't see them again...[A][X]",
+    "SCN-M3-DEATH-FRANZ": "[OpenMidRight][LoadFace][FID_Franz]I failed my duty...[NL]Forgive me, everyone...[A][X]",
+    "SCN-M3-DEATH-NEIMI": "[OpenMidRight][LoadFace][FID_Neimi]Colm... please...[NL]Watch over everyone...[A][X]",
+    "SCN-M3-DEATH-COLM": "[OpenMidRight][LoadFace][FID_Colm]Guess I couldn't outrun[NL]it this time... Neimi...[A][X]",
+    "SCN-M3-DEATH-GERIK": "[OpenMidRight][LoadFace][FID_Gerik]Heh... Left a job[NL]unfinished at the end...[A][X]",
+    "SCN-M3-DEATH-TETHYS": "[OpenMidRight][LoadFace][FID_Tethys]My dance ends here...[NL]Keep moving without me...[A][X]",
+    "SCN-M3-DEATH-MARISA": "[OpenMidRight][LoadFace][FID_Marisa]My blade... fell short[NL]of clearing the path...[A][X]",
+    "SCN-M4-DEATH-ARTUR": "[OpenMidRight][LoadFace][FID_Artur]The darkness I could not[NL]banish... I leave to light...[A][X]",
+    "SCN-M4-DEATH-SALEH": "[OpenMidRight][LoadFace][FID_Saleh]The debt of these echoes...[NL]I leave to those who follow...[A][X]",
+    "SCN-M4-DEATH-EWAN": "[OpenMidRight][LoadFace][FID_Ewan]Teacher... I'm sorry...[NL]I still had more to learn...[A][X]",
+    "SCN-M5-DEATH-TANA": "[OpenMidRight][LoadFace][FID_Tana]Frelia's wings... broken[NL]here... Forgive me...[A][X]",
+    "SCN-M5-DEATH-LARACHEL": "[OpenMidRight][LoadFace][FID_LArachel]Unthinkable! That I should[NL]falter here... Carry on![A][X]",
+    "SCN-M5-DEATH-DOZLA": "[OpenMidRight][LoadFace][FID_Dozla]Gwah... Forgive me,[NL]Lady L'Arachel... Keep safe...[A][X]",
+    "SCN-CH03-DEATH-KAHN": "[OpenMidLeft][LoadFace][FID_GradoKahn]Gah... So we fall without[NL]ever finding our way...[A][X]",
+    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]Urgh... My squadron...[NL]I couldn't bring them back...[A][X]"
   }
 }

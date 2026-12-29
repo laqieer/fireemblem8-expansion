@@ -72,6 +72,7 @@ extern int GetChapterTitleWM(struct PlaySt * chapterData);
 extern u32 GetBattleMapKind(void);
 extern s8 CanUnitSeize(struct Unit * unit);
 extern bool IsCharacterForceDeployed_(u16 pid);
+extern s8 CheckBattleDefeatTalk(u8 pid);
 extern void DisplayDefeatTalkForPid(u8 pid);
 extern void StartAvailableChestTileEvent(s8 x, s8 y);
 
@@ -189,6 +190,9 @@ static int sTransitiveDoublePayNegControlPassed = 0;
 static int sMidMapEnemyFocusEventsVerified = 0;
 static int sChapterDestPosMarkersVerified = 0;
 static int sChapterDestPosNegControlPassed = 0;
+static int sDefeatTalkPlayableMatrixVerified = 0;
+static int sDefeatTalkNamedOfficersVerified = 0;
+static int sDefeatTalkNegControlPassed = 0;
 static u32 sEvBits = 0u;
 static int sForcedTileCmd = 0;
 
@@ -2019,9 +2023,12 @@ static void SimulateOrdinaryPermadeath(u8 pid, u8 deathCh)
     EXPECT(u != NULL);
     EXPECT(gPlaySt.chapterIndex == deathCh);
     EXPECT(GetPidDefeatType(pid) == DEFEAT_DIED);
+    EXPECT(CheckBattleDefeatTalk(pid) == 1);
     BeginTrace(&defeatTr);
     DisplayDefeatTalkForPid(pid);
     EndTrace();
+    EXPECT(defeatTr.textCount >= 1);
+    EXPECT(defeatTr.textShown[0] != 0);
     u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
     PidStatsRecordDefeatInfo(pid, 0, DEFEAT_CAUSE_COMBAT);
     bwl = GetPidStats(pid);
@@ -4190,6 +4197,124 @@ static void RunCompiledAllChaptersDestPosMarkerContract(void)
     sChapterDestPosMarkersVerified = 22;
 }
 
+/* =========================================================================
+ * Compiled Defeat-Quote Coverage Regression (#687 / TC-GRADO-DEFEAT-QUOTES-001)
+ * Executes real providers/data_battlequotes.c:gDefeatTalkList[] through
+ * production CheckBattleDefeatTalk() and DisplayDefeatTalkForPid():
+ *   - All 26 playable characters (Core 5 + Original 8 + Returning 13 including
+ *     Neimi and Vanessa in CH-07) return CheckBattleDefeatTalk == 1 and emit a
+ *     non-zero Huffman-decodable message across all 22 chapters; ONLY Amelia
+ *     sets EVFLAG_GAMEOVER.
+ *   - Named persuadable enemy officers with authored portraits (Kahn in CH-03,
+ *     Oran in CH-07) emit their defeat quotes in their own chapters with
+ *     flag == 0 (never setting EVFLAG_DEFEAT_BOSS or EVFLAG_GAMEOVER), and
+ *     return 0 in unrelated chapters.
+ *   - Unlisted PID (0xFE) returns CheckBattleDefeatTalk == 0 and dispatches
+ *     zero messages/events.
+ * ========================================================================= */
+static void RunCompiledAllCharactersDefeatQuotesContract(void)
+{
+    struct ExecTrace tr;
+    int ch, i;
+    int verifiedPlayable = 0;
+
+    for (ch = 0; ch < 22; ch++)
+    {
+        for (i = 0; i < 26; i++)
+        {
+            u8 pid = kPlayable26[i];
+            const char * decoded;
+
+            ResetCampaignStart();
+            gPlaySt.chapterIndex = (u8)ch;
+            gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
+            EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+            EnsureBlueUnitAlive(pid);
+            ClearFlag(EVFLAG_GAMEOVER);
+            ClearFlag(EVFLAG_DEFEAT_BOSS);
+            sGameOverEventCalled = 0;
+
+            EXPECT(CheckBattleDefeatTalk(pid) == 1);
+            BeginTrace(&tr);
+            DisplayDefeatTalkForPid(pid);
+            EndTrace();
+            EXPECT(tr.textCount >= 1);
+            EXPECT(tr.textShown[0] != 0);
+
+            decoded = GetStringFromIndex(tr.textShown[0]);
+            EXPECT(decoded != NULL && decoded[0] != '\0');
+
+            if (pid == GRADO_CHAR_AMELIA)
+            {
+                EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+            }
+            else
+            {
+                EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+                EXPECT(CheckFlag(EVFLAG_DEFEAT_BOSS) == 0);
+                EXPECT(sGameOverEventCalled == 0);
+            }
+            verifiedPlayable++;
+        }
+    }
+    EXPECT(verifiedPlayable == 26 * 22);
+    sDefeatTalkPlayableMatrixVerified = verifiedPlayable;
+
+    /* Named persuadable enemy officers with authored portraits: Kahn (CH-03) and Oran (CH-07). */
+    {
+        const char * decoded;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
+        EnsureRedEnemyAliveAt(GRADO_CHAR_NPC_CH03_KAHN, 3, 2);
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_NPC_CH03_KAHN) == 1);
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_NPC_CH03_KAHN);
+        EndTrace();
+        EXPECT(tr.textCount == 1);
+        EXPECT(tr.textShown[0] == GRADO_MSG_SCN_CH03_DEATH_KAHN);
+        decoded = GetStringFromIndex(tr.textShown[0]);
+        EXPECT(decoded != NULL && decoded[0] != '\0');
+        EXPECT(CheckFlag(EVFLAG_DEFEAT_BOSS) == 0);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+
+        /* Negative control: Kahn has no defeat quote in CH-07. */
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH07;
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_NPC_CH03_KAHN) == 0);
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH07;
+        gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
+        EnsureRedEnemyAliveAt(GRADO_CHAR_NPC_CH07_ORAN, 6, 8);
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_NPC_CH07_ORAN) == 1);
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_NPC_CH07_ORAN);
+        EndTrace();
+        EXPECT(tr.textCount == 1);
+        EXPECT(tr.textShown[0] == GRADO_MSG_SCN_CH07_DEATH_ORAN);
+        decoded = GetStringFromIndex(tr.textShown[0]);
+        EXPECT(decoded != NULL && decoded[0] != '\0');
+        EXPECT(CheckFlag(EVFLAG_DEFEAT_BOSS) == 0);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+
+        /* Negative control: Oran has no defeat quote in CH-03. */
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_NPC_CH07_ORAN) == 0);
+        sDefeatTalkNamedOfficersVerified = 2;
+
+        /* Negative control: unlisted PID (0xFE) returns 0 and emits no battle quote. */
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH07;
+        EXPECT(CheckBattleDefeatTalk(0xFE) == 0);
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(0xFE);
+        EndTrace();
+        EXPECT(tr.textCount == 0);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+        sDefeatTalkNegControlPassed = 1;
+    }
+}
+
 int main(void)
 {
     int i;
@@ -4201,6 +4326,7 @@ int main(void)
     RunCompiledAllChaptersGoldRewardContract();
     RunCompiledMidMapEnemyFocusContract();
     RunCompiledAllChaptersDestPosMarkerContract();
+    RunCompiledAllCharactersDefeatQuotesContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -4252,6 +4378,9 @@ int main(void)
     printf("  \"midmap_enemy_focus_events_verified\": %d,\n", sMidMapEnemyFocusEventsVerified);
     printf("  \"chapter_destpos_markers_verified\": %d,\n", sChapterDestPosMarkersVerified);
     printf("  \"chapter_destpos_neg_control_passed\": %s,\n", sChapterDestPosNegControlPassed ? "true" : "false");
+    printf("  \"defeat_talk_playable_matrix_verified\": %d,\n", sDefeatTalkPlayableMatrixVerified);
+    printf("  \"defeat_talk_named_officers_verified\": %d,\n", sDefeatTalkNamedOfficersVerified);
+    printf("  \"defeat_talk_neg_control_passed\": %s,\n", sDefeatTalkNegControlPassed ? "true" : "false");
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

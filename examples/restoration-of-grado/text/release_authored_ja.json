@@ -1022,6 +1022,21 @@
     "UI-DESC-CH09-VENDOR-CLOSED": "先に救護所を訪問すると、[NL]道具屋が再開します。[X]",
     "UI-DESC-CH15-VENDOR-CLOSED": "医療協力を断ったため、[NL]道具屋は閉まっています。[X]",
     "UI-NAME-ENEMY-MERCENARY": "傭兵隊[X]",
-    "UI-DESC-ENEMY-MERCENARY": "何者かに金で雇われ、裏の任務を[NL]請け負う傭兵隊の一員。[X]"
+    "UI-DESC-ENEMY-MERCENARY": "何者かに金で雇われ、裏の任務を[NL]請け負う傭兵隊の一員。[X]",
+    "SCN-M3-DEATH-VANESSA": "[OpenMidRight][LoadFace][FID_Vanessa]フレリアの空へ……[NL]もう帰れないのですね……[A][X]",
+    "SCN-M3-DEATH-FRANZ": "[OpenMidRight][LoadFace][FID_Franz]務めを果たせず……[NL]申し訳ありません……[A][X]",
+    "SCN-M3-DEATH-NEIMI": "[OpenMidRight][LoadFace][FID_Neimi]コーマ……ごめんね……[NL]みんなを頼むよ……[A][X]",
+    "SCN-M3-DEATH-COLM": "[OpenMidRight][LoadFace][FID_Colm]今回ばかりは逃げ切れ[NL]なかったか……ネイミー……[A][X]",
+    "SCN-M3-DEATH-GERIK": "[OpenMidRight][LoadFace][FID_Gerik]ちっ……最後まで仕事を[NL]やり切れなかったか……[A][X]",
+    "SCN-M3-DEATH-TETHYS": "[OpenMidRight][LoadFace][FID_Tethys]私の踊りはここまでね……[NL]みんな、止まらないで……[A][X]",
+    "SCN-M3-DEATH-MARISA": "[OpenMidRight][LoadFace][FID_Marisa]私の剣では……[NL]道を切り開けなかった……[A][X]",
+    "SCN-M4-DEATH-ARTUR": "[OpenMidRight][LoadFace][FID_Artur]払い切れぬ闇は……[NL]光に託します……[A][X]",
+    "SCN-M4-DEATH-SALEH": "[OpenMidRight][LoadFace][FID_Saleh]残響の始末は……[NL]後の者たちに託そう……[A][X]",
+    "SCN-M4-DEATH-EWAN": "[OpenMidRight][LoadFace][FID_Ewan]師匠……ごめん……[NL]まだ学びたかったのに……[A][X]",
+    "SCN-M5-DEATH-TANA": "[OpenMidRight][LoadFace][FID_Tana]フレリアの援軍が……[NL]ここで途絶えるなんて……[A][X]",
+    "SCN-M5-DEATH-LARACHEL": "[OpenMidRight][LoadFace][FID_LArachel]わたくしがここで退く[NL]とは……後は頼みましたわ！[A][X]",
+    "SCN-M5-DEATH-DOZLA": "[OpenMidRight][LoadFace][FID_Dozla]ぐはっ……ラーチェル様……[NL]どうかご無事で……[A][X]",
+    "SCN-CH03-DEATH-KAHN": "[OpenMidLeft][LoadFace][FID_GradoKahn]ぐっ……道を見出せぬまま、[NL]ここで散るか……[A][X]",
+    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]ぐっ……隊の者たちを……[NL]連れて帰れなかったか……[A][X]"
   }
 }

@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1020)
-        self.assertEqual(info["segment_count"], 1019)
+        self.assertEqual(info["target_count"], 1035)
+        self.assertEqual(info["segment_count"], 1034)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1020
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1035
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1020
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1035
             )
-            self.assertEqual(len(ret_entries), 1020)
+            self.assertEqual(len(ret_entries), 1035)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x03FC", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x040B", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1020)
+            self.assertEqual(len(parsed_msgs), 1035)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -748,11 +748,11 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
     def test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides(self):
-        """TC-GRADO-BATTLE-FACE-001: all 95 battle/defeat segments enforce <=1 loaded face and banim sides (#640)."""
+        """TC-GRADO-BATTLE-FACE-001: all 110 battle/defeat segments enforce <=1 loaded face and banim sides (#640)."""
         GradoNarrativeError = self.adapter.GradoNarrativeError
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
         battle_macros = info["battle_talk_macros"]
-        self.assertEqual(len(battle_macros), 95)
+        self.assertEqual(len(battle_macros), 110)
         cats = info["catalogs"]
 
         # Verify CH-00 boss battle & defeat quotes place Boss on OpenMidLeft, clear face, then Amelia on OpenMidRight.
@@ -933,6 +933,124 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 ):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+    def test_tc_grado_defeat_quotes_001_all_playable_and_named_officers_covered(self):
+        """TC-GRADO-DEFEAT-QUOTES-001 (#687): all 26 playable allies and all named portrait-bearing
+        bosses/officers have non-duplicate gDefeatTalkList entries with valid banim combatant sides."""
+        GradoNarrativeError = self.adapter.GradoNarrativeError
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        cats = info["catalogs"]
+
+        bq_src = (ROOT / "examples/restoration-of-grado/providers/data_battlequotes.c").read_text(encoding="utf-8")
+        defeat_section = bq_src.split("gDefeatTalkList[]", 1)[1]
+        parsed_entries: list[tuple[str, str, str, str]] = []
+        seen_pid_chapter: set[tuple[str, str]] = set()
+        for entry_m in re.finditer(r"\{([^{}]+)\}", defeat_section):
+            body = entry_m.group(1)
+            pid_m = re.search(r"\.pid\s*=\s*(GRADO_CHAR_[A-Z0-9_]+)", body)
+            if not pid_m:
+                continue
+            ch_m = re.search(r"\.chapter\s*=\s*([^,\s}]+)", body)
+            msg_m = re.search(r"\.msg\s*=\s*([^,\s}]+)", body)
+            ev_m = re.search(r"\.event\s*=\s*([^,\s}]+)", body)
+            pid = pid_m.group(1)
+            ch = ch_m.group(1) if ch_m else ""
+            msg = msg_m.group(1) if msg_m else "0"
+            ev = ev_m.group(1) if ev_m else ""
+            self.assertNotIn(
+                (pid, ch),
+                seen_pid_chapter,
+                f"duplicate dead DefeatTalkEnt for ({pid}, {ch})",
+            )
+            seen_pid_chapter.add((pid, ch))
+            self.assertTrue(msg != "0" or bool(ev), f"empty DefeatTalkEnt for ({pid}, {ch})")
+            parsed_entries.append((pid, ch, msg, ev))
+
+        wildcard_pids = {pid for pid, ch, _msg, _ev in parsed_entries if ch == "0xFF"}
+        all_defeat_pids = {pid for pid, _ch, _msg, _ev in parsed_entries}
+
+        # Every one of the 26 playable characters MUST have a wildcard 0xFF entry (covers CH-07 and all 22 chapters).
+        playable_26 = {
+            "GRADO_CHAR_AMELIA", "GRADO_CHAR_DUESSEL", "GRADO_CHAR_NATASHA",
+            "GRADO_CHAR_KNOLL", "GRADO_CHAR_CORMAG",
+            "GRADO_CHAR_ODO", "GRADO_CHAR_PERRIN", "GRADO_CHAR_REVA",
+            "GRADO_CHAR_REIN", "GRADO_CHAR_ELNA", "GRADO_CHAR_FALK",
+            "GRADO_CHAR_VERA", "GRADO_CHAR_HALRIC",
+            "GRADO_CHAR_VANESSA", "GRADO_CHAR_FRANZ", "GRADO_CHAR_NEIMI",
+            "GRADO_CHAR_COLM", "GRADO_CHAR_GERIK", "GRADO_CHAR_TETHYS",
+            "GRADO_CHAR_MARISA", "GRADO_CHAR_ARTUR", "GRADO_CHAR_SALEH",
+            "GRADO_CHAR_EWAN", "GRADO_CHAR_TANA", "GRADO_CHAR_LARACHEL",
+            "GRADO_CHAR_DOZLA",
+        }
+        self.assertEqual(playable_26 - wildcard_pids, set())
+
+        # Every character with CA_BOSS and a real talking portrait (img != '0') MUST be in gDefeatTalkList.
+        roster_src = (ROOT / "examples/restoration-of-grado/include/grado_roster.h").read_text(encoding="utf-8")
+        enum_m = re.search(r"enum GradoCharacterId\s*\{(.*?)\};", roster_src, re.S)
+        assert enum_m is not None
+        roster_map = dict(re.findall(r"(GRADO_CHAR_[A-Z0-9_]+)\s*=\s*([^,\s]+)", enum_m.group(1)))
+        chars_doc = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))
+        by_char = {r["character"]: r for r in chars_doc["characters"] if "character" in r}
+        by_cid = {r["characterId"]: r for r in chars_doc["characters"] if "characterId" in r}
+        preg = json.loads((ROOT / "assets/portrait_registry.json").read_text(encoding="utf-8"))
+        prows = {r["id"]: r for r in (preg.get("entries") or preg.get("portraits"))}
+
+        portrait_bosses: set[str] = set()
+        for gname, val in roster_map.items():
+            row = by_char.get(val) if val.startswith("CHARACTER_") else by_cid.get(int(val, 16))
+            if not row or "CA_BOSS" not in row.get("attributes", []):
+                continue
+            pid_num = row.get("portrait", 0)
+            pinfo = prows.get(pid_num, {})
+            if pid_num != 0 and pinfo.get("img") not in (None, "0", 0):
+                portrait_bosses.add(gname)
+        self.assertIn("GRADO_CHAR_NPC_CH03_KAHN", portrait_bosses)
+        self.assertIn("GRADO_CHAR_NPC_CH07_ORAN", portrait_bosses)
+        self.assertEqual(portrait_bosses - all_defeat_pids, set())
+
+        # Verify all 13 returning allies open on OpenMidRight and Kahn/Oran open on OpenMidLeft in en/ja/zh-Hans.
+        returning_ally_segs = (
+            "SCN-M3-DEATH-VANESSA", "SCN-M3-DEATH-FRANZ", "SCN-M3-DEATH-NEIMI", "SCN-M3-DEATH-COLM",
+            "SCN-M3-DEATH-GERIK", "SCN-M3-DEATH-TETHYS", "SCN-M3-DEATH-MARISA",
+            "SCN-M4-DEATH-ARTUR", "SCN-M4-DEATH-SALEH", "SCN-M4-DEATH-EWAN",
+            "SCN-M5-DEATH-TANA", "SCN-M5-DEATH-LARACHEL", "SCN-M5-DEATH-DOZLA",
+        )
+        enemy_officer_segs = ("SCN-CH03-DEATH-KAHN", "SCN-CH07-DEATH-ORAN")
+        for loc in ("en", "ja", "zh-Hans"):
+            for seg_id in returning_ally_segs:
+                self.assertTrue(cats[loc][seg_id].startswith("[OpenMidRight][LoadFace]"), (loc, seg_id))
+            for seg_id in enemy_officer_segs:
+                self.assertTrue(cats[loc][seg_id].startswith("[OpenMidLeft][LoadFace]"), (loc, seg_id))
+
+        # Negative controls: reversing banim side on a returning ally (Neimi/Vanessa) or enemy officer (Oran)
+        # fails adapter.py validate closed.
+        with tempfile.TemporaryDirectory(prefix="grado-defeat-quotes-neg-") as tmp:
+            root_tmp = Path(tmp)
+            for seg_id, wrong_side, expect_msg in (
+                (
+                    "SCN-M3-DEATH-NEIMI",
+                    "[OpenMidLeft][LoadFace][FID_Neimi]Colm...[A][X]",
+                    r"must use slot 4 \(\[OpenMidRight\]\) to match banim combatant side",
+                ),
+                (
+                    "SCN-M3-DEATH-VANESSA",
+                    "[OpenMidLeft][LoadFace][FID_Vanessa]Frelia...[A][X]",
+                    r"must use slot 4 \(\[OpenMidRight\]\) to match banim combatant side",
+                ),
+                (
+                    "SCN-CH07-DEATH-ORAN",
+                    "[OpenMidRight][LoadFace][FID_GradoOran]My squadron...[A][X]",
+                    r"must use slot 1 \(\[OpenMidLeft\]\) to match banim combatant side",
+                ),
+            ):
+                d = _copy_text_dir(root_tmp / f"wrong_side_{seg_id}")
+                for loc in ("en", "ja", "zh-Hans"):
+                    p = d / f"catalog.{loc}.json"
+                    cat = json.loads(p.read_text(encoding="utf-8"))
+                    cat["strings"][seg_id] = wrong_side
+                    p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(GradoNarrativeError, expect_msg, msg=seg_id):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -977,9 +1095,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1020)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 353)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 353)
+            self.assertEqual(en_report["target_count"], 1035)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 368)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 368)
             self.assertEqual(en_report["reference_admission"]["direct_call_count"], 470)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 49)
             goal_target_ids = {
@@ -1043,10 +1161,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1020)
+            self.assertEqual(build.target_count, 1035)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1020)
+                self.assertEqual(len(bundle.entries), 1035)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1062,7 +1180,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1020)
+            self.assertEqual(rep_json["target_count"], 1035)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently

@@ -19370,6 +19370,291 @@
         "rationale": "Typed Restoration of Grado narrative segment UI-DESC-ENEMY-MERCENARY.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1151",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-VANESSA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_VANESSA",
+        "source_key": "SCN-M3-DEATH-VANESSA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-VANESSA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1152",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-FRANZ"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_FRANZ",
+        "source_key": "SCN-M3-DEATH-FRANZ",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-FRANZ.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1153",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-NEIMI"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_NEIMI",
+        "source_key": "SCN-M3-DEATH-NEIMI",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-NEIMI.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1154",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-COLM"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_COLM",
+        "source_key": "SCN-M3-DEATH-COLM",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-COLM.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1155",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-GERIK"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH08_SCRIPT.md#SCN-CH08-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_GERIK",
+        "source_key": "SCN-M3-DEATH-GERIK",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-GERIK.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1156",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-TETHYS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH08_SCRIPT.md#SCN-CH08-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_TETHYS",
+        "source_key": "SCN-M3-DEATH-TETHYS",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-TETHYS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1157",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M3-DEATH-MARISA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH08_SCRIPT.md#SCN-CH08-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M3_DEATH_MARISA",
+        "source_key": "SCN-M3-DEATH-MARISA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-MARISA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1158",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M4-DEATH-ARTUR"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH09_SCRIPT.md#SCN-CH09-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M4_DEATH_ARTUR",
+        "source_key": "SCN-M4-DEATH-ARTUR",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M4-DEATH-ARTUR.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1159",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M4-DEATH-SALEH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH12_SCRIPT.md#SCN-CH12-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M4_DEATH_SALEH",
+        "source_key": "SCN-M4-DEATH-SALEH",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M4-DEATH-SALEH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x115A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M4-DEATH-EWAN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH12_SCRIPT.md#SCN-CH12-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M4_DEATH_EWAN",
+        "source_key": "SCN-M4-DEATH-EWAN",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M4-DEATH-EWAN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x115B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M5-DEATH-TANA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH13_SCRIPT.md#SCN-CH13-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M5_DEATH_TANA",
+        "source_key": "SCN-M5-DEATH-TANA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M5-DEATH-TANA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x115C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M5-DEATH-LARACHEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH15_SCRIPT.md#SCN-CH15-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M5_DEATH_LARACHEL",
+        "source_key": "SCN-M5-DEATH-LARACHEL",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M5-DEATH-LARACHEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x115D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-M5-DEATH-DOZLA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH15_SCRIPT.md#SCN-CH15-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_M5_DEATH_DOZLA",
+        "source_key": "SCN-M5-DEATH-DOZLA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-M5-DEATH-DOZLA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x115E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH03-DEATH-KAHN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-FACTION-SWITCH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH03_DEATH_KAHN",
+        "source_key": "SCN-CH03-DEATH-KAHN",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH03-DEATH-KAHN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x115F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH07-DEATH-ORAN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH07_SCRIPT.md#SCN-CH07-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH07_DEATH_ORAN",
+        "source_key": "SCN-CH07-DEATH-ORAN",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH07-DEATH-ORAN.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

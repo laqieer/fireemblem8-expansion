@@ -150,7 +150,8 @@
         "TC-GRADO-BATTLE-FACE-001",
         "TC-GRADO-REWARD-UX-001",
         "TC-GRADO-PORTRAIT-FOCUS-001",
-        "TC-TALK-BUBBLE-BOUNDS-001"
+        "TC-TALK-BUBBLE-BOUNDS-001",
+        "TC-GRADO-DEFEAT-QUOTES-001"
       ]
     },
     {
@@ -8335,10 +8336,10 @@
         "Modern host-native src/scene.c + src/face.c consumer build (-DMODERN=1, with -DFE8_ARCHIVAL_BUILD=1 and map-mode negative controls)",
         "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
       ],
-      "purpose": "Prevent duplicated portraits and cross-speaker FaceMouth_Loop DMA overwrites in single-VRAM-slot FightEvent battle/defeat conversations across both the core framework engine and all 95 Restoration of Grado battle/defeat segments.",
+      "purpose": "Prevent duplicated portraits and cross-speaker FaceMouth_Loop DMA overwrites in single-VRAM-slot FightEvent battle/defeat conversations across both the core framework engine and all 110 Restoration of Grado battle/defeat segments.",
       "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
       "actions": "Run test_banim_talk_single_face_eviction_and_reload, adapter.py validate, adapter.py check-release, test_battle_and_defeat_quotes_enforce_single_fight_event_face_slot_and_combatant_sides, build the primary 32 MiB Grado release ROM, and run GradoNarrativeLiveBattleFaceTests in headless libmGBA.",
-      "expected_result": "src/scene.c evicts prior banim talk faces before loading and reloads evicted speaker IDs when switching back without [LoadFace], with zero EWRAM/IWRAM/overlay size growth; all 95 Grado battle/defeat segments enforce <=1 active face and banim combatant sides (OpenMidLeft for EKR_POS_L enemies, OpenMidRight for EKR_POS_R allies); and live headless libmGBA CH-00 zh-Hans boss battle and defeat conversations render FID_ONeill alone at x=32 then FID_Amelia alone at x=208 with 24/24 talking frames matching FID_Amelia.imgMouth and 0 frames contaminated by FID_ONeill.imgMouth.",
+      "expected_result": "src/scene.c evicts prior banim talk faces before loading and reloads evicted speaker IDs when switching back without [LoadFace], with zero EWRAM/IWRAM/overlay size growth; all 110 Grado battle/defeat segments enforce <=1 active face and banim combatant sides (OpenMidLeft for EKR_POS_L enemies, OpenMidRight for EKR_POS_R allies); and live headless libmGBA CH-00 zh-Hans boss battle and defeat conversations render FID_ONeill alone at x=32 then FID_Amelia alone at x=208 with 24/24 talking frames matching FID_Amelia.imgMouth and 0 frames contaminated by FID_ONeill.imgMouth.",
       "negative_control": "Map-mode (IsBattleDeamonActive() == 0) preserves concurrent multi-portrait loading in distinct gDefaultFaceConfig slots; -DFE8_ARCHIVAL_BUILD=1 reproduces pre-fix dual-FaceProc occupancy and boss-mouth DMA overwrite; and omitting [ClearFace], pre-loading two portraits, or reversing combatant sides in any Grado battle/defeat segment fails adapter.py validate.",
       "interactions": "Guarded under #ifndef FE8_ARCHIVAL_BUILD using gProcScr_Talk's existing struct Proc body (0 RAM bytes added) and project-scoped Grado catalogs with zero new CJK glyphs and no compile-time flag.",
       "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
@@ -8664,6 +8665,43 @@
         {
           "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
           "evidence": "examples/restoration-of-grado/wiki/data_loader.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-DEFEAT-QUOTES-001",
+      "title": "Ensure all 26 playable Restoration of Grado allies and named portrait-bearing enemy officers have valid defeat quotes",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/687"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-defeat-quotes-001-ensure-all-26-playable-restoration-of-grado-allies-and-named-portrait-bearing-enemy-officers-have-valid-defeat-quotes",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Verify every playable character (including all 13 returning FE8 allies such as Neimi and Vanessa in CH-07) and every named portrait-bearing enemy officer (Kahn in CH-03, Oran in CH-07) dispatches a valid trilingual single-portrait <=144px defeat quote on the matching banim combatant side.",
+      "prerequisites": "Clean repository checkout with Python 3 and a host C compiler (cc/gcc); no external ROM or save fixture is required.",
+      "actions": "Run adapter.py validate, adapter.py check-release, test_tc_grado_defeat_quotes_001_all_playable_and_named_officers_covered, verify_m10_slice.py check-native, and test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions.",
+      "expected_result": "All 26 playable characters hold unique wildcard chapter=0xFF entries in gDefeatTalkList, pass CheckBattleDefeatTalk(pid)==1 across all 22 chapters (572 checks) with Huffman-decodable OpenMidRight quotes and Game Over restricted strictly to GRADO_CHAR_AMELIA; Kahn (CH-03) and Oran (CH-07) dispatch OpenMidLeft quotes with flag==0 in their own chapters and return 0 elsewhere.",
+      "negative_control": "Pre-fix gDefeatTalkList omitted all 13 returning FE8 allies plus Kahn and Oran so CheckBattleDefeatTalk returned 0 for Neimi and Vanessa in CH-07; reversing banim sides on Neimi/Vanessa or Oran fails adapter.py validate closed, and unlisted PID 0xFE returns 0 with zero dispatched quotes.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ with zero new CJK glyphs, no compile-time flag, no dependencies or conflicts, and untouched vanilla src/data_battlequotes.c.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format, EWRAM/IWRAM, or archival-lane change.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "The five CH-17 fallen-general phantoms use portraitless class cards (img=0, imgCard!=0) because their vanilla portrait slots were reassigned to Grado originals, so they remain excluded from [LoadFace] defeat dialogue matching vanilla portraitless monster bosses.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_defeat_quotes_001_all_playable_and_named_officers_covered -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
         }
       ]
     },
