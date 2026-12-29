@@ -60,13 +60,13 @@ static const struct UnitDefinition sGradoCh05xFallbackPlayer[] = {
 static const struct UnitDefinition sGradoCh05xEnemies[] = {
     {
         .charIndex = GRADO_CHAR_CH05X_PHANTOM,
-        .classIndex = CLASS_SHAMAN,
+        .classIndex = CLASS_MOGALL,
         .allegiance = FACTION_ID_RED,
         .level = 7,
         .autolevel = TRUE,
         .xPosition = 5,
         .yPosition = 4,
-        .items = { ITEM_DARK_FLUX },
+        .items = { ITEM_MONSTER_EVILEYE },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
     {

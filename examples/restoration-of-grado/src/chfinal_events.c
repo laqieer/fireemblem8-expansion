@@ -69,7 +69,7 @@ static const struct UnitDefinition sGradoChFinalDataNode[] = {
     { 0 },
 };
 static const struct UnitDefinition sGradoChFinalMartyrWave[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_PALADIN, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 15, .yPosition = 5, .items = { ITEM_LANCE_SPEAR },       .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_DEATHGOYLE, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 15, .yPosition = 5, .items = { ITEM_LANCE_SPEAR },       .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { 0 },
 };
 

@@ -1521,6 +1521,89 @@ behavior in host C and Python map/event audits; optional live target-ROM /
 manual verification step.
 
 
+## TC-GRADO-CHAR-CLASS-SPECIES-001: Verify monster/human character-class and faction minimug consistency across all 22 Restoration of Grado chapters
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #683](https://github.com/laqieer/fireemblem8-expansion/issues/683)
+  (reported in Discussion #559 comment `#20864508`).
+- **Supported configuration or artifact:** Restoration of Grado playable release
+  and debug profiles (`FE8_PROJECT=restoration-of-grado`,
+  `FE8_PROJECT_PROFILE=primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`;
+  standard & EZ-FLASH OMEGA); negative controls `FE8_PROJECT=default` and
+  `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler (`gcc`/`cc`), and modern `arm-none-eabi` toolchain.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_char_class_species_001_monster_and_human_consistency -v`.
+2. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival -v`.
+3. Run `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native`,
+   `python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-native`,
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Optionally inspect `CH-05X` (`saves/ch05x_unsent_letters.sav`) and
+   `CH-FINAL` live on the rebuilt `primary` ROM.
+
+### Expected result
+
+Every generic monster character slot (`nameTextId == 0x0255` / `descTextId == 0x02B1`:
+`0x8B`, `0x90`, `0x92`, `0x9E`, `0xA1`, `0xA8`, `0xAB`, `0xAD`) carries a monster
+`defaultClass`, uses `miniPortrait == 4` (vanilla FE8 monster eye vortex), and
+spawns exclusively with monster classes across all 22 chapters — specifically,
+`CH-05X` `sGradoCh05xEnemies[0]` (`GRADO_CHAR_CH05X_PHANTOM` at `(5, 4)`) spawns
+as `CLASS_MOGALL` with `ITEM_MONSTER_EVILEYE` (using authentic FE8 `CLASS_MOGALL`
+class base/growth stats while keeping the 1–2 range magic tactical role instead of
+human `CLASS_SHAMAN`), and `CH-FINAL` `sGradoChFinalMartyrWave[0]`
+(`GRADO_CHAR_CHFINAL_ECHO_FOE` at `(15, 5)`) spawns as `CLASS_DEATHGOYLE` with
+`ITEM_LANCE_SPEAR` (using authentic FE8 `CLASS_DEATHGOYLE` class base/growth stats
+instead of human `CLASS_PALADIN`).
+Every human character carries a human `defaultClass`, spawns exclusively with
+human classes, never equips `ITYPE_MONSTER` weapons, and all 9 generic human
+Grado enemy soldier/remnant slots (`0x89`, `0x8A`, `0x8E`, `0x94`, `0x95`,
+`0x9F`, `0xA2`, `0xA6`, `0xAA`) use `miniPortrait == 3` (enemy soldier helmet)
+rather than `miniPortrait == 4` (monster eye). `build_grado_characters.py`
+regenerates `examples/restoration-of-grado/data/characters.json` identically.
+
+### Negative control
+
+Pre-fix `master @ f410312d7` spawned `GRADO_CHAR_CH05X_PHANTOM` as human
+`CLASS_SHAMAN` in `CH-05X` and `GRADO_CHAR_CHFINAL_ECHO_FOE` as human
+`CLASS_PALADIN` in `CH-FINAL`, assigned `miniPortrait == 4` to 9 human enemy
+soldier slots, and assigned `miniPortrait == 1` (dragon head) to 6 non-dragon
+monster slots. Mutating `CH-05X` back to `CLASS_SHAMAN`, `CH-FINAL` back to
+`CLASS_PALADIN`, a human enemy to `CLASS_REVENANT`, a human soldier to
+`miniPortrait == 4`, or a non-dragon monster to `miniPortrait == 1` fails
+`test_grado_maps_overhaul.py`. `FE8_PROJECT=default` and
+`FE8_PROJECT_PROFILE=reference` retain stock `src/data/characters.json`
+untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`src/ch05x_events.c`,
+`src/chfinal_events.c`, `data/build_grado_characters.py`, `data/characters.json`).
+Dependencies: `none`. Conflicts: `none`. Zero EWRAM/IWRAM/ROM-size delta, zero
+save-format or compatibility-epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`),
+and zero archival-lane impact.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_char_class_species_001_monster_and_human_consistency -v`
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival -v`
+- `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native`
+- `python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-native`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary compile scratch directories are removed automatically on test exit.
+Automated CI checks deterministically verify all 22 chapters' monster/human
+character-class, weapon-species, minimug, and tactical feasibility invariants
+in Python and host C; optional live target-ROM inspection on `CH-05X` and
+`CH-FINAL` is a separate post-build / manual check.
+
+
 
 
 
