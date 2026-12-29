@@ -2404,3 +2404,65 @@ The unittest cleans its transient build directory automatically. Host checks
 prove real `src/bmcontainer.c` and `src/convoymenu.c` state transitions; live
 ROM verification confirms full-hand item pickup on Restoration of Grado CH-01.
 
+
+## TC-MODERN-VILLAGE-CLOSE-001: Verify visited villages close via MapChange under modern GCC -O2
+
+- **Feature / originating issue:** `modern-framework-build` /
+  [issue #685](https://github.com/laqieer/fireemblem8-expansion/issues/685)
+  (reported in Discussion #559 comment `#20865772`).
+- **Supported configuration or artifact:** All modern `arm-none-eabi-gcc -O2`
+  builds (`FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado`,
+  `MODERN_CONFIG=release` and `debug`, standard & EZ-FLASH OMEGA); archival
+  `agbcc` lane (`#ifndef MODERN`) preserved unchanged.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler (`gcc`/`cc`), and modern `arm-none-eabi-gcc`.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest tools.gba-playtest.tests.test_village_visit_closure -v`.
+2. Run `python3 scripts/check_docs.py --check --check-examples`.
+3. Optionally verify village gate closure on `CH-06` (`(5, 2)` and `(13, 10)`)
+   on a freshly built modern ROM.
+
+### Expected result
+
+Compiled with `-O2 -DMODERN=1`, `src/eventinfo.c:EvCheck06_VILL()` explicitly
+returns `1` (setting `info->givenMoney = 3`) on coordinate match and `0` on
+mismatch with zero ARM `-Wreturn-type` warnings. `SearchAvailableEvent()` stops
+at the matching `VILL(...)` entry without falling through into the trailing
+`LOCA(..., y - 1, TILE_COMMAND_20)` whose `EvCheck05_LOCA()` resets
+`givenMoney = 0`, so `StartAvailableTileEvent()` invokes both
+`StartEventFromInfo()` and `CallTileChangeEvent(GetMapChangeIdAt(x, y))` for
+every visited village (`CH-05`, `CH-06`, `CH-08`, `CH-09`, `CH-13`, `CH-14`,
+`CH-17`, `CH-18`, and vanilla FE8 chapters). Pillage (`TILE_COMMAND_20` at
+`(x, y - 1)`) triggers the ruins `MapChange`, while `House(...)` (`LOCA`)
+continues leaving `givenMoney == 0` and does not trigger `CallTileChangeEvent`.
+
+### Negative control
+
+Reverting `EvCheck06_VILL` to the pre-fix missing-return body causes the `-O2`
+host regression test to fail closed (`EvCheck06_VILL(&info) == 1` fails), and
+re-visiting an already-flagged village triggers `0` events and `0` tile changes.
+Archival `#ifndef MODERN` code remains byte-identical.
+
+### Interactions and save compatibility
+
+Fixes undefined behavior in `src/eventinfo.c:EvCheck06_VILL` under `#ifdef MODERN`.
+Dependencies: `none`. Conflicts: `none`. Zero RAM, save-format/epoch, config-
+identity, or archival-lane impact.
+
+### Automation
+
+- `python3 -B -m unittest tools.gba-playtest.tests.test_village_visit_closure -v`
+  — `tools/gba-playtest/tests/c/village_visit_closure_host_test.c`.
+
+### Cleanup and limitations
+
+Temporary compile directories are deleted automatically on test exit. Automated
+CI checks deterministically verify `EvCheck06_VILL`, `SearchAvailableEvent`,
+`StartAvailableTileEvent`, and ARM `-Wreturn-type` cleanliness in host C and
+`arm-none-eabi-gcc`; optional live target-ROM inspection on `CH-06` is a
+separate post-build / manual check.
+
+
