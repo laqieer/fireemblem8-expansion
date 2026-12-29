@@ -1514,9 +1514,11 @@ archival-lane impact.
 ### Cleanup and limitations
 
 Temporary build and compilation scratch directories are removed automatically on
-test exit. Every chapter's compiled `ROMChapterData.destPosX/Y` and
-`PutChapterMarkedTileIconOam()` OAM behavior is verified deterministically in
-host C, Python map/event audits, and live headless `libmGBA`.
+test exit. Automated CI checks deterministically verify all 22 chapters'
+compiled `ROMChapterData.destPosX/Y` and `PutChapterMarkedTileIconOam()` OAM
+behavior in host C and Python map/event audits; optional live target-ROM /
+`libmGBA` map inspection on `CH-05X` and `CH-15` is a separate post-build /
+manual verification step.
 
 
 
