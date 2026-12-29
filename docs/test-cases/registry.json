@@ -8625,6 +8625,51 @@
           "evidence": "scripts/assets/tests/test_grado_banim_palettes.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-CHAR-CLASS-SPECIES-001",
+      "title": "Verify monster/human character-class and faction minimug consistency across all 22 Restoration of Grado chapters",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/683"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-char-class-species-001-verify-monsterhuman-character-class-and-faction-minimug-consistency-across-all-22-restoration-of-grado-chapters",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove monster character slots only spawn with monster classes and monster minimugs (4), while human character slots only spawn with human classes, non-monster weapons, and non-monster minimugs across all 22 Restoration of Grado chapters.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler (gcc/cc), and modern arm-none-eabi toolchain.",
+      "actions": "Run test_grado_maps_overhaul species & feasibility tests, M3 and M6 native C verifiers, and wiki generate_wiki.py --validate; optionally inspect CH-05X and CH-FINAL live on the rebuilt primary ROM.",
+      "expected_result": "All 8 generic monster character slots use monster defaultClass, miniPortrait == 4, and spawn exclusively with monster classes (CH-05X GRADO_CHAR_CH05X_PHANTOM uses CLASS_MOGALL/ITEM_MONSTER_EVILEYE instead of CLASS_SHAMAN; CH-FINAL GRADO_CHAR_CHFINAL_ECHO_FOE uses CLASS_DEATHGOYLE/ITEM_LANCE_SPEAR instead of CLASS_PALADIN); all human characters use human classes and non-monster minimugs (9 generic human soldier slots fixed from 4 to 3); build_grado_characters.py matches characters.json.",
+      "negative_control": "Pre-fix master @ f410312d7 spawned CH-05X phantom as CLASS_SHAMAN, CH-FINAL echo foe as CLASS_PALADIN, gave 9 human enemy slots miniPortrait=4, and gave 6 monster slots miniPortrait=1. Mutating any of those fails test_grado_maps_overhaul.py. FE8_PROJECT=default and reference keep stock src/data/characters.json untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; dependencies: none; conflicts: none; zero ROM/RAM/archival delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary compile scratch directories are removed automatically on test exit.",
+      "limitations": "Automated CI checks deterministically verify all 22 chapters' monster/human character-class, weapon-species, minimug, and feasibility invariants in Python and host C; optional live target-ROM inspection on CH-05X and CH-FINAL is a separate post-build / manual check.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_char_class_species_001_monster_and_human_consistency -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m6/test_m6_endgame.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        }
+      ]
     }
   ]
 }
