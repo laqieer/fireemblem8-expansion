@@ -1165,7 +1165,7 @@ separate from deterministic behavioral verification.
    python3 -B -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_banim_talk_single_face_eviction_and_reload -v
    ```
 
-2. Validate Restoration of Grado bindings, release provider sync, and all 95
+2. Validate Restoration of Grado bindings, release provider sync, and all 110
    battle/defeat single-slot and combatant-side rules across `en`, `ja`, and
    `zh-Hans`:
 
@@ -1194,7 +1194,7 @@ tile `0x40` and OBJ palette `3`), `src/scene.c` never keeps more than one
 `TEXTSHOW2`, `EnsureActiveBanimTalkFace` reloads evicted speakers before both
 printable text and `0x80` eye/blink/move controls, and CJK `TalkInterpret`
 clamps runtime auto-wrap to `banim`'s `144px` (`18`-tile) inner speech-bubble
-`Win0` width. All 95 Restoration of Grado `gBattleTalkList` and
+`Win0` width. All 110 Restoration of Grado `gBattleTalkList` and
 `gDefeatTalkList` segments (including transitive `EventScr_*` sub-scripts)
 clear faces between speakers (`[ClearFace]`), fit within `144px` per line across
 `en`/`ja`/`zh-Hans`, and place enemy/boss combatants and ally-defeat responders
@@ -1575,3 +1575,101 @@ and save compatibility.
 The host unittest deletes its transient build directory automatically. Host
 assertions verify exact C box sizing, visible sprite width, label coordinates,
 and hand clearance across `BoxDialogue`, `CgText`, and `TalkChoice`.
+
+## TC-GRADO-DEFEAT-QUOTES-001: Ensure all 26 playable Restoration of Grado allies and named portrait-bearing enemy officers have valid defeat quotes
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#687](https://github.com/laqieer/fireemblem8-expansion/issues/687).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (plus `en-backup`, `ja-backup`, `zh-Hans-backup`;
+  release/debug; standard & EZ-FLASH OMEGA). Negative controls:
+  `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3 and a host C compiler (`cc`/`gcc`). No external ROM or saved state is
+  required for the host and compiled C checks.
+
+### Actions
+
+1. Validate Restoration of Grado narrative bindings, trilingual catalogs (`en`,
+   `ja`, `zh-Hans`), banim `144px` bubble bounds, CJK glyph coverage, and
+   release provider sync:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   ```
+
+2. Run the defeat-quote coverage and banim combatant-side regression test:
+
+   ```sh
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_defeat_quotes_001_all_playable_and_named_officers_covered -v
+   ```
+
+3. Run the compiled C M10 native campaign suite exercising production
+   `providers/data_battlequotes.c:gDefeatTalkList[]`, `CheckBattleDefeatTalk()`,
+   `DisplayDefeatTalkForPid()`, and Huffman message decoding across all 26
+   playable characters in all 22 chapters plus Kahn (CH-03) and Oran (CH-07):
+
+   ```sh
+   python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v
+   ```
+
+4. Optionally, in a Chapter 7 playthrough on the rebuilt `primary` ROM, let
+   Neimi or Vanessa fall in combat and confirm their trilingual death quote plays
+   on the right (`EKR_POS_R`) with `SONG_IN_SORROWS_SHROUD` and without
+   triggering Game Over.
+
+### Expected result
+
+All 26 playable Restoration of Grado characters (5 core + 8 original + all 13
+returning FE8 allies: Vanessa, Franz, Neimi, Colm, Gerik, Tethys, Marisa, Artur,
+Saleh, Ewan, Tana, L'Arachel, and Dozla) have non-duplicate wildcard
+`chapter = 0xFF` entries in `gDefeatTalkList[]`, return
+`CheckBattleDefeatTalk(pid) == 1` across all 22 chapters (572/572 checks,
+including Neimi and Vanessa in CH-07), and dispatch a Huffman-decodable
+trilingual single-portrait `<= 144px` defeat quote on `[OpenMidRight]`
+(`EKR_POS_R`); `EVFLAG_GAMEOVER` is set strictly for `GRADO_CHAR_AMELIA` only.
+Both named persuadable enemy officers with authored talk portraits (`Kahn` in
+CH-03 and `Oran` in CH-07) return `CheckBattleDefeatTalk == 1` in their own
+chapters, dispatch their `[OpenMidLeft]` (`EKR_POS_L`) defeat quote with
+`flag == 0`, and return `0` in unrelated chapters.
+
+### Negative control
+
+Pre-fix `gDefeatTalkList[]` omitted all 13 returning FE8 playable allies and
+both Kahn and Oran, causing `CheckBattleDefeatTalk(GRADO_CHAR_NEIMI)` and
+`CheckBattleDefeatTalk(GRADO_CHAR_VANESSA)` to return `0` in CH-07 (and every
+other chapter) and leaving `DisplayDefeatTalkForPid` silent. Reversing combatant
+sides on Neimi/Vanessa (`[OpenMidLeft]`) or Oran (`[OpenMidRight]`) fails
+`adapter.py validate` closed, and unlisted PID `0xFE` returns
+`CheckBattleDefeatTalk(0xFE) == 0` with zero dispatched quotes.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`text/`,
+`providers/data_battlequotes.c`, `src/grado_narrative_consumers.c`);
+dependencies: none; conflicts: none. Uses zero new CJK glyphs, introduces no
+compile-time flag, and preserves Grado save schema v1 at
+`EXPANSION_SAVE_COMPAT_EPOCH=256` with zero EWRAM/IWRAM or archival-lane delta.
+Vanilla `FE8_PROJECT=default` (`src/data_battlequotes.c`) is untouched.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_defeat_quotes_001_all_playable_and_named_officers_covered -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+  — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v`
+  — `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`.
+
+### Cleanup and limitations
+
+Temporary build and unittest scratch directories are removed automatically on
+test exit. The five CH-17 fallen-general phantoms (`GRADO_CHAR_PHANTOM_*`) use
+portraitless class cards (`img = 0`, `imgCard != 0`) because their vanilla
+portrait slots were reassigned to Grado originals and therefore remain excluded
+from `[LoadFace]` defeat dialogue (matching vanilla FE8 portraitless monster
+bosses).
+

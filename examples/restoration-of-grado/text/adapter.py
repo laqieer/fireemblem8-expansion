@@ -149,6 +149,8 @@ _BANIM_ENEMY_SPEAKER_IDS: frozenset[str] = frozenset((
     "CHAR-WEISS",
     "CHAR-RODERICH",
     "CHAR-LUND",
+    "NPC-CH03-KAHN",
+    "NPC-CH07-ORAN",
 ))
 # Extended controls that produce runtime rendered text via substitution.
 _SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
