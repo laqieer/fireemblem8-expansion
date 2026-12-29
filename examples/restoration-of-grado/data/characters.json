@@ -3583,7 +3583,7 @@
       "nameTextId": 590,
       "descTextId": 682,
       "defaultClass": "CLASS_MERCENARY",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3600,7 +3600,7 @@
       "nameTextId": 590,
       "descTextId": 682,
       "defaultClass": "CLASS_FIGHTER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3617,7 +3617,7 @@
       "nameTextId": 597,
       "descTextId": 689,
       "defaultClass": "CLASS_REVENANT",
-      "miniPortrait": 1,
+      "miniPortrait": 4,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3671,7 +3671,7 @@
       "nameTextId": 590,
       "descTextId": 682,
       "defaultClass": "CLASS_ARCHER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3705,7 +3705,7 @@
       "nameTextId": 597,
       "descTextId": 689,
       "defaultClass": "CLASS_REVENANT",
-      "miniPortrait": 1,
+      "miniPortrait": 4,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -3738,7 +3738,7 @@
       "characterId": 146,
       "nameTextId": 597,
       "defaultClass": "CLASS_BONEWALKER",
-      "miniPortrait": 1,
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3770,7 +3770,7 @@
       "characterId": 148,
       "nameTextId": 590,
       "defaultClass": "CLASS_WYVERN_RIDER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3786,7 +3786,7 @@
       "characterId": 149,
       "nameTextId": 589,
       "defaultClass": "CLASS_WYVERN_RIDER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3930,7 +3930,7 @@
       "characterId": 158,
       "nameTextId": 597,
       "defaultClass": "CLASS_BONEWALKER",
-      "miniPortrait": 1,
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3946,7 +3946,7 @@
       "characterId": 159,
       "nameTextId": 590,
       "defaultClass": "CLASS_WYVERN_RIDER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3979,7 +3979,7 @@
       "characterId": 161,
       "nameTextId": 597,
       "defaultClass": "CLASS_GARGOYLE",
-      "miniPortrait": 1,
+      "miniPortrait": 4,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3995,7 +3995,7 @@
       "characterId": 162,
       "nameTextId": 590,
       "defaultClass": "CLASS_CAVALIER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -4069,7 +4069,7 @@
       "characterId": 166,
       "nameTextId": 589,
       "defaultClass": "CLASS_FIGHTER",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -4103,7 +4103,7 @@
       "nameTextId": 597,
       "descTextId": 689,
       "defaultClass": "CLASS_CYCLOPS",
-      "miniPortrait": 1,
+      "miniPortrait": 4,
       "baseLevel": 1,
       "growth": {
         "hp": 60,
@@ -4137,7 +4137,7 @@
       "nameTextId": 589,
       "descTextId": 681,
       "defaultClass": "CLASS_PALADIN",
-      "miniPortrait": 4,
+      "miniPortrait": 3,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,
       "growth": {

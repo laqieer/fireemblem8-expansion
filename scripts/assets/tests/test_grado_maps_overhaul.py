@@ -3129,5 +3129,228 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("CH15" in e and "(0, 0)" in e for e in errs_ch15), errs_ch15)
 
 
+    def test_tc_grado_char_class_species_001_monster_and_human_consistency(self) -> None:
+        """TC-GRADO-CHAR-CLASS-SPECIES-001 (#683): verify monster characters strictly use
+        monster classes & monster minimugs, human characters strictly use human classes &
+        non-monster minimugs, and weapon species match across all 22 Grado chapters."""
+        itemuse_text = (ROOT / "src/data_itemuse.c").read_text(encoding="utf-8")
+        mm = re.search(
+            r"CONST_DATA\s+u8\s+ItemEffectiveness_Monsters\s*\[\s*\]\s*=\s*\{([^}]+)\}",
+            itemuse_text,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(mm, "ItemEffectiveness_Monsters not found in src/data_itemuse.c")
+        assert mm is not None
+        monster_classes = {
+            tok for tok in re.findall(r"\bCLASS_[A-Z0-9_]+\b", mm.group(1)) if tok != "CLASS_NONE"
+        } | {"CLASS_GORGONEGG2"}
+        self.assertTrue({"CLASS_CYCLOPS_2", "CLASS_ELDER_BAEL_2", "CLASS_MANAKETE_2"} <= monster_classes)
+        monster_mini_portraits = {1, 4, 7}  # 1=dragon head, 4=red monster eye, 7=blue phantom eye
+        red_human_soldier_slots = {0x89, 0x8A, 0x8E, 0x94, 0x95, 0x9F, 0xA2, 0xA6, 0xAA}
+        # Named CH-17 fallen-general phantoms intentionally pair human general classes/class-cards with miniPortrait=4.
+        named_phantom_human_bosses = {
+            "GRADO_CHAR_PHANTOM_VALTER",
+            "GRADO_CHAR_PHANTOM_SELENA",
+            "GRADO_CHAR_PHANTOM_CAELLACH",
+            "GRADO_CHAR_PHANTOM_RIEV",
+            "GRADO_CHAR_PHANTOM_GLEN",
+        }
+
+        char_ids = resolve_char_ids()
+        chars_doc = json.loads(CHARACTERS_JSON.read_text(encoding="utf-8"))
+        char_by_num: dict[int, dict] = {}
+        for row in chars_doc["characters"]:
+            if "characterId" in row:
+                char_by_num[int(row["characterId"])] = row
+            elif row.get("character") in char_ids:
+                char_by_num[char_ids[row["character"]]] = row
+
+        items_doc = json.loads((ROOT / "src/data/items.json").read_text(encoding="utf-8"))
+        item_by_id = {it["item"]: it for it in items_doc["items"]}
+
+        roster_text = (GRADO / "include/grado_roster.h").read_text(encoding="utf-8")
+        grado_to_num: dict[str, int] = {}
+        for rm in re.finditer(r"\b(GRADO_CHAR_\w+)\s*=\s*(CHARACTER_\w+|0x[0-9A-Fa-f]+|\d+)", roster_text):
+            val = rm.group(2)
+            grado_to_num[rm.group(1)] = char_ids[val] if val.startswith("CHARACTER_") else int(val, 0)
+
+        def _audit_species(
+            chapter_units: dict[str, list[tuple[str, list[dict]]]],
+            chars_map: dict[int, dict],
+        ) -> list[str]:
+            errors: list[str] = []
+            for ch_key, arrays in sorted(chapter_units.items()):
+                for arr_name, units in arrays:
+                    for idx, u in enumerate(units):
+                        ch_sym = u["char"]
+                        cl_sym = u["class"]
+                        num = grado_to_num.get(ch_sym)
+                        if num is None or num not in chars_map:
+                            errors.append(f"{ch_key}:{arr_name}[{idx}]: unresolved char {ch_sym}")
+                            continue
+                        crow = chars_map[num]
+                        dcls = crow.get("defaultClass", "")
+                        ntid = int(crow.get("nameTextId", 0))
+                        dtid = int(crow.get("descTextId", 0))
+                        mp = int(crow.get("miniPortrait", 0))
+                        port = int(crow.get("portrait", 0))
+                        is_monster_char = (ntid == 0x0255 or dtid == 0x02B1)
+                        is_monster_def = dcls in monster_classes
+                        is_monster_spawn = cl_sym in monster_classes
+                        if is_monster_char != is_monster_def:
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"defaultClass {dcls} disagrees with monster identity ({is_monster_char})"
+                            )
+                        if is_monster_char and not is_monster_spawn:
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"monster character spawned with human class {cl_sym}"
+                            )
+                        if (not is_monster_char) and is_monster_spawn:
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"human character spawned with monster class {cl_sym}"
+                            )
+                        if is_monster_char and mp != 4:
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"monster character has miniPortrait={mp} != 4 (monster eye)"
+                            )
+                        if (
+                            (not is_monster_char)
+                            and ch_sym not in named_phantom_human_bosses
+                            and mp in monster_mini_portraits
+                        ):
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"human character uses monster miniPortrait={mp}"
+                            )
+                        if num in red_human_soldier_slots and mp != 3:
+                            errors.append(
+                                f"{ch_key}:{arr_name}[{idx}] {ch_sym}(0x{num:02X}): "
+                                f"red human soldier slot has miniPortrait={mp} != 3 (red soldier helmet)"
+                            )
+                        for it_sym in u.get("items", []):
+                            it = item_by_id.get(it_sym)
+                            if it:
+                                is_monster_item = (
+                                    it.get("weaponType") == "ITYPE_MONSTER"
+                                    or it_sym.startswith("ITEM_MONSTER_")
+                                    or "IA_LOCK_3" in (it.get("attributes") or [])
+                                )
+                                if is_monster_item and not is_monster_spawn:
+                                    errors.append(
+                                        f"{ch_key}:{arr_name}[{idx}] {ch_sym}: human class {cl_sym} equips monster weapon {it_sym}"
+                                    )
+            return errors
+
+        chapter_units: dict[str, list[tuple[str, list[dict]]]] = {}
+        for ch_key in sorted(EXPECTED_TILESETS):
+            ev_text = (GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8")
+            chapter_units[ch_key] = parse_unit_arrays(ev_text)
+
+        self.assertEqual(_audit_species(chapter_units, char_by_num), [])
+
+        # Confirm build_grado_characters.py matches committed characters.json byte-for-byte.
+        import importlib.util
+        bgc_name = "grado_build_chars_species_test"
+        bgc_spec = importlib.util.spec_from_file_location(bgc_name, GRADO / "data/build_grado_characters.py")
+        assert bgc_spec is not None and bgc_spec.loader is not None
+        bgc_mod = importlib.util.module_from_spec(bgc_spec)
+        sys.modules[bgc_name] = bgc_mod
+        try:
+            bgc_spec.loader.exec_module(bgc_mod)
+            self.assertEqual(bgc_mod.build_characters_document(ROOT), chars_doc)
+        finally:
+            sys.modules.pop(bgc_name, None)
+
+        # Negative controls reproducing every fixed defect class:
+        # 1. CH-05X GRADO_CHAR_CH05X_PHANTOM spawned as CLASS_SHAMAN (exact #20864508 bug).
+        mut_ch05x = {
+            "CH05X": [
+                (
+                    nm,
+                    [
+                        ({**u, "class": "CLASS_SHAMAN"} if (nm == "sGradoCh05xEnemies" and i == 0) else u)
+                        for i, u in enumerate(us)
+                    ],
+                )
+                for nm, us in chapter_units["CH05X"]
+            ]
+        }
+        e_ch05x = _audit_species(mut_ch05x, char_by_num)
+        self.assertTrue(any("GRADO_CHAR_CH05X_PHANTOM" in e and "CLASS_SHAMAN" in e for e in e_ch05x), e_ch05x)
+
+        # 2. CH-FINAL GRADO_CHAR_CHFINAL_ECHO_FOE spawned as CLASS_PALADIN.
+        mut_chfin = {
+            "CHFINAL": [
+                (
+                    nm,
+                    [
+                        ({**u, "class": "CLASS_PALADIN"} if (nm == "sGradoChFinalMartyrWave" and i == 0) else u)
+                        for i, u in enumerate(us)
+                    ],
+                )
+                for nm, us in chapter_units["CHFINAL"]
+            ]
+        }
+        e_chfin = _audit_species(mut_chfin, char_by_num)
+        self.assertTrue(any("GRADO_CHAR_CHFINAL_ECHO_FOE" in e and "CLASS_PALADIN" in e for e in e_chfin), e_chfin)
+
+        # 3. Human character spawned as monster classes (including alternate Cyclops/Bael/Manakete).
+        for bad_monster_cls in ("CLASS_REVENANT", "CLASS_CYCLOPS_2", "CLASS_ELDER_BAEL_2", "CLASS_MANAKETE_2"):
+            mut_human = {
+                "CH01": [
+                    (
+                        nm,
+                        [
+                            ({**u, "class": bad_monster_cls} if (nm == "sGradoCh01EnemiesNormal" and i == 0) else u)
+                            for i, u in enumerate(us)
+                        ],
+                    )
+                    for nm, us in chapter_units["CH01"]
+                ]
+            }
+            e_human = _audit_species(mut_human, char_by_num)
+            self.assertTrue(
+                any(f"human character spawned with monster class {bad_monster_cls}" in e for e in e_human),
+                e_human,
+            )
+
+        # 4. Human soldier with monster miniPortrait=4, wrong-faction non-monster miniPortrait=2,
+        # and non-dragon monster with dragon miniPortrait=1 (even when portraitId != 0) must all fail closed.
+        mut_chars = {k: dict(v) for k, v in char_by_num.items()}
+        mut_chars[0xAA]["miniPortrait"] = 4
+        mut_chars[0x92]["miniPortrait"] = 1
+        mut_chars[0x92]["portrait"] = 164
+        e_mp = _audit_species({"CH05X": chapter_units["CH05X"], "CH18": chapter_units["CH18"]}, mut_chars)
+        self.assertTrue(any("0xAA" in e and "monster miniPortrait=4" in e for e in e_mp), e_mp)
+        self.assertTrue(any("0x92" in e and "miniPortrait=1 != 4" in e for e in e_mp), e_mp)
+
+        mut_wrong_faction = {k: dict(v) for k, v in char_by_num.items()}
+        mut_wrong_faction[0xAA]["miniPortrait"] = 2  # allied/green soldier helmet on red enemy slot
+        e_wf = _audit_species({"CH18": chapter_units["CH18"]}, mut_wrong_faction)
+        self.assertTrue(any("0xAA" in e and "miniPortrait=2 != 3" in e for e in e_wf), e_wf)
+
+        # 5. Human unit equipping monster magic (ITYPE_DARK: Evil Eye / Crimson Eye / Shadowshot)
+        # or physical monster claws (ITYPE_MONSTER) must fail closed.
+        for bad_item in ("ITEM_MONSTER_EVILEYE", "ITEM_MONSTER_CRIMSNEYE", "ITEM_MONSTER_SHADOWSHT", "ITEM_MONSTER_ROTTENCLW"):
+            mut_item = {
+                "CH10": [
+                    (
+                        nm,
+                        [
+                            ({**u, "items": [bad_item]} if (nm == "sGradoCh10Enemies" and i == 1) else u)
+                            for i, u in enumerate(us)
+                        ],
+                    )
+                    for nm, us in chapter_units["CH10"]
+                ]
+            }
+            e_item = _audit_species(mut_item, char_by_num)
+            self.assertTrue(any(f"equips monster weapon {bad_item}" in e for e in e_item), e_item)
+
+
 if __name__ == "__main__":
     unittest.main()
