@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1019,
+  "segment_count": 1034,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国的葬礼[X]",
     "UI-TITLE-CH-02": "第2章 没有皇帝的帝国[X]",
@@ -1023,6 +1023,21 @@
     "UI-DESC-CH09-VENDOR-CLOSED": "请先访问救济站，[NL]再使用此道具店。[X]",
     "UI-DESC-CH15-VENDOR-CLOSED": "已拒绝医疗合作，[NL]神殿道具店已关闭。[X]",
     "UI-NAME-ENEMY-MERCENARY": "佣兵队[X]",
-    "UI-DESC-ENEMY-MERCENARY": "受雇于幕后势力、执行秘密[NL]任务的佣兵队成员。[X]"
+    "UI-DESC-ENEMY-MERCENARY": "受雇于幕后势力、执行秘密[NL]任务的佣兵队成员。[X]",
+    "SCN-M3-DEATH-VANESSA": "[OpenMidRight][LoadFace][FID_Vanessa]弗雷利亚的天空……[NL]我回不去了……[A][X]",
+    "SCN-M3-DEATH-FRANZ": "[OpenMidRight][LoadFace][FID_Franz]没能守好这份差事……[NL]各位，对不起……[A][X]",
+    "SCN-M3-DEATH-NEIMI": "[OpenMidRight][LoadFace][FID_Neimi]科曼……对不起……[NL]大家就拜托你了……[A][X]",
+    "SCN-M3-DEATH-COLM": "[OpenMidRight][LoadFace][FID_Colm]这回……没跑赢啊……[NL]梅米，对不住……[A][X]",
+    "SCN-M3-DEATH-GERIK": "[OpenMidRight][LoadFace][FID_Gerik]啧……这趟雇佣的活，[NL]终究没干完啊……[A][X]",
+    "SCN-M3-DEATH-TETHYS": "[OpenMidRight][LoadFace][FID_Tethys]我的舞就到这儿了……[NL]大家，别停下脚步……[A][X]",
+    "SCN-M3-DEATH-MARISA": "[OpenMidRight][LoadFace][FID_Marisa]我的剑……没能替你们[NL]开完这条路……[A][X]",
+    "SCN-M4-DEATH-ARTUR": "[OpenMidRight][LoadFace][FID_Artur]驱不尽的暗影……[NL]就交给光来照亮吧……[A][X]",
+    "SCN-M4-DEATH-SALEH": "[OpenMidRight][LoadFace][FID_Saleh]残响留下的债……[NL]就交给后来人了……[A][X]",
+    "SCN-M4-DEATH-EWAN": "[OpenMidRight][LoadFace][FID_Ewan]师父……对不起……[NL]我还有好多没学会……[A][X]",
+    "SCN-M5-DEATH-TANA": "[OpenMidRight][LoadFace][FID_Tana]弗雷利亚的援手……[NL]竟断在这里了吗……[A][X]",
+    "SCN-M5-DEATH-LARACHEL": "[OpenMidRight][LoadFace][FID_LArachel]本小姐竟会折在这里……[NL]后面的路，交给你们了！[A][X]",
+    "SCN-M5-DEATH-DOZLA": "[OpenMidRight][LoadFace][FID_Dozla]呃啊……大小姐……[NL]请您务必保重……[A][X]",
+    "SCN-CH03-DEATH-KAHN": "[OpenMidLeft][LoadFace][FID_GradoKahn]呃……终究没能看清[NL]去路，便倒在这里吗……[A][X]",
+    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]唔……动摇的弟兄们……[NL]我没能带他们回去……[A][X]"
   }
 }

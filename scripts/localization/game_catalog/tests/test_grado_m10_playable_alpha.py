@@ -145,6 +145,9 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(res["armory_one_owned_final_elixirs"], 2)
         self.assertEqual(res["chapter_destpos_markers_verified"], 22)
         self.assertTrue(res["chapter_destpos_neg_control_passed"])
+        self.assertEqual(res["defeat_talk_playable_matrix_verified"], 26 * 22)
+        self.assertEqual(res["defeat_talk_named_officers_verified"], 2)
+        self.assertTrue(res["defeat_talk_neg_control_passed"])
 
         chapters = res["chapters"]
         self.assertEqual(len(chapters), 22)

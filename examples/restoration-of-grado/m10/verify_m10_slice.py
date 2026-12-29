@@ -964,6 +964,9 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("midmap_enemy_focus_events_verified") != 6
             or res.get("chapter_destpos_markers_verified") != 22
             or not res.get("chapter_destpos_neg_control_passed")
+            or res.get("defeat_talk_playable_matrix_verified") != 26 * 22
+            or res.get("defeat_talk_named_officers_verified") != 2
+            or not res.get("defeat_talk_neg_control_passed")
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 

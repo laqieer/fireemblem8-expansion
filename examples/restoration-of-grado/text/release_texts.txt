@@ -3058,3 +3058,48 @@ Mercs[X]
 
 ## GRADO_MSG_UI_DESC_ENEMY_MERCENARY
 Hired mercenaries carrying out[NL]clandestine orders for an employer.[X]
+
+## GRADO_MSG_SCN_M3_DEATH_VANESSA
+[OpenMidRight][LoadFace][FID_Vanessa]The skies of Frelia...[NL]I won't see them again...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_FRANZ
+[OpenMidRight][LoadFace][FID_Franz]I failed my duty...[NL]Forgive me, everyone...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_NEIMI
+[OpenMidRight][LoadFace][FID_Neimi]Colm... please...[NL]Watch over everyone...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_COLM
+[OpenMidRight][LoadFace][FID_Colm]Guess I couldn't outrun[NL]it this time... Neimi...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_GERIK
+[OpenMidRight][LoadFace][FID_Gerik]Heh... Left a job[NL]unfinished at the end...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_TETHYS
+[OpenMidRight][LoadFace][FID_Tethys]My dance ends here...[NL]Keep moving without me...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_MARISA
+[OpenMidRight][LoadFace][FID_Marisa]My blade... fell short[NL]of clearing the path...[A][X]
+
+## GRADO_MSG_SCN_M4_DEATH_ARTUR
+[OpenMidRight][LoadFace][FID_Artur]The darkness I could not[NL]banish... I leave to light...[A][X]
+
+## GRADO_MSG_SCN_M4_DEATH_SALEH
+[OpenMidRight][LoadFace][FID_Saleh]The debt of these echoes...[NL]I leave to those who follow...[A][X]
+
+## GRADO_MSG_SCN_M4_DEATH_EWAN
+[OpenMidRight][LoadFace][FID_Ewan]Teacher... I'm sorry...[NL]I still had more to learn...[A][X]
+
+## GRADO_MSG_SCN_M5_DEATH_TANA
+[OpenMidRight][LoadFace][FID_Tana]Frelia's wings... broken[NL]here... Forgive me...[A][X]
+
+## GRADO_MSG_SCN_M5_DEATH_LARACHEL
+[OpenMidRight][LoadFace][FID_LArachel]Unthinkable! That I should[NL]falter here... Carry on![A][X]
+
+## GRADO_MSG_SCN_M5_DEATH_DOZLA
+[OpenMidRight][LoadFace][FID_Dozla]Gwah... Forgive me,[NL]Lady L'Arachel... Keep safe...[A][X]
+
+## GRADO_MSG_SCN_CH03_DEATH_KAHN
+[OpenMidLeft][LoadFace][FID_GradoKahn]Gah... So we fall without[NL]ever finding our way...[A][X]
+
+## GRADO_MSG_SCN_CH07_DEATH_ORAN
+[OpenMidLeft][LoadFace][FID_GradoOran]Urgh... My squadron...[NL]I couldn't bring them back...[A][X]

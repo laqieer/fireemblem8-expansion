@@ -1477,7 +1477,7 @@
       "note": "Generic hired mercenary help-box description replacing vanilla Binks/Pablo text leaks."
     }
   ],
-  "target_count": 1020,
+  "target_count": 1035,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -19865,6 +19865,231 @@
       "speakers": [
         "SYSTEM"
       ]
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-VANESSA",
+      "kind": "scene",
+      "chapter": "CH-06",
+      "msg_id": "0x03FC",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_VANESSA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-FRANZ",
+      "kind": "scene",
+      "chapter": "CH-06",
+      "msg_id": "0x03FD",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_FRANZ",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-NEIMI",
+      "kind": "scene",
+      "chapter": "CH-06",
+      "msg_id": "0x03FE",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_NEIMI",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-COLM",
+      "kind": "scene",
+      "chapter": "CH-06",
+      "msg_id": "0x03FF",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_COLM",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH06_SCRIPT.md#SCN-CH06-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-GERIK",
+      "kind": "scene",
+      "chapter": "CH-08",
+      "msg_id": "0x0400",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_GERIK",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH08_SCRIPT.md#SCN-CH08-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-TETHYS",
+      "kind": "scene",
+      "chapter": "CH-08",
+      "msg_id": "0x0401",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_TETHYS",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH08_SCRIPT.md#SCN-CH08-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M3-DEATH-MARISA",
+      "kind": "scene",
+      "chapter": "CH-08",
+      "msg_id": "0x0402",
+      "macro": "GRADO_MSG_SCN_M3_DEATH_MARISA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH08_SCRIPT.md#SCN-CH08-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M4-DEATH-ARTUR",
+      "kind": "scene",
+      "chapter": "CH-09",
+      "msg_id": "0x0403",
+      "macro": "GRADO_MSG_SCN_M4_DEATH_ARTUR",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH09_SCRIPT.md#SCN-CH09-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M4-DEATH-SALEH",
+      "kind": "scene",
+      "chapter": "CH-12",
+      "msg_id": "0x0404",
+      "macro": "GRADO_MSG_SCN_M4_DEATH_SALEH",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH12_SCRIPT.md#SCN-CH12-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M4-DEATH-EWAN",
+      "kind": "scene",
+      "chapter": "CH-12",
+      "msg_id": "0x0405",
+      "macro": "GRADO_MSG_SCN_M4_DEATH_EWAN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH12_SCRIPT.md#SCN-CH12-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M5-DEATH-TANA",
+      "kind": "scene",
+      "chapter": "CH-13",
+      "msg_id": "0x0406",
+      "macro": "GRADO_MSG_SCN_M5_DEATH_TANA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH13_SCRIPT.md#SCN-CH13-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M5-DEATH-LARACHEL",
+      "kind": "scene",
+      "chapter": "CH-15",
+      "msg_id": "0x0407",
+      "macro": "GRADO_MSG_SCN_M5_DEATH_LARACHEL",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH15_SCRIPT.md#SCN-CH15-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-M5-DEATH-DOZLA",
+      "kind": "scene",
+      "chapter": "CH-15",
+      "msg_id": "0x0408",
+      "macro": "GRADO_MSG_SCN_M5_DEATH_DOZLA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH15_SCRIPT.md#SCN-CH15-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH03-DEATH-KAHN",
+      "kind": "scene",
+      "chapter": "CH-03",
+      "msg_id": "0x0409",
+      "macro": "GRADO_MSG_SCN_CH03_DEATH_KAHN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH03-KAHN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH03_SCRIPT.md#SCN-CH03-FACTION-SWITCH",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH07-DEATH-ORAN",
+      "kind": "scene",
+      "chapter": "CH-07",
+      "msg_id": "0x040A",
+      "macro": "GRADO_MSG_SCN_CH07_DEATH_ORAN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-CH07-ORAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH07_SCRIPT.md#SCN-CH07-DEATH-ORDINARY",
+      "lqa_status": "ai-lqa-accepted"
     }
   ]
 }
