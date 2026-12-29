@@ -894,6 +894,7 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "src/data_classes.c",
             repo_root / "src/data_terrains.c",
             repo_root / "src/bmtrick.c",
+            repo_root / "src/bmudisp.c",
             gen_dir / "data_movecost.c",
             gen_dir / "data_terrainstats.c",
             banim_stub,
@@ -961,6 +962,8 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("compiled_gold_reward_paths_verified") != 38
             or not res.get("transitive_double_pay_neg_control_passed")
             or res.get("midmap_enemy_focus_events_verified") != 6
+            or res.get("chapter_destpos_markers_verified") != 22
+            or not res.get("chapter_destpos_neg_control_passed")
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 
