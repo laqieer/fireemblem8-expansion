@@ -143,6 +143,8 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertTrue(res["armory_shop_plan_verified"])
         self.assertEqual(res["armory_zero_owned_final_elixirs"], 2)
         self.assertEqual(res["armory_one_owned_final_elixirs"], 2)
+        self.assertEqual(res["chapter_destpos_markers_verified"], 22)
+        self.assertTrue(res["chapter_destpos_neg_control_passed"])
 
         chapters = res["chapters"]
         self.assertEqual(len(chapters), 22)

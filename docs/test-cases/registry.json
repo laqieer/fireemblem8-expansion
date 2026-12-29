@@ -8627,6 +8627,47 @@
       ]
     },
     {
+      "id": "TC-GRADO-CHAPTER-DESTPOS-001",
+      "title": "Verify all 22 Restoration of Grado chapters set accurate goal tile markers without stray (0,0) icons",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/681"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-chapter-destpos-001-verify-all-22-restoration-of-grado-chapters-set-accurate-goal-tile-markers-without-stray-00-icons",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove none of the 22 Restoration of Grado chapters emit an unintended blinking goal marker at tile (0,0) due to C zero-initialized ROMChapterData.destPosX, while every Seize, Escape, Temple-arrival, and Banner-rally destination chapter marks its exact walkable scripted target tile.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and headless libmGBA for live ROM checks.",
+      "actions": "Run test_grado_maps_overhaul destpos test, verify_m10_slice.py check-native, test_grado_m10_playable_alpha native test, and wiki generate_wiki.py --validate; optionally inspect CH-05X and CH-15 live on the rebuilt primary ROM.",
+      "expected_result": "All 12 non-destination chapters (CH-00, CH-01, CH-05X, CH-07, CH-09, CH-10, CH-12, CH-13, CH-17, CH-18, CH-18X, CH-FINAL) explicitly hold destPosX == 0xFF and destPosY == 0 so PutChapterMarkedTileIconOam() pushes 0 OAM icons; all 10 destination chapters (CH-02, CH-03, CH-04, CH-05, CH-06, CH-08, CH-11, CH-14, CH-15 at (15,5), CH-16) push exactly 1 OAM icon (0xC51) at their walkable scripted target tile; wiki/data_loader.py honors C zero-init default (0) and matches all 22 chapters.",
+      "negative_control": "Pre-fix master @ f410312d7 primary ROM held destPos=(0x00, 0) on all 11 chapters omitting .destPosX; zero-initialized ROMChapterData slot 0x30 triggers PutChapterMarkedTileIconOam() at tile (0,0), and omitting .destPosX on CH-05X or CH-15 fails test_grado_maps_overhaul.py. FE8_PROJECT=default and reference keep stock chapter_settings.json (destPosX=255) untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/providers/chapterdata.c and wiki/data_loader.py; dependencies: none; conflicts: none; zero ROM/RAM/archival delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary build and compile scratch directories are deleted automatically on test exit.",
+      "limitations": "Automated CI checks deterministically verify all 22 chapters' compiled ROMChapterData fields, PutChapterMarkedTileIconOam() OAM coordinates, and map/event bindings in host C and Python; live target-ROM / libmGBA inspection on CH-05X and CH-15 is a separate optional post-build / manual check.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_destpos_001_all_22_chapters_goal_tile_markers -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/data_loader.py"
+        }
+      ]
+    },
+    {
       "id": "TC-GRADO-CHAR-CLASS-SPECIES-001",
       "title": "Verify monster/human character-class and faction minimug consistency across all 22 Restoration of Grado chapters",
       "feature_id": "grado-native-visuals",
