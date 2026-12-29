@@ -93,14 +93,18 @@ void StartEventFromInfo(struct EventInfo * info, u8 execType)
 
 struct EventInfo * SearchAvailableEvent(struct EventInfo * info)
 {
+#ifndef MODERN
     int * len;
+#endif
     struct EventListCmdInfo * cmdInfo;
 
     info->script = 0;
     info->flag = 0;
 
     cmdInfo = gEventListCmdInfoTable;
+#ifndef MODERN
     len = &cmdInfo[0].length;
+#endif
 
     for (;;)
     {
@@ -115,7 +119,11 @@ struct EventInfo * SearchAvailableEvent(struct EventInfo * info)
             }
         }
 
+#ifdef MODERN
+        info->listScript += cmdInfo[r6].length;
+#else
         info->listScript += len[r6 << 1];
+#endif
     }
 
 _end:
@@ -878,10 +886,19 @@ int EvCheck05_LOCA(struct EventInfo* info) {
 
 //! FE8U = 0x08083978
 int EvCheck06_VILL(struct EventInfo* info) {
+#ifdef MODERN
+    if (EvCheck05_LOCA(info) == 1) {
+        info->givenMoney = 3;
+        return 1;
+    }
+
+    return 0;
+#else
     EvCheck05_LOCA(info);
     info->givenMoney = 3;
 
     // return 1; // BUG?
+#endif
 }
 
 struct EvCheck07 {

@@ -8749,6 +8749,35 @@
           "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
         }
       ]
+    },
+    {
+      "id": "TC-MODERN-VILLAGE-CLOSE-001",
+      "title": "Verify visited villages close via MapChange under modern GCC -O2",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/685"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-modern-village-close-001-verify-visited-villages-close-via-mapchange-under-modern-gcc--o2",
+      "profiles": [
+        "FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado (MODERN_CONFIG=release and debug; standard & EZ-FLASH OMEGA)",
+        "Archival agbcc lane (#ifndef MODERN) preserved verbatim"
+      ],
+      "purpose": "Prove src/eventinfo.c:EvCheck06_VILL explicitly returns 1 on match (preserving info->givenMoney == 3) and 0 on mismatch under modern GCC -O2 so StartAvailableTileEvent triggers CallTileChangeEvent and closes visited villages across all chapters.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler (gcc/cc), and modern arm-none-eabi-gcc.",
+      "actions": "Run tools.gba-playtest.tests.test_village_visit_closure and scripts/check_docs.py --check --check-examples; optionally inspect CH-06 village closures live on a freshly built modern ROM.",
+      "expected_result": "EvCheck06_VILL returns 1 with givenMoney == 3 on match and 0 on mismatch with zero ARM -Wreturn-type warnings; SearchAvailableEvent stops at VILL(...) without falling through to LOCA(..., y - 1); StartAvailableTileEvent runs the visit event and calls CallTileChangeEvent(GetMapChangeIdAt(x, y)) for both villages, pillage TILE_COMMAND_20 calls CallTileChangeEvent for ruins, and House (LOCA) does not call CallTileChangeEvent.",
+      "negative_control": "Reverting EvCheck06_VILL to the pre-fix missing-return body fails the -O2 host test closed; re-visiting an already-flagged village fires 0 events and 0 tile changes; archival #ifndef MODERN code is unchanged.",
+      "interactions": "Core src/eventinfo.c fix guarded by #ifdef MODERN; dependencies: none; conflicts: none; zero RAM/save/config/archival impact.",
+      "save_compatibility": "Preserves save format and compatibility epoch with no migration impact.",
+      "cleanup": "Temporary compile directories are removed automatically on test exit.",
+      "limitations": "Automated CI checks deterministically verify EvCheck06_VILL, SearchAvailableEvent, StartAvailableTileEvent, and ARM -Wreturn-type cleanliness; optional live target-ROM inspection on CH-06 is a separate post-build / manual check.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest tools.gba-playtest.tests.test_village_visit_closure -v",
+          "evidence": "tools/gba-playtest/tests/test_village_visit_closure.py"
+        }
+      ]
     }
   ]
 }
