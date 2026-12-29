@@ -5479,6 +5479,16 @@ ifeq ($(MODERN_CONFIG),debug)
 		scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_native_parallel_capture_reads_only_complete_dependency_products -v
 	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
 		-u GBA_PLAYTEST_HOST_ONLY \
+		FE8_REQUIRE_ARM_CC=1 \
+		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
+		MODERN_OBJCOPY="$(MODERN_OBJCOPY)" \
+		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \
+		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
+		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
+		"$(PYTHON)" -m unittest \
+		tools.gba-playtest.tests.test_village_visit_closure -v
+	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+		-u GBA_PLAYTEST_HOST_ONLY \
 		MODERN_CC="$(MODERN_CC)" MODERN_NM="$(MODERN_NM)" \
 		MODERN_OBJCOPY="$(MODERN_OBJCOPY)" \
 		MODERN_BINUTILS_DIR="$(MODERN_BINUTILS_DIR)" \

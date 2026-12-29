@@ -113,6 +113,8 @@ class VillageVisitClosureNativeTests(unittest.TestCase):
         prefix = os.environ.get("PREFIX", "arm-none-eabi-")
         arm_cc = os.environ.get("MODERN_CC") or shutil.which(f"{prefix}gcc")
         if not arm_cc or not shutil.which(arm_cc):
+            if os.environ.get("FE8_REQUIRE_ARM_CC") == "1":
+                self.fail(f"ARM compiler required when FE8_REQUIRE_ARM_CC=1 (got {arm_cc!r})")
             self.skipTest("arm-none-eabi-gcc not available")
         newlib = os.environ.get(
             "MODERN_NEWLIB_INCLUDE",
