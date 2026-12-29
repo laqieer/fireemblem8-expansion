@@ -3233,10 +3233,16 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             )
                         for it_sym in u.get("items", []):
                             it = item_by_id.get(it_sym)
-                            if it and it.get("weaponType") == "ITYPE_MONSTER" and not is_monster_spawn:
-                                errors.append(
-                                    f"{ch_key}:{arr_name}[{idx}] {ch_sym}: human class {cl_sym} equips monster weapon {it_sym}"
+                            if it:
+                                is_monster_item = (
+                                    it.get("weaponType") == "ITYPE_MONSTER"
+                                    or it_sym.startswith("ITEM_MONSTER_")
+                                    or "IA_LOCK_3" in (it.get("attributes") or [])
                                 )
+                                if is_monster_item and not is_monster_spawn:
+                                    errors.append(
+                                        f"{ch_key}:{arr_name}[{idx}] {ch_sym}: human class {cl_sym} equips monster weapon {it_sym}"
+                                    )
             return errors
 
         chapter_units: dict[str, list[tuple[str, list[dict]]]] = {}
@@ -3326,6 +3332,24 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         mut_wrong_faction[0xAA]["miniPortrait"] = 2  # allied/green soldier helmet on red enemy slot
         e_wf = _audit_species({"CH18": chapter_units["CH18"]}, mut_wrong_faction)
         self.assertTrue(any("0xAA" in e and "miniPortrait=2 != 3" in e for e in e_wf), e_wf)
+
+        # 5. Human unit equipping monster magic (ITYPE_DARK: Evil Eye / Crimson Eye / Shadowshot)
+        # or physical monster claws (ITYPE_MONSTER) must fail closed.
+        for bad_item in ("ITEM_MONSTER_EVILEYE", "ITEM_MONSTER_CRIMSNEYE", "ITEM_MONSTER_SHADOWSHT", "ITEM_MONSTER_ROTTENCLW"):
+            mut_item = {
+                "CH10": [
+                    (
+                        nm,
+                        [
+                            ({**u, "items": [bad_item]} if (nm == "sGradoCh10Enemies" and i == 1) else u)
+                            for i, u in enumerate(us)
+                        ],
+                    )
+                    for nm, us in chapter_units["CH10"]
+                ]
+            }
+            e_item = _audit_species(mut_item, char_by_num)
+            self.assertTrue(any(f"equips monster weapon {bad_item}" in e for e in e_item), e_item)
 
 
 if __name__ == "__main__":
