@@ -1057,7 +1057,7 @@ def _parse_chapterdata(repo_root: Path) -> dict[str, dict[str, Any]]:
             "difficultModeLevelBonus": _int("difficultModeLevelBonus", 2),
             "goalWindowDataType": _sym("goalWindowDataType", "GOAL_TYPE_DEFEAT_ALL"),
             "goalWindowEndTurnNumber": _int("goalWindowEndTurnNumber", 0),
-            "destPosX": _int("destPosX", 0xFF),
+            "destPosX": _int("destPosX", 0),
             "destPosY": _int("destPosY", 0),
             "bgmBlue": bgm_blue_m.group(1) if bgm_blue_m else "",
             "bgmRed": bgm_red_m.group(1) if bgm_red_m else "",

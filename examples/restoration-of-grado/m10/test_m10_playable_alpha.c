@@ -15,10 +15,12 @@
 #include "bmreliance.h"
 #include "bmsave.h"
 #include "bmtrick.h"
+#include "bmudisp.h"
 #include "bmunit.h"
 #include "chap_title.h"
 #include "chapterdata.h"
 #include "cp_common.h"
+#include "ctc.h"
 #include "ending_details.h"
 #include "event.h"
 #include "eventinfo.h"
@@ -138,10 +140,27 @@ u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
 static u8 sTestBmMapTerrainRows[20][20];
 static u8 * sTestBmMapTerrainPtrs[20];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
+static u8 sTestBmMapFogRows[20][20];
+static u8 * sTestBmMapFogPtrs[20];
+u8 ** gBmMapFog = sTestBmMapFogPtrs;
 static u16 sTestBmMapBaseTileRows[20][20];
 static u16 * sTestBmMapBaseTilePtrs[20];
 u16 ** gBmMapBaseTiles = sTestBmMapBaseTilePtrs;
 struct Vec2 gBmMapSize = { 20, 15 };
+u16 CONST_DATA gObject_8x8[] = { 1, 0, 0, 0 };
+static int sMarkedTileOamPushCount = 0;
+static int sMarkedTileOamLastX = -1;
+static int sMarkedTileOamLastY = -1;
+static int sMarkedTileOamLastTileBase = -1;
+
+void CallARM_PushToSecondaryOAM(int x, int y, const u16 * oamData, int tileBase)
+{
+    (void)oamData;
+    sMarkedTileOamPushCount++;
+    sMarkedTileOamLastX = x;
+    sMarkedTileOamLastY = y;
+    sMarkedTileOamLastTileBase = tileBase;
+}
 
 static u8 sTestSram[CART_SRAM_SIZE];
 static const struct ClassData sEmptyClass = { 0 };
@@ -168,6 +187,8 @@ static int sDefeatTalkNonLordNegControl = 0;
 static int sCompiledGoldRewardPathsVerified = 0;
 static int sTransitiveDoublePayNegControlPassed = 0;
 static int sMidMapEnemyFocusEventsVerified = 0;
+static int sChapterDestPosMarkersVerified = 0;
+static int sChapterDestPosNegControlPassed = 0;
 static u32 sEvBits = 0u;
 static int sForcedTileCmd = 0;
 
@@ -1180,9 +1201,11 @@ static void ResetCampaignStart(void)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
+        sTestBmMapFogPtrs[y] = sTestBmMapFogRows[y];
         sTestBmMapBaseTilePtrs[y] = sTestBmMapBaseTileRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
         memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
+        memset(sTestBmMapFogRows[y], 1, sizeof(sTestBmMapFogRows[y]));
         memset(sTestBmMapBaseTileRows[y], 0, sizeof(sTestBmMapBaseTileRows[y]));
     }
 
@@ -4053,6 +4076,120 @@ static void RunCompiledMidMapEnemyFocusContract(void)
     }
 }
 
+/* =========================================================================
+ * Compiled ROMChapterData Destination-Tile Marker Regression (#681 / TC-GRADO-CHAPTER-DESTPOS-001)
+ * Executes real providers/chapterdata.c:GetROMChapterStruct() and real
+ * src/bmudisp.c:PutChapterMarkedTileIconOam() across all 22 Grado chapters:
+ *   - All 12 non-destination chapters MUST hold destPosX == 0xFF, destPosY == 0
+ *     and push 0 blinking OAM icons (no stray mark at tile (0, 0)).
+ *   - All 10 destination chapters MUST push exactly 1 OAM icon (tileBase 0xC51)
+ *     at their exact Seize / Escape / Temple / Banner coordinates.
+ *   - Negative control: zero-initialized ROMChapterData (omitted .destPosX -> 0)
+ *     reproduces the original bug by pushing 0xC51 at tile (0, 0).
+ * ========================================================================= */
+static void RunCompiledAllChaptersDestPosMarkerContract(void)
+{
+    static const struct {
+        u8 ch;
+        u8 expectX;
+        u8 expectY;
+    } kExpectedDestPos[22] = {
+        { CHAPTER_L_PROLOGUE,     0xFF, 0 }, /* CH-00: Defeat boss */
+        { CHAPTER_L_1,            0xFF, 0 }, /* CH-01: Rout all foes */
+        { CHAPTER_L_2,              14, 1 }, /* CH-02: Seize(14, 1) */
+        { CHAPTER_L_3,               8, 2 }, /* CH-03: North banner AREA(8, 2) */
+        { CHAPTER_L_4,               0, 4 }, /* CH-04: Escape AREA(0, 3..5) */
+        { GRADO_CHAPTER_CH05,       15, 5 }, /* CH-05: Seize(15, 5) */
+        { GRADO_CHAPTER_CH05X,    0xFF, 0 }, /* CH-05X: Rout phantoms */
+        { GRADO_CHAPTER_CH06,       17, 6 }, /* CH-06: Seize(17, 6) */
+        { GRADO_CHAPTER_CH07,     0xFF, 0 }, /* CH-07: Defeat Delvin */
+        { GRADO_CHAPTER_CH08,       13, 4 }, /* CH-08: Seize(13, 4) */
+        { GRADO_CHAPTER_CH09,     0xFF, 0 }, /* CH-09: Defend camp */
+        { GRADO_CHAPTER_CH10,     0xFF, 0 }, /* CH-10: Protect trial */
+        { GRADO_CHAPTER_CH11,       18, 6 }, /* CH-11: Seize_(18, 6) */
+        { GRADO_CHAPTER_CH12,     0xFF, 0 }, /* CH-12: Slay Shadow */
+        { GRADO_CHAPTER_CH13,     0xFF, 0 }, /* CH-13: Rout all foes */
+        { GRADO_CHAPTER_CH14,       16, 2 }, /* CH-14: Seize(16, 2) */
+        { GRADO_CHAPTER_CH15,       15, 5 }, /* CH-15: Escort envoy -> temple Seize(15, 5) / AREA(14..16, 4..6) */
+        { GRADO_CHAPTER_CH16,        1, 6 }, /* CH-16: Escape AREA(1, 4..8) */
+        { GRADO_CHAPTER_CH17,     0xFF, 0 }, /* CH-17: Rout phantoms */
+        { GRADO_CHAPTER_CH18,     0xFF, 0 }, /* CH-18: Defend Hall */
+        { GRADO_CHAPTER_CH18X,    0xFF, 0 }, /* CH-18X: Find 5 scattered memories */
+        { GRADO_CHAPTER_CHFINAL,  0xFF, 0 }, /* CH-FINAL: Seal Dream */
+    };
+    int i, y;
+    int savedClock = sTestGameClock;
+
+    ResetCampaignStart();
+    sTestGameClock = 0; /* (GetGameClock() & 0x1F) < 0x14 -> visible blink phase */
+    for (y = 0; y < 20; y++)
+    {
+        memset(sTestBmMapFogRows[y], 1, sizeof(sTestBmMapFogRows[y]));
+        memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
+    }
+
+    /* Negative control: chapter slot 0x30 in zero-initialized gChapterDataTable has
+     * destPosX == 0, destPosY == 0 (exact C omitted-field behavior) and pushes 0xC51 at (0,0). */
+    gPlaySt.chapterIndex = 0x30;
+    gBmSt.camera.x = 0;
+    gBmSt.camera.y = 0;
+    sMarkedTileOamPushCount = 0;
+    sMarkedTileOamLastX = -1;
+    sMarkedTileOamLastY = -1;
+    sMarkedTileOamLastTileBase = -1;
+    PutChapterMarkedTileIconOam();
+    EXPECT(GetROMChapterStruct(0x30)->destPosX == 0);
+    EXPECT(GetROMChapterStruct(0x30)->destPosY == 0);
+    EXPECT(sMarkedTileOamPushCount == 1);
+    EXPECT(sMarkedTileOamLastTileBase == 0xC51);
+    EXPECT(sMarkedTileOamLastX == OAM1_X(0x200 + 4));
+    EXPECT(sMarkedTileOamLastY == OAM0_Y(0x100 + 7));
+    sChapterDestPosNegControlPassed = 1;
+
+    /* Positive contract across all 22 Restoration of Grado chapters. */
+    for (i = 0; i < 22; i++)
+    {
+        u8 ch = kExpectedDestPos[i].ch;
+        u8 expectX = kExpectedDestPos[i].expectX;
+        u8 expectY = kExpectedDestPos[i].expectY;
+        const struct ROMChapterData * cd = GetROMChapterStruct(ch);
+        int camX = 0, camY = 0;
+
+        EXPECT(cd != NULL);
+        EXPECT(cd->destPosX == expectX);
+        EXPECT(cd->destPosY == expectY);
+
+        if (expectX != 0xFF && expectX * 16 > DISPLAY_WIDTH - 16)
+            camX = (expectX - 10) * 16;
+        gPlaySt.chapterIndex = ch;
+        gBmSt.camera.x = (s16)camX;
+        gBmSt.camera.y = (s16)camY;
+        sMarkedTileOamPushCount = 0;
+        sMarkedTileOamLastX = -1;
+        sMarkedTileOamLastY = -1;
+        sMarkedTileOamLastTileBase = -1;
+
+        PutChapterMarkedTileIconOam();
+
+        if (expectX == 0xFF)
+        {
+            EXPECT(sMarkedTileOamPushCount == 0);
+        }
+        else
+        {
+            int px = expectX * 16 - camX;
+            int py = expectY * 16 - camY;
+            EXPECT(sMarkedTileOamPushCount == 1);
+            EXPECT(sMarkedTileOamLastTileBase == 0xC51);
+            EXPECT(sMarkedTileOamLastX == OAM1_X(0x200 + px + 4));
+            EXPECT(sMarkedTileOamLastY == OAM0_Y(0x100 + py + 7));
+        }
+    }
+
+    sTestGameClock = savedClock;
+    sChapterDestPosMarkersVerified = 22;
+}
+
 int main(void)
 {
     int i;
@@ -4063,6 +4200,7 @@ int main(void)
     RunArmoryShoppingPlanRegressions();
     RunCompiledAllChaptersGoldRewardContract();
     RunCompiledMidMapEnemyFocusContract();
+    RunCompiledAllChaptersDestPosMarkerContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -4112,6 +4250,8 @@ int main(void)
     printf("  \"compiled_gold_reward_paths_verified\": %d,\n", sCompiledGoldRewardPathsVerified);
     printf("  \"transitive_double_pay_neg_control_passed\": %s,\n", sTransitiveDoublePayNegControlPassed ? "true" : "false");
     printf("  \"midmap_enemy_focus_events_verified\": %d,\n", sMidMapEnemyFocusEventsVerified);
+    printf("  \"chapter_destpos_markers_verified\": %d,\n", sChapterDestPosMarkersVerified);
+    printf("  \"chapter_destpos_neg_control_passed\": %s,\n", sChapterDestPosNegControlPassed ? "true" : "false");
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

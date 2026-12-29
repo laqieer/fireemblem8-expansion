@@ -2986,6 +2986,148 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         e_ch02_easy_thief = _mutate_unit("CH02", "sGradoCh02EnemyUnitsEasy", 1, {"x": 10, "y": 6, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
         self.assertTrue(any("CH02/CENTRAL" in e and "[Easy]" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_easy_thief), e_ch02_easy_thief)
 
+    def test_tc_grado_chapter_destpos_001_all_22_chapters_goal_tile_markers(self) -> None:
+        """TC-GRADO-CHAPTER-DESTPOS-001 (#681): verify all 22 Restoration of Grado chapters
+        explicitly set ROMChapterData.destPosX/destPosY (no C zero-init (0,0) stray markers
+        on non-destination chapters, and exact walkable Seize/Escape/Temple/Banner tiles on
+        destination chapters) and wiki data_loader honors C zero-init semantics."""
+        expected_non_dest = {
+            "CH00", "CH01", "CH05X", "CH07", "CH09", "CH10",
+            "CH12", "CH13", "CH17", "CH18", "CH18X", "CHFINAL",
+        }
+        expected_dest: dict[str, tuple[int, int]] = {
+            "CH02": (14, 1),  # Seize(14, 1)
+            "CH03": (8, 2),   # AREA(0, EventScr_GradoCh03_CaptureBanner, 8, 2, 8, 2)
+            "CH04": (0, 4),   # AREA(0, EventScr_GradoCh04_EscapeTile, 0, 3, 0, 5)
+            "CH05": (15, 5),  # Seize(15, 5)
+            "CH06": (17, 6),  # Seize(17, 6)
+            "CH08": (13, 4),  # Seize(13, 4)
+            "CH11": (18, 6),  # Seize_(0, EventScr_GradoCh11_TrySeizeDepot, 18, 6)
+            "CH14": (16, 2),  # Seize(16, 2)
+            "CH15": (15, 5),  # Seize(15, 5) + AREA(0, EventScr_GradoCh15_TempleArrival, 14, 4, 16, 6)
+            "CH16": (1, 6),   # AREA(0, EventScr_GradoCh16_WestEscape, 1, 4, 1, 8)
+        }
+        self.assertEqual(expected_non_dest | set(expected_dest), set(EXPECTED_TILESETS))
+        self.assertEqual(expected_non_dest & set(expected_dest), set())
+
+        def _audit_destpos_text(chdata_src: str) -> list[str]:
+            errors: list[str] = []
+            seen: set[str] = set()
+            for m in re.finditer(
+                r"static\s+const\s+struct\s+ROMChapterData\s+sGradoCh([A-Za-z0-9]+)ChapterData\s*=\s*\{(.*?)\n\};",
+                chdata_src,
+                re.DOTALL,
+            ):
+                ch_key = "CH" + m.group(1).upper()
+                body = m.group(2)
+                seen.add(ch_key)
+                dx_m = re.search(r"\.destPosX\s*=\s*(0x[0-9A-Fa-f]+|\d+)", body)
+                dy_m = re.search(r"\.destPosY\s*=\s*(0x[0-9A-Fa-f]+|\d+)", body)
+                # C designated initializers zero-initialize omitted fields (0, NOT 0xFF).
+                dx = int(dx_m.group(1), 0) if dx_m else 0
+                dy = int(dy_m.group(1), 0) if dy_m else 0
+                if ch_key in expected_non_dest:
+                    if dx != 0xFF or dy != 0:
+                        errors.append(
+                            f"{ch_key}: non-destination chapter has destPos=({dx:#x}, {dy}) != (0xff, 0)"
+                        )
+                elif ch_key in expected_dest:
+                    ex, ey = expected_dest[ch_key]
+                    if (dx, dy) != (ex, ey):
+                        errors.append(
+                            f"{ch_key}: destination chapter has destPos=({dx}, {dy}) != expected ({ex}, {ey})"
+                        )
+                    grid = load_map_metatiles(ch_key)
+                    h, w = len(grid), len(grid[0])
+                    if not (0 <= dx < w and 0 <= dy < h):
+                        errors.append(f"{ch_key}: destPos=({dx}, {dy}) out of bounds ({w}x{h})")
+                    else:
+                        tc_num = TILE_CONFIG_ID_TO_NUM[EXPECTED_TILESETS[ch_key][3]]
+                        terr = load_tile_config(tc_num)[grid[dy][dx]]
+                        if terr in IMPASSABLE_FOOT_TERRAINS:
+                            errors.append(f"{ch_key}: destPos=({dx}, {dy}) sits on impassable terrain {terr}")
+                    ev_text = (GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8")
+                    seize_hits = [
+                        (int(sm.group(1)), int(sm.group(2)))
+                        for sm in re.finditer(r"\bSeize\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", ev_text)
+                    ] + [
+                        (int(sm.group(1)), int(sm.group(2)))
+                        for sm in re.finditer(r"\bSeize_\s*\([^,]+,[^,]+,\s*(\d+)\s*,\s*(\d+)\s*\)", ev_text)
+                    ]
+                    area_hits = [
+                        (int(am.group(1)), int(am.group(2)), int(am.group(3)), int(am.group(4)))
+                        for am in re.finditer(
+                            r"\bAREA\s*\([^,]+,[^,]+,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)",
+                            ev_text,
+                        )
+                    ]
+                    matches_seize = (dx, dy) in seize_hits
+                    matches_area = any(x1 <= dx <= x2 and y1 <= dy <= y2 for x1, y1, x2, y2 in area_hits)
+                    if not (matches_seize or matches_area):
+                        errors.append(f"{ch_key}: destPos=({dx}, {dy}) matches neither Seize nor AREA event")
+            missing = set(EXPECTED_TILESETS) - seen
+            if missing:
+                errors.append(f"missing ROMChapterData entries: {sorted(missing)}")
+            return errors
+
+        chdata_text = CHAPTERDATA_C.read_text(encoding="utf-8")
+        self.assertEqual(_audit_destpos_text(chdata_text), [])
+
+        # Verify wiki data_loader faithfully parses all 22 chapters' destPos with C zero-init default.
+        import importlib.util
+        import tempfile
+        mod_name = "grado_wiki_data_loader_destpos_test"
+        dl_spec = importlib.util.spec_from_file_location(mod_name, GRADO / "wiki/data_loader.py")
+        assert dl_spec is not None and dl_spec.loader is not None
+        dl_mod = importlib.util.module_from_spec(dl_spec)
+        sys.modules[mod_name] = dl_mod
+        try:
+            dl_spec.loader.exec_module(dl_mod)
+            parsed = dl_mod._parse_chapterdata(ROOT)
+            self.assertEqual(len(parsed), 22)
+            for ch_key in expected_non_dest:
+                self.assertEqual((parsed[ch_key]["destPosX"], parsed[ch_key]["destPosY"]), (0xFF, 0), ch_key)
+            for ch_key, exp_xy in expected_dest.items():
+                self.assertEqual((parsed[ch_key]["destPosX"], parsed[ch_key]["destPosY"]), exp_xy, ch_key)
+
+            # Negative control on wiki data_loader: omitted .destPosX parses as 0 (C zero-init), not 0xFF.
+            with tempfile.TemporaryDirectory() as td:
+                fake_root = Path(td)
+                fake_cd = fake_root / "examples/restoration-of-grado/providers/chapterdata.c"
+                fake_cd.parent.mkdir(parents=True, exist_ok=True)
+                fake_cd.write_text(
+                    'static const struct ROMChapterData sGradoCh05xChapterData = {\n'
+                    '    .internalName = "GRADO_CH05X",\n'
+                    '    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,\n'
+                    '};\n',
+                    encoding="utf-8",
+                )
+                neg_parsed = dl_mod._parse_chapterdata(fake_root)
+                self.assertEqual((neg_parsed["CH05X"]["destPosX"], neg_parsed["CH05X"]["destPosY"]), (0, 0))
+        finally:
+            sys.modules.pop(mod_name, None)
+
+        # Negative controls:
+        # 1. Omitting .destPosX on CH05X (exact pre-fix bug) must fail closed as (0x0, 0).
+        broken_ch05x = chdata_text.replace(
+            ".goalWindowDataType = GOAL_TYPE_DEFEAT_ALL, .destPosX = 0xFF, .destPosY = 0,",
+            ".goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,",
+            1,
+        )
+        self.assertNotEqual(broken_ch05x, chdata_text)
+        errs_ch05x = _audit_destpos_text(broken_ch05x)
+        self.assertTrue(any("CH05X" in e and "(0x0, 0)" in e for e in errs_ch05x), errs_ch05x)
+
+        # 2. Moving CH15's destPos off the (15, 5) temple/Seize tile to (0, 0) must fail closed.
+        broken_ch15 = chdata_text.replace(
+            ".goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 15, .destPosY = 5,",
+            ".goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9,",
+            1,
+        )
+        self.assertNotEqual(broken_ch15, chdata_text)
+        errs_ch15 = _audit_destpos_text(broken_ch15)
+        self.assertTrue(any("CH15" in e and "(0, 0)" in e for e in errs_ch15), errs_ch15)
+
 
 if __name__ == "__main__":
     unittest.main()

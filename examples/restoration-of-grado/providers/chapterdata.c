@@ -542,7 +542,7 @@ static const struct ROMChapterData sGradoCh05xChapterData = {
     .mapEventDataId = 33, .gmapEventId = 7,
     .prepScreenNumber = 11, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_05X, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_05X,
-    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh06ChapterData = {
@@ -568,7 +568,7 @@ static const struct ROMChapterData sGradoCh07ChapterData = {
     .mapEventDataId = 39, .gmapEventId = 9,
     .prepScreenNumber = 14, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_07, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_07,
-    .goalWindowDataType = GOAL_TYPE_DEFEAT_BOSS,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_BOSS, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh08ChapterData = {
@@ -594,7 +594,7 @@ static const struct ROMChapterData sGradoCh09ChapterData = {
     .mapEventDataId = 45, .gmapEventId = 11,
     .prepScreenNumber = 18, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_09, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_09,
-    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 8,
+    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 8, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh10ChapterData = {
@@ -607,7 +607,7 @@ static const struct ROMChapterData sGradoCh10ChapterData = {
     .mapEventDataId = 51, .gmapEventId = 12,
     .prepScreenNumber = 20, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_10, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_10,
-    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 10,
+    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 10, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh11ChapterData = {
@@ -633,7 +633,7 @@ static const struct ROMChapterData sGradoCh12ChapterData = {
     .mapEventDataId = 59, .gmapEventId = 14,
     .prepScreenNumber = 24, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_12, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_12,
-    .goalWindowDataType = GOAL_TYPE_DEFEAT_BOSS,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_BOSS, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh13ChapterData = {
@@ -646,7 +646,7 @@ static const struct ROMChapterData sGradoCh13ChapterData = {
     .mapEventDataId = 65, .gmapEventId = 15,
     .prepScreenNumber = 26, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_13, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_13,
-    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh14ChapterData = {
@@ -672,7 +672,7 @@ static const struct ROMChapterData sGradoCh15ChapterData = {
     .mapEventDataId = 75, .gmapEventId = 17,
     .prepScreenNumber = 30, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_15, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_15,
-    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9,
+    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 15, .destPosY = 5,
 };
 
 static const struct ROMChapterData sGradoCh16ChapterData = {
@@ -698,7 +698,7 @@ static const struct ROMChapterData sGradoCh17ChapterData = {
     .mapEventDataId = 86, .gmapEventId = 19,
     .prepScreenNumber = 34, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_17, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_17,
-    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh18ChapterData = {
@@ -711,7 +711,7 @@ static const struct ROMChapterData sGradoCh18ChapterData = {
     .mapEventDataId = 90, .gmapEventId = 20,
     .prepScreenNumber = 36, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_18, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_18,
-    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 10,
+    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 10, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoCh18xChapterData = {
@@ -724,7 +724,7 @@ static const struct ROMChapterData sGradoCh18xChapterData = {
     .mapEventDataId = 94, .gmapEventId = 21,
     .prepScreenNumber = 37, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_18X, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_18X,
-    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9,
+    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 0xFF, .destPosY = 0,
 };
 
 static const struct ROMChapterData sGradoChFinalChapterData = {
@@ -737,7 +737,7 @@ static const struct ROMChapterData sGradoChFinalChapterData = {
     .mapEventDataId = 100, .gmapEventId = 22,
     .prepScreenNumber = 38, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_FINAL, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_FINAL,
-    .goalWindowDataType = GOAL_TYPE_DEFEAT_BOSS,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_BOSS, .destPosX = 0xFF, .destPosY = 0,
 };
 
 const struct ROMChapterData * GetROMChapterStruct(unsigned chIndex)

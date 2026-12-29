@@ -1444,6 +1444,82 @@ verified via composite sprite-sheet visual inspection alongside automated
 BGR555 hue-family, ROM-layout, and live GBA hardware OBJ Palette RAM checks.
 
 
+## TC-GRADO-CHAPTER-DESTPOS-001: Verify all 22 Restoration of Grado chapters set accurate goal tile markers without stray (0,0) icons
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #681](https://github.com/laqieer/fireemblem8-expansion/issues/681)
+  (reported in Discussion #559 comment `#20864015`).
+- **Supported configuration or artifact:** Restoration of Grado playable release
+  and debug profiles (`FE8_PROJECT=restoration-of-grado`,
+  `FE8_PROJECT_PROFILE=primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`;
+  standard & EZ-FLASH OMEGA); negative controls `FE8_PROJECT=default` and
+  `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler (`gcc`/`cc`), modern `arm-none-eabi` toolchain, and
+  headless `libmGBA` (for live ROM verification).
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_destpos_001_all_22_chapters_goal_tile_markers -v`.
+2. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`.
+3. Run `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Build the `primary` release ROM and verify live map rendering on `CH-05X`
+   (`saves/ch05x_unsent_letters.sav`) and `CH-15` (`saves/ch15_raustens_terms.sav`)
+   in headless `libmGBA` or manual playtest.
+
+### Expected result
+
+All 12 non-destination chapters (`CH-00`, `CH-01`, `CH-05X`, `CH-07`, `CH-09`,
+`CH-10`, `CH-12`, `CH-13`, `CH-17`, `CH-18`, `CH-18X`, `CH-FINAL`) explicitly
+declare `.destPosX = 0xFF, .destPosY = 0` in
+`examples/restoration-of-grado/providers/chapterdata.c`, and real
+`src/bmudisp.c:PutChapterMarkedTileIconOam()` pushes `0` OAM icons (no stray
+blinking mark on tile `(0, 0)`). All 10 destination chapters (`CH-02 (14,1)`,
+`CH-03 (8,2)`, `CH-04 (0,4)`, `CH-05 (15,5)`, `CH-06 (17,6)`, `CH-08 (13,4)`,
+`CH-11 (18,6)`, `CH-14 (16,2)`, `CH-15 (15,5)`, `CH-16 (1,6)`) declare
+in-bounds, walkable coordinates matching their scripted `Seize(...)` or
+escape/temple/banner `AREA(...)` events, and `PutChapterMarkedTileIconOam()`
+pushes exactly `1` OAM icon (`0xC51`) at the exact destination pixel offset.
+`examples/restoration-of-grado/wiki/data_loader.py` honors C zero-init semantics
+(`0` default for omitted `destPosX`) and agrees with all 22 chapters.
+
+### Negative control
+
+Pre-fix `master @ f410312d7` `restoration-of-grado-primary.gba` held
+`destPos=(0x00, 0)` on all 11 chapters omitting `.destPosX` (`CH-05X`, `CH-07`,
+`CH-09`, `CH-10`, `CH-12`, `CH-13`, `CH-15`, `CH-17`, `CH-18`, `CH-18X`,
+`CH-FINAL`); in `test_m10_playable_alpha.c`, zero-initialized `ROMChapterData`
+slot `0x30` calls `PutChapterMarkedTileIconOam()` and pushes `0xC51` at `(0, 0)`,
+and mutating `CH-05X` or `CH-15` to omit `.destPosX` fails
+`test_grado_maps_overhaul.py`. `FE8_PROJECT=default` and
+`FE8_PROJECT_PROFILE=reference` retain stock `src/data/chapter_settings.json`
+(`destPosX: 255` on all 79 vanilla chapters).
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/providers/chapterdata.c`
+and `examples/restoration-of-grado/wiki/data_loader.py`. Dependencies: `none`.
+Conflicts: `none`. Zero EWRAM/IWRAM/ROM-size delta, zero save-format or
+compatibility-epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`), and zero
+archival-lane impact.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_chapter_destpos_001_all_22_chapters_goal_tile_markers -v`
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary build and compilation scratch directories are removed automatically on
+test exit. Every chapter's compiled `ROMChapterData.destPosX/Y` and
+`PutChapterMarkedTileIconOam()` OAM behavior is verified deterministically in
+host C, Python map/event audits, and live headless `libmGBA`.
+
+
+
 
 
 
