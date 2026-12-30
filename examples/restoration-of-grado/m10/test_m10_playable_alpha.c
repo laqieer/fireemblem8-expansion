@@ -3479,6 +3479,54 @@ static void RunArmoryShoppingPlanRegressions(void)
         EXPECT(gold == 4300u);
     }
 
+    /* Case 3b: Duessel starts with 9,500G, 0 Elixirs, no Garm, and no Silver weapons ->
+     * Vendor buys Chest Key (300G) + 2 Elixirs (6,000G) leaving 3,200G, then Armory buys
+     * both Silver Axe (1,000G) + Silver Lance (1,200G) leaving 1,000G (no double-reserved Vendor budget). */
+    {
+        uint8_t inv[5] = { 0, 0, 0, 0, 0 };
+        uint32_t gold = 9500u;
+        int buys_v = 0, buys_a = 0;
+
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys_v);
+        EXPECT(buys_v == 3);
+        EXPECT(gold == 3200u);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 0, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ArmoryItems, kCh16ArmoryPrices, 4, &buys_a);
+        EXPECT(buys_a == 2);
+        EXPECT(m10_armory_count_item(inv, ITEM_CHESTKEY) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 2);
+        EXPECT(m10_armory_count_item(inv, ITEM_AXE_SILVER) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_LANCE_SILVER) == 1);
+        EXPECT(gold == 1000u);
+    }
+
+    /* Case 3c: Duessel starts with 5,500G, 0 Elixirs, no Garm, and no Silver weapons ->
+     * Vendor buys Chest Key (300G) + 1 Elixir (3,000G) leaving 2,200G, then Armory buys
+     * both Silver Axe (1,000G) + Silver Lance (1,200G) leaving 0G. */
+    {
+        uint8_t inv[5] = { 0, 0, 0, 0, 0 };
+        uint32_t gold = 5500u;
+        int buys_v = 0, buys_a = 0;
+
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys_v);
+        EXPECT(buys_v == 2);
+        EXPECT(gold == 2200u);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 0, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ArmoryItems, kCh16ArmoryPrices, 4, &buys_a);
+        EXPECT(buys_a == 2);
+        EXPECT(m10_armory_count_item(inv, ITEM_CHESTKEY) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_AXE_SILVER) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_LANCE_SILVER) == 1);
+        EXPECT(gold == 0u);
+    }
+
     /* Case 4: Duessel already owns 2 Elixirs -> requests 0 Elixirs, buys nothing. */
     {
         uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, ITEM_ELIXIR, ITEM_ELIXIR };

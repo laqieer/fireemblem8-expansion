@@ -2748,6 +2748,18 @@ static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch
             gold = (gold > 20000u) ? (gold - 20000u) : 0u;
         }
     }
+    if (ch_idx == 17 && pid != M10_SHOP_PID_DUESSEL
+        && !(gShoppedVendorPidMask & (1u << (PID_DUESSEL & 31u)))) {
+        uint32_t dues = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_DUESSEL, true);
+        if (dues) {
+            uint32_t dues_res = 0u;
+            if (!unit_has_item_id(core, dues, ITEM_CHESTKEY) && !unit_has_item_id(core, dues, M10_SHOP_ITEM_AXE_GARM))
+                dues_res += 300u;
+            if (!unit_has_item_id(core, dues, ITEM_ELIXIR))
+                dues_res += 3000u;
+            gold = (gold > dues_res) ? (gold - dues_res) : 0u;
+        }
+    }
 
     return m10_build_armory_shopping_list(
         pid, ch_idx, gold, lance_rank, axe_rank, is_promoted, level, inv, out_items);

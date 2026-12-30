@@ -3400,12 +3400,19 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 seen_coords: set[tuple[int, int]] = set()
                 for kind, sym, sx, sy in events:
                     coord = (sx, sy)
-                    seen_coords.add(coord)
                     actual_ter = tcs[grid[sy][sx]]
-                    if kind == "Armory" and actual_ter != "TERRAIN_ARMORY":
-                        errors.append(f"{ch_key} ({sx},{sy}): Armory({sym}) sits on {actual_ter}, expected TERRAIN_ARMORY")
-                    elif kind == "Vendor" and actual_ter != "TERRAIN_VENDOR":
-                        errors.append(f"{ch_key} ({sx},{sy}): Vendor({sym}) sits on {actual_ter}, expected TERRAIN_VENDOR")
+                    if kind == "Armory":
+                        seen_coords.add(coord)
+                        if actual_ter != "TERRAIN_ARMORY":
+                            errors.append(f"{ch_key} ({sx},{sy}): Armory({sym}) sits on {actual_ter}, expected TERRAIN_ARMORY")
+                    elif kind == "Vendor":
+                        seen_coords.add(coord)
+                        if actual_ter != "TERRAIN_VENDOR":
+                            errors.append(f"{ch_key} ({sx},{sy}): Vendor({sym}) sits on {actual_ter}, expected TERRAIN_VENDOR")
+                    elif kind == "SecretShop" and actual_ter in ("TERRAIN_ARMORY", "TERRAIN_VENDOR"):
+                        errors.append(
+                            f"{ch_key} ({sx},{sy}): SecretShop({sym}) sits on ordinary shop terrain {actual_ter}"
+                        )
                     if sym not in lists or not lists[sym]:
                         errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) references missing or empty shop list")
                         continue
@@ -3475,6 +3482,30 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_g1[5][5] = 836  # TC1 TERRAIN_VENDOR
         e4 = _audit_shops({"CH01": bad_g1}, {"CH01": shops["CH01"]})
         self.assertTrue(any("CH01 (5, 5): map tile TERRAIN_VENDOR has no matching shop event" in e for e in e4), e4)
+
+        # 5. SecretShop event placed on ordinary TERRAIN_VENDOR or TERRAIN_ARMORY tile must fail closed.
+        bad_secret_v = (
+            shops["CH06"][0],
+            [("SecretShop", "sGradoCh06VendorItems", 2, 2)],
+        )
+        e5v = _audit_shops({"CH06": grids["CH06"]}, {"CH06": bad_secret_v})
+        self.assertTrue(
+            any("CH06 (2,2): SecretShop(sGradoCh06VendorItems) sits on ordinary shop terrain TERRAIN_VENDOR" in e for e in e5v),
+            e5v,
+        )
+        self.assertTrue(
+            any("CH06 (2, 2): map tile TERRAIN_VENDOR has no matching shop event" in e for e in e5v),
+            e5v,
+        )
+        bad_secret_a = (
+            shops["CH08"][0],
+            [("SecretShop", "sGradoCh08ArmoryItems", 3, 11)],
+        )
+        e5a = _audit_shops({"CH08": grids["CH08"]}, {"CH08": bad_secret_a})
+        self.assertTrue(
+            any("CH08 (3,11): SecretShop(sGradoCh08ArmoryItems) sits on ordinary shop terrain TERRAIN_ARMORY" in e for e in e5a),
+            e5a,
+        )
 
 
 if __name__ == "__main__":

@@ -76,17 +76,29 @@ static int m10_build_armory_shopping_list(
                              && level >= 10 && gold >= 20000u);
             uint32_t rem = need_seal ? (gold - 20000u) : gold;
 
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && rem >= (need_seal ? 4500u : 1200u))
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && rem >= 1200u)
                 out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
         }
         else if (pid == M10_SHOP_PID_DUESSEL)
         {
+            int need_key = (m10_armory_count_item(inv, M10_SHOP_ITEM_CHESTKEY) == 0
+                            && m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_GARM) == 0);
+            int need_elix1 = (m10_armory_count_item(inv, M10_SHOP_ITEM_ELIXIR) < 1);
+            uint32_t vendor_reserve = (need_key ? 300u : 0u) + (need_elix1 ? 3000u : 0u);
+            uint32_t rem = (gold > vendor_reserve) ? (gold - vendor_reserve) : 0u;
+
             if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0
-                && axe_rank >= 181u && gold >= 4300u && n < 4)
+                && axe_rank >= 181u && rem >= 1000u && n < 4)
+            {
                 out_items[n++] = M10_SHOP_ITEM_AXE_SILVER;
+                rem -= 1000u;
+            }
             if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0
-                && lance_rank >= 181u && gold >= 5500u && n < 4)
+                && lance_rank >= 181u && rem >= 1200u && n < 4)
+            {
                 out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
+                rem -= 1200u;
+            }
         }
         else if (pid == M10_SHOP_PID_DOZLA)
         {
