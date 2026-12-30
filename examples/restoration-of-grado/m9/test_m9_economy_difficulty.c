@@ -3486,7 +3486,7 @@ static int SimCountMandatoryChests(u8 ch)
 /* Select a legal deployment-bounded squad of at most chapterDeployCap units from the
  * persistent blue roster, mark all non-deployed units US_NOT_DEPLOYED, and position
  * deployed units on the chapter's real sGradoCh*DeploySlots coordinates.
- * On chest chapters (except CH-14, where all 10 core units deploy and CH-14's Armory
+ * On chest chapters (except CH-15, where all 11 core units deploy and CH-15's Temple Vendor
  * supplies a purchased ITEM_CHESTKEY), prioritize a recruited Thief/Rogue within cap. */
 static void SimSelectAndPositionDeployment(
     u8 ch, const struct ChapterEventGroup * grp, struct NoGrindSimReport * out)
@@ -3505,7 +3505,7 @@ static void SimSelectAndPositionDeployment(
     int livingBlue = 0;
     int selectedCount = 0;
     int preBattleDeployedCount = 0;
-    int wantThiefDeploy = (SimCountMandatoryChests(ch) > 0 && ch != GRADO_CHAPTER_CH14) ? 1 : 0;
+    int wantThiefDeploy = (SimCountMandatoryChests(ch) > 0 && ch != GRADO_CHAPTER_CH15) ? 1 : 0;
     int i, p;
 
     EXPECT(grp != NULL && grp->playerUnitsInNormal != NULL);
@@ -3538,8 +3538,8 @@ static void SimSelectAndPositionDeployment(
         }
     }
 
-    /* On chest chapters (CH-05/08/10/12/15/16/17), legally deploy an available Thief/Rogue
-     * within the chapter's real deploy cap (CH-04 recruits Rein in-map; CH-14 uses Armory Chest Key). */
+    /* On chest chapters (CH-05/08/10/12/14/16/17), legally deploy an available Thief/Rogue
+     * within the chapter's real deploy cap (CH-04 recruits Rein in-map; CH-15 uses Temple Vendor Chest Key). */
     if (wantThiefDeploy && selectedCount < chapterDeployCap)
     {
         static const u8 kThiefOrder[2] = { GRADO_CHAR_REIN, GRADO_CHAR_COLM };
@@ -4221,8 +4221,11 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
         gPlaySt.partyGoldAmount = 0;
 
     /* 2b. Scripted in-map chests (TILE_COMMAND_CHEST via legal deployed opener +
-     *     StartAvailableChestTileEvent) & CH-06 South Village (Mend) & CH-09 RetakeDepot (Restore) */
-    SimOpenChapterChests(ch, simFlags, out);
+     *     StartAvailableChestTileEvent) & CH-06 South Village (Mend) & CH-09 RetakeDepot (Restore).
+     *     CH-02 East Vault (14,5) opens after Phase 3 combat defeats the CH-02 Thief who drops
+     *     ITEM_CHESTKEY (since CH-02 Capital Armory is a pure physical-weapon Armory). */
+    if (ch != CHAPTER_L_2)
+        SimOpenChapterChests(ch, simFlags, out);
 
     ev = TestGetChapterLocationEvents(ch);
     if (ch == GRADO_CHAPTER_CH06 && ev != NULL)
@@ -4291,13 +4294,14 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
     {
         const u16 * shop = FindShopListAt(grp, 1, 10, NULL);
         SimBuyFromShopToConvoy(shop, ITEM_LANCE_IRON, out, simFlags);
-        SimBuyFromShopToConvoy(shop, ITEM_VULNERARY,  out, simFlags);
+        SimBuyFromShopToConvoy(shop, ITEM_SWORD_IRON, out, simFlags);
     }
     else if (ch == GRADO_CHAPTER_CH06)
     {
         const u16 * shop = FindShopListAt(grp, 2, 2, NULL);
         SimBuyFromShopToConvoy(shop, ITEM_STAFF_HEAL, out, simFlags);
         SimBuyFromShopToConvoy(shop, ITEM_STAFF_HEAL, out, simFlags);
+        SimBuyFromShopToConvoy(shop, ITEM_VULNERARY,  out, simFlags);
     }
     else if (ch == GRADO_CHAPTER_CH08)
     {
@@ -5078,6 +5082,10 @@ static void SimulateMandatoryNoGrindPath(int simFlags, struct NoGrindSimReport *
             return;
         }
 
+        /* CH-02 East Vault (14,5) is opened using the ITEM_CHESTKEY dropped by the defeated CH-02 Thief. */
+        if (ch == CHAPTER_L_2)
+            SimOpenChapterChests(ch, simFlags, out);
+
         /* Phase 4: Post-clear rewards, ending choices, and boss withdrawal cleanup */
         SimChapterPhase4_PostClearAndCleanup(ch, simFlags, out);
 
@@ -5705,26 +5713,26 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
         EXPECT(SimConvoyCountItemId(ITEM_MASTERSEAL) == 0);
         EXPECT(gPlaySt.partyGoldAmount == 0u);
 
-        /* (c) CH-14 Armory Chest Key purchase: 299G (< 300G) blocks chest; 300G buys & consumes key! */
-        ResetWorld(GRADO_CHAPTER_CH14, 0, 1);
-        GradoCh14_InitOpeningState();
+        /* (c) CH-15 Temple Vendor Chest Key purchase: 299G (< 300G) blocks chest; 300G buys & consumes key! */
+        ResetWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         EXPECT(amelia != NULL);
         gPlaySt.partyGoldAmount = 299u;
         memset(&repKey, 0, sizeof(repKey));
-        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH14, 15, 2, 0, &repKey) == 0);
+        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH15, 14, 2, 0, &repKey) == 0);
         EXPECT(repKey.chestsOpened == 0 && repKey.chestsBlockedNoOpener == 1);
         EXPECT(gPlaySt.partyGoldAmount == 299u);
-        EXPECT(SimConvoyCountItemId(ITEM_OCEANSEAL) == 0);
+        EXPECT(SimConvoyCountItemId(ITEM_STAFF_PHYSIC) == 0);
 
         gPlaySt.partyGoldAmount = 300u;
         memset(&repKey, 0, sizeof(repKey));
-        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH14, 15, 2, 0, &repKey) == 1);
+        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH15, 14, 2, 0, &repKey) == 1);
         EXPECT(repKey.chestsOpened == 1 && repKey.chestKeyUsesConsumed == 1);
         EXPECT(repKey.goldSpent == 300u && repKey.chestKeyGoldSpent == 300u);
-        EXPECT(gPlaySt.partyGoldAmount == 0u);
+        EXPECT(gPlaySt.partyGoldAmount == 1200u); /* 300G - 300G key + 1200G CH-15 chest reward */
         EXPECT(SimCountUnitItemId(amelia, ITEM_CHESTKEY) == 0); /* permanently consumed, never restored */
-        EXPECT(SimConvoyCountItemId(ITEM_OCEANSEAL) == 1);
+        EXPECT(SimConvoyCountItemId(ITEM_STAFF_PHYSIC) == 1);
 
         /* (d) Promoted CLASS_ROGUE passes real PickCommandUsability with 0 keys; unpromoted Thief does NOT */
         ResetWorld(GRADO_CHAPTER_CH12, 0, 1);
@@ -6227,6 +6235,8 @@ static int LegalIsBossDead(u8 ch)
     return (boss == NULL || (boss->state & US_DEAD) != 0 || boss->curHP <= 0) ? 1 : 0;
 }
 
+static int LegalShopWantsAnyItem(u8 ch, const u16 * shopList);
+
 static int LegalFindUnlockedShop(
     u8 ch, const struct ChapterEventGroup * grp,
     int * outX, int * outY, const u16 ** outList)
@@ -6247,10 +6257,14 @@ static int LegalFindUnlockedShop(
         if ((ev[0] & 0xFFFFu) == EVT_LIST_CMD_SHOP)
         {
             u32 xy = (u32)ev[2];
-            *outX = (int)(xy & 0xFFu);
-            *outY = (int)((xy >> 8) & 0xFFu);
-            *outList = (const u16 *)(uintptr_t)ev[1];
-            return 1;
+            const u16 * slist = (const u16 *)(uintptr_t)ev[1];
+            if (LegalShopWantsAnyItem(ch, slist))
+            {
+                *outX = (int)(xy & 0xFFu);
+                *outY = (int)((xy >> 8) & 0xFFu);
+                *outList = slist;
+                return 1;
+            }
         }
         ev += 3;
     }
@@ -6948,7 +6962,7 @@ static int LegalTryOpenChestOnTile(
     return 1;
 }
 
-static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
+static u16 LegalPickWantedShopItem(u8 ch, const u16 * shopList)
 {
     static const u16 kWantList[12] = {
         ITEM_STAFF_RESTORE,
@@ -6980,12 +6994,29 @@ static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
         cost = (u32)GetItemCost(item);
         if (cost == 0 || gPlaySt.partyGoldAmount < cost)
             continue;
-        if (SimConvoyAddItem(item, 0))
-        {
-            gPlaySt.partyGoldAmount -= cost;
-            (void)ch;
-            return 1;
-        }
+        return id;
+    }
+    return 0;
+}
+
+static int LegalShopWantsAnyItem(u8 ch, const u16 * shopList)
+{
+    return LegalPickWantedShopItem(ch, shopList) != 0 ? 1 : 0;
+}
+
+static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
+{
+    u16 id = LegalPickWantedShopItem(ch, shopList);
+    u16 item;
+    u32 cost;
+    if (id == 0)
+        return 0;
+    item = (u16)MakeNewItem(id);
+    cost = (u32)GetItemCost(item);
+    if (SimConvoyAddItem(item, 0))
+    {
+        gPlaySt.partyGoldAmount -= cost;
+        return 1;
     }
     return 0;
 }
@@ -10370,7 +10401,7 @@ static void RunLegalTurnClearabilitySuite(void)
 
     memset(visitedMask, 0, sizeof(visitedMask));
     sUseControlledRn = 0;
-    InitRN(0x134e);
+    InitRN(0x135b); /* deterministic campaign RN seed for pure-type Armory/Vendor shop schedules (#694) */
 
     /* 1. Self-contained chronological 20-mandatory-chapter legal-turn campaign (CH-00 -> CH-FINAL) */
     while (visitedCount < 22)
@@ -11917,9 +11948,9 @@ static void RunLegalTurnClearabilitySuite(void)
 }
 
 /* =========================================================================
- * 5. TEST-SHOP: Every authored shop (7 shops across 22 chapters) exercised via
- *    REAL providers/bmmenu.c Armory/Vendor usability + REAL src/bmitem.c
- *    GetItemCost & GetItemMaxUses!
+ * 5. TEST-SHOP: Every authored shop (8 shops across 22 chapters: 4 Armories +
+ *    4 Vendors) exercised via REAL providers/bmmenu.c Armory/Vendor usability,
+ *    REAL decoded map terrain, and REAL src/bmitem.c GetItemType/Cost/MaxUses!
  * ========================================================================= */
 int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
 {
@@ -11975,10 +12006,41 @@ static const u16 * FindShopListAt(const struct ChapterEventGroup * grp, int x, i
     return NULL;
 }
 
-static void ValidateShopInventory(const u16 * list, int expectedMinItems, int * outHasDoorKey, int * outHasChestKey, int * outHasMasterSeal)
+static int IsShopItemAllowedForType(u8 stype, u16 itemId)
+{
+    int wtype = GetItemType(itemId);
+    if (stype == TILE_COMMAND_ARMORY)
+        return (wtype == ITYPE_SWORD || wtype == ITYPE_LANCE
+             || wtype == ITYPE_AXE || wtype == ITYPE_BOW);
+    if (stype == TILE_COMMAND_VENDOR)
+        return (wtype == ITYPE_STAFF || wtype == ITYPE_ANIMA
+             || wtype == ITYPE_LIGHT || wtype == ITYPE_DARK || wtype == ITYPE_ITEM);
+    if (stype == TILE_COMMAND_SECRET)
+        return (wtype == ITYPE_SWORD || wtype == ITYPE_LANCE
+             || wtype == ITYPE_AXE || wtype == ITYPE_BOW
+             || wtype == ITYPE_STAFF || wtype == ITYPE_ANIMA
+             || wtype == ITYPE_LIGHT || wtype == ITYPE_DARK || wtype == ITYPE_ITEM);
+    return 0;
+}
+
+static int IsShopInventoryTypeConsistent(u8 stype, const u16 * list)
+{
+    int i;
+    if (list == NULL || list[0] == 0)
+        return 0;
+    for (i = 0; list[i] != 0; i++)
+    {
+        if (!IsShopItemAllowedForType(stype, list[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static void ValidateShopInventory(u8 stype, const u16 * list, int expectedMinItems, int * outHasDoorKey, int * outHasChestKey, int * outHasMasterSeal)
 {
     int count = 0;
     EXPECT(list != NULL);
+    EXPECT(IsShopInventoryTypeConsistent(stype, list) == 1);
     while (list[count] != 0)
     {
         u16 itemId = list[count];
@@ -12003,6 +12065,22 @@ static void RunTestShops(void)
     u8 stype = 0;
     struct Unit * amelia;
 
+    /* Negative controls for shop-type <-> item-category invariant (#694 / TC-GRADO-SHOP-TYPE-001) */
+    {
+        static const u16 kBadArmoryWithItem[] = { ITEM_SWORD_IRON, ITEM_VULNERARY, 0 };
+        static const u16 kBadArmoryWithKey[] = { ITEM_LANCE_STEEL, ITEM_CHESTKEY, 0 };
+        static const u16 kBadArmoryWithSeal[] = { ITEM_LANCE_SILVER, ITEM_MASTERSEAL, 0 };
+        static const u16 kBadArmoryWithTome[] = { ITEM_SWORD_STEEL, ITEM_ANIMA_FIRE, 0 };
+        static const u16 kBadVendorWithWeapon[] = { ITEM_STAFF_HEAL, ITEM_SWORD_STEEL, 0 };
+        static const u16 kBadVendorWithHandAxe[] = { ITEM_VULNERARY, ITEM_AXE_HANDAXE, 0 };
+        EXPECT(IsShopInventoryTypeConsistent(TILE_COMMAND_ARMORY, kBadArmoryWithItem) == 0);
+        EXPECT(IsShopInventoryTypeConsistent(TILE_COMMAND_ARMORY, kBadArmoryWithKey) == 0);
+        EXPECT(IsShopInventoryTypeConsistent(TILE_COMMAND_ARMORY, kBadArmoryWithSeal) == 0);
+        EXPECT(IsShopInventoryTypeConsistent(TILE_COMMAND_ARMORY, kBadArmoryWithTome) == 0);
+        EXPECT(IsShopInventoryTypeConsistent(TILE_COMMAND_VENDOR, kBadVendorWithWeapon) == 0);
+        EXPECT(IsShopInventoryTypeConsistent(TILE_COMMAND_VENDOR, kBadVendorWithHandAxe) == 0);
+    }
+
     /* Exact price spot-checks through REAL src/bmitem.c::GetItemCost */
     EXPECT(GetItemCost(MakeNewItem(ITEM_SWORD_IRON)) == 460);
     EXPECT(GetItemCost(MakeNewItem(ITEM_LANCE_STEEL)) == 480);
@@ -12024,14 +12102,16 @@ static void RunTestShops(void)
     gActiveUnit = amelia;
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN); /* Negative control: non-armory tile */
     amelia->xPos = 1; amelia->yPos = 10;
+    EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_2].tiles[10][1] == TERRAIN_ARMORY);
     sTestBmMapTerrainRows[10][1] = TERRAIN_ARMORY;
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with closed help before choice */
     GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_CENTRAL);
     GradoCh02_TryOpenShopForTurn(2);
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     list = FindShopListAt(&gGradoCh02Events, 1, 10, &stype);
     EXPECT(stype == TILE_COMMAND_ARMORY);
-    ValidateShopInventory(list, 8, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    ValidateShopInventory(stype, list, 10, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
     /* 2. CH-06 Envoy Vendor (2, 2) */
@@ -12040,14 +12120,16 @@ static void RunTestShops(void)
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 2; amelia->yPos = 2; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH06].tiles[2][2] == TERRAIN_VENDOR);
     sTestBmMapTerrainRows[2][2] = TERRAIN_VENDOR;
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     list = FindShopListAt(&gGradoCh06Events, 2, 2, &stype);
     EXPECT(stype == TILE_COMMAND_VENDOR);
-    ValidateShopInventory(list, 6, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    ValidateShopInventory(stype, list, 7, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
-    /* 3. CH-08 Salt Road Vendor (3, 11) + Gerik/Marisa/Tethys join verification */
+    /* 3. CH-08 Salt Road Armory (3, 11) + Gerik/Marisa/Tethys join verification */
     ResetWorld(GRADO_CHAPTER_CH08, 0, 1);
     GradoCh08_InitOpeningState();
     EXPECT(GetUnitFromCharId(GRADO_CHAR_GERIK) != NULL);
@@ -12058,11 +12140,13 @@ static void RunTestShops(void)
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 3; amelia->yPos = 11; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
-    sTestBmMapTerrainRows[11][3] = TERRAIN_VENDOR;
-    EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH08].tiles[11][3] == TERRAIN_ARMORY);
+    sTestBmMapTerrainRows[11][3] = TERRAIN_ARMORY;
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     list = FindShopListAt(&gGradoCh08Events, 3, 11, &stype);
-    EXPECT(stype == TILE_COMMAND_VENDOR);
-    ValidateShopInventory(list, 7, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    EXPECT(stype == TILE_COMMAND_ARMORY);
+    ValidateShopInventory(stype, list, 9, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
     /* 4. CH-09 Relief Station Vendor (13, 3): locked before Visit -> unlocked after Visit */
@@ -12071,13 +12155,15 @@ static void RunTestShops(void)
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 13; amelia->yPos = 3; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH09].tiles[3][13] == TERRAIN_VENDOR);
     sTestBmMapTerrainRows[3][13] = TERRAIN_VENDOR;
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with Visit-first help */
     GradoCh09_VisitReliefStation();
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     list = FindShopListAt(&gGradoCh09Events, 13, 3, &stype);
     EXPECT(stype == TILE_COMMAND_VENDOR);
-    ValidateShopInventory(list, 6, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    ValidateShopInventory(stype, list, 7, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
     /* 5. CH-14 Garrison Armory (5, 10) */
@@ -12086,11 +12172,13 @@ static void RunTestShops(void)
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 5; amelia->yPos = 10; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH14].tiles[10][5] == TERRAIN_ARMORY);
     sTestBmMapTerrainRows[10][5] = TERRAIN_ARMORY;
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     list = FindShopListAt(&gGradoCh14Events, 5, 10, &stype);
     EXPECT(stype == TILE_COMMAND_ARMORY);
-    ValidateShopInventory(list, 10, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    ValidateShopInventory(stype, list, 10, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
     /* 6. CH-15 Rausten Temple Vendor (4, 2): open on FULL/LIMITED, closed on REFUSE */
@@ -12099,29 +12187,45 @@ static void RunTestShops(void)
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 4; amelia->yPos = 2; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH15].tiles[2][4] == TERRAIN_VENDOR);
     sTestBmMapTerrainRows[2][4] = TERRAIN_VENDOR;
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED); /* Greyed-out with closed help */
     list = FindShopListAt(&gGradoCh15Events, 4, 2, &stype);
     EXPECT(stype == TILE_COMMAND_VENDOR);
-    ValidateShopInventory(list, 8, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    ValidateShopInventory(stype, list, 9, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
-    /* 7. CH-16 Secret Armory (16, 3): Silver suite + Elixir + Chest Key + Master Seal */
+    /* 7. CH-16 Imperial Vault Armory (16, 3): pure endgame Silver + Killer weapon suite */
     ResetWorld(GRADO_CHAPTER_CH16, 0, 1);
     GradoCh16_InitOpeningState();
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 16; amelia->yPos = 3; amelia->state &= ~US_HAS_MOVED;
     gActiveUnit = amelia;
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH16].tiles[3][16] == TERRAIN_ARMORY);
     sTestBmMapTerrainRows[3][16] = TERRAIN_ARMORY;
     EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     list = FindShopListAt(&gGradoCh16Events, 16, 3, &stype);
     EXPECT(stype == TILE_COMMAND_ARMORY);
-    ValidateShopInventory(list, 7, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    ValidateShopInventory(stype, list, 8, &hasDoorKey, &hasChestKey, &hasMasterSeal);
     sShopsVerified++;
 
-    /* Redundant key + promotion purchase supply across campaign shops */
+    /* 8. CH-16 Imperial Vault Vendor (17, 3): pure endgame magic, staves, Elixir, Chest Key & Master Seal */
+    amelia->xPos = 17; amelia->yPos = 3; amelia->state &= ~US_HAS_MOVED;
+    gActiveUnit = amelia;
+    EXPECT(gGradoM9ChapterTerrains[GRADO_CHAPTER_CH16].tiles[3][17] == TERRAIN_VENDOR);
+    sTestBmMapTerrainRows[3][17] = TERRAIN_VENDOR;
+    EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    list = FindShopListAt(&gGradoCh16Events, 17, 3, &stype);
+    EXPECT(stype == TILE_COMMAND_VENDOR);
+    ValidateShopInventory(stype, list, 8, &hasDoorKey, &hasChestKey, &hasMasterSeal);
+    sShopsVerified++;
+
+    /* Redundant key + promotion purchase supply across campaign Vendors */
     EXPECT(hasDoorKey == 1 && hasChestKey == 1 && hasMasterSeal == 1);
 }
 

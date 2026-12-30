@@ -709,9 +709,9 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "神殿到着エリア（ロストン特使到達で `(15, 5)` 制圧解禁）",
     },
     "EventScr_GradoCh16_Armory": {
-        "zh-Hans": "秘密武器店区域（银武器、特效药、钥匙、统帅之证）",
-        "en": "Secret Armory Tile (Silver weapons, Elixir, Chest Key, Master Seal)",
-        "ja": "秘密の武器屋マス（銀武器・特効薬・鍵・マスタープルフ）",
+        "zh-Hans": "旧武器库区域（`(16, 3)` 武器店售全套银/必杀武器，相邻 `(17, 3)` 道具店售高阶魔法、远疗/复原杖、特效药、宝箱钥匙与统帅之证）",
+        "en": "Imperial Vault Armory Tile (`(16, 3)` Armory stocks Silver/Killer weapons; adjacent `(17, 3)` Vendor stocks high-tier magic, Physic/Restore, Elixir, Chest Key & Master Seal)",
+        "ja": "旧武器庫マス（`(16, 3)` 武器屋は銀・キラー武器一式、隣接 `(17, 3)` 道具屋は上級魔法・リブロー/レスト・特効薬・宝の鍵・マスタープルフを販売）",
     },
     "EventScr_GradoCh16_WestEscape": {
         "zh-Hans": "西侧裂谷撤离区（难民或救出搬运者可于此撤离；阿米莉娅踏入即刻胜利过关）",

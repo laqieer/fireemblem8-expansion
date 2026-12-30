@@ -240,7 +240,11 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 if tiles[y * w + x] == 0:
                     raise M9VerificationError(f"CH-{suffix.upper()}: deploy slot ({x},{y}) has zero tile")
 
-        # Audit shop inventories
+        # Audit shop inventories and enforce strict FE8 shop-type <-> item weaponType invariant
+        armory_allowed_types = {"ITYPE_SWORD", "ITYPE_LANCE", "ITYPE_AXE", "ITYPE_BOW"}
+        vendor_allowed_types = {"ITYPE_STAFF", "ITYPE_ANIMA", "ITYPE_LIGHT", "ITYPE_DARK", "ITYPE_ITEM"}
+        secret_allowed_types = armory_allowed_types | vendor_allowed_types
+        chapter_shop_lists: dict[str, list[str]] = {}
         for sm in re.finditer(r"static\s+(?:const|CONST_DATA)\s+u16\s+(sGrado\w*(?:Armory|Vendor|Secret)\w*)\[\]\s*=\s*\{([^}]*)\};", txt, re.S):
             sname = sm.group(1)
             sitems = [tok.strip() for tok in sm.group(2).split(",") if tok.strip() and tok.strip() not in ("0", "ITEM_NONE")]
@@ -254,7 +258,33 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                     raise M9VerificationError(f"{sname}: zero uses or cost for {it}")
                 if it in _EXPECTED_FREE_PROMO_MIN_QUANTITIES:
                     shop_promo_quantities[it] = shop_promo_quantities.get(it, 0) + 1
+            chapter_shop_lists[sname] = sitems
             all_shop_items[sname] = sitems
+
+        seen_shop_coords: set[tuple[int, int]] = set()
+        referenced_shop_syms: set[str] = set()
+        for em in re.finditer(r"\b(Armory|Vendor|SecretShop)\s*\(\s*(\w+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", txt):
+            ekind, sym, sx, sy = em.group(1), em.group(2), int(em.group(3)), int(em.group(4))
+            if (sx, sy) in seen_shop_coords:
+                raise M9VerificationError(f"{p.name}: duplicate shop event {ekind}({sym}) at ({sx},{sy})")
+            seen_shop_coords.add((sx, sy))
+            if sym not in chapter_shop_lists:
+                raise M9VerificationError(f"{p.name}: {ekind} references unknown shop list {sym}")
+            referenced_shop_syms.add(sym)
+            allowed = (
+                armory_allowed_types if ekind == "Armory"
+                else vendor_allowed_types if ekind == "Vendor"
+                else secret_allowed_types
+            )
+            for it in chapter_shop_lists[sym]:
+                wtype = items_by_id[it].get("weaponType", "")
+                if wtype not in allowed:
+                    raise M9VerificationError(
+                        f"{p.name}: {ekind}({sym}) sells {it} ({wtype}), disallowed for {ekind}"
+                    )
+        orphaned_shop_syms = sorted(set(chapter_shop_lists) - referenced_shop_syms)
+        if orphaned_shop_syms:
+            raise M9VerificationError(f"{p.name}: orphaned shop item list(s) with no event: {orphaned_shop_syms}")
 
         # Audit obtainable free promotion-item quantities separately from shop stock:
         # (a) Enemy-held drops (.itemDrop = TRUE drops the last item slot via GetUnitLastItem;
@@ -284,8 +314,8 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             if re.search(rf"\.charIndex\s*=\s*{macro}\b", txt):
                 playable_found[name].append(f"CH-{suffix.upper()}")
 
-    if len(all_shop_items) != 7:
-        raise M9VerificationError(f"expected 7 authored shops across campaign, got {len(all_shop_items)}: {list(all_shop_items)}")
+    if len(all_shop_items) != 8:
+        raise M9VerificationError(f"expected 8 authored shops across campaign, got {len(all_shop_items)}: {list(all_shop_items)}")
 
     flat_shop_items = {it for lst in all_shop_items.values() for it in lst}
     for req_it in ("ITEM_DOORKEY", "ITEM_CHESTKEY", "ITEM_MASTERSEAL", "ITEM_VULNERARY", "ITEM_ELIXIR", "ITEM_STAFF_HEAL", "ITEM_LANCE_SILVER"):
@@ -830,7 +860,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("no_grind_strip_keys_neg_control_failed") is not True
             or res.get("no_grind_strip_keys_chests_opened") != 0
             or res.get("no_grind_strip_keys_gold_lost") != 11000
-            or res.get("shops_verified") != 7
+            or res.get("shops_verified") != 8
             or res.get("promotable_roster_verified") != 20
             or res.get("free_promotion_items") != 9
             or res.get("missing_promo_reward_neg_control_failed") is not True

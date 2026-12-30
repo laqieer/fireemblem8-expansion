@@ -61,8 +61,14 @@ static const struct UnitDefinition sGradoCh16RetainedDataExtra[] = {
     { 0 },
 };
 
-static const u16 sGradoCh16SecretItems[] = {
-    ITEM_LANCE_SILVER, ITEM_SWORD_SILVER, ITEM_AXE_SILVER, ITEM_BOW_SILVER,
+static const u16 sGradoCh16ArmoryItems[] = {
+    ITEM_SWORD_SILVER, ITEM_LANCE_SILVER, ITEM_AXE_SILVER, ITEM_BOW_SILVER,
+    ITEM_SWORD_KILLER, ITEM_LANCE_KILLER, ITEM_AXE_KILLER, ITEM_BOW_KILLER, 0
+};
+
+static const u16 sGradoCh16VendorItems[] = {
+    ITEM_ANIMA_ELFIRE, ITEM_LIGHT_DIVINE, ITEM_DARK_NOSFERATU,
+    ITEM_STAFF_PHYSIC, ITEM_STAFF_RESTORE,
     ITEM_ELIXIR, ITEM_CHESTKEY, ITEM_MASTERSEAL, 0
 };
 
@@ -460,7 +466,8 @@ static CONST_DATA EventListScr sGradoCh16TurnEvents[] = {
 };
 static CONST_DATA EventListScr sGradoCh16Empty[] = { END_MAIN };
 static CONST_DATA EventListScr sGradoCh16LocationEvents[] = {
-    Armory(sGradoCh16SecretItems, 16, 3)
+    Armory(sGradoCh16ArmoryItems, 16, 3)
+    Vendor(sGradoCh16VendorItems, 17, 3)
     LOCA(EVFLAG_TMP(21), EventScr_GradoCh16_ChestVault, 16, 10, TILE_COMMAND_CHEST)
     END_MAIN
 };

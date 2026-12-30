@@ -2461,8 +2461,8 @@ static void RunPathA_Full22Chapters(void)
         GradoCh08_RecruitHalric();
         EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_HALRIC, FACTION_BLUE) != NULL);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        sForcedTileCmd = TILE_COMMAND_VENDOR;
-        EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = TILE_COMMAND_ARMORY;
+        EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
         VisitRegisteredVillageReal(8, 10);
@@ -2656,7 +2656,7 @@ static void RunPathA_Full22Chapters(void)
         sChReports[16] = (struct ChapterAlphaReport){ "CH-15", 16, "GRADO_CH15", 1, 0, 1, tr.mnc2Target, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
 
-    /* --- CH-16 (idx 17): Defect #1 title fix + Shop #7 + Vault Chest + WestEscape AREA --- */
+    /* --- CH-16 (idx 17): Defect #1 title fix + Shops #7/#8 (Armory + Vendor) + Vault Chest + WestEscape AREA --- */
     {
         const int c16[1][2] = { {16,10} };
         int wmId = 0;
@@ -2666,6 +2666,10 @@ static void RunPathA_Full22Chapters(void)
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         sForcedTileCmd = TILE_COMMAND_ARMORY;
         EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
+        sForcedTileCmd = 0;
+        sPathAShopsVerified++;
+        sForcedTileCmd = TILE_COMMAND_VENDOR;
+        EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
         OpenScriptedChestReal(16, 10);
@@ -2773,7 +2777,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(deadEp == 0);
         sPathAFinalGold = gPlaySt.partyGoldAmount;
         EXPECT(sPathAFinalGold == 43800u);
-        EXPECT(sPathAShopsVerified == 7);
+        EXPECT(sPathAShopsVerified == 8);
         EXPECT(sPathAChestsVerified == 19); /* CH-04 (1) + 18 in grado_chest_dispatch.c = 19 total scripted chests */
         EXPECT(sPathAVillagesClosedViaEvent == 12); /* All 12 villages closed through registered village event + TileConfiguration1 */
         EXPECT(sVillageClosureNegControlsPassed >= 5);
@@ -3324,9 +3328,10 @@ static int sArmoryShopPlanVerified = 0;
 static int sArmoryZeroOwnedFinalElixirs = 0;
 static int sArmoryOneOwnedFinalElixirs = 0;
 
-static void RunSimulatedArmorySession(
+static void RunSimulatedShopSession(
     uint8_t pid,
     int ch_idx,
+    int is_vendor,
     uint32_t * io_gold,
     uint8_t lance_rank,
     uint8_t axe_rank,
@@ -3346,8 +3351,10 @@ static void RunSimulatedArmorySession(
     int guard;
 
     memcpy(start_inv, inv, sizeof(start_inv));
-    n_want = m10_build_armory_shopping_list(
-        pid, ch_idx, *io_gold, lance_rank, axe_rank, is_promoted, level, inv, want);
+    n_want = is_vendor
+        ? m10_build_vendor_shopping_list(pid, ch_idx, *io_gold, is_promoted, level, inv, want)
+        : m10_build_armory_shopping_list(
+            pid, ch_idx, *io_gold, lance_rank, axe_rank, is_promoted, level, inv, want);
 
     for (guard = 0; guard < 16; ++guard)
     {
@@ -3380,11 +3387,17 @@ static void RunSimulatedArmorySession(
 
 static void RunArmoryShoppingPlanRegressions(void)
 {
-    static const uint8_t kCh16ShopItems[20] = {
-        ITEM_LANCE_SILVER, ITEM_AXE_SILVER, ITEM_CHESTKEY, ITEM_ELIXIR, ITEM_MASTERSEAL
+    static const uint8_t kCh16ArmoryItems[20] = {
+        ITEM_SWORD_SILVER, ITEM_LANCE_SILVER, ITEM_AXE_SILVER, ITEM_BOW_SILVER
     };
-    static const uint32_t kCh16ShopPrices[20] = {
-        1200u, 1000u, 300u, 3000u, 20000u
+    static const uint32_t kCh16ArmoryPrices[20] = {
+        1500u, 1200u, 1000u, 1600u
+    };
+    static const uint8_t kCh16VendorItems[20] = {
+        ITEM_ELIXIR, ITEM_CHESTKEY, ITEM_MASTERSEAL
+    };
+    static const uint32_t kCh16VendorPrices[20] = {
+        3000u, 300u, 20000u
     };
     int buys = 0;
 
@@ -3402,22 +3415,22 @@ static void RunArmoryShoppingPlanRegressions(void)
     EXPECT(M10_SHOP_PID_DUESSEL == GRADO_CHAR_DUESSEL);
     EXPECT(M10_SHOP_PID_TANA == GRADO_CHAR_TANA);
 
-    /* Case 1: Duessel starts with 0 Elixirs and sufficient funds -> requests 2, buys 2, ends with 2. */
+    /* Case 1: Duessel starts with 0 Elixirs and sufficient funds -> CH-16 Vendor requests 2, buys 2, ends with 2. */
     {
         uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, 0, 0 };
         uint8_t want[4];
         uint32_t gold = 12000u;
-        int n_want = m10_build_armory_shopping_list(
-            GRADO_CHAR_DUESSEL, 17, gold, 181u, 181u, 1, 15, inv, want);
+        int n_want = m10_build_vendor_shopping_list(
+            GRADO_CHAR_DUESSEL, 17, gold, 1, 15, inv, want);
 
         EXPECT(n_want == 2);
         EXPECT(want[0] == ITEM_ELIXIR && want[1] == ITEM_ELIXIR);
         EXPECT(m10_armory_target_count_for_want(inv, want, 0) == 1);
         EXPECT(m10_armory_target_count_for_want(inv, want, 1) == 2);
 
-        RunSimulatedArmorySession(
-            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
-            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys);
         EXPECT(buys == 2);
         sArmoryZeroOwnedFinalElixirs = m10_armory_count_item(inv, ITEM_ELIXIR);
         EXPECT(sArmoryZeroOwnedFinalElixirs == 2);
@@ -3425,40 +3438,93 @@ static void RunArmoryShoppingPlanRegressions(void)
     }
 
     /* Case 2 (Finding 1): Duessel starts with 1 Elixir and sufficient funds ->
-     * shopping list requests 1 additional Elixir, target count is 1 + 1 = 2, buys 1, ends with 2. */
+     * CH-16 Vendor requests 1 additional Elixir, target count is 1 + 1 = 2, buys 1, ends with 2. */
     {
         uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, ITEM_ELIXIR, 0 };
         uint8_t want[4];
         uint32_t gold = 12000u;
-        int n_want = m10_build_armory_shopping_list(
-            GRADO_CHAR_DUESSEL, 17, gold, 181u, 181u, 1, 15, inv, want);
+        int n_want = m10_build_vendor_shopping_list(
+            GRADO_CHAR_DUESSEL, 17, gold, 1, 15, inv, want);
 
         EXPECT(n_want == 1);
         EXPECT(want[0] == ITEM_ELIXIR);
         EXPECT(m10_armory_target_count_for_want(inv, want, 0) == 2);
 
-        RunSimulatedArmorySession(
-            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
-            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys);
         EXPECT(buys == 1);
         sArmoryOneOwnedFinalElixirs = m10_armory_count_item(inv, ITEM_ELIXIR);
         EXPECT(sArmoryOneOwnedFinalElixirs == 2);
         EXPECT(gold == 9000u);
     }
 
-    /* Case 3: Duessel starts with 1 Elixir and also needs Silver Axe + Silver Lance -> buys all 3, ends with 2 Elixirs. */
+    /* Case 3: Duessel starts with 1 Elixir and also needs Silver Axe + Silver Lance ->
+     * buys Elixir at CH-16 Vendor and Silver Axe + Silver Lance at CH-16 Armory! */
     {
         uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_ELIXIR, 0, 0, 0 };
         uint32_t gold = 9500u;
+        int buys_v = 0, buys_a = 0;
 
-        RunSimulatedArmorySession(
-            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
-            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
-        EXPECT(buys == 3);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys_v);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 0, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ArmoryItems, kCh16ArmoryPrices, 4, &buys_a);
+        EXPECT(buys_v == 1 && buys_a == 2);
         EXPECT(m10_armory_count_item(inv, ITEM_AXE_SILVER) == 1);
         EXPECT(m10_armory_count_item(inv, ITEM_LANCE_SILVER) == 1);
         EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 2);
         EXPECT(gold == 4300u);
+    }
+
+    /* Case 3b: Duessel starts with 9,500G, 0 Elixirs, no Garm, and no Silver weapons ->
+     * Vendor buys Chest Key (300G) + 2 Elixirs (6,000G) leaving 3,200G, then Armory buys
+     * both Silver Axe (1,000G) + Silver Lance (1,200G) leaving 1,000G (no double-reserved Vendor budget). */
+    {
+        uint8_t inv[5] = { 0, 0, 0, 0, 0 };
+        uint32_t gold = 9500u;
+        int buys_v = 0, buys_a = 0;
+
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys_v);
+        EXPECT(buys_v == 3);
+        EXPECT(gold == 3200u);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 0, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ArmoryItems, kCh16ArmoryPrices, 4, &buys_a);
+        EXPECT(buys_a == 2);
+        EXPECT(m10_armory_count_item(inv, ITEM_CHESTKEY) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 2);
+        EXPECT(m10_armory_count_item(inv, ITEM_AXE_SILVER) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_LANCE_SILVER) == 1);
+        EXPECT(gold == 1000u);
+    }
+
+    /* Case 3c: Duessel starts with 5,500G, 0 Elixirs, no Garm, and no Silver weapons ->
+     * Vendor buys Chest Key (300G) + 1 Elixir (3,000G) leaving 2,200G, then Armory buys
+     * both Silver Axe (1,000G) + Silver Lance (1,200G) leaving 0G. */
+    {
+        uint8_t inv[5] = { 0, 0, 0, 0, 0 };
+        uint32_t gold = 5500u;
+        int buys_v = 0, buys_a = 0;
+
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys_v);
+        EXPECT(buys_v == 2);
+        EXPECT(gold == 2200u);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 0, &gold, 181u, 181u, 1, 15,
+            inv, kCh16ArmoryItems, kCh16ArmoryPrices, 4, &buys_a);
+        EXPECT(buys_a == 2);
+        EXPECT(m10_armory_count_item(inv, ITEM_CHESTKEY) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_AXE_SILVER) == 1);
+        EXPECT(m10_armory_count_item(inv, ITEM_LANCE_SILVER) == 1);
+        EXPECT(gold == 0u);
     }
 
     /* Case 4: Duessel already owns 2 Elixirs -> requests 0 Elixirs, buys nothing. */
@@ -3466,9 +3532,9 @@ static void RunArmoryShoppingPlanRegressions(void)
         uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, ITEM_ELIXIR, ITEM_ELIXIR };
         uint32_t gold = 12000u;
 
-        RunSimulatedArmorySession(
-            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
-            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys);
         EXPECT(buys == 0);
         EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 2);
         EXPECT(gold == 12000u);
@@ -3479,9 +3545,9 @@ static void RunArmoryShoppingPlanRegressions(void)
         uint8_t inv[5] = { ITEM_AXE_GARM, ITEM_AXE_SILVER, ITEM_LANCE_SILVER, 0, 0 };
         uint32_t gold = 3500u;
 
-        RunSimulatedArmorySession(
-            GRADO_CHAR_DUESSEL, 17, &gold, 181u, 181u, 1, 15,
-            inv, kCh16ShopItems, kCh16ShopPrices, 5, &buys);
+        RunSimulatedShopSession(
+            GRADO_CHAR_DUESSEL, 17, 1, &gold, 181u, 181u, 1, 15,
+            inv, kCh16VendorItems, kCh16VendorPrices, 3, &buys);
         EXPECT(buys == 1);
         EXPECT(m10_armory_count_item(inv, ITEM_ELIXIR) == 1);
         EXPECT(gold == 500u);

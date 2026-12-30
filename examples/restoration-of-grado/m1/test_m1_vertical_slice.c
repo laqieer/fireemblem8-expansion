@@ -3095,22 +3095,24 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
     /* 2. CH-02 (14,5) chest dispatched twice through real StartAvailableChestTileEvent(14, 5)
      *    -> native_flags.c -> grado_chest_dispatch.c -> CallTileChangeEvent(0) + CallEvent(EventScr_GradoCh02_OpenChest):
      *    verifies idempotency (exactly 1 ITEM_BOOSTER_HP + 1 map change), convoy overflow on full 5-slot
-     *    inventory, Thief/Armory ITEM_CHESTKEY availability, and sGradoCh02MapChanges at (14,5). */
+     *    inventory, pure-weapon Capital Armory stock, Thief ITEM_CHESTKEY drop availability, and sGradoCh02MapChanges at (14,5). */
     {
         const struct MapChange * mc = GetChapterMapChangesPointer(CHAPTER_L_2);
         const u16 * armory = GradoCh02_GetArmoryItems();
         struct Unit * amelia;
         struct Unit * thief;
-        int armoryHasKey = 0;
+        int armoryHasNonWeapon = 0;
         int i, k;
 
         EXPECT(mc != NULL);
         EXPECT(mc[0].id == 0 && mc[0].xOrigin == 14 && mc[0].yOrigin == 5
                && mc[0].xSize == 1 && mc[0].ySize == 1 && mc[0].data != NULL);
         for (i = 0; armory[i] != ITEM_NONE; i++)
-            if (armory[i] == ITEM_CHESTKEY)
-                armoryHasKey = 1;
-        EXPECT(armoryHasKey == 1);
+        {
+            if (armory[i] == ITEM_VULNERARY || armory[i] == ITEM_DOORKEY || armory[i] == ITEM_CHESTKEY)
+                armoryHasNonWeapon = 1;
+        }
+        EXPECT(armoryHasNonWeapon == 0);
 
         /* 2a. Open inventory: dispatch StartAvailableChestTileEvent(14, 5) twice. */
         ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);

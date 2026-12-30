@@ -68,7 +68,59 @@ static int m10_build_armory_shopping_list(
                 out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
         }
     }
-    else if (ch_idx == 17) /* CH-16 Secret Armory (16, 3) */
+    else if (ch_idx == 17) /* CH-16 Imperial Vault Armory (16, 3) - weapons only */
+    {
+        if (pid == M10_SHOP_PID_CORMAG)
+        {
+            int need_seal = (!is_promoted && m10_armory_count_item(inv, M10_SHOP_ITEM_MASTERSEAL) == 0
+                             && level >= 10 && gold >= 20000u);
+            uint32_t rem = need_seal ? (gold - 20000u) : gold;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && rem >= 1200u)
+                out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
+        }
+        else if (pid == M10_SHOP_PID_DUESSEL)
+        {
+            int need_key = (m10_armory_count_item(inv, M10_SHOP_ITEM_CHESTKEY) == 0
+                            && m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_GARM) == 0);
+            int need_elix1 = (m10_armory_count_item(inv, M10_SHOP_ITEM_ELIXIR) < 1);
+            uint32_t vendor_reserve = (need_key ? 300u : 0u) + (need_elix1 ? 3000u : 0u);
+            uint32_t rem = (gold > vendor_reserve) ? (gold - vendor_reserve) : 0u;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0
+                && axe_rank >= 181u && rem >= 1000u && n < 4)
+            {
+                out_items[n++] = M10_SHOP_ITEM_AXE_SILVER;
+                rem -= 1000u;
+            }
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0
+                && lance_rank >= 181u && rem >= 1200u && n < 4)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
+                rem -= 1200u;
+            }
+        }
+        else if (pid == M10_SHOP_PID_DOZLA)
+        {
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0 && axe_rank >= 181u && gold >= 1000u)
+                out_items[n++] = M10_SHOP_ITEM_AXE_SILVER;
+        }
+    }
+    return n;
+}
+
+static int m10_build_vendor_shopping_list(
+    uint8_t pid,
+    int ch_idx,
+    uint32_t gold,
+    int is_promoted,
+    int level,
+    const uint8_t inv[5],
+    uint8_t out_items[4])
+{
+    int n = 0;
+
+    if (ch_idx == 17) /* CH-16 Imperial Vault Vendor (17, 3) - items/staves/magic only */
     {
         if (pid == M10_SHOP_PID_CORMAG)
         {
@@ -78,8 +130,6 @@ static int m10_build_armory_shopping_list(
 
             if (need_seal)
                 out_items[n++] = M10_SHOP_ITEM_MASTERSEAL;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && rem >= (need_seal ? 4500u : 1200u))
-                out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
             if (m10_armory_count_item(inv, M10_SHOP_ITEM_ELIXIR) == 0 && rem >= (need_seal ? 7500u : 4200u))
                 out_items[n++] = M10_SHOP_ITEM_ELIXIR;
         }
@@ -93,19 +143,11 @@ static int m10_build_armory_shopping_list(
                 out_items[n++] = M10_SHOP_ITEM_CHESTKEY;
             if (elix_cnt < 1 && gold >= 3300u && n < 4)
                 out_items[n++] = M10_SHOP_ITEM_ELIXIR;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0
-                && axe_rank >= 181u && gold >= 4300u && n < 4)
-                out_items[n++] = M10_SHOP_ITEM_AXE_SILVER;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0
-                && lance_rank >= 181u && gold >= 5500u && n < 4)
-                out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
             if (elix_cnt < 2 && gold >= 9500u && n < 4)
                 out_items[n++] = M10_SHOP_ITEM_ELIXIR;
         }
         else if (pid == M10_SHOP_PID_DOZLA)
         {
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0 && axe_rank >= 181u && gold >= 1000u)
-                out_items[n++] = M10_SHOP_ITEM_AXE_SILVER;
             if (m10_armory_count_item(inv, M10_SHOP_ITEM_ELIXIR) == 0 && gold >= 4000u)
                 out_items[n++] = M10_SHOP_ITEM_ELIXIR;
         }

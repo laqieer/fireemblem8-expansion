@@ -1604,6 +1604,86 @@ in Python and host C; optional live target-ROM inspection on `CH-05X` and
 `CH-FINAL` is a separate post-build / manual check.
 
 
+## TC-GRADO-SHOP-TYPE-001: Verify all Restoration of Grado chapter shop map tiles, event types, and inventories match FE8 Armory/Vendor rules
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #694](https://github.com/laqieer/fireemblem8-expansion/issues/694)
+  (reported in Discussion #559 comment `#20911587`).
+- **Supported configuration or artifact:** Restoration of Grado playable release
+  and debug profiles (`FE8_PROJECT=restoration-of-grado`,
+  `FE8_PROJECT_PROFILE=primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`;
+  standard & EZ-FLASH OMEGA); negative controls `FE8_PROJECT=default` and
+  `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler (`gcc`/`cc`), modern `arm-none-eabi` toolchain, and
+  `libmGBA` for optional target-ROM runs.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_shop_type_001_all_chapter_shops_consistent -v`.
+2. Run `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-all`.
+3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Optionally boot the rebuilt `primary` ROM and inspect `CH-02 (1,10)`,
+   `CH-06 (2,2)`, `CH-08 (3,11)`, `CH-09 (13,3)`, `CH-14 (5,10)`,
+   `CH-15 (4,2)`, `CH-16 (16,3)`, and `CH-16 (17,3)`.
+
+### Expected result
+
+All 8 authored Restoration of Grado chapter shops (4 Armories + 4 Vendors) have
+exact 1:1 agreement across map terrain, location-event macro, action menu
+command, and item `weaponType`:
+- Every Armory (`CH-02 (1,10)`, `CH-08 (3,11)` TC6 `872`, `CH-14 (5,10)`,
+  `CH-16 (16,3)` TC1 `900`) sits on `TERRAIN_ARMORY`, uses `Armory(...)` /
+  `TILE_COMMAND_ARMORY`, exposes `Armory` (and not `Vendor`) in the action menu,
+  and sells exclusively physical weapons (`ITYPE_SWORD`, `ITYPE_LANCE`,
+  `ITYPE_AXE`, `ITYPE_BOW`).
+- Every Vendor (`CH-06 (2,2)`, `CH-09 (13,3)`, `CH-15 (4,2)`, `CH-16 (17,3)`
+  TC1 `836`) sits on `TERRAIN_VENDOR`, uses `Vendor(...)` /
+  `TILE_COMMAND_VENDOR`, exposes `Vendor` (and not `Armory`) in the action menu,
+  and sells exclusively magic tomes (`ITYPE_ANIMA`, `ITYPE_LIGHT`,
+  `ITYPE_DARK`), staves (`ITYPE_STAFF`), and items (`ITYPE_ITEM`, including
+  Door/Chest Keys, Vulneraries/Elixirs, and CH-16 Master Seal).
+- `SCN-CH02-SHOP-OPEN.PART1` matches the pure-weapon CH-02 Armory stock across
+  `en`, `ja`, and `zh-Hans` with zero missing CJK glyphs.
+
+### Negative control
+
+Pre-fix `master @ c9ca8c010` placed `CH-08 (3,11)` on `TERRAIN_VENDOR` (TC6
+`871`) with `Vendor(...)` while selling physical weapons, and stocked
+`ITYPE_ITEM` entries (`ITEM_VULNERARY`, `ITEM_DOORKEY`, `ITEM_CHESTKEY`,
+`ITEM_ELIXIR`, `ITEM_MASTERSEAL`) inside `CH-02`, `CH-14`, and `CH-16`
+Armories. Automated negative controls inject a Vendor tile (`871`) under an
+Armory event, a physical weapon inside a Vendor list, non-weapon `ITYPE_ITEM` /
+tome entries inside Armory lists, and an unpaired shop tile without an event,
+verifying every case fails closed in both Python and host C. `FE8_PROJECT=default`
+and `FE8_PROJECT_PROFILE=reference` retain stock FE8 shop lists untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` and
+`graphics/map/layout/grado/{CH08,CH16}.mar`. Dependencies: `none`. Conflicts:
+`none`. Negligible `.rodata` delta, zero EWRAM/IWRAM delta, zero save-format or
+compatibility-epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`), and zero
+archival-lane impact.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_shop_type_001_all_chapter_shops_consistent -v`
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-all`
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary compile scratch directories are removed automatically on test exit.
+Automated checks deterministically verify all 22 chapters' shop map tiles,
+event types, item `weaponType` categories, live ARM7TDMI CH-08 Armory / CH-16
+Armory & Vendor menu execution, and trilingual wiki/text parity.
+
+
+
 
 
 
