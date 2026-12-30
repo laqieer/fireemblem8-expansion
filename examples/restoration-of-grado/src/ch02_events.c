@@ -870,6 +870,7 @@ void GradoCh02_RecruitKnollAtEnd(void)
 void GradoCh02_SpawnReinforceWave1(void)
 {
     u16 leg = GRADO_LEGITIMACY_COUNCIL;
+    const struct UnitDefinition * defs;
 
     if (CheckFlag(EVFLAG_TMP(16)))
         return;
@@ -878,18 +879,21 @@ void GradoCh02_SpawnReinforceWave1(void)
         leg = GRADO_LEGITIMACY_COUNCIL;
 
     if (leg == GRADO_LEGITIMACY_CENTRAL || Grado_IsEasyMode())
-        Grado_LoadUnitsSafe(sGradoCh02R1Single);
+        defs = sGradoCh02R1Single;
     else if (Grado_IsHardMode())
-        Grado_LoadUnitsSafe(sGradoCh02R1Hard);
+        defs = sGradoCh02R1Hard;
     else
-        Grado_LoadUnitsSafe(sGradoCh02R1Normal);
-    SetFlag(EVFLAG_TMP(16));
+        defs = sGradoCh02R1Normal;
+
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(16));
 }
 
 void GradoCh02_SpawnReinforceWave2(int turnNumber)
 {
     u16 leg = GRADO_LEGITIMACY_COUNCIL;
     int waveFlag;
+    const struct UnitDefinition * defs;
 
     if (GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &leg) != GRADO_STATE_VALUE_VALID
         || leg != GRADO_LEGITIMACY_LOCAL)
@@ -904,11 +908,9 @@ void GradoCh02_SpawnReinforceWave2(int turnNumber)
     if (CheckFlag(waveFlag))
         return;
 
-    if (Grado_IsHardMode())
-        Grado_LoadUnitsSafe(sGradoCh02R2Hard);
-    else
-        Grado_LoadUnitsSafe(sGradoCh02R2Normal);
-    SetFlag(waveFlag);
+    defs = Grado_IsHardMode() ? sGradoCh02R2Hard : sGradoCh02R2Normal;
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(waveFlag);
 }
 
 void GradoCh02_CheckIngridStatus(void)

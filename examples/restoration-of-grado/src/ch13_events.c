@@ -186,7 +186,8 @@ void GradoCh13_SpawnFiniteSurge(int turnNumber)
         return;
     if (GradoState_ReadSymbol(GRADO_FLAG_CH13_RUIN_SEALED, GRADO_CHAPTER_CH13, &sealed) == GRADO_STATE_VALUE_VALID && sealed != 0)
         return;
-    GradoM4_LoadEnemyUnits(sGradoCh13RuinSurge, GRADO_CHAPTER_CH13);
+    if (GradoM4_LoadEnemyUnits(sGradoCh13RuinSurge, GRADO_CHAPTER_CH13) <= 0)
+        return;
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH13_WARN, GRADO_CHAPTER_CH13, 1);
 }

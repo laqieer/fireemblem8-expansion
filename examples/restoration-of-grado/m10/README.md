@@ -240,3 +240,43 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
 - **Dependencies & conflicts:** Project-scoped behind `FE8_PROJECT=restoration-of-grado`; preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`) and default vanilla FE8 behavior.
 - **Automation mapping:** Automated end-to-end by `scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py`.
 - **Known limitations:** Live ARM7TDMI RAM probe test skips cleanly when the `primary` release ROM/ELF is not built; subjective musical/aesthetic evaluation remains human playtesting.
+
+## Tester-Facing Case (`TC-GRADO-REINFORCE-WARN-001`)
+
+- **Case ID:** `TC-GRADO-REINFORCE-WARN-001` (Issue `#693`, Discussion `#559`)
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`; `release`/`debug`; standard & EZ-FLASH OMEGA), plus negative controls `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites & clean state:** Clean repository checkout with Python 3 and host `gcc`/`cc`; optional freshly built `primary` 32 MiB release ROM for manual emulator inspection on Chapter 8 (Salt Road Rebellion) Easy vs Normal.
+- **Exact steps:**
+  1. Run the compiled all-chapters reinforcement-warning contract in the M10 native C suite:
+     ```bash
+     python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+     python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v
+     ```
+  2. Run the milestone native C suites covering `CH-00`..`CH-12`:
+     ```bash
+     python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native
+     python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native
+     python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native
+     python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-native
+     ```
+  3. Validate the synchronized trilingual Wiki chapter guides:
+     ```bash
+     python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate
+     ```
+  4. Optionally, boot Chapter 8 (Salt Road Rebellion) on **Easy** mode in an emulator, advance through Turn 3 Blue and Turn 4 Red, and verify that Turn 3 plays only the forged-seal resonance omen (`SCN-CH08-OMEN-LEDGER`) without the rebel reinforcement warning (`SCN-CH08-REINFORCE-WARN`), and Turn 4 Red spawns no reinforcements. Repeat on **Normal** with Krahl active and verify Turn 3 plays both the omen and warning before Turn 4 spawns the northern Salt Rebel.
+- **Observable expected results:**
+  - Across all 8 chapters with 1-turn-ahead reinforcement warnings (`CH-00`, `CH-01`, `CH-03`, `CH-04`, `CH-05`, `CH-06`, `CH-07`, `CH-08`) × 4 difficulty flag combinations (Easy, Easy+Tutorial, Normal, Hard) plus `CH-00`/`CH-01` unconsumed Normal Turn 4 shared-eligibility checks (`34` warning checks), every warning fires **if and only if** the corresponding wave satisfies its exact spawn condition on the immediately following wave turn (`firstSpawnTurn == warnTurn + 1`). In `CH-12` (`1` same-turn summon check, `35/35` total), Turn 3 Red summons and announces within the same event, showing `GRADO_MSG_SCN_CH12_SUMMON_WAVE` iff `Grado_LoadUnitsSafe` actually loads `> 0` phantoms.
+  - `CH-06`, `CH-07`, and `CH-08` suppress `GRADO_MSG_SCN_CH0{6,7,8}_REINFORCE_WARN` and keep `GRADO_FLAG_CH0{6,7,8}_WARN == 0` on Easy mode (and in `CH-07`/`CH-08` whenever Baldric/Krahl already withdrew or fell before Turn 3), while preserving their Turn 3 narrative chapter omens (`OMEN_ECHO`, `OMEN_GLORY`, `OMEN_LEDGER`).
+  - Easy-delayed chapters warn exactly one turn before their Easy first wave: `CH-00`, `CH-01`, and `CH-04` warn on Turn 2 Blue on Normal/Hard (before Turn 3 Red) and Turn 3 Blue on Easy (before Turn 4 Red); `CH-05` warns on Turn 3 Blue on Normal/Hard (before Turn 4 Red) and Turn 4 Blue on Easy (before Turn 5 Red).
+  - `CH-00` leaves `GRADO_FLAG_CH00_WARN == 0` when Boss Raider is inactive; `CH-12` derives `EVT_SLOT_C`, `GRADO_FLAG_CH12_WARN`, and `GRADO_MSG_SCN_CH12_SUMMON_WAVE` from `Grado_LoadUnitsSafe() > 0` so zero-load terrain-blocked summons never emit a false announcement.
+- **Negative controls:**
+  - Pre-fix `ch06_events.c`, `ch07_events.c`, and `ch08_events.c` showed `REINFORCE_WARN` on Easy Turn 3 (and `ch07`/`ch08` showed it after Baldric/Krahl withdrew) despite zero Turn 4 spawns; pre-fix `ch00`/`ch01`/`ch04` (Turn 2) and `ch05` (Turn 3) warned one turn early on Easy before a zero-spawn turn; pre-fix `ch00` set `GRADO_FLAG_CH00_WARN` even with Raider dead; pre-fix `ch12` displayed `SUMMON_WAVE` even when boss NewLyon was dead, Turn 3 was replayed, or `Grado_LoadUnitsSafe` loaded zero phantoms due to blocked tiles.
+  - All 12 negative controls (`reinforce_warn_neg_controls_verified == 12`) confirm zero false warnings, zero false warning flags, and zero-load suppression across dead/withdrawn commanders, early turns, blocked spawn tiles, and already-spawned waves.
+- **Interactions & save compatibility:** Project-scoped under `examples/restoration-of-grado/`; dependencies: none; conflicts: none. Uses existing chapter-scoped `GRADO_FLAG_CH*_WARN` / `RWARN` bits with zero new flags, zero EWRAM/IWRAM/save/epoch (`256`) change, zero text/font change, and untouched vanilla `FE8_PROJECT=default` and archival lane.
+- **Automation mapping:**
+  - `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`
+  - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v` — `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`
+  - `python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native` — `examples/restoration-of-grado/m2/test_m2_early_campaign.c`
+  - `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate` — `examples/restoration-of-grado/wiki/chapters_i18n.py`
+- **Cleanup & limitations:** Temporary build directories are cleaned up automatically on test exit. Automated native C tests exhaustively verify compiled `turnBasedEvents` and `EventScr` bytecode across all 9 warning/summon chapters and all difficulty/commander states; optional manual playtest on Chapter 8 Easy confirms live emulator presentation.
+

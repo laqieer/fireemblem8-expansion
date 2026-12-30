@@ -654,6 +654,34 @@ void GradoCh01_RecordReinforceWarn(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH01_WARN, CHAPTER_L_1, 1);
 }
 
+static int GradoCh01_GetFirstWaveTurn(void)
+{
+    return Grado_IsEasyMode() ? 4 : 3;
+}
+
+static int GradoCh01_CanSpawnWave1ForTurn(int turnNumber, int allowDirectZeroTurn)
+{
+    if (CheckFlag(EVFLAG_TMP(17)))
+        return FALSE;
+    if (allowDirectZeroTurn && turnNumber == 0 && !Grado_IsEasyMode())
+        return TRUE;
+    return (turnNumber >= GradoCh01_GetFirstWaveTurn()) ? TRUE : FALSE;
+}
+
+static void GradoCh01_SlotCCanWarnUpcomingReinforce(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH01_WARN, CHAPTER_L_1, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh01_CanSpawnWave1ForTurn(gPlaySt.chapterTurnNumber + 1, FALSE) ? 1 : 0;
+}
+
 void GradoCh01_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
@@ -710,33 +738,32 @@ void GradoCh01_CheckBossDamagedAggro(void)
 
 void GradoCh01_SpawnReinforceWave1(void)
 {
-    if (CheckFlag(EVFLAG_TMP(17)))
+    const struct UnitDefinition * defs;
+
+    if (!GradoCh01_CanSpawnWave1ForTurn(gPlaySt.chapterTurnNumber, TRUE))
         return;
 
     if (Grado_IsEasyMode())
-    {
-        if (gPlaySt.chapterTurnNumber < 4)
-            return;
-        Grado_LoadUnitsSafe(sGradoCh01R1Easy);
-    }
+        defs = sGradoCh01R1Easy;
     else if (Grado_IsHardMode())
-    {
-        Grado_LoadUnitsSafe(sGradoCh01R1Hard);
-    }
+        defs = sGradoCh01R1Hard;
     else
-    {
-        Grado_LoadUnitsSafe(sGradoCh01R1Normal);
-    }
-    SetFlag(EVFLAG_TMP(17));
+        defs = sGradoCh01R1Normal;
+
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(17));
 }
 
 void GradoCh01_SpawnReinforceWave2(void)
 {
+    const struct UnitDefinition * defs;
+
     if (CheckFlag(EVFLAG_TMP(18)) || Grado_IsEasyMode())
         return;
 
-    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal);
-    SetFlag(EVFLAG_TMP(18));
+    defs = Grado_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal;
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(18));
 }
 
 void GradoCh01_RecordClear(void)
@@ -844,12 +871,15 @@ CONST_DATA EventScr EventScr_GradoCh01_VisitHouse[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh01_Turn2Warn[] = {
+    ASMC(GradoCh01_SlotCCanWarnUpcomingReinforce)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh01_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -925,7 +955,7 @@ LABEL(0x2)
 };
 
 static CONST_DATA EventListScr sGradoCh01TurnEvents[] = {
-    TURN(0, EventScr_GradoCh01_Turn2Warn, 2, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh01_Turn2Warn, 2, 3, FACTION_BLUE)
     TURN(0, EventScr_GradoCh01_Turn3R1, 3, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh01_Turn4R2, 4, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh01_Turn5BossAggro, 5, 0, FACTION_RED)

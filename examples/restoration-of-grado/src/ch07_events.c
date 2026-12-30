@@ -268,14 +268,55 @@ void GradoCh07_WithdrawBaldric(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH07_BALDRIC_GONE, GRADO_CHAPTER_CH07, 1);
 }
 
+static int GradoCh07_IsBaldricActive(void)
+{
+    struct Unit * baldric;
+
+    if (CheckFlag(EVFLAG_TMP(19)))
+        return FALSE;
+
+    baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+    if (baldric == NULL || (baldric->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || baldric->curHP <= 0)
+        return FALSE;
+
+    return TRUE;
+}
+
+static int GradoCh07_CanSpawnReinforceWave(int turnNumber)
+{
+    if (turnNumber != 4 || CheckFlag(EVFLAG_TMP(22)) || !GradoCh07_IsBaldricActive())
+        return FALSE;
+    if (Grado_IsEasyMode())
+        return FALSE;
+    return TRUE;
+}
+
+static void GradoCh07_RecordReinforceWarn(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH07_WARN, GRADO_CHAPTER_CH07, 1);
+}
+
+static void GradoCh07_SlotCCanWarnTurn4(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH07_WARN, GRADO_CHAPTER_CH07, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh07_CanSpawnReinforceWave(4) ? 1 : 0;
+}
+
 void GradoCh07_SpawnReinforceWave(int turnNumber)
 {
-    if (turnNumber != 4 || CheckFlag(EVFLAG_TMP(22)) || CheckFlag(EVFLAG_TMP(19)))
-        return;
-    if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
+    if (!GradoCh07_CanSpawnReinforceWave(turnNumber))
         return;
 
-    GradoM3_LoadEnemyUnits(sGradoCh07Reinforce, GRADO_CHAPTER_CH07);
+    if (GradoM3_LoadEnemyUnits(sGradoCh07Reinforce, GRADO_CHAPTER_CH07) <= 0)
+        return;
     SetFlag(EVFLAG_TMP(22));
     GradoState_WriteSymbol(GRADO_FLAG_CH07_WARN, GRADO_CHAPTER_CH07, 1);
 }
@@ -460,11 +501,15 @@ static CONST_DATA EventScr EventScr_GradoCh07_Turn3[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH07_OMEN_GLORY)
     TEXTEND
     REMA
+    ASMC(GradoCh07_SlotCCanWarnTurn4)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh07_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

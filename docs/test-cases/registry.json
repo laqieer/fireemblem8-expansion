@@ -305,13 +305,15 @@
       "title": "Restoration of Grado M10 complete 22-chapter playable Alpha qualification",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/338",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/564"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/564",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/693"
       ],
       "reference": "examples/restoration-of-grado/m10/README.md",
       "status": "current",
       "required_cases": [
         "TC-GRADO-M10-001",
-        "TC-GRADO-PRESENTATION-001"
+        "TC-GRADO-PRESENTATION-001",
+        "TC-GRADO-REINFORCE-WARN-001"
       ]
     },
     {
@@ -8858,6 +8860,47 @@
         {
           "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
           "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-REINFORCE-WARN-001",
+      "title": "Ensure all Restoration of Grado reinforcement warnings and summon announcements match exact spawn conditions",
+      "feature_id": "grado-m10-playable-alpha",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/693"
+      ],
+      "document": "examples/restoration-of-grado/m10/README.md",
+      "anchor": "tester-facing-case-tc-grado-reinforce-warn-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove every 1-turn-ahead reinforcement warning (CH-00, CH-01, CH-03, CH-04, CH-05, CH-06, CH-07, CH-08) and same-turn Turn 3 Red summon announcement (CH-12) across Restoration of Grado shares the exact spawn eligibility predicate so warnings fire iff the next wave turn spawns (Easy/Normal/Hard, active vs withdrawn/dead commanders, and replay suppression) and CH-12 announces iff Turn 3 Red actually loads >0 phantoms, while preserving CH-06/07/08 Turn 3 chapter omens.",
+      "prerequisites": "Clean repository checkout with Python 3 and host C compiler (gcc/cc); no external ROM or save fixture is required.",
+      "actions": "Run verify_m10_slice.py check-native, test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions, verify_m1/m2/m3/m4_slice.py check-native, and generate_wiki.py --validate.",
+      "expected_result": "All 35 checks pass: 32 chapter-mode 1-turn-lead warning-vs-spawn checks (CH-06/07/08 suppress REINFORCE_WARN on Easy while keeping Turn 3 Omens; CH-07/08 also suppress warning when Baldric/Krahl is inactive; CH-00/01/04 warn Turn 2 Normal/Hard and Turn 3 Easy; CH-05 warns Turn 3 Normal/Hard and Turn 4 Easy), 2 CH-00/CH-01 unconsumed Normal Turn 4 shared-eligibility checks, and 1 CH-12 same-turn Turn 3 Red summon announcement check (shows SUMMON_WAVE iff Grado_LoadUnitsSafe loads >0 phantoms), plus all 12 negative controls with zero false warnings or flags.",
+      "negative_control": "Pre-fix ch06/ch07/ch08 showed REINFORCE_WARN on Easy Turn 3 (and ch07/ch08 after Baldric/Krahl withdrew) with zero Turn 4 spawns; pre-fix ch00/ch01/ch04 (Turn 2) and ch05 (Turn 3) warned one turn early on Easy before a zero-spawn turn; pre-fix ch00 set GRADO_FLAG_CH00_WARN with Raider dead; pre-fix ch12 displayed SUMMON_WAVE with dead NewLyon, replayed Turn 3, or zero-load blocked terrain.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; dependencies: none; conflicts: none; uses existing chapter WARN/RWARN flags with zero text, CJK font, or vanilla src/ changes.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero EWRAM/IWRAM/save/archival delta.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Automated native C checks deterministically verify compiled turnBasedEvents and EventScr bytecode across all 9 warning/summon chapters and difficulty/commander states; optional manual playtest on Chapter 8 Easy confirms live emulator presentation.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m2/test_m2_early_campaign.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/chapters_i18n.py"
         }
       ]
     }

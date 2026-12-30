@@ -2539,13 +2539,33 @@ static void RunTestCh04ReinforcementsAllDifficulties(void)
         RunChapterTurnEvents(1, FACTION_RED);
         EXPECT(CountFactionUnits(FACTION_RED, 0) == kCases[ci].initRedCount);
 
-        /* Turn 2 Blue: warning flag + text, 0 spawns; Turn 2 Red: 0 spawns. */
+        /* Turn 2 Blue: warns iff Turn 3 Red will spawn (Normal/Hard yes; Easy no because R1 moves to Turn 4). */
         sDisplayedMsgCount = 0;
         RunChapterTurnEvents(2, FACTION_BLUE);
-        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_WARN, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
-        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_REINFORCE_WARN));
+        val = 0;
+        GradoState_ReadSymbol(GRADO_FLAG_CH04_WARN, CHAPTER_L_4, &val);
+        if (kCases[ci].isEasy)
+        {
+            EXPECT(val == 0);
+            EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_REINFORCE_WARN));
+        }
+        else
+        {
+            EXPECT(val == 1);
+            EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_REINFORCE_WARN));
+        }
         RunChapterTurnEvents(2, FACTION_RED);
         EXPECT(CountFactionUnits(FACTION_RED, 0) == kCases[ci].initRedCount);
+
+        /* Turn 3 Blue: Easy warns right before Turn 4 R1; Normal/Hard already warned on Turn 2. */
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(3, FACTION_BLUE);
+        val = 0;
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_WARN, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        if (kCases[ci].isEasy)
+            EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_REINFORCE_WARN));
+        else
+            EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_REINFORCE_WARN));
 
         /* Turn 3 Red: Hagen aggro + Wave 1 (0 Easy, 2 Normal, 3 Hard with Gargoyle). */
         redCount = CountFactionUnits(FACTION_RED, 0);

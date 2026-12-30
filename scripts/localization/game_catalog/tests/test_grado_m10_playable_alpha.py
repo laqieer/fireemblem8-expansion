@@ -152,6 +152,8 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(res["returning_join_skip_chapters_verified"], 6)
         self.assertEqual(res["returning_join_allies_verified"], 13)
         self.assertEqual(res["returning_join_neg_controls_passed"], 3)
+        self.assertEqual(res["reinforce_warn_checks_verified"], 35)
+        self.assertEqual(res["reinforce_warn_neg_controls_verified"], 12)
 
         chapters = res["chapters"]
         self.assertEqual(len(chapters), 22)

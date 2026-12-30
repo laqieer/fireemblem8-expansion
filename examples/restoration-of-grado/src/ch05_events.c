@@ -22,30 +22,22 @@
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 
-static int GradoCh05_IsEasyMode(void)
-{
-    return (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0) ? 1 : 0;
-}
-
-static int GradoCh05_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) ? 1 : 0;
-}
-
 /* Shared difficulty-aware enemy loader for M3 initial squads and reinforcements:
  * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
  * per newly spawned red enemy using gPlaySt.chapterIndex) with no double-scaling. */
-void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
+int GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
     u8 savedChapter;
+    int loaded;
 
     if (defs == NULL)
-        return;
+        return 0;
 
     savedChapter = gPlaySt.chapterIndex;
     gPlaySt.chapterIndex = chapterIndex;
-    Grado_LoadUnitsSafe(defs);
+    loaded = Grado_LoadUnitsSafe(defs);
     gPlaySt.chapterIndex = savedChapter;
+    return loaded;
 }
 
 /* Full 9-slot walkable deployment table for CH-05 prep screen (West Archive Wing). */
@@ -300,27 +292,53 @@ void GradoCh05_RecordOmenFlag(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH05_OMEN, GRADO_CHAPTER_CH05, 1);
 }
 
+static int GradoCh05_GetWaveFlagForTurn(int turnNumber)
+{
+    if (Grado_IsEasyMode())
+        return (turnNumber == 5) ? EVFLAG_TMP(22) : 0;
+
+    if (turnNumber == 4)
+        return EVFLAG_TMP(22);
+    if (turnNumber == 6 && Grado_IsHardMode())
+        return EVFLAG_TMP(23);
+    return 0;
+}
+
+static int GradoCh05_CanSpawnReinforceWave(int turnNumber)
+{
+    int flag = GradoCh05_GetWaveFlagForTurn(turnNumber);
+
+    return (flag != 0 && !CheckFlag(flag)) ? TRUE : FALSE;
+}
+
+static void GradoCh05_RecordReinforceWarn(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH05_RWARN, GRADO_CHAPTER_CH05, 1);
+}
+
+static void GradoCh05_SlotCCanWarnUpcomingReinforce(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH05_RWARN, GRADO_CHAPTER_CH05, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh05_CanSpawnReinforceWave(gPlaySt.chapterTurnNumber + 1) ? 1 : 0;
+}
+
 void GradoCh05_SpawnReinforceWave(int turnNumber)
 {
-    int flag = 0;
+    int flag = GradoCh05_GetWaveFlagForTurn(turnNumber);
 
-    if (GradoCh05_IsEasyMode())
-    {
-        if (turnNumber != 5)
-            return;
-        flag = EVFLAG_TMP(22);
-    }
-    else if (turnNumber == 4)
-        flag = EVFLAG_TMP(22);
-    else if (turnNumber == 6 && GradoCh05_IsHardMode())
-        flag = EVFLAG_TMP(23);
-    else
+    if (!GradoCh05_CanSpawnReinforceWave(turnNumber))
         return;
 
-    if (CheckFlag(flag))
+    if (GradoM3_LoadEnemyUnits(sGradoCh05ReinforceWave, GRADO_CHAPTER_CH05) <= 0)
         return;
-
-    GradoM3_LoadEnemyUnits(sGradoCh05ReinforceWave, GRADO_CHAPTER_CH05);
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH05_RWARN, GRADO_CHAPTER_CH05, 1);
 }
@@ -474,11 +492,15 @@ LABEL(0x1)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05_Turn3Warn[] = {
+    ASMC(GradoCh05_SlotCCanWarnUpcomingReinforce)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh05_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -521,7 +543,7 @@ LABEL(0x2)
 };
 
 static CONST_DATA EventListScr sGradoCh05TurnEvents[] = {
-    TURN(0, EventScr_GradoCh05_Turn3Warn, 3, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh05_Turn3Warn, 3, 4, FACTION_BLUE)
     TURN(0, EventScr_GradoCh05_Turn4, 4, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh05_Turn5, 5, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh05_Turn6, 6, 0, FACTION_RED)
