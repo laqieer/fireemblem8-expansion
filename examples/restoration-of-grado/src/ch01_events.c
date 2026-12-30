@@ -659,11 +659,13 @@ static int GradoCh01_GetFirstWaveTurn(void)
     return Grado_IsEasyMode() ? 4 : 3;
 }
 
-static int GradoCh01_CanSpawnWave1OnTurn(int turnNumber)
+static int GradoCh01_CanSpawnWave1ForTurn(int turnNumber, int allowDirectZeroTurn)
 {
     if (CheckFlag(EVFLAG_TMP(17)))
         return FALSE;
-    return (turnNumber == GradoCh01_GetFirstWaveTurn()) ? TRUE : FALSE;
+    if (allowDirectZeroTurn && turnNumber == 0 && !Grado_IsEasyMode())
+        return TRUE;
+    return (turnNumber >= GradoCh01_GetFirstWaveTurn()) ? TRUE : FALSE;
 }
 
 static void GradoCh01_SlotCCanWarnUpcomingReinforce(void)
@@ -677,7 +679,7 @@ static void GradoCh01_SlotCCanWarnUpcomingReinforce(void)
         return;
     }
 
-    gEventSlots[EVT_SLOT_C] = GradoCh01_CanSpawnWave1OnTurn(gPlaySt.chapterTurnNumber + 1) ? 1 : 0;
+    gEventSlots[EVT_SLOT_C] = GradoCh01_CanSpawnWave1ForTurn(gPlaySt.chapterTurnNumber + 1, FALSE) ? 1 : 0;
 }
 
 void GradoCh01_SwitchBossToAggro(void)
@@ -736,33 +738,32 @@ void GradoCh01_CheckBossDamagedAggro(void)
 
 void GradoCh01_SpawnReinforceWave1(void)
 {
-    if (CheckFlag(EVFLAG_TMP(17)))
+    const struct UnitDefinition * defs;
+
+    if (!GradoCh01_CanSpawnWave1ForTurn(gPlaySt.chapterTurnNumber, TRUE))
         return;
 
     if (Grado_IsEasyMode())
-    {
-        if (gPlaySt.chapterTurnNumber < GradoCh01_GetFirstWaveTurn())
-            return;
-        Grado_LoadUnitsSafe(sGradoCh01R1Easy);
-    }
+        defs = sGradoCh01R1Easy;
     else if (Grado_IsHardMode())
-    {
-        Grado_LoadUnitsSafe(sGradoCh01R1Hard);
-    }
+        defs = sGradoCh01R1Hard;
     else
-    {
-        Grado_LoadUnitsSafe(sGradoCh01R1Normal);
-    }
-    SetFlag(EVFLAG_TMP(17));
+        defs = sGradoCh01R1Normal;
+
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(17));
 }
 
 void GradoCh01_SpawnReinforceWave2(void)
 {
+    const struct UnitDefinition * defs;
+
     if (CheckFlag(EVFLAG_TMP(18)) || Grado_IsEasyMode())
         return;
 
-    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal);
-    SetFlag(EVFLAG_TMP(18));
+    defs = Grado_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal;
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(18));
 }
 
 void GradoCh01_RecordClear(void)

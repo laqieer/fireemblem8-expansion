@@ -587,11 +587,13 @@ static int GradoCh00_GetFirstWaveTurn(void)
     return Grado_IsEasyMode() ? 4 : 3;
 }
 
-static int GradoCh00_CanSpawnWave1OnTurn(int turnNumber)
+static int GradoCh00_CanSpawnWave1ForTurn(int turnNumber, int allowDirectZeroTurn)
 {
     if (CheckFlag(EVFLAG_TMP(11)))
         return FALSE;
-    return (turnNumber == GradoCh00_GetFirstWaveTurn()) ? TRUE : FALSE;
+    if (allowDirectZeroTurn && turnNumber == 0 && !Grado_IsEasyMode())
+        return TRUE;
+    return (turnNumber >= GradoCh00_GetFirstWaveTurn()) ? TRUE : FALSE;
 }
 
 static void GradoCh00_SlotCCanWarnUpcomingReinforce(void)
@@ -606,7 +608,7 @@ static void GradoCh00_SlotCCanWarnUpcomingReinforce(void)
     }
 
     gEventSlots[EVT_SLOT_C] = (GradoCh00_IsRaiderActive()
-        && GradoCh00_CanSpawnWave1OnTurn(gPlaySt.chapterTurnNumber + 1)) ? 1 : 0;
+        && GradoCh00_CanSpawnWave1ForTurn(gPlaySt.chapterTurnNumber + 1, FALSE)) ? 1 : 0;
 }
 
 void GradoCh00_SwitchBossToAggro(void)
@@ -770,12 +772,13 @@ static int Grado_IsTileWalkableForSpawn(int x, int y, u8 classId)
  * target tile if free, otherwise searches nearest walkable unoccupied tile
  * within Manhattan radius 1..4 using the spawning class's movement-cost table
  * so reinforcements never overwrite occupying units or land on impassable tiles. */
-void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
+int Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
 {
     const struct UnitDefinition * d;
+    int loaded = 0;
 
     if (defs == NULL)
-        return;
+        return 0;
 
     for (d = defs; d->charIndex != 0; d++)
     {
@@ -830,42 +833,41 @@ void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
         single = *d;
         single.xPosition = tx;
         single.yPosition = ty;
-        Grado_LoadUnitWithDifficulty(&single);
+        if (Grado_LoadUnitWithDifficulty(&single) != NULL)
+            loaded++;
     }
+
+    return loaded;
 }
 
 void GradoCh00_SpawnReinforceWave1(void)
 {
-    if (CheckFlag(EVFLAG_TMP(11)))
+    const struct UnitDefinition * defs;
+
+    if (!GradoCh00_CanSpawnWave1ForTurn(gPlaySt.chapterTurnNumber, TRUE))
         return;
 
     if (Grado_IsEasyMode())
-    {
-        if (gPlaySt.chapterTurnNumber < GradoCh00_GetFirstWaveTurn())
-            return;
-        Grado_LoadUnitsSafe(sGradoCh00Reinforce1Easy);
-    }
+        defs = sGradoCh00Reinforce1Easy;
     else if (Grado_IsHardMode())
-    {
-        Grado_LoadUnitsSafe(sGradoCh00Reinforce1Hard);
-    }
+        defs = sGradoCh00Reinforce1Hard;
     else
-    {
-        Grado_LoadUnitsSafe(sGradoCh00Reinforce1Normal);
-    }
-    SetFlag(EVFLAG_TMP(11));
+        defs = sGradoCh00Reinforce1Normal;
+
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(11));
 }
 
 void GradoCh00_SpawnReinforceWave2(void)
 {
+    const struct UnitDefinition * defs;
+
     if (CheckFlag(EVFLAG_TMP(12)) || Grado_IsEasyMode())
         return;
 
-    if (Grado_IsHardMode())
-        Grado_LoadUnitsSafe(sGradoCh00Reinforce2Hard);
-    else
-        Grado_LoadUnitsSafe(sGradoCh00Reinforce2Normal);
-    SetFlag(EVFLAG_TMP(12));
+    defs = Grado_IsHardMode() ? sGradoCh00Reinforce2Hard : sGradoCh00Reinforce2Normal;
+    if (Grado_LoadUnitsSafe(defs) > 0)
+        SetFlag(EVFLAG_TMP(12));
 }
 
 void GradoCh00_RecordClear(void)

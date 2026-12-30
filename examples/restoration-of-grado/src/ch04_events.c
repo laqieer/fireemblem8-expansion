@@ -510,8 +510,8 @@ void GradoCh04_SpawnReinforceWave1(int turnNumber)
     if (!GradoCh04_CanSpawnReinforceWave1(turnNumber))
         return;
 
-    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R1Hard : sGradoCh04R1Normal);
-    SetFlag(flag);
+    if (Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R1Hard : sGradoCh04R1Normal) > 0)
+        SetFlag(flag);
 }
 
 void GradoCh04_SpawnReinforceWave2(void)
@@ -519,8 +519,8 @@ void GradoCh04_SpawnReinforceWave2(void)
     if (Grado_IsEasyMode() || CheckFlag(EVFLAG_TMP(25)))
         return;
 
-    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R2Hard : sGradoCh04R2Normal);
-    SetFlag(EVFLAG_TMP(25));
+    if (Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R2Hard : sGradoCh04R2Normal) > 0)
+        SetFlag(EVFLAG_TMP(25));
 }
 
 void GradoCh04_RecordClear(void)

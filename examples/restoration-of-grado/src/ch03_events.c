@@ -690,8 +690,8 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
         n++;
     }
 
-    Grado_LoadUnitsSafe(wave);
-    SetFlag(waveFlag);
+    if (Grado_LoadUnitsSafe(wave) > 0)
+        SetFlag(waveFlag);
 }
 
 static int GradoCh03_RecordClearCore(int payGoldNow)

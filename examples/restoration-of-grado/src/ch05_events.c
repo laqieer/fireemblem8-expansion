@@ -25,17 +25,19 @@
 /* Shared difficulty-aware enemy loader for M3 initial squads and reinforcements:
  * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
  * per newly spawned red enemy using gPlaySt.chapterIndex) with no double-scaling. */
-void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
+int GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
     u8 savedChapter;
+    int loaded;
 
     if (defs == NULL)
-        return;
+        return 0;
 
     savedChapter = gPlaySt.chapterIndex;
     gPlaySt.chapterIndex = chapterIndex;
-    Grado_LoadUnitsSafe(defs);
+    loaded = Grado_LoadUnitsSafe(defs);
     gPlaySt.chapterIndex = savedChapter;
+    return loaded;
 }
 
 /* Full 9-slot walkable deployment table for CH-05 prep screen (West Archive Wing). */
@@ -335,7 +337,8 @@ void GradoCh05_SpawnReinforceWave(int turnNumber)
     if (!GradoCh05_CanSpawnReinforceWave(turnNumber))
         return;
 
-    GradoM3_LoadEnemyUnits(sGradoCh05ReinforceWave, GRADO_CHAPTER_CH05);
+    if (GradoM3_LoadEnemyUnits(sGradoCh05ReinforceWave, GRADO_CHAPTER_CH05) <= 0)
+        return;
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH05_RWARN, GRADO_CHAPTER_CH05, 1);
 }

@@ -262,7 +262,8 @@ void GradoCh06_SpawnReinforceWave(int turnNumber)
     if (!GradoCh06_CanSpawnReinforceWave(turnNumber))
         return;
 
-    GradoM3_LoadEnemyUnits(sGradoCh06Reinforce, GRADO_CHAPTER_CH06);
+    if (GradoM3_LoadEnemyUnits(sGradoCh06Reinforce, GRADO_CHAPTER_CH06) <= 0)
+        return;
     SetFlag(EVFLAG_TMP(22));
     GradoState_WriteSymbol(GRADO_FLAG_CH06_WARN, GRADO_CHAPTER_CH06, 1);
 }

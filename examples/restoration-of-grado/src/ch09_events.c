@@ -61,17 +61,19 @@ static const u16 sGradoCh09VendorItems[] = { ITEM_STAFF_HEAL, ITEM_STAFF_MEND, I
 /* Shared difficulty-aware enemy loader for M4+ initial squads and reinforcements:
  * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
  * per newly spawned red enemy using gPlaySt.chapterIndex) with no double-scaling. */
-void GradoM4_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
+int GradoM4_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
     u8 savedChapter;
+    int loaded;
 
     if (defs == NULL)
-        return;
+        return 0;
 
     savedChapter = gPlaySt.chapterIndex;
     gPlaySt.chapterIndex = chapterIndex;
-    Grado_LoadUnitsSafe(defs);
+    loaded = Grado_LoadUnitsSafe(defs);
     gPlaySt.chapterIndex = savedChapter;
+    return loaded;
 }
 
 void GradoCh09_InitOpeningState(void)

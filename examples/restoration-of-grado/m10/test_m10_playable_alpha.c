@@ -4809,6 +4809,131 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
         GradoState_ReadSymbol(GRADO_FLAG_CH12_WARN, GRADO_CHAPTER_CH12, &val);
         EXPECT(val == 0);
         sReinforceWarnNegControlsVerified++;
+
+        /* 2g. CH-12 zero-load regression (r5098765862): when no free walkable tile exists
+         *     within radius 4 of (8,3)/(10,3), Grado_LoadUnitsSafe returns 0 -> EVT_SLOT_C == 0,
+         *     no EVFLAG_TMP(22) / GRADO_FLAG_CH12_WARN, and NO SUMMON_WAVE announcement;
+         *     once walkable terrain is restored, Turn 3 loads 2 phantoms & announces cleanly. */
+        {
+            int y;
+            ResetCampaignStart();
+            gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+            gPlaySt.config.controller = 1;
+            GradoCh12_InitOpeningState();
+            for (y = 0; y < 20; y++)
+                memset(sTestBmMapTerrainRows[y], TERRAIN_NONE, sizeof(sTestBmMapTerrainRows[y]));
+            redBefore = CountRedUnitsAlive();
+            gPlaySt.chapterTurnNumber = 3;
+            gPlaySt.faction = FACTION_RED;
+            BeginTrace(&tr);
+            HostRunPhaseSwitchEvents();
+            EndTrace();
+            EXPECT(CountRedUnitsAlive() == redBefore);
+            EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+            EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+            EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 0);
+            val = 0;
+            GradoState_ReadSymbol(GRADO_FLAG_CH12_WARN, GRADO_CHAPTER_CH12, &val);
+            EXPECT(val == 0);
+            sReinforceWarnNegControlsVerified++;
+
+            for (y = 0; y < 20; y++)
+                memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
+            BeginTrace(&tr);
+            HostRunPhaseSwitchEvents();
+            EndTrace();
+            EXPECT(CountRedUnitsAlive() == redBefore + 2);
+            EXPECT(CheckFlag(EVFLAG_TMP(22)));
+            EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 1);
+            val = 0;
+            GradoState_ReadSymbol(GRADO_FLAG_CH12_WARN, GRADO_CHAPTER_CH12, &val);
+            EXPECT(val == 1);
+
+            /* Direct Turn 6 check (no TEXTEND after ASMC): zero-load -> slot C == 0; restored -> slot C == 1. */
+            for (y = 0; y < 20; y++)
+                memset(sTestBmMapTerrainRows[y], TERRAIN_NONE, sizeof(sTestBmMapTerrainRows[y]));
+            GradoCh12_SummonPhantomWave(6);
+            EXPECT(gEventSlots[EVT_SLOT_C] == 0 && !CheckFlag(EVFLAG_TMP(23)));
+            for (y = 0; y < 20; y++)
+                memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
+            GradoCh12_SummonPhantomWave(6);
+            EXPECT(gEventSlots[EVT_SLOT_C] == 1 && CheckFlag(EVFLAG_TMP(23)));
+            EXPECT(CountRedUnitsAlive() == redBefore + 4);
+        }
+
+        /* 2h. CH-00 & CH-01 shared eligibility regression (r5098765806):
+         *     - Direct call with chapterTurnNumber == 0 spawns on Normal and does NOT spawn on Easy.
+         *     - Early Normal turnNumber == 2 spawns 0.
+         *     - Unconsumed Normal Wave 1 on Turn 3 Blue -> Turn 4 Red warns on Turn 3 Blue
+         *       AND spawns on Turn 4 Red consistently through the single shared predicate. */
+        {
+            static const struct {
+                u8 ch;
+                void (*initFn)(void);
+                void (*spawnW1Fn)(void);
+                u16 warnMsg;
+                enum GradoStateSymbol warnFlag;
+                u16 waveFlag;
+            } kSharedW1[2] = {
+                { CHAPTER_L_PROLOGUE, GradoCh00_InitOpeningState, GradoCh00_SpawnReinforceWave1,
+                  GRADO_MSG_SCN_CH00_REINFORCE_WARN, GRADO_FLAG_CH00_WARN, EVFLAG_TMP(11) },
+                { CHAPTER_L_1,        GradoCh01_InitOpeningState, GradoCh01_SpawnReinforceWave1,
+                  GRADO_MSG_SCN_CH01_REINFORCE_WARN, GRADO_FLAG_CH01_WARN, EVFLAG_TMP(17) },
+            };
+            int k;
+            for (k = 0; k < 2; k++)
+            {
+                /* Direct-call turn 0: Easy blocked, Normal allowed. */
+                ResetCampaignStart();
+                gPlaySt.chapterIndex = kSharedW1[k].ch;
+                gPlaySt.config.controller = 0;
+                gPlaySt.chapterTurnNumber = 0;
+                kSharedW1[k].initFn();
+                redBefore = CountRedUnitsAlive();
+                kSharedW1[k].spawnW1Fn();
+                EXPECT(CountRedUnitsAlive() == redBefore);
+                EXPECT(!CheckFlag(kSharedW1[k].waveFlag));
+
+                /* Early Normal Turn 2: blocked. */
+                gPlaySt.config.controller = 1;
+                gPlaySt.chapterTurnNumber = 2;
+                kSharedW1[k].spawnW1Fn();
+                EXPECT(CountRedUnitsAlive() == redBefore);
+                EXPECT(!CheckFlag(kSharedW1[k].waveFlag));
+                sReinforceWarnNegControlsVerified++;
+
+                /* Direct-call turn 0 on Normal: spawns and sets wave flag. */
+                gPlaySt.chapterTurnNumber = 0;
+                kSharedW1[k].spawnW1Fn();
+                EXPECT(CountRedUnitsAlive() > redBefore);
+                EXPECT(CheckFlag(kSharedW1[k].waveFlag));
+
+                /* Unconsumed Normal Wave 1 reaching Turn 3 Blue -> Turn 4 Red: both warn & spawn agree. */
+                ResetCampaignStart();
+                gPlaySt.chapterIndex = kSharedW1[k].ch;
+                gPlaySt.config.controller = 1;
+                kSharedW1[k].initFn();
+                gPlaySt.chapterTurnNumber = 3;
+                gPlaySt.faction = FACTION_BLUE;
+                BeginTrace(&tr);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                EXPECT(CountTextShown(&tr, kSharedW1[k].warnMsg) == 1);
+                val = 0;
+                EXPECT(GradoState_ReadSymbol(kSharedW1[k].warnFlag, kSharedW1[k].ch, &val)
+                       == GRADO_STATE_VALUE_VALID && val == 1);
+
+                redBefore = CountRedUnitsAlive();
+                gPlaySt.chapterTurnNumber = 4;
+                gPlaySt.faction = FACTION_RED;
+                BeginTrace(&tr);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                EXPECT(CountRedUnitsAlive() > redBefore);
+                EXPECT(CheckFlag(kSharedW1[k].waveFlag));
+                sReinforceWarnChecksVerified++;
+            }
+        }
     }
 }
 

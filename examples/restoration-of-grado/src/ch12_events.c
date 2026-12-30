@@ -121,6 +121,7 @@ static int GradoCh12_CanSummonPhantomWave(int turnNumber)
 void GradoCh12_SummonPhantomWave(int turnNumber)
 {
     int flag;
+    int loaded;
 
     if (!GradoCh12_CanSummonPhantomWave(turnNumber))
     {
@@ -129,7 +130,13 @@ void GradoCh12_SummonPhantomWave(int turnNumber)
     }
 
     flag = GradoCh12_GetSummonFlagForTurn(turnNumber);
-    Grado_LoadUnitsSafe(sGradoCh12SummonWave);
+    loaded = Grado_LoadUnitsSafe(sGradoCh12SummonWave);
+    if (loaded <= 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH12_WARN, GRADO_CHAPTER_CH12, 1);
     gEventSlots[EVT_SLOT_C] = 1;
