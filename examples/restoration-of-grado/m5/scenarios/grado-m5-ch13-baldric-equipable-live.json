@@ -11,12 +11,13 @@
     { "start": 1160, "end": 1165, "keys": ["A"] },
     { "start": 1260, "end": 1265, "keys": ["A"] },
     { "start": 1550, "end": 1555, "keys": ["START"] },
-    { "start": 1700, "end": 1705, "keys": ["START"] }
+    { "start": 1700, "end": 1705, "keys": ["START"] },
+    { "start": 1820, "end": 1825, "keys": ["START"] }
   ],
   "checkpoints": [
     {
       "name": "ch13_opening_loaded",
-      "frame": 1900,
+      "frame": 1950,
       "framebuffer": false,
       "probes": [
         { "address": "gPlaySt+0x0E", "size": 1 },

@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1035)
-        self.assertEqual(info["segment_count"], 1034)
+        self.assertEqual(info["target_count"], 1047)
+        self.assertEqual(info["segment_count"], 1046)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1035
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1047
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1035
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1047
             )
-            self.assertEqual(len(ret_entries), 1035)
+            self.assertEqual(len(ret_entries), 1047)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x040B", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x0417", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1035)
+            self.assertEqual(len(parsed_msgs), 1047)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -1051,6 +1051,157 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, expect_msg, msg=seg_id):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+    def test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes(self):
+        """TC-GRADO-RETURNING-JOIN-001 (#691): all 13 returning FE8 allies have trilingual
+        pre-prep opening join/spotlight conversations, explicit UI-NOTICE join notices,
+        and LOAD1/MUSS/focus wiring before CALL(EventScr_CommonPrep)."""
+        GradoNarrativeError = self.adapter.GradoNarrativeError
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        cats = info["catalogs"]
+        segs = {s["segment_id"]: s for s in info["bindings"]["segments"]}
+        short_ui = {r["segment_id"]: r for r in info["bindings"]["short_ui_resources"]}
+        speakers = info["bindings"]["speakers"]
+
+        chapter_specs = (
+            (
+                "ch06_events.c",
+                "EventScr_GradoCh06_Opening",
+                True,
+                ("SCN-CH06-OPEN-01.TALK", "SCN-CH06-JOIN-ENVOYS"),
+                ("CHAR-FRANZ", "CHAR-VANESSA", "CHAR-NEIMI", "CHAR-COLM"),
+                "UI-NOTICE-CH06-JOIN-ENVOYS",
+                "sGradoCh06EnvoysJoin",
+                "GRADO_CHAR_FRANZ",
+            ),
+            (
+                "ch08_events.c",
+                "EventScr_GradoCh08_Opening",
+                True,
+                ("SCN-CH08-JOIN-MERCS",),
+                ("CHAR-GERIK", "CHAR-MARISA", "CHAR-TETHYS"),
+                "UI-NOTICE-CH08-JOIN-MERCS",
+                "sGradoCh08MercJoin",
+                "GRADO_CHAR_GERIK",
+            ),
+            (
+                "ch09_events.c",
+                "EventScr_GradoCh09_Opening",
+                False,
+                ("SCN-CH09-OPEN-ARTUR",),
+                ("CHAR-ARTUR",),
+                "UI-NOTICE-SCN-CH09-TALK-ARTUR",
+                None,
+                "GRADO_CHAR_ARTUR",
+            ),
+            (
+                "ch12_events.c",
+                "EventScr_GradoCh12_Opening",
+                True,
+                ("SCN-CH12-JOIN-MAGES",),
+                ("CHAR-SALEH", "CHAR-EWAN"),
+                "UI-NOTICE-CH12-JOIN-MAGES",
+                "sGradoCh12SalehEwanJoin",
+                "GRADO_CHAR_SALEH",
+            ),
+            (
+                "ch13_events.c",
+                "EventScr_GradoCh13_Opening",
+                True,
+                ("SCN-CH13-JOIN-TANA",),
+                ("CHAR-TANA",),
+                "UI-NOTICE-CH13-JOIN-TANA",
+                "sGradoCh13TanaJoin",
+                "GRADO_CHAR_TANA",
+            ),
+            (
+                "ch15_events.c",
+                "EventScr_GradoCh15_Opening",
+                True,
+                ("SCN-CH15-JOIN-RAUSTEN",),
+                ("CHAR-LARACHEL", "CHAR-DOZLA"),
+                "UI-NOTICE-CH15-JOIN-RAUSTEN",
+                "sGradoCh15RaustenJoin",
+                "GRADO_CHAR_LARACHEL",
+            ),
+        )
+
+        seen_returning_allies: set[str] = set()
+        for c_file, open_sym, auto_join, talk_sids, expected_allies, notice_sid, load_arr, focus_char in chapter_specs:
+            # 1. Verify notice segment is bound & registered in short_ui_resources.
+            self.assertIn(notice_sid, segs)
+            self.assertEqual(segs[notice_sid]["kind"], "ui_notice")
+            self.assertEqual(segs[notice_sid]["renderer"], "box_dialogue_192")
+            self.assertIn(notice_sid, short_ui)
+            self.assertEqual(short_ui[notice_sid]["surface"], "event_popup_notice")
+            self.assertFalse(short_ui[notice_sid]["graphic_carrier"])
+
+            # 2. Verify every returning ally in this chapter is bound as a speaker AND has [LoadFace][FID_*]
+            #    in en/ja/zh-Hans pre-prep dialogue segments.
+            for ally in expected_allies:
+                seen_returning_allies.add(ally)
+                fid_tok = speakers[ally]["fid_token"]
+                self.assertTrue(
+                    any(ally in segs[sid]["speakers"] for sid in talk_sids),
+                    f"{c_file}: {ally} missing from speakers of {talk_sids}",
+                )
+                for loc in ("en", "ja", "zh-Hans"):
+                    self.assertTrue(
+                        any(f"[LoadFace][{fid_tok}]" in cats[loc][sid] for sid in talk_sids),
+                        f"{loc}:{c_file}: [LoadFace][{fid_tok}] missing from {talk_sids}",
+                    )
+
+            # 3. Verify opening script places join arrival/focus/talk/notice strictly BEFORE EventScr_CommonPrep.
+            c_src = (ROOT / "examples/restoration-of-grado/src" / c_file).read_text(encoding="utf-8")
+            m_open = re.search(rf"\b{open_sym}\s*\[\s*\]\s*=\s*\{{(.*?)\}};", c_src, re.S)
+            self.assertIsNotNone(m_open, f"missing {open_sym} in {c_file}")
+            open_body = m_open.group(1)
+            prep_idx = open_body.find("CALL(EventScr_CommonPrep)")
+            self.assertGreater(prep_idx, 0, f"{open_sym} missing CALL(EventScr_CommonPrep)")
+            pre_prep = open_body[:prep_idx]
+
+            self.assertIn(f"CHECK_ALIVE({focus_char})", pre_prep)
+            self.assertIn(f"CAMERA_CAHR({focus_char})", pre_prep)
+            self.assertIn(f"CUMO_CHAR({focus_char})", pre_prep)
+            for sid in talk_sids:
+                self.assertIn(segs[sid]["macro"], pre_prep)
+
+            if auto_join:
+                self.assertIn("MUSS(SONG_COMRADES)", pre_prep)
+                self.assertIn("MURE(0x2)", pre_prep)
+                self.assertIn(f"LOAD1(0x0, {load_arr})", pre_prep)
+                self.assertIn("ENUN", pre_prep)
+                self.assertIn(segs[notice_sid]["macro"], pre_prep)
+            else:
+                # CH-09 preserves Artur's Green-NPC Talk recruitment while adding Talk notice & MUSS.
+                m_talk = re.search(r"\bEventScr_GradoCh09_TalkArtur\s*\[\s*\]\s*=\s*\{(.*?)\};", c_src, re.S)
+                self.assertIsNotNone(m_talk)
+                talk_body = m_talk.group(1)
+                self.assertIn("MUSS(SONG_COMRADES)", talk_body)
+                self.assertIn("MURE(0x2)", talk_body)
+                self.assertIn(segs[notice_sid]["macro"], talk_body)
+
+        self.assertEqual(
+            seen_returning_allies,
+            {
+                "CHAR-FRANZ", "CHAR-VANESSA", "CHAR-NEIMI", "CHAR-COLM",
+                "CHAR-GERIK", "CHAR-MARISA", "CHAR-TETHYS",
+                "CHAR-ARTUR", "CHAR-SALEH", "CHAR-EWAN",
+                "CHAR-TANA", "CHAR-LARACHEL", "CHAR-DOZLA",
+            },
+        )
+
+        # Negative control: omitting a joining speaker's portrait binding fails adapter validation closed.
+        with tempfile.TemporaryDirectory(prefix="grado-returning-join-neg-") as tmp:
+            d = _copy_text_dir(Path(tmp) / "missing_speaker")
+            bdoc = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in bdoc["segments"]:
+                if seg["segment_id"] == "SCN-CH08-JOIN-MERCS":
+                    seg["speakers"] = ["CHAR-AMELIA", "CHAR-GERIK", "CHAR-TETHYS"]
+                    break
+            (d / "bindings.json").write_text(json.dumps(bdoc, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "not bound by segment speakers"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -1095,10 +1246,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1035)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 368)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 368)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 470)
+            self.assertEqual(en_report["target_count"], 1047)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 374)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 374)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 476)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 49)
             goal_target_ids = {
                 seg["msg_id"].upper().replace("0X", "0x")
@@ -1161,10 +1312,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1035)
+            self.assertEqual(build.target_count, 1047)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1035)
+                self.assertEqual(len(bundle.entries), 1047)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1180,7 +1331,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1035)
+            self.assertEqual(rep_json["target_count"], 1047)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently

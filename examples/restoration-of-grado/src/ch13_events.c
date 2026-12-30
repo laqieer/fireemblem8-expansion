@@ -70,26 +70,13 @@ static const struct UnitDefinition sGradoCh13RuinSurge[] = {
     { 0 },
 };
 
-void GradoCh13_InitOpeningState(void)
+static void GradoCh13_InitOpeningBase(void)
 {
-    u16 tanaJoined = 0;
     u16 ration = GRADO_RATION_UNSET;
     int i;
 
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh13FallbackPlayer);
-    if (GradoState_ReadSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, &tanaJoined) != GRADO_STATE_VALUE_VALID || tanaJoined == 0)
-    {
-        if (GetUnitFromCharId(GRADO_CHAR_TANA) == NULL)
-            Grado_LoadUnitsSafe(sGradoCh13TanaJoin);
-        {
-            struct Unit * tana = GetUnitFromCharId(GRADO_CHAR_TANA);
-            if (UNIT_IS_VALID(tana) && !(tana->state & US_DEAD)
-                && tana->ranks[ITYPE_LANCE] < WPN_EXP_A)
-                tana->ranks[ITYPE_LANCE] = WPN_EXP_A;
-        }
-        GradoState_WriteSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, 1);
-    }
     if (GetUnitFromCharId(GRADO_CHAR_CH13_REFUGEE) == NULL)
     {
         Grado_LoadUnitsSafe(sGradoCh13Refugees);
@@ -120,6 +107,29 @@ void GradoCh13_InitOpeningState(void)
     gPlaySt.xCursor = 3;
     gPlaySt.yCursor = 9;
     SetCursorMapPosition(3, 9);
+}
+
+static void GradoCh13_FinalizeTanaJoin(void)
+{
+    u16 tanaJoined = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, &tanaJoined) != GRADO_STATE_VALUE_VALID || tanaJoined == 0)
+    {
+        struct Unit * tana;
+        if (GetUnitFromCharId(GRADO_CHAR_TANA) == NULL)
+            Grado_LoadUnitsSafe(sGradoCh13TanaJoin);
+        tana = GetUnitFromCharId(GRADO_CHAR_TANA);
+        if (UNIT_IS_VALID(tana) && !(tana->state & US_DEAD)
+            && tana->ranks[ITYPE_LANCE] < WPN_EXP_A)
+            tana->ranks[ITYPE_LANCE] = WPN_EXP_A;
+        GradoState_WriteSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, 1);
+    }
+}
+
+void GradoCh13_InitOpeningState(void)
+{
+    GradoCh13_InitOpeningBase();
+    GradoCh13_FinalizeTanaJoin();
 }
 
 /* Cormag persuades wavering old-guard wyverns (whole-squad faction flip to GREEN). */
@@ -350,11 +360,29 @@ static void GradoCh13_SurgeT7(void) { GradoCh13_SpawnFiniteSurge(7); }
 
 static CONST_DATA EventScr EventScr_GradoCh13_Opening[] = {
     MUSC(SONG_INDIGNATION)
-    ASMC(GradoCh13_InitOpeningState)
+    ASMC(GradoCh13_InitOpeningBase)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_OPEN_01_NARRATION) TEXTEND REMA
-    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH13_OPEN_01_TALK) TEXTEND REMA
+    MUSS(SONG_COMRADES)
+    STAL(33)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_TANA_JOIN) TEXTEND REMA
+    LOAD1(0x0, sGradoCh13TanaJoin)
+    ENUN
+    ASMC(GradoCh13_FinalizeTanaJoin)
+    CHECK_ALIVE(GRADO_CHAR_TANA)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_TANA)
+    CUMO_CHAR(GRADO_CHAR_TANA)
+    STAL(45)
+    CURE
+LABEL(0x30)
+    ASMC(GradoCh13_CheckCormagRetired)
+    BNE(0x31, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH13_OPEN_01_TALK) TEXTEND REMA
+LABEL(0x31)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH13_JOIN_TANA) TEXTEND REMA
+    MURE(0x2)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA) TEXTEND REMA
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh13_InitOpeningState)
     FADU(16)
