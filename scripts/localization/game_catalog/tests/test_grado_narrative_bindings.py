@@ -1054,7 +1054,15 @@ class GradoNarrativeHostTests(unittest.TestCase):
     def test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes(self):
         """TC-GRADO-RETURNING-JOIN-001 (#691): all 13 returning FE8 allies have trilingual
         pre-prep opening join/spotlight conversations, explicit UI-NOTICE join notices,
-        and LOAD1/MUSS/focus wiring before CALL(EventScr_CommonPrep)."""
+        and parsed preprocessed EventScr bytecode (LOAD1/ENUN, MUSS/MURE, BEQ-guarded
+        CAMERA_CAHR/CUMO_CHAR/STAL/CURE, and TEXTSHOW) strictly before EventScr_CommonPrep."""
+        from scripts.localization.game_catalog.tests.test_grado_presentation_bgm import (
+            _eval_event_word,
+            _generate_msg_header,
+            _load_c_enum_constants,
+            _parse_msg_header_ids,
+        )
+
         GradoNarrativeError = self.adapter.GradoNarrativeError
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
         cats = info["catalogs"]
@@ -1125,60 +1133,248 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ),
         )
 
+        env = _load_c_enum_constants(
+            ROOT / "include/event.h",
+            ROOT / "include/eventscript.h",
+            ROOT / "include/constants/characters.h",
+            ROOT / "include/constants/songs.h",
+            ROOT / "examples/restoration-of-grado/include/grado_roster.h",
+        )
+        cc = shutil.which("gcc") or shutil.which("cc")
+        self.assertIsNotNone(cc, "host C preprocessor required for EventScr bytecode audit")
+        assert cc is not None
+
+        def _parse_preprocessed_event_ops(
+            pp_text: str, sym: str
+        ) -> list[tuple[int, int, int, int | None, str | None]]:
+            m = re.search(rf"\b{sym}\s*\[\s*\]\s*=\s*\{{(.*?)\}};", pp_text, re.S)
+            self.assertIsNotNone(m, f"missing preprocessed EventScr array {sym}")
+            assert m is not None
+            raw_items = [tok.strip() for tok in m.group(1).split(",") if tok.strip()]
+            words = [_eval_event_word(tok, env) for tok in raw_items]
+            ops: list[tuple[int, int, int, int | None, str | None]] = []
+            pc = 0
+            while pc < len(words):
+                w = words[pc]
+                if w is None:
+                    pc += 1
+                    continue
+                cmd = (w >> 8) & 0xFF
+                len_half = (w >> 4) & 0xF
+                sub = w & 0xF
+                arg0 = (w >> 16) & 0xFFFF
+                stride = (len_half // 2) if len_half >= 2 else 1
+                arg1_int = words[pc + 1] if (stride >= 2 and pc + 1 < len(words)) else None
+                arg1_raw = raw_items[pc + 1] if (stride >= 2 and pc + 1 < len(raw_items)) else None
+                ops.append((cmd, sub, arg0, arg1_int, arg1_raw))
+                if cmd == env["EV_CMD_END"]:
+                    break
+                pc += stride
+            return ops
+
+        def _has_beq_guarded_focus(
+            ops: list[tuple[int, int, int, int | None, str | None]], focus_pid: int
+        ) -> bool:
+            ev_check = env["EV_CMD_CHECKSTATE"]
+            sub_alive = env["EVSUBCMD_CHECK_ALIVE"]
+            ev_branch = env["EV_CMD_BRANCH"]
+            sub_beq = env["EVSUBCMD_BEQ"]
+            ev_cam = env["EV_CMD_CAMERACONTROL"]
+            sub_cam_char = env["EVSUBCMD_CAMERA_CHAR"]
+            ev_cur = env["EV_CMD_DISPLAYCURSOR"]
+            sub_cur_unit = env["EVSUBCMD_CURSOR_UNIT"]
+            sub_cure = env["EVSUBCMD_CURE"]
+            ev_stal = env["EV_CMD_STALL"]
+            ev_label = env["EV_CMD_LABEL"]
+            expected_branch_slots = env["EVT_SLOT_C"] | (env["EVT_SLOT_0"] << 16)
+            for i in range(len(ops) - 6):
+                c0, s0, a0, _, _ = ops[i]
+                c1, s1, lbl, slots1, _ = ops[i + 1]
+                c2, s2, a2, _, _ = ops[i + 2]
+                c3, s3, a3, _, _ = ops[i + 3]
+                c4, _, a4, _, _ = ops[i + 4]
+                c5, s5, _, _, _ = ops[i + 5]
+                c6, _, a6, _, _ = ops[i + 6]
+                if (
+                    c0 == ev_check and s0 == sub_alive and a0 == focus_pid
+                    and c1 == ev_branch and s1 == sub_beq and slots1 == expected_branch_slots
+                    and c2 == ev_cam and s2 == sub_cam_char and a2 == focus_pid
+                    and c3 == ev_cur and s3 == sub_cur_unit and a3 == focus_pid
+                    and c4 == ev_stal and a4 == 45
+                    and c5 == ev_cur and s5 == sub_cure
+                    and c6 == ev_label and a6 == lbl
+                ):
+                    return True
+            return False
+
+        def _preprocess_c(c_path: Path, inc_root: Path) -> str:
+            cp = subprocess.run(
+                [
+                    cc,
+                    "-E",
+                    "-P",
+                    "-DMODERN=1",
+                    "-I", str(inc_root / "include"),
+                    "-I", str(ROOT / "include"),
+                    "-I", str(ROOT),
+                    str(c_path),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp.returncode, 0, f"gcc -E failed on {c_path}: {cp.stderr}")
+            return cp.stdout
+
         seen_returning_allies: set[str] = set()
-        for c_file, open_sym, auto_join, talk_sids, expected_allies, notice_sid, load_arr, focus_char in chapter_specs:
-            # 1. Verify notice segment is bound & registered in short_ui_resources.
-            self.assertIn(notice_sid, segs)
-            self.assertEqual(segs[notice_sid]["kind"], "ui_notice")
-            self.assertEqual(segs[notice_sid]["renderer"], "box_dialogue_192")
-            self.assertIn(notice_sid, short_ui)
-            self.assertEqual(short_ui[notice_sid]["surface"], "event_popup_notice")
-            self.assertFalse(short_ui[notice_sid]["graphic_carrier"])
+        with tempfile.TemporaryDirectory(prefix="grado-returning-join-pp-") as td_s:
+            td = Path(td_s)
+            msg_h = _generate_msg_header(td)
+            macro_to_release_id = {mac: mid for mid, mac in _parse_msg_header_ids(msg_h).items()}
 
-            # 2. Verify every returning ally in this chapter is bound as a speaker AND has [LoadFace][FID_*]
-            #    in en/ja/zh-Hans pre-prep dialogue segments.
-            for ally in expected_allies:
-                seen_returning_allies.add(ally)
-                fid_tok = speakers[ally]["fid_token"]
-                self.assertTrue(
-                    any(ally in segs[sid]["speakers"] for sid in talk_sids),
-                    f"{c_file}: {ally} missing from speakers of {talk_sids}",
-                )
-                for loc in ("en", "ja", "zh-Hans"):
+            for c_file, open_sym, auto_join, talk_sids, expected_allies, notice_sid, load_arr, focus_char in chapter_specs:
+                # 1. Verify notice segment is bound & registered in short_ui_resources.
+                self.assertIn(notice_sid, segs)
+                self.assertEqual(segs[notice_sid]["kind"], "ui_notice")
+                self.assertEqual(segs[notice_sid]["renderer"], "box_dialogue_192")
+                self.assertIn(notice_sid, short_ui)
+                self.assertEqual(short_ui[notice_sid]["surface"], "event_popup_notice")
+                self.assertFalse(short_ui[notice_sid]["graphic_carrier"])
+
+                # 2. Verify every returning ally in this chapter is bound as a speaker AND has [LoadFace][FID_*]
+                #    in en/ja/zh-Hans pre-prep dialogue segments.
+                for ally in expected_allies:
+                    seen_returning_allies.add(ally)
+                    fid_tok = speakers[ally]["fid_token"]
                     self.assertTrue(
-                        any(f"[LoadFace][{fid_tok}]" in cats[loc][sid] for sid in talk_sids),
-                        f"{loc}:{c_file}: [LoadFace][{fid_tok}] missing from {talk_sids}",
+                        any(ally in segs[sid]["speakers"] for sid in talk_sids),
+                        f"{c_file}: {ally} missing from speakers of {talk_sids}",
                     )
+                    for loc in ("en", "ja", "zh-Hans"):
+                        self.assertTrue(
+                            any(f"[LoadFace][{fid_tok}]" in cats[loc][sid] for sid in talk_sids),
+                            f"{loc}:{c_file}: [LoadFace][{fid_tok}] missing from {talk_sids}",
+                        )
 
-            # 3. Verify opening script places join arrival/focus/talk/notice strictly BEFORE EventScr_CommonPrep.
-            c_src = (ROOT / "examples/restoration-of-grado/src" / c_file).read_text(encoding="utf-8")
-            m_open = re.search(rf"\b{open_sym}\s*\[\s*\]\s*=\s*\{{(.*?)\}};", c_src, re.S)
-            self.assertIsNotNone(m_open, f"missing {open_sym} in {c_file}")
-            open_body = m_open.group(1)
-            prep_idx = open_body.find("CALL(EventScr_CommonPrep)")
-            self.assertGreater(prep_idx, 0, f"{open_sym} missing CALL(EventScr_CommonPrep)")
-            pre_prep = open_body[:prep_idx]
+                # 3. Decode REAL preprocessed 32-bit FE8 EventScr bytecode strictly before CALL(EventScr_CommonPrep).
+                c_path = ROOT / "examples/restoration-of-grado/src" / c_file
+                pp_out = _preprocess_c(c_path, td)
+                open_ops = _parse_preprocessed_event_ops(pp_out, open_sym)
+                prep_pos = next(
+                    (
+                        idx
+                        for idx, (cmd, _sub, _a0, _a1i, a1r) in enumerate(open_ops)
+                        if cmd == env["EV_CMD_CALL"] and a1r is not None and re.search(r"\bEventScr_CommonPrep\b", a1r)
+                    ),
+                    -1,
+                )
+                self.assertGreater(prep_pos, 0, f"{open_sym} missing EV_CMD_CALL(EventScr_CommonPrep)")
+                pre_prep_ops = open_ops[:prep_pos]
 
-            self.assertIn(f"CHECK_ALIVE({focus_char})", pre_prep)
-            self.assertIn(f"CAMERA_CAHR({focus_char})", pre_prep)
-            self.assertIn(f"CUMO_CHAR({focus_char})", pre_prep)
-            for sid in talk_sids:
-                self.assertIn(segs[sid]["macro"], pre_prep)
+                focus_pid = env[focus_char]
+                self.assertTrue(
+                    _has_beq_guarded_focus(pre_prep_ops, focus_pid),
+                    f"{open_sym}: missing BEQ-guarded CHECK_ALIVE/CAMERA_CAHR/CUMO_CHAR/STAL(45)/CURE for {focus_char}",
+                )
 
-            if auto_join:
-                self.assertIn("MUSS(SONG_COMRADES)", pre_prep)
-                self.assertIn("MURE(0x2)", pre_prep)
-                self.assertIn(f"LOAD1(0x0, {load_arr})", pre_prep)
-                self.assertIn("ENUN", pre_prep)
-                self.assertIn(segs[notice_sid]["macro"], pre_prep)
-            else:
-                # CH-09 preserves Artur's Green-NPC Talk recruitment while adding Talk notice & MUSS.
-                m_talk = re.search(r"\bEventScr_GradoCh09_TalkArtur\s*\[\s*\]\s*=\s*\{(.*?)\};", c_src, re.S)
-                self.assertIsNotNone(m_talk)
-                talk_body = m_talk.group(1)
-                self.assertIn("MUSS(SONG_COMRADES)", talk_body)
-                self.assertIn("MURE(0x2)", talk_body)
-                self.assertIn(segs[notice_sid]["macro"], talk_body)
+                shown_msg_ids = {
+                    a0
+                    for cmd, sub, a0, _a1i, _a1r in pre_prep_ops
+                    if cmd == env["EV_CMD_DISPLAYTEXT"] and sub == env["EVSUBCMD_TEXTSHOW"]
+                }
+                for sid in talk_sids:
+                    expected_mid = macro_to_release_id[segs[sid]["macro"]]
+                    self.assertIn(expected_mid, shown_msg_ids, f"{open_sym} missing TEXTSHOW({sid})")
+
+                notice_mid = macro_to_release_id[segs[notice_sid]["macro"]]
+                if auto_join:
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"]
+                            and sub == env["EVSUBCMD_MUSS"]
+                            and a0 == env["SONG_COMRADES"]
+                            for cmd, sub, a0, _a1i, _a1r in pre_prep_ops
+                        ),
+                        f"{open_sym}: missing MUSS(SONG_COMRADES) before EventScr_CommonPrep",
+                    )
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"] and sub == env["EVSUBCMD_MURE"]
+                            for cmd, sub, _a0, _a1i, _a1r in pre_prep_ops
+                        ),
+                        f"{open_sym}: missing MURE before EventScr_CommonPrep",
+                    )
+                    assert load_arr is not None
+                    self.assertTrue(
+                        any(
+                            pre_prep_ops[i][0] == env["EV_CMD_LOADUNIT"]
+                            and pre_prep_ops[i][1] == env["EVSUBCMD_LOAD1"]
+                            and pre_prep_ops[i][2] == 0
+                            and pre_prep_ops[i][4] is not None
+                            and re.search(rf"\b{load_arr}\b", pre_prep_ops[i][4])
+                            and i + 1 < len(pre_prep_ops)
+                            and pre_prep_ops[i + 1][0] == env["EV_CMD_ENUN"]
+                            for i in range(len(pre_prep_ops))
+                        ),
+                        f"{open_sym}: missing LOAD1(0x0, {load_arr}) + ENUN before EventScr_CommonPrep",
+                    )
+                    self.assertIn(notice_mid, shown_msg_ids, f"{open_sym} missing notice TEXTSHOW({notice_sid})")
+                else:
+                    talk_ops = _parse_preprocessed_event_ops(pp_out, "EventScr_GradoCh09_TalkArtur")
+                    talk_msgs = {
+                        a0
+                        for cmd, sub, a0, _a1i, _a1r in talk_ops
+                        if cmd == env["EV_CMD_DISPLAYTEXT"] and sub == env["EVSUBCMD_TEXTSHOW"]
+                    }
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"]
+                            and sub == env["EVSUBCMD_MUSS"]
+                            and a0 == env["SONG_COMRADES"]
+                            for cmd, sub, a0, _a1i, _a1r in talk_ops
+                        )
+                    )
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"] and sub == env["EVSUBCMD_MURE"]
+                            for cmd, sub, _a0, _a1i, _a1r in talk_ops
+                        )
+                    )
+                    self.assertIn(notice_mid, talk_msgs)
+
+            # Bytecode-audit controls:
+            # (a) Semantics-preserving whitespace formatting `CALL ( EventScr_CommonPrep )` still passes.
+            ch06_src = (ROOT / "examples/restoration-of-grado/src/ch06_events.c").read_text(encoding="utf-8")
+            reformatted = td / "ch06_reformatted.c"
+            reformatted.write_text(
+                ch06_src
+                .replace('#include "../include/', '#include "examples/restoration-of-grado/include/')
+                .replace("CALL(EventScr_CommonPrep)", "CALL ( EventScr_CommonPrep )"),
+                encoding="utf-8",
+            )
+            rf_ops = _parse_preprocessed_event_ops(_preprocess_c(reformatted, td), "EventScr_GradoCh06_Opening")
+            rf_prep = next(
+                (
+                    idx
+                    for idx, (cmd, _sub, _a0, _a1i, a1r) in enumerate(rf_ops)
+                    if cmd == env["EV_CMD_CALL"] and a1r is not None and re.search(r"\bEventScr_CommonPrep\b", a1r)
+                ),
+                -1,
+            )
+            self.assertGreater(rf_prep, 0)
+            self.assertTrue(_has_beq_guarded_focus(rf_ops[:rf_prep], env["GRADO_CHAR_FRANZ"]))
+
+            # (b) Negative control: dropping the BEQ guard between CHECK_ALIVE and CAMERA_CAHR MUST fail!
+            unguarded = td / "ch06_unguarded.c"
+            unguarded.write_text(
+                ch06_src
+                .replace('#include "../include/', '#include "examples/restoration-of-grado/include/')
+                .replace("BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)", ""),
+                encoding="utf-8",
+            )
+            ug_ops = _parse_preprocessed_event_ops(_preprocess_c(unguarded, td), "EventScr_GradoCh06_Opening")
+            self.assertFalse(_has_beq_guarded_focus(ug_ops, env["GRADO_CHAR_FRANZ"]))
 
         self.assertEqual(
             seen_returning_allies,
