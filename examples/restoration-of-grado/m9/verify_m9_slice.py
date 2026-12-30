@@ -261,10 +261,16 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             chapter_shop_lists[sname] = sitems
             all_shop_items[sname] = sitems
 
+        seen_shop_coords: set[tuple[int, int]] = set()
+        referenced_shop_syms: set[str] = set()
         for em in re.finditer(r"\b(Armory|Vendor|SecretShop)\s*\(\s*(\w+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", txt):
-            ekind, sym, _sx, _sy = em.group(1), em.group(2), int(em.group(3)), int(em.group(4))
+            ekind, sym, sx, sy = em.group(1), em.group(2), int(em.group(3)), int(em.group(4))
+            if (sx, sy) in seen_shop_coords:
+                raise M9VerificationError(f"{p.name}: duplicate shop event {ekind}({sym}) at ({sx},{sy})")
+            seen_shop_coords.add((sx, sy))
             if sym not in chapter_shop_lists:
                 raise M9VerificationError(f"{p.name}: {ekind} references unknown shop list {sym}")
+            referenced_shop_syms.add(sym)
             allowed = (
                 armory_allowed_types if ekind == "Armory"
                 else vendor_allowed_types if ekind == "Vendor"
@@ -276,6 +282,9 @@ def check_m9_economy_and_anchors(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                     raise M9VerificationError(
                         f"{p.name}: {ekind}({sym}) sells {it} ({wtype}), disallowed for {ekind}"
                     )
+        orphaned_shop_syms = sorted(set(chapter_shop_lists) - referenced_shop_syms)
+        if orphaned_shop_syms:
+            raise M9VerificationError(f"{p.name}: orphaned shop item list(s) with no event: {orphaned_shop_syms}")
 
         # Audit obtainable free promotion-item quantities separately from shop stock:
         # (a) Enemy-held drops (.itemDrop = TRUE drops the last item slot via GetUnitLastItem;

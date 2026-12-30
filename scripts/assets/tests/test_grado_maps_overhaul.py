@@ -3397,16 +3397,27 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         if ter in ("TERRAIN_ARMORY", "TERRAIN_VENDOR"):
                             map_tiles[(x, y)] = ter
 
-                seen_coords: set[tuple[int, int]] = set()
+                seen_all_coords: set[tuple[int, int]] = set()
+                paired_shop_coords: set[tuple[int, int]] = set()
+                referenced_syms: set[str] = set()
+                h, w = len(grid), len(grid[0])
                 for kind, sym, sx, sy in events:
                     coord = (sx, sy)
+                    referenced_syms.add(sym)
+                    if coord in seen_all_coords:
+                        errors.append(f"{ch_key} ({sx},{sy}): duplicate shop event {kind}({sym}) on same tile")
+                    else:
+                        seen_all_coords.add(coord)
+                    if not (0 <= sx < w and 0 <= sy < h):
+                        errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) out of map bounds {w}x{h}")
+                        continue
                     actual_ter = tcs[grid[sy][sx]]
                     if kind == "Armory":
-                        seen_coords.add(coord)
+                        paired_shop_coords.add(coord)
                         if actual_ter != "TERRAIN_ARMORY":
                             errors.append(f"{ch_key} ({sx},{sy}): Armory({sym}) sits on {actual_ter}, expected TERRAIN_ARMORY")
                     elif kind == "Vendor":
-                        seen_coords.add(coord)
+                        paired_shop_coords.add(coord)
                         if actual_ter != "TERRAIN_VENDOR":
                             errors.append(f"{ch_key} ({sx},{sy}): Vendor({sym}) sits on {actual_ter}, expected TERRAIN_VENDOR")
                     elif kind == "SecretShop" and actual_ter in ("TERRAIN_ARMORY", "TERRAIN_VENDOR"):
@@ -3416,6 +3427,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     if sym not in lists or not lists[sym]:
                         errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) references missing or empty shop list")
                         continue
+                    if len(lists[sym]) > 20:
+                        errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) has {len(lists[sym])} items > SHOP_ITEMS_MAX_AMT (20)")
                     allowed = armory_types if kind == "Armory" else vendor_types if kind == "Vendor" else secret_types
                     for it in lists[sym]:
                         wt = item_wtype.get(it, "")
@@ -3423,8 +3436,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) sells {it} ({wt}), disallowed for {kind}")
 
                 for coord, ter in sorted(map_tiles.items()):
-                    if coord not in seen_coords:
+                    if coord not in paired_shop_coords:
                         errors.append(f"{ch_key} {coord}: map tile {ter} has no matching shop event")
+                for sym in sorted(lists):
+                    if sym not in referenced_syms:
+                        errors.append(f"{ch_key}: orphaned shop item list {sym} has no shop event")
             return errors
 
         grids = {ch_key: load_map_metatiles(ch_key) for ch_key in sorted(EXPECTED_TILESETS)}
@@ -3505,6 +3521,31 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(
             any("CH08 (3,11): SecretShop(sGradoCh08ArmoryItems) sits on ordinary shop terrain TERRAIN_ARMORY" in e for e in e5a),
             e5a,
+        )
+
+        # 6. Duplicate shop event coordinates on the same tile (e.g. two CH-06 Vendors at (2,2)) must fail closed.
+        bad_dup_v = (
+            shops["CH06"][0],
+            [
+                ("Vendor", "sGradoCh06VendorItems", 2, 2),
+                ("Vendor", "sGradoCh06VendorItems", 2, 2),
+            ],
+        )
+        e6 = _audit_shops({"CH06": grids["CH06"]}, {"CH06": bad_dup_v})
+        self.assertTrue(
+            any("CH06 (2,2): duplicate shop event Vendor(sGradoCh06VendorItems) on same tile" in e for e in e6),
+            e6,
+        )
+
+        # 7. Orphaned shop list with no event must fail closed.
+        bad_orphan = (
+            {**shops["CH06"][0], "sUnusedVendorItems": ["ITEM_VULNERARY"]},
+            shops["CH06"][1],
+        )
+        e7 = _audit_shops({"CH06": grids["CH06"]}, {"CH06": bad_orphan})
+        self.assertTrue(
+            any("CH06: orphaned shop item list sUnusedVendorItems has no shop event" in e for e in e7),
+            e7,
         )
 
 
