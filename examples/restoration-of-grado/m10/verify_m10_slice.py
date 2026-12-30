@@ -2220,6 +2220,7 @@ def check_m10_emulator(
     box_dialogue_script_addr = resolver("gProcScr_BoxDialogue")[0]
     menu_item_proc_addr = resolver("sProc_MenuItem")[0]
     unit_action_items_addr = resolver("gUnitActionMenuItems")[0]
+    armory_def_addr = unit_action_items_addr + 17 * 0x24
     vendor_def_addr = unit_action_items_addr + 18 * 0x24
     chest_def_addr = unit_action_items_addr + 15 * 0x24
 
@@ -2464,8 +2465,8 @@ def check_m10_emulator(
             "sram_saved_chapter": s5x_ch,
         }
 
-        # 2a-bis: CH-08 (idx 9) Vendor at (3, 11) enabled + gold/state persistence!
-        s_ch08 = td / "ch08_vendor.sav"
+        # 2a-bis: CH-08 (idx 9) Armory at (3, 11) enabled (and Vendor absent) + gold/state persistence!
+        s_ch08 = td / "ch08_armory.sav"
         s_ch08.write_bytes(_build_grado_m10_sram(
             repo_root, 9,
             party_gold=14500,
@@ -2479,14 +2480,18 @@ def check_m10_emulator(
             {"start": 1400, "end": 1405, "keys": ["A"]},
             {"start": 1460, "end": 1465, "keys": ["A"]},
         ]
-        cp_c8 = _run_scen(td, "m10-ch08-vendor", f_ch08, [
+        cp_c8 = _run_scen(td, "m10-ch08-armory", f_ch08, [
             {"name": "action_menu", "frame": 1540, "framebuffer": False, "probes": proc_probes},
         ], s_ch08)
+        ch08_armory_avail = _menu_def_avail(cp_c8["action_menu"], armory_def_addr)
         ch08_vendor_avail = _menu_def_avail(cp_c8["action_menu"], vendor_def_addr)
-        if ch08_vendor_avail != 1 or cp_c8["action_menu"]["gplayst+0x08"] != 14500:
-            raise M10VerificationError(f"M10 Stage 2a-bis CH-08 vendor failed: avail={ch08_vendor_avail}")
-        mid_results["ch08_vendor_and_state"] = {
+        if ch08_armory_avail != 1 or ch08_vendor_avail is not None or cp_c8["action_menu"]["gplayst+0x08"] != 14500:
+            raise M10VerificationError(
+                f"M10 Stage 2a-bis CH-08 armory failed: armory={ch08_armory_avail}, vendor={ch08_vendor_avail}"
+            )
+        mid_results["ch08_armory_and_state"] = {
             "chapter_index": 9,
+            "armory_availability": ch08_armory_avail,
             "vendor_availability": ch08_vendor_avail,
             "party_gold": cp_c8["action_menu"]["gplayst+0x08"],
         }

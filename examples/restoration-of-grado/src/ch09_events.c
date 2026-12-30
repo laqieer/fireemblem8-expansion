@@ -56,7 +56,7 @@ static const struct UnitDefinition sGradoCh09Enemies[] = {
     { 0 },
 };
 
-static const u16 sGradoCh09VendorItems[] = { ITEM_STAFF_HEAL, ITEM_STAFF_MEND, ITEM_STAFF_RESTORE, ITEM_VULNERARY, ITEM_ELIXIR, ITEM_DOORKEY, 0 };
+static const u16 sGradoCh09VendorItems[] = { ITEM_STAFF_HEAL, ITEM_STAFF_MEND, ITEM_STAFF_RESTORE, ITEM_VULNERARY, ITEM_ELIXIR, ITEM_DOORKEY, ITEM_CHESTKEY, 0 };
 
 /* Shared difficulty-aware enemy loader for M4+ initial squads and reinforcements:
  * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once

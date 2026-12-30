@@ -2223,6 +2223,7 @@ struct EnemyThreat {
 static struct EnemyThreat gThreat;
 static uint8_t gVisitedTile[MAX_MAP_DIM][MAX_MAP_DIM];
 static uint32_t gShoppedPidMask = 0;
+static uint32_t gShoppedVendorPidMask = 0;
 
 static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct EnemyThreat * dm)
 {
@@ -2650,6 +2651,7 @@ enum LegalActKind {
     ACT_PROMOTE = 9,
     ACT_ARMORY  = 10,
     ACT_EQUIP   = 11,
+    ACT_VENDOR  = 12,
 };
 
 static int count_alive_ch17_phantoms(struct mCore * core)
@@ -2751,6 +2753,31 @@ static int build_armory_shopping_list(struct mCore * core, uint32_t unit, int ch
         pid, ch_idx, gold, lance_rank, axe_rank, is_promoted, level, inv, out_items);
 }
 
+static int build_vendor_shopping_list(struct mCore * core, uint32_t unit, int ch_idx,
+                                      uint8_t out_items[4])
+{
+    uint8_t inv[5];
+    int s;
+    uint8_t pid = rd8(core, rd32(core, unit) + 4u);
+    uint32_t gold = rd32(core, gSym.gPlaySt + 0x08u);
+    int is_promoted = unit_is_promoted(core, unit) ? 1 : 0;
+    int level = (int)rd8(core, unit + 0x08u);
+
+    for (s = 0; s < 5; ++s)
+        inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
+
+    if (ch_idx == 17 && pid != M10_SHOP_PID_CORMAG) {
+        uint32_t corm = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_CORMAG, true);
+        if (corm && !unit_is_promoted(core, corm) && (int)rd8(core, corm + 0x08u) >= 10
+            && !unit_has_item_id(core, corm, ITEM_MASTERSEAL)) {
+            gold = (gold > 20000u) ? (gold - 20000u) : 0u;
+        }
+    }
+
+    return m10_build_vendor_shopping_list(
+        pid, ch_idx, gold, is_promoted, level, inv, out_items);
+}
+
 static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
 {
     int best_slot = -1;
@@ -2793,7 +2820,7 @@ static int find_sellable_junk_slot(struct mCore * core, uint32_t unit)
     return best_slot;
 }
 
-static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
+static bool legal_shop_visit(struct mCore * core, uint32_t unit, int ch_idx, bool is_vendor)
 {
     uint8_t start_inv[5];
     uint8_t want[4];
@@ -2803,7 +2830,9 @@ static bool legal_shop_armory(struct mCore * core, uint32_t unit, int ch_idx)
     for (s = 0; s < 5; ++s)
         start_inv[s] = (uint8_t)(rd16(core, unit + 0x1Eu + (uint32_t)s * 2u) & 0xFFu);
 
-    n_want = build_armory_shopping_list(core, unit, ch_idx, want);
+    n_want = is_vendor
+        ? build_vendor_shopping_list(core, unit, ch_idx, want)
+        : build_armory_shopping_list(core, unit, ch_idx, want);
     if (n_want <= 0)
         return false;
 
@@ -3715,15 +3744,26 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
         gx = 10; gy = 2;
     }
 
-    /* 4. Armory shopping target on CH-14 (5,10) and CH-16 (16,3)! */
+    /* 4. Armory/Vendor shopping targets on CH-14 (5,10) and CH-16 (16,3 Armory + 17,3 Vendor)! */
     uint8_t shop_want[4];
     int shop_want_n = 0;
     int shop_x = -1, shop_y = -1;
-    if (((is_full && ch_idx == 15) || ch_idx == 17) && !(gShoppedPidMask & (1u << (my_pid & 31u)))) {
+    bool shop_is_vendor = false;
+    if (ch_idx == 17 && !(gShoppedVendorPidMask & (1u << (my_pid & 31u)))) {
+        shop_want_n = build_vendor_shopping_list(core, unit, ch_idx, shop_want);
+        if (shop_want_n > 0) {
+            shop_x = 17; shop_y = 3;
+            shop_is_vendor = true;
+            gx = shop_x; gy = shop_y;
+        }
+    }
+    if (shop_want_n == 0 && ((is_full && ch_idx == 15) || ch_idx == 17)
+        && !(gShoppedPidMask & (1u << (my_pid & 31u)))) {
         shop_want_n = build_armory_shopping_list(core, unit, ch_idx, shop_want);
         if (shop_want_n > 0) {
             if (ch_idx == 15) { shop_x = 5; shop_y = 10; }
             else              { shop_x = 16; shop_y = 3; }
+            shop_is_vendor = false;
             gx = shop_x; gy = shop_y;
         }
     }
@@ -3732,7 +3772,9 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
         uint32_t corm = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_CORMAG, true);
         uint32_t dues = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_DUESSEL, true);
         uint8_t tmpw[4];
-        if ((corm && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))) && build_armory_shopping_list(core, corm, 17, tmpw) > 0)
+        if ((corm && !(gShoppedVendorPidMask & (1u << (PID_CORMAG & 31u))) && build_vendor_shopping_list(core, corm, 17, tmpw) > 0)
+            || (corm && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))) && build_armory_shopping_list(core, corm, 17, tmpw) > 0)
+            || (dues && !(gShoppedVendorPidMask & (1u << (PID_DUESSEL & 31u))) && build_vendor_shopping_list(core, dues, 17, tmpw) > 0)
             || (dues && !(gShoppedPidMask & (1u << (PID_DUESSEL & 31u))) && build_armory_shopping_list(core, dues, 17, tmpw) > 0))
             ch16_wait_for_shoppers = true;
     }
@@ -4067,12 +4109,13 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 }
             }
 
-            /* 2c. Armory shopping at CH-14 (5, 10) or CH-16 (16, 3)! */
+            /* 2c. Armory/Vendor shopping at CH-14 (5, 10) or CH-16 (16, 3 Armory / 17, 3 Vendor)! */
             if (shop_want_n > 0 && x == shop_x && y == shop_y && ep_dmg < my_hp - 4) {
                 int sc = 6500000 - ep_dmg * 2000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
-                    best_act = ACT_ARMORY; best_target_uid = 0;
+                    best_act = shop_is_vendor ? ACT_VENDOR : ACT_ARMORY;
+                    best_target_uid = 0;
                 }
             }
 
@@ -4393,7 +4436,13 @@ execute_chosen_action:
     case ACT_ARMORY:
         if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x5Fu)) {
             gShoppedPidMask |= (1u << (my_pid & 31u));
-            ok = legal_shop_armory(core, unit, ch_idx);
+            ok = legal_shop_visit(core, unit, ch_idx, false);
+        }
+        break;
+    case ACT_VENDOR:
+        if (select_menu_item_by_override_id(core, gSym.gUnitActionMenuDef, 0x60u)) {
+            gShoppedVendorPidMask |= (1u << (my_pid & 31u));
+            ok = legal_shop_visit(core, unit, ch_idx, true);
         }
         break;
     case ACT_ATTACK:
@@ -4490,6 +4539,7 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
 {
     memset(gVisitedTile, 0, sizeof(gVisitedTile));
     gShoppedPidMask = 0;
+    gShoppedVendorPidMask = 0;
     int start_turn = (int)rd16(core, gSym.gPlaySt + 0x10u);
     int last_turn = start_turn;
     int skipped_turn = -1;
@@ -4741,9 +4791,13 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
             }
             else if (wi.has_promo_item)
                 p = 1500;
-            else if (ch_idx == 17 && pid == PID_DUESSEL && !(gShoppedPidMask & (1u << (PID_DUESSEL & 31u))))
-                p = 1480; /* Duessel shops FIRST at CH-16 Secret Armory for Chest Key + Elixir before Cormag spends 20kG! */
-            else if (ch_idx == 17 && pid == PID_CORMAG && !(gShoppedPidMask & (1u << (PID_CORMAG & 31u))))
+            else if (ch_idx == 17 && pid == PID_DUESSEL
+                     && (!(gShoppedVendorPidMask & (1u << (PID_DUESSEL & 31u)))
+                         || !(gShoppedPidMask & (1u << (PID_DUESSEL & 31u)))))
+                p = 1480; /* Duessel shops FIRST at CH-16 Vendor/Armory for Chest Key + Elixir before Cormag spends 20kG! */
+            else if (ch_idx == 17 && pid == PID_CORMAG
+                     && (!(gShoppedVendorPidMask & (1u << (PID_CORMAG & 31u)))
+                         || !(gShoppedPidMask & (1u << (PID_CORMAG & 31u)))))
                 p = (mode == MODE_LEGAL_MAIN) ? 1490 : 1450; /* In legal_main (20,700G), Cormag buys 20kG Master Seal before Duessel buys 300G Chest Key! */
             else if (mode == MODE_LEGAL_FULL && ch_idx == 5 && wi.has_chest_key && read_perm_flag(core, 224) == 0)
                 p = 1300;

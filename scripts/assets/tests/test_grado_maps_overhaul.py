@@ -3351,6 +3351,131 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             e_item = _audit_species(mut_item, char_by_num)
             self.assertTrue(any(f"equips monster weapon {bad_item}" in e for e in e_item), e_item)
 
+    def test_tc_grado_shop_type_001_all_chapter_shops_consistent(self) -> None:
+        """TC-GRADO-SHOP-TYPE-001 (#694): Verify every Grado chapter shop's map tile,
+        location-event macro (Armory/Vendor/SecretShop), and item weaponTypes agree."""
+        armory_types = frozenset({"ITYPE_SWORD", "ITYPE_LANCE", "ITYPE_AXE", "ITYPE_BOW"})
+        vendor_types = frozenset({"ITYPE_STAFF", "ITYPE_ANIMA", "ITYPE_LIGHT", "ITYPE_DARK", "ITYPE_ITEM"})
+        secret_types = armory_types | vendor_types
+
+        items_doc = json.loads((ROOT / "src/data/items.json").read_text(encoding="utf-8"))
+        item_wtype = {row["item"]: row.get("weaponType", "") for row in items_doc["items"] if "item" in row}
+        tile_configs = {tc_num: load_tile_config(tc_num) for tc_num in sorted(set(TILE_CONFIG_ID_TO_NUM.values()))}
+
+        def _parse_chapter_shops(ev_text: str) -> tuple[dict[str, list[str]], list[tuple[str, str, int, int]]]:
+            cleaned = re.sub(r"/\*.*?\*/", "", ev_text, flags=re.S)
+            cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            lists: dict[str, list[str]] = {}
+            for sm in re.finditer(
+                r"(?:static\s+)?(?:CONST_DATA\s+|const\s+)+u16\s+(?:CONST_DATA\s+)?(\w*(?:Armory|Vendor|Secret|Shop)\w*)\[\]\s*=\s*\{([^}]+)\};",
+                cleaned,
+                re.S,
+            ):
+                lists[sm.group(1)] = [
+                    tok for tok in re.findall(r"\bITEM_[A-Z0-9_]+\b", sm.group(2)) if tok != "ITEM_NONE"
+                ]
+            events: list[tuple[str, str, int, int]] = []
+            for kind in ("Armory", "Vendor", "SecretShop"):
+                for em in re.finditer(rf"\b{kind}\s*\(\s*(\w+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", cleaned):
+                    events.append((kind, em.group(1), int(em.group(2)), int(em.group(3))))
+            return lists, events
+
+        def _audit_shops(
+            grids_by_ch: dict[str, list[list[int]]],
+            shops_by_ch: dict[str, tuple[dict[str, list[str]], list[tuple[str, str, int, int]]]],
+        ) -> list[str]:
+            errors: list[str] = []
+            for ch_key, grid in sorted(grids_by_ch.items()):
+                tc_num = TILE_CONFIG_ID_TO_NUM[EXPECTED_TILESETS[ch_key][3]]
+                tcs = tile_configs[tc_num]
+                lists, events = shops_by_ch[ch_key]
+
+                map_tiles: dict[tuple[int, int], str] = {}
+                for y, row in enumerate(grid):
+                    for x, mt in enumerate(row):
+                        ter = tcs[mt]
+                        if ter in ("TERRAIN_ARMORY", "TERRAIN_VENDOR"):
+                            map_tiles[(x, y)] = ter
+
+                seen_coords: set[tuple[int, int]] = set()
+                for kind, sym, sx, sy in events:
+                    coord = (sx, sy)
+                    seen_coords.add(coord)
+                    actual_ter = tcs[grid[sy][sx]]
+                    if kind == "Armory" and actual_ter != "TERRAIN_ARMORY":
+                        errors.append(f"{ch_key} ({sx},{sy}): Armory({sym}) sits on {actual_ter}, expected TERRAIN_ARMORY")
+                    elif kind == "Vendor" and actual_ter != "TERRAIN_VENDOR":
+                        errors.append(f"{ch_key} ({sx},{sy}): Vendor({sym}) sits on {actual_ter}, expected TERRAIN_VENDOR")
+                    if sym not in lists or not lists[sym]:
+                        errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) references missing or empty shop list")
+                        continue
+                    allowed = armory_types if kind == "Armory" else vendor_types if kind == "Vendor" else secret_types
+                    for it in lists[sym]:
+                        wt = item_wtype.get(it, "")
+                        if wt not in allowed:
+                            errors.append(f"{ch_key} ({sx},{sy}): {kind}({sym}) sells {it} ({wt}), disallowed for {kind}")
+
+                for coord, ter in sorted(map_tiles.items()):
+                    if coord not in seen_coords:
+                        errors.append(f"{ch_key} {coord}: map tile {ter} has no matching shop event")
+            return errors
+
+        grids = {ch_key: load_map_metatiles(ch_key) for ch_key in sorted(EXPECTED_TILESETS)}
+        shops = {
+            ch_key: _parse_chapter_shops((GRADO / "src" / f"{ch_key.lower()}_events.c").read_text(encoding="utf-8"))
+            for ch_key in sorted(EXPECTED_TILESETS)
+        }
+        self.assertEqual(_audit_shops(grids, shops), [])
+
+        # Explicit positive invariants on the fixed chapters (#694):
+        total_events = sum(len(ev) for _ls, ev in shops.values())
+        self.assertEqual(total_events, 8)
+        self.assertEqual(grids["CH08"][11][3], 872)  # TC6 TERRAIN_ARMORY
+        self.assertEqual(shops["CH08"][1], [("Armory", "sGradoCh08ArmoryItems", 3, 11)])
+        self.assertEqual(grids["CH16"][3][16], 900)  # TC1 TERRAIN_ARMORY
+        self.assertEqual(grids["CH16"][3][17], 836)  # TC1 TERRAIN_VENDOR
+        self.assertEqual(
+            shops["CH16"][1],
+            [
+                ("Armory", "sGradoCh16ArmoryItems", 16, 3),
+                ("Vendor", "sGradoCh16VendorItems", 17, 3),
+            ],
+        )
+
+        # Negative controls reproducing every fixed defect class:
+        # 1. Pre-fix CH-08 Vendor tile (871) under Armory event.
+        bad_g8 = {k: [r[:] for r in v] for k, v in grids.items()}
+        bad_g8["CH08"][11][3] = 871
+        e1 = _audit_shops({"CH08": bad_g8["CH08"]}, {"CH08": shops["CH08"]})
+        self.assertTrue(any("CH08 (3,11)" in e and "TERRAIN_VENDOR" in e for e in e1), e1)
+
+        # 2. Pre-fix CH-08 Vendor event selling a physical weapon (ITEM_SWORD_STEEL).
+        bad_s8 = (
+            {"sGradoCh08VendorItems": ["ITEM_SWORD_STEEL", "ITEM_VULNERARY"]},
+            [("Vendor", "sGradoCh08VendorItems", 3, 11)],
+        )
+        e2 = _audit_shops({"CH08": bad_g8["CH08"]}, {"CH08": bad_s8})
+        self.assertTrue(any("Vendor(sGradoCh08VendorItems) sells ITEM_SWORD_STEEL" in e for e in e2), e2)
+
+        # 3. Pre-fix Armory selling non-weapon ITYPE_ITEM entries (Vulnerary, Chest Key, Master Seal).
+        for ch_key, sx, sy, bad_item in (
+            ("CH02", 1, 10, "ITEM_VULNERARY"),
+            ("CH14", 5, 10, "ITEM_CHESTKEY"),
+            ("CH16", 16, 3, "ITEM_MASTERSEAL"),
+        ):
+            bad_arm = (
+                {"sBadArmory": ["ITEM_SWORD_STEEL", bad_item]},
+                [("Armory", "sBadArmory", sx, sy)],
+            )
+            e3 = _audit_shops({ch_key: grids[ch_key]}, {ch_key: bad_arm})
+            self.assertTrue(any(f"sells {bad_item} (ITYPE_ITEM), disallowed for Armory" in e for e in e3), e3)
+
+        # 4. Unpaired shop tile on a chapter map with no shop event.
+        bad_g1 = [r[:] for r in grids["CH01"]]
+        bad_g1[5][5] = 836  # TC1 TERRAIN_VENDOR
+        e4 = _audit_shops({"CH01": bad_g1}, {"CH01": shops["CH01"]})
+        self.assertTrue(any("CH01 (5, 5): map tile TERRAIN_VENDOR has no matching shop event" in e for e in e4), e4)
+
 
 if __name__ == "__main__":
     unittest.main()

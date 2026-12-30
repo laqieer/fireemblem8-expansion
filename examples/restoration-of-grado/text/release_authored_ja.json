@@ -74,7 +74,7 @@
     "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_ACTIVE": "[OpenFarLeft][LoadFace][FID_Duessel]心は近づいた。[....][NL]だが帝都の命令は、遠くなる。[A][NL2]街では騒ぎが起きよう。[A][X]",
     "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_RETIRED": "[OpenRight][LoadFace][FID_GradoIngrid]心は近づきました。[....][NL]でも将軍がいない今、帝都の命令を[A][NL2]誰が聞いてくれるのでしょう。[A][X]",
     "SCN-CH02-RODERICH-WITHDRAW": "[OpenFarRight][LoadFace][FID_GradoRoderich]今日、決着をつける必要はない。[....][NL]会議は長く持たぬ。[A][NL2]グラドの方から、私を求めるだろう。[A][OpenFarLeft][LoadFace][FID_Duessel]行くがよい。[....][NL]次は、国の行く末を[A][NL2]本当に決める席で会おう。[A][X]",
-    "SCN-CH02-SHOP-OPEN.PART1": "[OpenMidRight][LoadFace][FID_VillagerMan2]ようやく店を開けられるほどには[NL]落ち着きましたね。[....][A][NL2]鉄に鋼、それにとびらのかぎ。[NL]揃っていますよ。[A][X]",
+    "SCN-CH02-SHOP-OPEN.PART1": "[OpenMidRight][LoadFace][FID_VillagerMan2]ようやく店を開けられるほどには[NL]落ち着きましたね。[....][A][NL2]鉄に鋼、それに貫きの槍。[NL]揃っていますよ。[A][X]",
     "SCN-CH02-SHOP-OPEN.CENTRAL": "[OpenMidRight][LoadFace][FID_VillagerMan2]将軍の命令で秩序が戻ったので、[NL]早く店を開けられました。[A][X]",
     "SCN-CH02-SHOP-OPEN.LOCAL": "[OpenMidRight][LoadFace][FID_VillagerMan2]街が何日も荒れていてね。[NL]今日やっと、戸板を外せたんです。[A][X]",
     "SCN-CH02-VISIT-CIVIC": "[OpenMidRight][LoadFace][FID_VillagerMan2]街区に残っていた公金です。[....][NL]持っていってください。[A][NL2]兵たちの血を、無駄にしないで。[A][OpenMidLeft][LoadFace][FID_Active]帳面に記して受け取ろう。[....][NL]一銭残らず、停戦と救援のために使う。[A][X]",

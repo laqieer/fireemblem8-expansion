@@ -313,7 +313,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         # Verify key playable stats, bosses, shops, gaiden unlocks, and 4 national endings across zh-Hans/en/ja
         self.assertEqual(len(self.game.playable), 26)
         self.assertEqual(len(self.game.chapters), 22)
-        self.assertEqual(sum(len(c.shops) for c in self.game.chapters), 7)
+        self.assertEqual(sum(len(c.shops) for c in self.game.chapters), 8)
 
         amelia = self.game.playable_by_slug["AMELIA"]
         self.assertEqual(amelia.base_stats["hp"], 20)
