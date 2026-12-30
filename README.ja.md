@@ -48,6 +48,12 @@ Make ターゲットを使用します。完全なロケール対応表、テキ
 （**Fork** はフレームワーク自体へ変更を還元する場合のみ使用します —
 [`docs/ja/CONTRIBUTING.md`](docs/ja/CONTRIBUTING.md) 参照）。
 
+> **実験的プレビュー:** フレームワーク向け全構成テスト、アーカイブ用 `agbcc` 経路、
+> Git サブモジュール、同梱サンプルキャンペーンを省いた軽量なゲーム制作向け
+> テンプレートをお探しの場合は、独立リポジトリ
+> [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)
+> （**実験的プレビュー** — 最小プレイ可能スターター章・単一ジョブ Build CI）もお試しいただけます。
+
 1. **テンプレートから新しいリポジトリを作成する:** GitHub 上で
    **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
    （または **Use this template → Create a new repository**）をクリックするか、

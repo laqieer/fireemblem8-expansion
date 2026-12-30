@@ -40,6 +40,11 @@
 无需 Fork（仅当计划向本框架贡献代码或文档时才需要 Fork — 参见
 [`docs/zh-Hans/CONTRIBUTING.md`](docs/zh-Hans/CONTRIBUTING.md)）：
 
+> **实验性预览：** 如果你希望使用更轻量的面向游戏作者模板（不含框架测试矩阵、
+> 归档 `agbcc` 路线、Git 子模块及完整示例战役），可以试用独立模板仓库
+> [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)
+> （**实验性预览** — 内置最小可玩起始章与单任务轻量 Build CI）。
+
 1. **基于模板创建新仓库：** 在 GitHub 页面点击
    **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
    （或 **Use this template → Create a new repository**），或者通过

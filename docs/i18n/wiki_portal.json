@@ -37,6 +37,26 @@
         "ja": "Restoration-of-Grado-JA",
         "zh-Hans": "Restoration-of-Grado-ZH"
       }
+    },
+    {
+      "id": "fireemblem8-starter",
+      "name": {
+        "en": "fireemblem8-starter (Experimental Preview)",
+        "ja": "fireemblem8-starter（実験的プレビュー）",
+        "zh-Hans": "fireemblem8-starter（实验性预览）"
+      },
+      "kind": {
+        "en": "Lightweight starter template (experimental preview)",
+        "ja": "軽量スターターテンプレート（実験的プレビュー）",
+        "zh-Hans": "轻量起步模板（实验性预览）"
+      },
+      "languages": "`en`, `ja`, `zh-Hans`, `fr`, `de`, `es`, `it`",
+      "summary": {
+        "en": "Experimental preview standalone GitHub template extracted for game authors: minimal playable starter chapter, single-source JSON tables, no Git submodules, and single-job Build CI.",
+        "ja": "ゲーム制作者向けに抽出された実験的プレビュー独立 GitHub テンプレート。最小プレイ可能スターター章・単一真実源 JSON テーブル・サブモジュール不要・単一ジョブ Build CI を備えています。",
+        "zh-Hans": "面向游戏作者提取的实验性预览独立 GitHub 模板：内置最小可玩起始章、单一真源 JSON 数据表、无需 Git 子模块，仅保留单任务轻量 Build CI。"
+      },
+      "url": "https://github.com/laqieer/fireemblem8-starter"
     }
   ],
   "projects_copy": {
@@ -412,7 +432,7 @@
       "grado_table_headers": ["Language", "Player Wiki Portal", "Direct Highlights"],
       "template_heading": "Start your own project (Template repository)",
       "template_intro": "[`fireemblem8-expansion`]({repo_url}) is configured as a **GitHub template repository** for building your own Fire Emblem: The Sacred Stones ROM hack or campaign. Click **[Use this template]({template_url})** (**Create a new repository**) on GitHub, or create and initialize your repository with the GitHub CLI:",
-      "template_body": "Pass `--private` instead of `--public` for a private repository (fork only when contributing back to the framework itself). Next, customize `EXPANSION_ROM_TITLE`, `EXPANSION_ROM_GAME_CODE`, `EXPANSION_ROM_MAKER_CODE`, and `EXPANSION_SAVE_COMPAT_EPOCH` in `config.mk`, persist optional features/locales with `./configure`, and author your content directly or as an isolated `FE8_PROJECT` profile. See the [quick-start & template guide]({template_doc_url}), keep copyrighted ROMs/saves/patches out of Git (`python3 scripts/artifact_guard.py --revision HEAD`), and share finished work in [Projects Built on Fire Emblem 8 Expansion]({projects_page_slug}).",
+      "template_body": "Pass `--private` instead of `--public` for a private repository (fork only when contributing back to the framework itself). Next, customize `EXPANSION_ROM_TITLE`, `EXPANSION_ROM_GAME_CODE`, `EXPANSION_ROM_MAKER_CODE`, and `EXPANSION_SAVE_COMPAT_EPOCH` in `config.mk`, persist optional features/locales with `./configure`, and author your content directly or as an isolated `FE8_PROJECT` profile. See the [quick-start & template guide]({template_doc_url}), keep copyrighted ROMs/saves/patches out of Git (`python3 scripts/artifact_guard.py --revision HEAD`), and share finished work in [Projects Built on Fire Emblem 8 Expansion]({projects_page_slug}). For a lighter standalone game-author template without submodules or framework CI matrices, you can also try the [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter) repository (**experimental preview**).",
       "quickstart_heading": "Quick start (Framework)",
       "quickstart_intro": "From a repository checkout:",
       "quickstart_body": "This installs or verifies the supported modern toolchain, builds the release ROM, and runs the deterministic boot check. The original agbcc build remains available only through the explicit archival path.",
@@ -438,7 +458,7 @@
       "grado_table_headers": ["言語", "プレイヤー Wiki ポータル", "主なダイレクトリンク"],
       "template_heading": "独自プロジェクトを始める（テンプレートリポジトリ）",
       "template_intro": "[`fireemblem8-expansion`]({repo_url}) は、独自の『ファイアーエムブレム 聖魔の光石』改造 ROM やキャンペーンを構築するための **GitHub テンプレートリポジトリ**です。GitHub 上で **[Use this template]({template_url})**（**Create a new repository**）をクリックするか、GitHub CLI で作成・初期化します。",
-      "template_body": "非公開リポジトリにする場合は `--public` の代わりに `--private` を指定してください（フォークはフレームワーク本体へ貢献する場合のみ使用します）。続いて `config.mk` の `EXPANSION_ROM_TITLE`・`EXPANSION_ROM_GAME_CODE`・`EXPANSION_ROM_MAKER_CODE`・`EXPANSION_SAVE_COMPAT_EPOCH` を作品向けに更新し、`./configure` で任意機能やロケールを永続化した上で、直接編集または分離された `FE8_PROJECT` プロファイルとしてコンテンツを作成します。詳細は[クイックスタート＆テンプレートガイド]({template_doc_url})を参照し、著作権のある ROM・セーブ・パッチを Git に含めない（`python3 scripts/artifact_guard.py --revision HEAD`）よう確認した上で、完成作品は[Fire Emblem 8 Expansion 製プロジェクト一覧]({projects_page_slug})へぜひ登録してください。",
+      "template_body": "非公開リポジトリにする場合は `--public` の代わりに `--private` を指定してください（フォークはフレームワーク本体へ貢献する場合のみ使用します）。続いて `config.mk` の `EXPANSION_ROM_TITLE`・`EXPANSION_ROM_GAME_CODE`・`EXPANSION_ROM_MAKER_CODE`・`EXPANSION_SAVE_COMPAT_EPOCH` を作品向けに更新し、`./configure` で任意機能やロケールを永続化した上で、直接編集または分離された `FE8_PROJECT` プロファイルとしてコンテンツを作成します。詳細は[クイックスタート＆テンプレートガイド]({template_doc_url})を参照し、著作権のある ROM・セーブ・パッチを Git に含めない（`python3 scripts/artifact_guard.py --revision HEAD`）よう確認した上で、完成作品は[Fire Emblem 8 Expansion 製プロジェクト一覧]({projects_page_slug})へぜひ登録してください。サブモジュールやフレームワーク向け全構成 CI を省いた軽量な独立ゲーム制作テンプレートとして、[`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)（**実験的プレビュー**）もお試しいただけます。",
       "quickstart_heading": "クイックスタート（フレームワーク）",
       "quickstart_intro": "リポジトリのチェックアウト直下で次を実行します。",
       "quickstart_body": "これによりサポート対象のモダンツールチェインを自動導入または検証し、リリース ROM をビルドして決定論的起動チェックを実行します。旧来の agbcc ビルドは明示的なアーカイブ経路でのみ利用可能です。",
@@ -464,7 +484,7 @@
       "grado_table_headers": ["语言", "玩家 Wiki 首页", "常用直达入口"],
       "template_heading": "创建你自己的项目（模板仓库）",
       "template_intro": "[`fireemblem8-expansion`]({repo_url}) 已配置为 **GitHub 模板仓库**，方便你构建自己的《火焰之纹章：圣魔之光石》改版或原创战役。在 GitHub 页面点击 **[Use this template]({template_url})**（**Create a new repository**），或通过 GitHub CLI 创建并初始化仓库：",
-      "template_body": "如需私有仓库，请将 `--public` 替换为 `--private`（仅在向本框架反馈贡献时才需要 Fork）。随后在 `config.mk` 中自定义 `EXPANSION_ROM_TITLE`、`EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE` 与 `EXPANSION_SAVE_COMPAT_EPOCH`，通过 `./configure` 持久化可选特性与多语言，并直接编辑源码或以独立的 `FE8_PROJECT` 配置组织内容。详见[快速开始与模板指南]({template_doc_url})；注意切勿将受版权保护的 ROM、存档或补丁提交到 Git（可用 `python3 scripts/artifact_guard.py --revision HEAD` 检查），作品完成后欢迎提交至[基于 Fire Emblem 8 Expansion 构建的项目列表]({projects_page_slug})。",
+      "template_body": "如需私有仓库，请将 `--public` 替换为 `--private`（仅在向本框架反馈贡献时才需要 Fork）。随后在 `config.mk` 中自定义 `EXPANSION_ROM_TITLE`、`EXPANSION_ROM_GAME_CODE`、`EXPANSION_ROM_MAKER_CODE` 与 `EXPANSION_SAVE_COMPAT_EPOCH`，通过 `./configure` 持久化可选特性与多语言，并直接编辑源码或以独立的 `FE8_PROJECT` 配置组织内容。详见[快速开始与模板指南]({template_doc_url})；注意切勿将受版权保护的 ROM、存档或补丁提交到 Git（可用 `python3 scripts/artifact_guard.py --revision HEAD` 检查），作品完成后欢迎提交至[基于 Fire Emblem 8 Expansion 构建的项目列表]({projects_page_slug})。如果你希望使用不含子模块与框架全矩阵 CI 的轻量独立游戏作者模板，也可以试用 [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)（**实验性预览**）。",
       "quickstart_heading": "快速开始（框架）",
       "quickstart_intro": "在仓库根目录运行：",
       "quickstart_body": "该脚本会自动安装或验证受支持的现代工具链，构建 Release ROM，并执行确定性启动检查。原版 agbcc 构建仅作为显式的归档路径保留。",

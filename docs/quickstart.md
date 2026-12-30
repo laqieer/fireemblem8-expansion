@@ -33,6 +33,12 @@ create an independent repository from the template instead of forking (fork
 only when contributing changes back to `fireemblem8-expansion` — see
 [`../CONTRIBUTING.md`](../CONTRIBUTING.md)):
 
+> **Experimental preview:** For a lighter standalone game-author template
+> without framework R&D suites, archival `agbcc` tooling, Git submodules, or
+> the bundled example campaign, you can also try
+> [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)
+> (**experimental preview**).
+
 1. **Create your project repository:**
    - **GitHub Web UI:** open
      **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
