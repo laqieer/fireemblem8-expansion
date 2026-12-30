@@ -32,6 +32,12 @@
 （**Fork** は `fireemblem8-expansion` へ変更を還元する場合のみ使用します —
 [`CONTRIBUTING.md`](CONTRIBUTING.md) 参照）。
 
+> **実験的プレビュー:** フレームワーク研究開発用テスト、アーカイブ用 `agbcc` ツール、
+> Git サブモジュール、同梱サンプルキャンペーンを含まない軽量なゲーム制作向け
+> 独立テンプレートとして、
+> [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)
+> （**実験的プレビュー**）もお試しいただけます。
+
 1. **プロジェクト用リポジトリを作成する:**
    - **GitHub Web UI:**
      **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**

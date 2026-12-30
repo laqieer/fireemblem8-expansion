@@ -28,6 +28,11 @@
 而无需 Fork（仅在向 `fireemblem8-expansion` 反馈贡献代码时才需要 Fork — 参见
 [`CONTRIBUTING.md`](CONTRIBUTING.md)）：
 
+> **实验性预览：** 如果你希望使用更轻量的独立游戏作者模板（不含框架研发测试套件、
+> 归档 `agbcc` 工具、Git 子模块与内置示例战役），也可以试用
+> [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)
+> （**实验性预览**）。
+
 1. **创建你的项目仓库：**
    - **GitHub 网页端：** 打开
      **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**

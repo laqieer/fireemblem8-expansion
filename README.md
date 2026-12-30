@@ -46,6 +46,13 @@ Because `fireemblem8-expansion` is a **GitHub template repository**, you do not
 need to fork it to build your own game or ROM hack (use **Fork** only when
 contributing changes back to the framework — see [`CONTRIBUTING.md`](CONTRIBUTING.md)):
 
+> **Experimental preview:** Looking for a lighter game-author template without
+> framework test matrices, archival `agbcc` paths, Git submodules, or the full
+> example campaign? Try the standalone
+> [`fireemblem8-starter`](https://github.com/laqieer/fireemblem8-starter)
+> template repository (**experimental preview** — minimal playable starter
+> chapter and single-job Build CI).
+
 1. **Create a new repository from the template:** click
    **[Use this template](https://github.com/laqieer/fireemblem8-expansion/generate)**
    (or **Use this template → Create a new repository** on GitHub), or run with
