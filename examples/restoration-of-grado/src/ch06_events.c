@@ -220,11 +220,37 @@ void GradoCh06_RecordOmenFlag(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH06_OMEN, GRADO_CHAPTER_CH06, 1);
 }
 
-void GradoCh06_SpawnReinforceWave(int turnNumber)
+static int GradoCh06_CanSpawnReinforceWave(int turnNumber)
 {
     if (turnNumber != 4 || CheckFlag(EVFLAG_TMP(22)))
+        return FALSE;
+    if (Grado_IsEasyMode())
+        return FALSE;
+    return TRUE;
+}
+
+static void GradoCh06_RecordReinforceWarn(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH06_WARN, GRADO_CHAPTER_CH06, 1);
+}
+
+static void GradoCh06_SlotCCanWarnTurn4(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH06_WARN, GRADO_CHAPTER_CH06, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
         return;
-    if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh06_CanSpawnReinforceWave(4) ? 1 : 0;
+}
+
+void GradoCh06_SpawnReinforceWave(int turnNumber)
+{
+    if (!GradoCh06_CanSpawnReinforceWave(turnNumber))
         return;
 
     GradoM3_LoadEnemyUnits(sGradoCh06Reinforce, GRADO_CHAPTER_CH06);
@@ -556,11 +582,15 @@ static CONST_DATA EventScr EventScr_GradoCh06_Turn3[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH06_OMEN_ECHO)
     TEXTEND
     REMA
+    ASMC(GradoCh06_SlotCCanWarnTurn4)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh06_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH06_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };

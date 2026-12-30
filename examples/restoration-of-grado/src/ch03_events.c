@@ -482,9 +482,39 @@ static int GradoCh03_IsBaldricActive(void)
     return TRUE;
 }
 
-static void GradoCh03_SlotCBaldricActive(void)
+static int GradoCh03_CanSpawnReinforceWave(int turnNumber)
 {
-    gEventSlots[EVT_SLOT_C] = GradoCh03_IsBaldricActive() ? 1 : 0;
+    int waveIdx = 0;
+    int waveFlag = 0;
+
+    if (!GradoCh03_IsBaldricActive())
+        return FALSE;
+
+    if (turnNumber == 3)      { waveIdx = 0; waveFlag = EVFLAG_TMP(22); }
+    else if (turnNumber == 5) { waveIdx = 1; waveFlag = EVFLAG_TMP(23); }
+    else if (turnNumber == 7) { waveIdx = 2; waveFlag = EVFLAG_TMP(24); }
+    else return FALSE;
+
+    if (Grado_IsEasyMode() && waveIdx > 0)
+        return FALSE;
+    if (CheckFlag(waveFlag))
+        return FALSE;
+
+    return TRUE;
+}
+
+static void GradoCh03_SlotCCanWarnTurn3(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh03_CanSpawnReinforceWave(3) ? 1 : 0;
 }
 
 /*
@@ -617,18 +647,12 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     struct UnitDefinition wave[4];
     int n = 0;
 
-    if (!GradoCh03_IsBaldricActive())
+    if (!GradoCh03_CanSpawnReinforceWave(turnNumber))
         return;
 
     if (turnNumber == 3)      { waveIdx = 0; waveFlag = EVFLAG_TMP(22); }
     else if (turnNumber == 5) { waveIdx = 1; waveFlag = EVFLAG_TMP(23); }
-    else if (turnNumber == 7) { waveIdx = 2; waveFlag = EVFLAG_TMP(24); }
-    else return;
-
-    if (Grado_IsEasyMode() && waveIdx > 0)
-        return;
-    if (CheckFlag(waveFlag))
-        return;
+    else                      { waveIdx = 2; waveFlag = EVFLAG_TMP(24); }
 
     lvl = 5 + (Grado_IsHardMode() ? (waveIdx * 2) : (Grado_IsEasyMode() ? 0 : waveIdx));
 
@@ -836,9 +860,7 @@ LABEL(0x2)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh03_Turn2Warn[] = {
-    CHECK_EVENTID(EVFLAG_TMP(19))
-    BNE(0x1, EVT_SLOT_C, EVT_SLOT_0)
-    ASMC(GradoCh03_SlotCBaldricActive)
+    ASMC(GradoCh03_SlotCCanWarnTurn3)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordReinforceWarn)
     CAMERA_CAHR(GRADO_CHAR_BALDRIC)

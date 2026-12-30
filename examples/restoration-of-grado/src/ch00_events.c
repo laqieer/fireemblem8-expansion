@@ -574,12 +574,39 @@ void GradoCh00_RecordReinforceWarn(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH00_WARN, CHAPTER_L_PROLOGUE, 1);
 }
 
-static void GradoCh00_SlotCRaiderActive(void)
+static int GradoCh00_IsRaiderActive(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
 
-    gEventSlots[EVT_SLOT_C] =
-        (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0) ? 1 : 0;
+    return (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0)
+        ? TRUE : FALSE;
+}
+
+static int GradoCh00_GetFirstWaveTurn(void)
+{
+    return Grado_IsEasyMode() ? 4 : 3;
+}
+
+static int GradoCh00_CanSpawnWave1OnTurn(int turnNumber)
+{
+    if (CheckFlag(EVFLAG_TMP(11)))
+        return FALSE;
+    return (turnNumber == GradoCh00_GetFirstWaveTurn()) ? TRUE : FALSE;
+}
+
+static void GradoCh00_SlotCCanWarnUpcomingReinforce(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH00_WARN, CHAPTER_L_PROLOGUE, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = (GradoCh00_IsRaiderActive()
+        && GradoCh00_CanSpawnWave1OnTurn(gPlaySt.chapterTurnNumber + 1)) ? 1 : 0;
 }
 
 void GradoCh00_SwitchBossToAggro(void)
@@ -814,7 +841,7 @@ void GradoCh00_SpawnReinforceWave1(void)
 
     if (Grado_IsEasyMode())
     {
-        if (gPlaySt.chapterTurnNumber < 4)
+        if (gPlaySt.chapterTurnNumber < GradoCh00_GetFirstWaveTurn())
             return;
         Grado_LoadUnitsSafe(sGradoCh00Reinforce1Easy);
     }
@@ -923,9 +950,9 @@ static CONST_DATA EventScr EventScr_GradoCh00_Opening[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh00_Turn2Warn[] = {
-    ASMC(GradoCh00_RecordReinforceWarn)
-    ASMC(GradoCh00_SlotCRaiderActive)
+    ASMC(GradoCh00_SlotCCanWarnUpcomingReinforce)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh00_RecordReinforceWarn)
     CAMERA_CAHR(GRADO_CHAR_BOSS_CH00_RAIDER)
     CUMO_CHAR(GRADO_CHAR_BOSS_CH00_RAIDER)
     STAL(45)
@@ -1104,7 +1131,7 @@ LABEL(0x5)
 };
 
 static CONST_DATA EventListScr sGradoCh00TurnEvents[] = {
-    TURN(0, EventScr_GradoCh00_Turn2Warn, 2, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh00_Turn2Warn, 2, 3, FACTION_BLUE)
     TURN(0, EventScr_GradoCh00_Turn3Reinforce, 3, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh00_Turn4AggroAndReinforce, 4, 0, FACTION_RED)
     END_MAIN

@@ -967,6 +967,8 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("defeat_talk_playable_matrix_verified") != 26 * 22
             or res.get("defeat_talk_named_officers_verified") != 2
             or not res.get("defeat_talk_neg_control_passed")
+            or res.get("reinforce_warn_checks_verified") != 33
+            or res.get("reinforce_warn_neg_controls_verified") != 9
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 

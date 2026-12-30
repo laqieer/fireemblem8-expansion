@@ -76,28 +76,45 @@ void GradoCh12_InitOpeningState(void)
 }
 
 /* BOSS-NEWLYON finite phantom-summon carrier; respects STATE-TRUTH == FULL_PUBLIC (reduces summons). */
-void GradoCh12_SummonPhantomWave(int turnNumber)
+static int GradoCh12_GetSummonFlagForTurn(int turnNumber)
 {
-    struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_NEWLYON);
     u16 truth = 0;
-    int flag = 0;
-
-    if (boss == NULL || (boss->state & US_DEAD))
-        return;
 
     GradoState_ReadSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH12, &truth);
     if (turnNumber == 3)
-        flag = EVFLAG_TMP(22);
-    else if (turnNumber == 6 && truth != GRADO_TRUTH_FULL)
-        flag = EVFLAG_TMP(23);
-    else
-        return;
+        return EVFLAG_TMP(22);
+    if (turnNumber == 6 && truth != GRADO_TRUTH_FULL)
+        return EVFLAG_TMP(23);
+    return 0;
+}
 
-    if (CheckFlag(flag))
+static int GradoCh12_CanSummonPhantomWave(int turnNumber)
+{
+    struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_NEWLYON);
+    int flag;
+
+    if (boss == NULL || (boss->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || boss->curHP <= 0)
+        return FALSE;
+
+    flag = GradoCh12_GetSummonFlagForTurn(turnNumber);
+    return (flag != 0 && !CheckFlag(flag)) ? TRUE : FALSE;
+}
+
+void GradoCh12_SummonPhantomWave(int turnNumber)
+{
+    int flag;
+
+    if (!GradoCh12_CanSummonPhantomWave(turnNumber))
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
         return;
+    }
+
+    flag = GradoCh12_GetSummonFlagForTurn(turnNumber);
     Grado_LoadUnitsSafe(sGradoCh12SummonWave);
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH12_WARN, GRADO_CHAPTER_CH12, 1);
+    gEventSlots[EVT_SLOT_C] = 1;
 }
 
 void GradoCh12_OpenChestWhip(void)
@@ -199,7 +216,9 @@ static CONST_DATA EventScr EventScr_GradoCh12_Opening[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh12_Turn3[] = {
     ASMC(GradoCh12_SummonT3)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH12_SUMMON_WAVE) TEXTEND REMA
+LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 

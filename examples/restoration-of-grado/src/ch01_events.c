@@ -654,6 +654,32 @@ void GradoCh01_RecordReinforceWarn(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH01_WARN, CHAPTER_L_1, 1);
 }
 
+static int GradoCh01_GetFirstWaveTurn(void)
+{
+    return Grado_IsEasyMode() ? 4 : 3;
+}
+
+static int GradoCh01_CanSpawnWave1OnTurn(int turnNumber)
+{
+    if (CheckFlag(EVFLAG_TMP(17)))
+        return FALSE;
+    return (turnNumber == GradoCh01_GetFirstWaveTurn()) ? TRUE : FALSE;
+}
+
+static void GradoCh01_SlotCCanWarnUpcomingReinforce(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH01_WARN, CHAPTER_L_1, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh01_CanSpawnWave1OnTurn(gPlaySt.chapterTurnNumber + 1) ? 1 : 0;
+}
+
 void GradoCh01_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR);
@@ -715,7 +741,7 @@ void GradoCh01_SpawnReinforceWave1(void)
 
     if (Grado_IsEasyMode())
     {
-        if (gPlaySt.chapterTurnNumber < 4)
+        if (gPlaySt.chapterTurnNumber < GradoCh01_GetFirstWaveTurn())
             return;
         Grado_LoadUnitsSafe(sGradoCh01R1Easy);
     }
@@ -844,12 +870,15 @@ CONST_DATA EventScr EventScr_GradoCh01_VisitHouse[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh01_Turn2Warn[] = {
+    ASMC(GradoCh01_SlotCCanWarnUpcomingReinforce)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh01_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -925,7 +954,7 @@ LABEL(0x2)
 };
 
 static CONST_DATA EventListScr sGradoCh01TurnEvents[] = {
-    TURN(0, EventScr_GradoCh01_Turn2Warn, 2, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh01_Turn2Warn, 2, 3, FACTION_BLUE)
     TURN(0, EventScr_GradoCh01_Turn3R1, 3, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh01_Turn4R2, 4, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh01_Turn5BossAggro, 5, 0, FACTION_RED)

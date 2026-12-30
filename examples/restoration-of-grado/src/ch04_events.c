@@ -468,25 +468,46 @@ int GradoCh04_IsEvacuationComplete(void)
     return (GradoCh04_CountRemainingBlueUnits() == 0) ? 1 : 0;
 }
 
+static int GradoCh04_GetWave1FlagForTurn(int turnNumber)
+{
+    if (Grado_IsEasyMode())
+        return (turnNumber == 4) ? EVFLAG_TMP(22) : 0;
+
+    if (turnNumber == 3)
+        return EVFLAG_TMP(22);
+    if (turnNumber == 5)
+        return EVFLAG_TMP(23);
+    if (turnNumber == 7)
+        return EVFLAG_TMP(24);
+    return 0;
+}
+
+static int GradoCh04_CanSpawnReinforceWave1(int turnNumber)
+{
+    int flag = GradoCh04_GetWave1FlagForTurn(turnNumber);
+
+    return (flag != 0 && !CheckFlag(flag)) ? TRUE : FALSE;
+}
+
+static void GradoCh04_SlotCCanWarnUpcomingReinforce(void)
+{
+    u16 warned = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH04_WARN, CHAPTER_L_4, &warned)
+            == GRADO_STATE_VALUE_VALID && warned != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    gEventSlots[EVT_SLOT_C] = GradoCh04_CanSpawnReinforceWave1(gPlaySt.chapterTurnNumber + 1) ? 1 : 0;
+}
+
 void GradoCh04_SpawnReinforceWave1(int turnNumber)
 {
-    int flag = 0;
+    int flag = GradoCh04_GetWave1FlagForTurn(turnNumber);
 
-    if (Grado_IsEasyMode())
-    {
-        if (turnNumber != 4)
-            return;
-        flag = EVFLAG_TMP(22);
-    }
-    else
-    {
-        if (turnNumber == 3)      flag = EVFLAG_TMP(22);
-        else if (turnNumber == 5) flag = EVFLAG_TMP(23);
-        else if (turnNumber == 7) flag = EVFLAG_TMP(24);
-        else return;
-    }
-
-    if (CheckFlag(flag))
+    if (!GradoCh04_CanSpawnReinforceWave1(turnNumber))
         return;
 
     Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R1Hard : sGradoCh04R1Normal);
@@ -655,12 +676,15 @@ LABEL(0x0)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh04_Turn2Warn[] = {
+    ASMC(GradoCh04_SlotCCanWarnUpcomingReinforce)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh04_RecordReinforceWarn)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -764,7 +788,7 @@ LABEL(0x0)
 };
 
 static CONST_DATA EventListScr sGradoCh04TurnEvents[] = {
-    TURN(0, EventScr_GradoCh04_Turn2Warn, 2, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh04_Turn2Warn, 2, 3, FACTION_BLUE)
     TURN(0, EventScr_GradoCh04_Turn3BossAndR1, 3, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh04_Turn4R2, 4, 0, FACTION_RED)
     TURN(0, EventScr_GradoCh04_Turn5R1, 5, 0, FACTION_RED)

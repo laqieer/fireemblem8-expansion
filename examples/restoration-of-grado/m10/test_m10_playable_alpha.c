@@ -3967,6 +3967,7 @@ static void VerifyMidMapEnemyFocusEvent(
     const EventScr * scr,
     u8 speakerPid,
     u16 expectedMsg,
+    u16 turnNumber,
     int placeActiveNearSpeaker)
 {
     struct ExecTrace tr;
@@ -3974,6 +3975,8 @@ static void VerifyMidMapEnemyFocusEvent(
 
     /* 1. Alive positive control: exact ordered CAMERA_CAHR -> CUMO_CHAR -> STAL(45) -> CURE -> TEXTSHOW. */
     SetupIsolatedChapterForGoldAudit(chapterIndex);
+    gPlaySt.config.controller = 1;
+    gPlaySt.chapterTurnNumber = turnNumber;
     EnsureRedEnemyAliveAt(speakerPid, 13, 5);
     if (placeActiveNearSpeaker)
     {
@@ -3988,6 +3991,8 @@ static void VerifyMidMapEnemyFocusEvent(
 
     /* 2. Dead/removed negative control: skips camera/cursor/stall/clear/text cleanly without EVC_ERROR! */
     SetupIsolatedChapterForGoldAudit(chapterIndex);
+    gPlaySt.config.controller = 1;
+    gPlaySt.chapterTurnNumber = turnNumber;
     EnsureRedEnemyAliveAt(speakerPid, 13, 5);
     spk = GetUnitFromCharId(speakerPid);
     EXPECT(spk != NULL);
@@ -4009,12 +4014,13 @@ static void RunCompiledMidMapEnemyFocusContract(void)
 {
     int verified = 0;
 
-    /* 1. CH-00 Turn 2 Reinforce Warn (Boss Raider) */
+    /* 1. CH-00 Turn 2 Reinforce Warn (Boss Raider, Normal/Hard Turn 2; Easy Turn 3) */
     VerifyMidMapEnemyFocusEvent(
         CHAPTER_L_PROLOGUE,
         FindChapterTurnEventScr(CHAPTER_L_PROLOGUE, 2, FACTION_BLUE),
         GRADO_CHAR_BOSS_CH00_RAIDER,
         GRADO_MSG_SCN_CH00_REINFORCE_WARN,
+        2,
         0);
     verified++;
 
@@ -4024,6 +4030,7 @@ static void RunCompiledMidMapEnemyFocusContract(void)
         FindChapterTurnEventScr(CHAPTER_L_PROLOGUE, 4, FACTION_RED),
         GRADO_CHAR_BOSS_CH00_RAIDER,
         GRADO_MSG_SCN_CH00_BOSS_AGGRO,
+        4,
         0);
     verified++;
 
@@ -4033,6 +4040,7 @@ static void RunCompiledMidMapEnemyFocusContract(void)
         FindChapterMiscAfevScr(CHAPTER_L_1, 0),
         GRADO_CHAR_CH01_RESIDUE_SOLDIER,
         GRADO_MSG_SCN_CH01_OMEN_WISPER,
+        1,
         1);
     verified++;
 
@@ -4042,6 +4050,7 @@ static void RunCompiledMidMapEnemyFocusContract(void)
         FindChapterTurnEventScr(CHAPTER_L_1, 5, FACTION_RED),
         GRADO_CHAR_BOSS_CH01_GARR,
         GRADO_MSG_SCN_CH01_BOSS_AGGRO,
+        5,
         0);
     verified++;
 
@@ -4051,6 +4060,7 @@ static void RunCompiledMidMapEnemyFocusContract(void)
         FindChapterTurnEventScr(CHAPTER_L_3, 2, FACTION_BLUE),
         GRADO_CHAR_BALDRIC,
         GRADO_MSG_SCN_CH03_REINFORCE_WARN,
+        2,
         0);
     verified++;
 
@@ -4060,6 +4070,7 @@ static void RunCompiledMidMapEnemyFocusContract(void)
         FindChapterTurnEventScr(CHAPTER_L_4, 3, FACTION_RED),
         GRADO_CHAR_BOSS_CH04_HAGEN,
         GRADO_MSG_SCN_CH04_BOSS_AGGRO,
+        3,
         0);
     verified++;
 
@@ -4315,6 +4326,399 @@ static void RunCompiledAllCharactersDefeatQuotesContract(void)
     }
 }
 
+static int sReinforceWarnChecksVerified = 0;
+static int sReinforceWarnNegControlsVerified = 0;
+
+static int CountRedUnitsAlive(void)
+{
+    int i;
+    int c = 0;
+
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && (u->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && u->curHP > 0)
+            c++;
+    }
+    return c;
+}
+
+/* =========================================================================
+ * Issue #693 / TC-GRADO-REINFORCE-WARN-001:
+ * Verify every reinforcement warning and summon announcement across all
+ * Restoration of Grado chapters fires IF AND ONLY IF the corresponding
+ * reinforcement/summon wave satisfies its exact spawn condition on the
+ * immediately following wave turn (Easy / Normal / Hard, active vs
+ * withdrawn/dead/absent commanders, and already-spawned replay suppression).
+ * ========================================================================= */
+static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
+{
+    static const struct {
+        const char * name;
+        u8 controller;
+        u8 stateBits;
+        int isEasy;
+        int isHard;
+    } kModes[4] = {
+        { "Easy",         0, 0,                  1, 0 },
+        { "EasyTutorial", 0, PLAY_FLAG_TUTORIAL, 1, 0 },
+        { "Normal",       1, 0,                  0, 0 },
+        { "Hard",         1, PLAY_FLAG_HARD,     0, 1 },
+    };
+    static const struct {
+        const char * label;
+        u8 ch;
+        void (*initFn)(void);
+        u16 warnMsg;
+        u16 omenMsg;
+        enum GradoStateSymbol warnFlag;
+        enum GradoStateSymbol omenFlag;
+        int easyWarnTurn;    /* 0 = no warning / no reinforcement on Easy */
+        int normWarnTurn;
+        int easySpawnTurn;   /* 0 = no reinforcement on Easy */
+        int normSpawnTurn;
+    } kWarnChapters[8] = {
+        { "CH-00", CHAPTER_L_PROLOGUE, GradoCh00_InitOpeningState, GRADO_MSG_SCN_CH00_REINFORCE_WARN, 0,
+          GRADO_FLAG_CH00_WARN,  GRADO_FLAG_CH00_OMEN, 3, 2, 4, 3 },
+        { "CH-01", CHAPTER_L_1,        GradoCh01_InitOpeningState, GRADO_MSG_SCN_CH01_REINFORCE_WARN, 0,
+          GRADO_FLAG_CH01_WARN,  GRADO_FLAG_CH01_OMEN, 3, 2, 4, 3 },
+        { "CH-03", CHAPTER_L_3,        GradoCh03_InitOpeningState, GRADO_MSG_SCN_CH03_REINFORCE_WARN, 0,
+          GRADO_FLAG_CH03_WARN,  GRADO_FLAG_CH03_OMEN, 2, 2, 3, 3 },
+        { "CH-04", CHAPTER_L_4,        GradoCh04_InitOpeningState, GRADO_MSG_SCN_CH04_REINFORCE_WARN, 0,
+          GRADO_FLAG_CH04_WARN,  GRADO_FLAG_CH04_OMEN, 3, 2, 4, 3 },
+        { "CH-05", GRADO_CHAPTER_CH05, GradoCh05_InitOpeningState, GRADO_MSG_SCN_CH05_REINFORCE_WARN, 0,
+          GRADO_FLAG_CH05_RWARN, GRADO_FLAG_CH05_OMEN, 4, 3, 5, 4 },
+        { "CH-06", GRADO_CHAPTER_CH06, GradoCh06_InitOpeningState, GRADO_MSG_SCN_CH06_REINFORCE_WARN,
+          GRADO_MSG_SCN_CH06_OMEN_ECHO, GRADO_FLAG_CH06_WARN, GRADO_FLAG_CH06_OMEN, 0, 3, 0, 4 },
+        { "CH-07", GRADO_CHAPTER_CH07, GradoCh07_InitOpeningState, GRADO_MSG_SCN_CH07_REINFORCE_WARN,
+          GRADO_MSG_SCN_CH07_OMEN_GLORY, GRADO_FLAG_CH07_WARN, GRADO_FLAG_CH07_OMEN, 0, 3, 0, 4 },
+        { "CH-08", GRADO_CHAPTER_CH08, GradoCh08_InitOpeningState, GRADO_MSG_SCN_CH08_REINFORCE_WARN,
+          GRADO_MSG_SCN_CH08_OMEN_LEDGER, GRADO_FLAG_CH08_WARN, GRADO_FLAG_CH08_OMEN, 0, 3, 0, 4 },
+    };
+    int ci, mi;
+
+    sReinforceWarnChecksVerified = 0;
+    sReinforceWarnNegControlsVerified = 0;
+
+    /* 1. Full 8-chapter x 4-difficulty turn-by-turn warning vs next-turn spawn bijection. */
+    for (ci = 0; ci < (int)(sizeof(kWarnChapters) / sizeof(kWarnChapters[0])); ci++)
+    {
+        for (mi = 0; mi < 4; mi++)
+        {
+            int expectedWarnTurn = kModes[mi].isEasy ? kWarnChapters[ci].easyWarnTurn : kWarnChapters[ci].normWarnTurn;
+            int expectedSpawnTurn = kModes[mi].isEasy ? kWarnChapters[ci].easySpawnTurn : kWarnChapters[ci].normSpawnTurn;
+            int warnSeenTurn = 0;
+            int warnCount = 0;
+            int firstSpawnTurn = 0;
+            int t;
+
+            ResetCampaignStart();
+            gPlaySt.chapterIndex = kWarnChapters[ci].ch;
+            gPlaySt.config.controller = kModes[mi].controller;
+            gPlaySt.chapterStateBits = kModes[mi].stateBits;
+            EXPECT(Grado_IsEasyMode() == kModes[mi].isEasy);
+            EXPECT(Grado_IsHardMode() == kModes[mi].isHard);
+            kWarnChapters[ci].initFn();
+
+            for (t = 1; t <= 7; t++)
+            {
+                struct ExecTrace trBlue;
+                struct ExecTrace trRed;
+                int redBefore;
+                int redDelta;
+                int warnedNow;
+                u16 warnFlagVal = 0;
+
+                /* Blue phase of turn t */
+                gPlaySt.chapterTurnNumber = (u16)t;
+                gPlaySt.faction = FACTION_BLUE;
+                BeginTrace(&trBlue);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+
+                warnedNow = CountTextShown(&trBlue, kWarnChapters[ci].warnMsg);
+                if (warnedNow > 0)
+                {
+                    if (t != expectedWarnTurn)
+                    {
+                        fprintf(stderr,
+                            "REINFORCE-WARN MISMATCH: %s (%s) showed warn msg 0x%04X on Turn %d Blue "
+                            "(expected warnTurn=%d, spawnTurn=%d)\n",
+                            kWarnChapters[ci].label, kModes[mi].name,
+                            (unsigned)kWarnChapters[ci].warnMsg, t,
+                            expectedWarnTurn, expectedSpawnTurn);
+                    }
+                    EXPECT(warnedNow == 1);
+                    EXPECT(t == expectedWarnTurn);
+                    warnSeenTurn = t;
+                    warnCount += warnedNow;
+                }
+                else if (t == expectedWarnTurn)
+                {
+                    fprintf(stderr,
+                        "REINFORCE-WARN MISSING: %s (%s) missed warn msg 0x%04X on Turn %d Blue\n",
+                        kWarnChapters[ci].label, kModes[mi].name,
+                        (unsigned)kWarnChapters[ci].warnMsg, t);
+                    EXPECT(warnedNow == 1);
+                }
+
+                /* Chapter omen on Turn 3 Blue in CH-06/CH-07/CH-08 must remain intact across all modes. */
+                if (kWarnChapters[ci].omenMsg != 0 && t == 3)
+                {
+                    u16 omenVal = 0;
+                    EXPECT(CountTextShown(&trBlue, kWarnChapters[ci].omenMsg) == 1);
+                    EXPECT(GradoState_ReadSymbol(kWarnChapters[ci].omenFlag, kWarnChapters[ci].ch, &omenVal)
+                           == GRADO_STATE_VALUE_VALID && omenVal == 1);
+                }
+
+                /* Warning flag matches whether warning has occurred yet. */
+                GradoState_ReadSymbol(kWarnChapters[ci].warnFlag, kWarnChapters[ci].ch, &warnFlagVal);
+                if (expectedWarnTurn == 0 || t < expectedWarnTurn)
+                    EXPECT(warnFlagVal == 0);
+                else
+                    EXPECT(warnFlagVal == 1);
+
+                /* Red phase of turn t */
+                redBefore = CountRedUnitsAlive();
+                gPlaySt.chapterTurnNumber = (u16)t;
+                gPlaySt.faction = FACTION_RED;
+                BeginTrace(&trRed);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                redDelta = CountRedUnitsAlive() - redBefore;
+
+                if (redDelta > 0 && firstSpawnTurn == 0)
+                    firstSpawnTurn = t;
+                if (expectedSpawnTurn == 0)
+                    EXPECT(redDelta == 0);
+                else if (t == expectedSpawnTurn)
+                    EXPECT(redDelta > 0);
+                else if (t < expectedSpawnTurn)
+                    EXPECT(redDelta == 0);
+            }
+
+            if (expectedWarnTurn == 0)
+            {
+                EXPECT(warnCount == 0 && warnSeenTurn == 0 && firstSpawnTurn == 0);
+            }
+            else
+            {
+                EXPECT(warnCount == 1);
+                EXPECT(warnSeenTurn == expectedWarnTurn);
+                EXPECT(firstSpawnTurn == expectedSpawnTurn);
+                EXPECT(firstSpawnTurn == warnSeenTurn + 1);
+            }
+            sReinforceWarnChecksVerified++;
+        }
+    }
+
+    /* 2. Negative controls: withdrawn/dead/absent commander or already-spawned wave suppresses
+     *    warning dialogue AND warning flag, while preserving CH-06/07/08 Turn 3 narrative Omens. */
+    {
+        struct ExecTrace tr;
+        struct Unit * u;
+        u16 val = 0;
+        int redBefore;
+
+        /* 2a. CH-00: Raider dead/cleared before warning turn -> no warning AND GRADO_FLAG_CH00_WARN == 0. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+        gPlaySt.config.controller = 1;
+        GradoCh00_InitOpeningState();
+        u = GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER);
+        EXPECT(u != NULL);
+        ClearUnit(u);
+        gPlaySt.chapterTurnNumber = 2;
+        gPlaySt.faction = FACTION_BLUE;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH00_REINFORCE_WARN) == 0);
+        val = 0;
+        GradoState_ReadSymbol(GRADO_FLAG_CH00_WARN, CHAPTER_L_PROLOGUE, &val);
+        EXPECT(val == 0);
+        sReinforceWarnNegControlsVerified++;
+
+        /* 2b. CH-03: Baldric withdrawn or cleared without EVFLAG_TMP(19) -> no warning, no flag, 0 spawns. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        gPlaySt.config.controller = 1;
+        GradoCh03_InitOpeningState();
+        GradoCh03_WithdrawBaldric();
+        gPlaySt.chapterTurnNumber = 2;
+        gPlaySt.faction = FACTION_BLUE;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH03_REINFORCE_WARN) == 0);
+        val = 0;
+        GradoState_ReadSymbol(GRADO_FLAG_CH03_WARN, CHAPTER_L_3, &val);
+        EXPECT(val == 0);
+        redBefore = CountRedUnitsAlive();
+        gPlaySt.chapterTurnNumber = 3;
+        gPlaySt.faction = FACTION_RED;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountRedUnitsAlive() == redBefore);
+        sReinforceWarnNegControlsVerified++;
+
+        /* 2c. CH-06: Wave already flagged (EVFLAG_TMP(22)) before Turn 3 -> Omen plays, no warn, 0 spawns. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        gPlaySt.config.controller = 1;
+        GradoCh06_InitOpeningState();
+        SetFlag(EVFLAG_TMP(22));
+        gPlaySt.chapterTurnNumber = 3;
+        gPlaySt.faction = FACTION_BLUE;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH06_OMEN_ECHO) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH06_REINFORCE_WARN) == 0);
+        val = 0;
+        GradoState_ReadSymbol(GRADO_FLAG_CH06_WARN, GRADO_CHAPTER_CH06, &val);
+        EXPECT(val == 0);
+        redBefore = CountRedUnitsAlive();
+        gPlaySt.chapterTurnNumber = 4;
+        gPlaySt.faction = FACTION_RED;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountRedUnitsAlive() == redBefore);
+        sReinforceWarnNegControlsVerified++;
+
+        /* 2d. CH-07: Baldric withdrawn (EVFLAG_TMP(19)) AND Baldric dead without flag -> Omen plays, no warn, 0 spawns. */
+        {
+            int variant;
+            for (variant = 0; variant < 2; variant++)
+            {
+                ResetCampaignStart();
+                gPlaySt.chapterIndex = GRADO_CHAPTER_CH07;
+                gPlaySt.config.controller = 1;
+                GradoCh07_InitOpeningState();
+                if (variant == 0)
+                {
+                    GradoCh07_WithdrawBaldric();
+                }
+                else
+                {
+                    u = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+                    EXPECT(u != NULL);
+                    u->curHP = 0;
+                    u->state |= US_DEAD;
+                }
+                gPlaySt.chapterTurnNumber = 3;
+                gPlaySt.faction = FACTION_BLUE;
+                BeginTrace(&tr);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH07_OMEN_GLORY) == 1);
+                EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH07_REINFORCE_WARN) == 0);
+                val = 0;
+                GradoState_ReadSymbol(GRADO_FLAG_CH07_WARN, GRADO_CHAPTER_CH07, &val);
+                EXPECT(val == 0);
+                redBefore = CountRedUnitsAlive();
+                gPlaySt.chapterTurnNumber = 4;
+                gPlaySt.faction = FACTION_RED;
+                BeginTrace(&tr);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                EXPECT(CountRedUnitsAlive() == redBefore);
+                sReinforceWarnNegControlsVerified++;
+            }
+        }
+
+        /* 2e. CH-08 (reported chapter): Krahl withdrawn (EVFLAG_TMP(19)) AND Krahl dead without flag
+         *     -> Omen plays, no warn, GRADO_FLAG_CH08_WARN == 0, 0 Turn 4 spawns. */
+        {
+            int variant;
+            for (variant = 0; variant < 2; variant++)
+            {
+                ResetCampaignStart();
+                gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
+                gPlaySt.config.controller = 1;
+                GradoCh08_InitOpeningState();
+                if (variant == 0)
+                {
+                    GradoCh08_WithdrawKrahl();
+                }
+                else
+                {
+                    u = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+                    EXPECT(u != NULL);
+                    u->curHP = 0;
+                    u->state |= US_DEAD;
+                }
+                gPlaySt.chapterTurnNumber = 3;
+                gPlaySt.faction = FACTION_BLUE;
+                BeginTrace(&tr);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH08_OMEN_LEDGER) == 1);
+                EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH08_REINFORCE_WARN) == 0);
+                val = 0;
+                GradoState_ReadSymbol(GRADO_FLAG_CH08_WARN, GRADO_CHAPTER_CH08, &val);
+                EXPECT(val == 0);
+                redBefore = CountRedUnitsAlive();
+                gPlaySt.chapterTurnNumber = 4;
+                gPlaySt.faction = FACTION_RED;
+                BeginTrace(&tr);
+                HostRunPhaseSwitchEvents();
+                EndTrace();
+                EXPECT(CountRedUnitsAlive() == redBefore);
+                sReinforceWarnNegControlsVerified++;
+            }
+        }
+
+        /* 2f. CH-12: Turn 3 summon announcement plays iff Turn 3 actually spawns phantoms. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+        gPlaySt.config.controller = 1;
+        GradoCh12_InitOpeningState();
+        redBefore = CountRedUnitsAlive();
+        gPlaySt.chapterTurnNumber = 3;
+        gPlaySt.faction = FACTION_RED;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountRedUnitsAlive() == redBefore + 2);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 1);
+        sReinforceWarnChecksVerified++;
+
+        /* Replay of CH-12 Turn 3 after EVFLAG_TMP(22) set -> 0 spawns, NO announcement. */
+        redBefore = CountRedUnitsAlive();
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountRedUnitsAlive() == redBefore);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 0);
+        sReinforceWarnNegControlsVerified++;
+
+        /* CH-12 Boss NewLyon dead before Turn 3 -> 0 spawns, NO announcement, CH12_WARN == 0. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+        gPlaySt.config.controller = 1;
+        GradoCh12_InitOpeningState();
+        u = GetUnitFromCharId(GRADO_CHAR_BOSS_NEWLYON);
+        EXPECT(u != NULL);
+        u->curHP = 0;
+        u->state |= US_DEAD;
+        redBefore = CountRedUnitsAlive();
+        gPlaySt.chapterTurnNumber = 3;
+        gPlaySt.faction = FACTION_RED;
+        BeginTrace(&tr);
+        HostRunPhaseSwitchEvents();
+        EndTrace();
+        EXPECT(CountRedUnitsAlive() == redBefore);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 0);
+        val = 0;
+        GradoState_ReadSymbol(GRADO_FLAG_CH12_WARN, GRADO_CHAPTER_CH12, &val);
+        EXPECT(val == 0);
+        sReinforceWarnNegControlsVerified++;
+    }
+}
+
 int main(void)
 {
     int i;
@@ -4327,6 +4731,7 @@ int main(void)
     RunCompiledMidMapEnemyFocusContract();
     RunCompiledAllChaptersDestPosMarkerContract();
     RunCompiledAllCharactersDefeatQuotesContract();
+    RunCompiledAllChaptersReinforceWarnConsistencyContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -4381,6 +4786,8 @@ int main(void)
     printf("  \"defeat_talk_playable_matrix_verified\": %d,\n", sDefeatTalkPlayableMatrixVerified);
     printf("  \"defeat_talk_named_officers_verified\": %d,\n", sDefeatTalkNamedOfficersVerified);
     printf("  \"defeat_talk_neg_control_passed\": %s,\n", sDefeatTalkNegControlPassed ? "true" : "false");
+    printf("  \"reinforce_warn_checks_verified\": %d,\n", sReinforceWarnChecksVerified);
+    printf("  \"reinforce_warn_neg_controls_verified\": %d,\n", sReinforceWarnNegControlsVerified);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {
