@@ -213,7 +213,7 @@ Seize the council dais.[NL]Amelia/Duessel: talk to Odo & Perrin.[A][X]
 [OpenFarRight][LoadFace][FID_GradoRoderich]There need be no victor today.[....][NL]The council will not last.[A][NL2]Grado will come to me.[A][OpenFarLeft][LoadFace][FID_Duessel]Go, then.[....] Next time,[NL]we will meet at the table[A][NL2]where this country's future is decided.[A][X]
 
 ## GRADO_MSG_SCN_CH02_SHOP_OPEN_PART1
-[OpenMidRight][LoadFace][FID_VillagerMan2]Things have settled enough[NL]to open the shop at last.[....][A][NL2]Iron, steel, door keys...[NL]All in stock.[A][X]
+[OpenMidRight][LoadFace][FID_VillagerMan2]Things have settled enough[NL]to open the shop at last.[....][A][NL2]Iron, steel, heavy spears...[NL]All in stock.[A][X]
 
 ## GRADO_MSG_SCN_CH02_SHOP_OPEN_CENTRAL
 [OpenMidRight][LoadFace][FID_VillagerMan2]The general's decree brought order.[NL]We could open early.[A][X]

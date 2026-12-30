@@ -1047,7 +1047,7 @@ def render_items(g: data_loader.GradoGameData, locale: str) -> str:
 
 def render_shops_chests(g: data_loader.GradoGameData, locale: str) -> str:
     u = i18n.UI[locale]
-    sec1 = {"zh-Hans": "1. 全 7 座武器店、道具店与秘密商店一览", "en": "1. All 7 Armories, Vendors & Secret Armory", "ja": "1. 全7店舗 武器屋・道具屋・秘密の店一覧"}[locale]
+    sec1 = {"zh-Hans": "1. 全 8 座武器店与道具店一览", "en": "1. All 8 Armories & Vendors", "ja": "1. 全8店舗 武器屋・道具屋一覧"}[locale]
     sec2 = {"zh-Hans": "2. 全 22 章宝箱、村庄、民家与资金报酬总表", "en": "2. All Chests, Villages, Houses & Gold Rewards (Ch.00–Ch.Final)", "ja": "2. 全22章 宝箱・村・民家・資金報酬一覧"}[locale]
     lines = [
         f"# {u['page_shops']}",

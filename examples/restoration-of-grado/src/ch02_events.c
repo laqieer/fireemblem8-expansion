@@ -556,18 +556,18 @@ static const struct UnitDefinition sGradoCh02R2Hard[] = {
     { 0 },
 };
 
-/* Capital Armory inventory (Iron/Steel weapons, Heavy Spear anti-armor, Vulnerary, Door/Chest Keys). */
+/* Capital Armory inventory (physical weapons only: Iron/Steel suites, ranged, anti-armor Heavy Spear). */
 static CONST_DATA u16 sGradoCh02ArmoryItems[] = {
     ITEM_SWORD_IRON,
     ITEM_LANCE_IRON,
     ITEM_AXE_IRON,
+    ITEM_BOW_IRON,
     ITEM_SWORD_STEEL,
     ITEM_LANCE_STEEL,
     ITEM_AXE_STEEL,
+    ITEM_LANCE_JAVELIN,
+    ITEM_AXE_HANDAXE,
     ITEM_LANCE_HEAVYSPEAR,
-    ITEM_VULNERARY,
-    ITEM_DOORKEY,
-    ITEM_CHESTKEY,
     ITEM_NONE,
 };
 

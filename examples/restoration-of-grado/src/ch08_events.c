@@ -191,9 +191,10 @@ static const struct UnitDefinition sGradoCh08MercJoin[] = {
     { 0 },
 };
 
-static const u16 sGradoCh08VendorItems[] = {
+static const u16 sGradoCh08ArmoryItems[] = {
+    ITEM_SWORD_IRON, ITEM_LANCE_IRON, ITEM_AXE_IRON,
     ITEM_SWORD_STEEL, ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_BOW_STEEL,
-    ITEM_AXE_HANDAXE, ITEM_VULNERARY, ITEM_CHESTKEY, 0
+    ITEM_LANCE_JAVELIN, ITEM_AXE_HANDAXE, 0
 };
 
 static void GradoCh08_InitOpeningBase(void)
@@ -889,7 +890,7 @@ static CONST_DATA EventListScr sGradoCh08LocationEvents[] = {
     Seize(13, 4)
     Village(EVFLAG_TMP(21), EventScr_GradoCh08_VisitVillage, 8, 10)
     House(EVFLAG_TMP(23), EventScr_GradoCh08_OpenChest, 16, 3)
-    Vendor(sGradoCh08VendorItems, 3, 11)
+    Armory(sGradoCh08ArmoryItems, 3, 11)
     END_MAIN
 };
 

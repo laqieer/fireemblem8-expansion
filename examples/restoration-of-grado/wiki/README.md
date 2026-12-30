@@ -104,7 +104,7 @@ No built ROM, emulator, save file, or network access is required.
    indexed `P#`/`N#`/`E#`/`R#` unit tables and `A..` area-event tables,
    pixel-level GBA 4bpp/palette/flip/animated-tile map decoding, pixel-level
    FE8 `PutFace80x72` / formatted-sheet portrait decoding, exact overlay/badge
-   coordinates, per-phase reinforcement tables, 7 shops, 44 support pairs, 10
+   coordinates, per-phase reinforcement tables, 8 shops, 44 support pairs, 10
    strategic choices, both Gaiden unlocks, and all 4 parallel national endings)
    and negative controls failing loudly on broken links/fragments/images,
    missing portrait links, blank/swapped tilesets or dropped map overlays,
