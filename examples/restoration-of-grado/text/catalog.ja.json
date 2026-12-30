@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1034,
+  "segment_count": 1046,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1038,6 +1038,18 @@
     "SCN-M5-DEATH-LARACHEL": "[OpenMidRight][LoadFace][FID_LArachel]わたくしがここで退く[NL]とは……後は頼みましたわ！[A][X]",
     "SCN-M5-DEATH-DOZLA": "[OpenMidRight][LoadFace][FID_Dozla]ぐはっ……ラーチェル様……[NL]どうかご無事で……[A][X]",
     "SCN-CH03-DEATH-KAHN": "[OpenMidLeft][LoadFace][FID_GradoKahn]ぐっ……道を見出せぬまま、[NL]ここで散るか……[A][X]",
-    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]ぐっ……隊の者たちを……[NL]連れて帰れなかったか……[A][X]"
+    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]ぐっ……隊の者たちを……[NL]連れて帰れなかったか……[A][X]",
+    "SCN-CH06-JOIN-ENVOYS": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Vanessa]アメリア、ヴァネッサよ。[NL]空からの偵察と援護は任せて。[A][ClearFace][OpenRight][LoadFace][FID_Neimi]ネイミーです！弓でみんなを[NL]しっかり支えるね！[A][OpenFarRight][LoadFace][FID_Colm]コーマだ。罠や鍵のかかった扉は[NL]俺に任せときな。[A][OpenMidLeft]フランツ、ヴァネッサ、ネイミー、[NL]コーマ！一緒に戦ってください！[A][X]",
+    "UI-NOTICE-CH06-JOIN-ENVOYS": "フランツ、ヴァネッサ、ネイミー、[NL]コーマが仲間になった。[A][X]",
+    "SCN-CH08-JOIN-MERCS": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]あんたがアメリアか？傭兵団を[NL]率いるジストだ。[A][NL2]護衛の依頼を引き受けた。[NL]うちの連中も一緒に動くぜ。[A][ClearFace][OpenRight][LoadFace][FID_Tethys]私は踊り子のテティスよ。[NL]踊りで皆の歩みを支えるわ。[A][OpenFarRight][LoadFace][FID_Marisa]マリカ。敵を示せば、[NL]私の剣で斬る。[A][OpenMidLeft]ジスト、テティス、マリカ！[NL]よろしくお願いします！[A][X]",
+    "UI-NOTICE-CH08-JOIN-MERCS": "ジスト、マリカ、テティスが[NL]仲間になった。[A][X]",
+    "SCN-CH09-OPEN-ARTUR": "[OpenMidRight][LoadFace][FID_Artur]アメリア！修道士のアスレイです。[NL]騒ぎに魔物が寄ってきています！[A][NL2]エルナと東の天幕を守ります。[NL]声をかければすぐ加わります！[A][OpenMidLeft][LoadFace][FID_Amelia]アスレイさん！すぐ合流します。[NL]エルナとも話して迎えましょう！[A][X]",
+    "UI-NOTICE-SCN-CH09-TALK-ARTUR": "アスレイが仲間になった。[A][X]",
+    "SCN-CH12-JOIN-MAGES": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_Saleh]ポカラのサレフだ。裂け目を[NL]閉じるまで、俺も力を貸そう。[A][OpenFarRight][LoadFace][FID_Ewan]師匠の弟子のユアンだよ！[NL]僕も修行したんだ、一緒に戦うよ！[A][OpenMidLeft]サレフさんにユアンくん！[NL]二人がいれば心強いです！[A][X]",
+    "UI-NOTICE-CH12-JOIN-MAGES": "サレフとユアンが仲間になった。[A][X]",
+    "SCN-CH13-JOIN-TANA": "[OpenMidRight][LoadFace][FID_Tana]アメリア！空から避難民を見て、[NL]急いで駆けつけたの。[A][NL2]フレリアは隣国を見捨てないわ。[NL]あなたの指揮で飛ばせて！[A][OpenMidLeft][LoadFace][FID_Amelia]ターナ王女！ありがとう！[NL]一緒に皆を助け出しましょう！[A][X]",
+    "UI-NOTICE-CH13-JOIN-TANA": "ターナが仲間になった。[A][X]",
+    "SCN-CH15-JOIN-RAUSTEN": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]アメリア！ロストン王女として、[NL]わたくしも加勢いたしますわ！[A][OpenFarRight][LoadFace][FID_Dozla]ガハハ！このドズラの斧も[NL]お貸ししますぞ！お任せあれ！[A][OpenMidLeft]ラーチェル様、ドズラさん！[NL]ご同行ありがとうございます！[A][X]",
+    "UI-NOTICE-CH15-JOIN-RAUSTEN": "ラーチェルとドズラが[NL]仲間になった。[A][X]"
   }
 }

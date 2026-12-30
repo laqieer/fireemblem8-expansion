@@ -38,6 +38,7 @@
 #include "constants/event-flags.h"
 #include "constants/items.h"
 #include "constants/msg.h"
+#include "constants/songs.h"
 #include "constants/terrains.h"
 #include "constants/worldmap.h"
 #include "EAstdlib.h"
@@ -858,6 +859,18 @@ struct ExecTrace
 {
     u16 textShown[96];
     int textCount;
+    int textCountBeforePrep;
+    int prepHit;
+    int load1Count;
+    int load1BeforePrep;
+    int load1SilentSkipCount;
+    int mussCount;
+    int mussBeforePrep;
+    u16 lastMussSong;
+    int mureCount;
+    int mureBeforePrep;
+    int simulateSkip;
+    int stopAtPrep;
     int mnc2Target;
     int hitCredits;
     int gameOverHit;
@@ -866,6 +879,7 @@ struct ExecTrace
     u32 goldPopupTotal;
     struct FocusStep focusSteps[32];
     int focusStepCount;
+    int focusCountBeforePrep;
 };
 
 static void RecordFocusStep(struct ExecTrace * tr, u8 kind, u16 arg)
@@ -954,9 +968,29 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
 
         if (op == EV_CMD_END && sub == EVSUBCMD_ENDA)
             break;
+        else if (op == EV_CMD_BGMOVERWRITE)
+        {
+            if (sub == EVSUBCMD_MUSS)
+            {
+                if (!tr->simulateSkip)
+                {
+                    tr->mussCount++;
+                    tr->lastMussSong = arg0;
+                    if (tr->prepHit == 0)
+                        tr->mussBeforePrep++;
+                }
+            }
+            else if (sub == EVSUBCMD_MURE)
+            {
+                tr->mureCount++;
+                if (tr->prepHit == 0)
+                    tr->mureBeforePrep++;
+            }
+            p += words;
+        }
         else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
                  || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_BGMCHANGE_13
-                 || op == EV_CMD_BGMOVERWRITE || op == EV_CMD_BGMVOLUMECHANGE
+                 || op == EV_CMD_BGMVOLUMECHANGE
                  || op == EV_CMD_FADE || op == EV_CMD_COLORFADE
                  || op == EV_CMD_SETTEXTTYPE
                  || op == EV_CMD_CLEARSCREEN || op == EV_CMD_PLAYSE
@@ -968,7 +1002,8 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         }
         else if (op == EV_CMD_STALL)
         {
-            RecordFocusStep(tr, FOCUS_OP_STALL, arg0);
+            if (!tr->simulateSkip)
+                RecordFocusStep(tr, FOCUS_OP_STALL, arg0);
             p += words;
         }
         else if (op == EV_CMD_CAMERACONTROL)
@@ -978,22 +1013,26 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 struct Unit * target = GetUnitFromCharId(arg0);
                 /* Mirror real src/eventscr.c::Event26_CameraControl: missing unit is EVC_ERROR! */
                 EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
-                RecordFocusStep(tr, FOCUS_OP_CAMERA_CHAR, arg0);
+                if (!tr->simulateSkip)
+                    RecordFocusStep(tr, FOCUS_OP_CAMERA_CHAR, arg0);
             }
             p += words;
         }
         else if (op == EV_CMD_DISPLAYCURSOR)
         {
-            if (sub == EVSUBCMD_CURSOR_UNIT || sub == EVSUBCMD_CURSOR_FLASHING_UNIT)
+            if (!tr->simulateSkip)
             {
-                struct Unit * target = GetUnitFromCharId(arg0);
-                /* Mirror real src/eventscr.c::Event3B_DisplayCursor: missing unit is EVC_ERROR! */
-                EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
-                RecordFocusStep(tr, FOCUS_OP_CURSOR_CHAR, arg0);
-            }
-            else if (sub == EVSUBCMD_CURE)
-            {
-                RecordFocusStep(tr, FOCUS_OP_CURSOR_END, 0);
+                if (sub == EVSUBCMD_CURSOR_UNIT || sub == EVSUBCMD_CURSOR_FLASHING_UNIT)
+                {
+                    struct Unit * target = GetUnitFromCharId(arg0);
+                    /* Mirror real src/eventscr.c::Event3B_DisplayCursor: missing unit is EVC_ERROR! */
+                    EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
+                    RecordFocusStep(tr, FOCUS_OP_CURSOR_CHAR, arg0);
+                }
+                else if (sub == EVSUBCMD_CURE)
+                {
+                    RecordFocusStep(tr, FOCUS_OP_CURSOR_END, 0);
+                }
             }
             p += words;
         }
@@ -1034,7 +1073,17 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             }
             else if (target == (const EventScr *)EventScr_CommonPrep)
             {
-                /* Prep-screen placeholder in host harness (no-op). */
+                /* Prep-screen placeholder in host harness: snapshot pre-prep trace counts
+                 * and clear skip state (matching EventScr_Ch16A_13 -> EVBIT_F(2)). */
+                if (tr->prepHit == 0)
+                {
+                    tr->textCountBeforePrep = tr->textCount;
+                    tr->focusCountBeforePrep = tr->focusStepCount;
+                }
+                tr->prepHit++;
+                if (tr->stopAtPrep)
+                    break;
+                tr->simulateSkip = 0;
             }
             else
             {
@@ -1070,14 +1119,20 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         {
             void (*fn)(ProcPtr) = (void (*)(ProcPtr))(uintptr_t)p[1];
             EXPECT(fn != NULL);
-            fn(NULL);
+            /* Mirror real Event0D_AsmCall: sub==1 (ASMC2) is suppressed while skipping;
+             * sub==0 (ASMC) executes unconditionally even during START skip. */
+            if (!(sub == 1 && tr->simulateSkip))
+                fn(NULL);
             p += words;
         }
         else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
         {
-            if (tr->textCount < 96)
-                tr->textShown[tr->textCount++] = arg0;
-            RecordFocusStep(tr, FOCUS_OP_TEXT, arg0);
+            if (!tr->simulateSkip)
+            {
+                if (tr->textCount < 96)
+                    tr->textShown[tr->textCount++] = arg0;
+                RecordFocusStep(tr, FOCUS_OP_TEXT, arg0);
+            }
             p += words;
         }
         else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_REMA)
@@ -1124,6 +1179,44 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_EXISTS)
         {
             gEventSlots[EVT_SLOT_C] = (GetUnitFromCharId((int)arg0) != NULL) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_CHECKSTATE && sub == EVSUBCMD_CHECK_ALIVE)
+        {
+            struct Unit * u = GetUnitFromCharId((int)arg0);
+            gEventSlots[EVT_SLOT_C] = (u != NULL && (u->state & US_DEAD) == 0) ? 1u : 0u;
+            p += words;
+        }
+        else if (op == EV_CMD_LOADUNIT && (sub == EVSUBCMD_LOAD1 || sub == EVSUBCMD_LOAD2))
+        {
+            const struct UnitDefinition * defs = (const struct UnitDefinition *)(uintptr_t)p[1];
+            const struct UnitDefinition * d;
+            EXPECT(defs != NULL);
+            for (d = defs; d->charIndex != 0; d++)
+            {
+                struct Unit * existing = (d->allegiance == FACTION_ID_BLUE)
+                    ? GetUnitFromCharId(d->charIndex)
+                    : NULL;
+                if (existing != NULL)
+                {
+                    /* Mirror real Event2C_LoadUnits / ShouldUNITBeLoaded(arg0=0) & LoadUnit_0:
+                     * never resurrect US_DEAD allies under restriction 0 and never duplicate existing allies. */
+                    if (arg0 == 0 && (existing->state & US_DEAD) != 0)
+                        continue;
+                    existing->xPos = d->xPosition;
+                    existing->yPos = d->yPosition;
+                    existing->state &= ~US_HIDDEN;
+                }
+                else
+                {
+                    LoadUnit(d);
+                }
+            }
+            tr->load1Count++;
+            if (tr->prepHit == 0)
+                tr->load1BeforePrep++;
+            if (tr->simulateSkip)
+                tr->load1SilentSkipCount++;
             p += words;
         }
         else if (op == EV_CMD_CHANGESTATE && sub == EVSUBCMD_DISA)
@@ -4315,6 +4408,554 @@ static void RunCompiledAllCharactersDefeatQuotesContract(void)
     }
 }
 
+static int sReturningJoinChaptersVerified = 0;
+static int sReturningJoinSkipChaptersVerified = 0;
+static int sReturningJoinAlliesVerified = 0;
+static int sReturningJoinNegControlsPassed = 0;
+
+static void NegCtrl_SkipDisabledSpawnFranz(ProcPtr proc)
+{
+    static const struct UnitDefinition kFranz[] = {
+        { .charIndex = GRADO_CHAR_FRANZ, .classIndex = CLASS_CAVALIER, .allegiance = FACTION_ID_BLUE, .level = 6, .xPosition = 3, .yPosition = 5 },
+        { 0 },
+    };
+    (void)proc;
+    LoadUnits(kFranz);
+}
+
+static CONST_DATA EventScr EventScr_NegCtrl_SkipBrokenJoin[] = {
+    ASMC2(NegCtrl_SkipDisabledSpawnFranz)
+    CALL(EventScr_CommonPrep)
+    ENDA
+};
+
+static int CountBlueUnitsWithCharId(u8 charId)
+{
+    int i, count = 0;
+
+    for (i = 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && u->pCharacterData->number == charId)
+            count++;
+    }
+    return count;
+}
+
+static int TraceHasMsgBeforePrep(const struct ExecTrace * tr, u16 msgId)
+{
+    int i;
+    int limit = (tr->prepHit > 0) ? tr->textCountBeforePrep : tr->textCount;
+
+    for (i = 0; i < limit; i++)
+        if (tr->textShown[i] == msgId)
+            return 1;
+    return 0;
+}
+
+static int TraceHasFocusOnCharBeforePrep(const struct ExecTrace * tr, u8 charId)
+{
+    int i;
+    int limit = (tr->prepHit > 0) ? tr->focusCountBeforePrep : tr->focusStepCount;
+
+    for (i = 0; i + 3 < limit; i++)
+    {
+        if (tr->focusSteps[i].kind == FOCUS_OP_CAMERA_CHAR && tr->focusSteps[i].arg == charId
+            && tr->focusSteps[i + 1].kind == FOCUS_OP_CURSOR_CHAR && tr->focusSteps[i + 1].arg == charId
+            && tr->focusSteps[i + 2].kind == FOCUS_OP_STALL && tr->focusSteps[i + 2].arg == 45
+            && tr->focusSteps[i + 3].kind == FOCUS_OP_CURSOR_END)
+            return 1;
+    }
+    return 0;
+}
+
+static const EventScr * FindChapterCharEventScr(u8 chapterIndex, u8 targetPid)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(chapterIndex);
+    const EventListScr * p;
+    int guard = 0;
+
+    EXPECT(grp != NULL && grp->characterBasedEvents != NULL);
+    p = grp->characterBasedEvents;
+    while (guard++ < 128)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (cmdId == EVT_LIST_CMD_CHAR)
+        {
+            u32 arg = (u32)p[2];
+            u8 pidB = (u8)((arg >> 8) & 0xFFu);
+            if (pidB == targetPid)
+            {
+                EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                return (const EventScr *)(uintptr_t)p[1];
+            }
+        }
+        p += wlen;
+    }
+    FailTest("FindChapterCharEventScr: targetPid not found in characterBasedEvents", __LINE__);
+    return NULL;
+}
+
+/* =========================================================================
+ * TC-GRADO-RETURNING-JOIN-001 (#691): Pre-Prep Join Scenes for All 13 Returning FE8 Allies
+ * Exercises REAL compiled beginningSceneEvents for CH-06, CH-08, CH-09, CH-12,
+ * CH-13, and CH-15 (plus EventScr_GradoCh09_TalkArtur), verifying:
+ *   - All 12 auto-joining returning allies spawn via LOAD1 + ENUN with MUSS(SONG_COMRADES)/MURE,
+ *     alive-guarded CAMERA_CAHR/CUMO_CHAR/STAL(45)/CURE, join conversations, and centered
+ *     UI-NOTICE-* join boxes strictly BEFORE CALL(EventScr_CommonPrep);
+ *   - CH-09 keeps Artur FACTION_GREEN until Turn-1 Talk, spotlights Artur before Prep Screen,
+ *     and plays MUSS(SONG_COMRADES) + UI-NOTICE-SCN-CH09-TALK-ARTUR upon Talk recruitment;
+ *   - Prep-screen save/reload replay is idempotent (zero duplicate Blue units, preserved stats/ranks);
+ *   - Retired-veteran branches (Knoll in CH-12, Cormag in CH-13) omit retired lines without
+ *     dropping the new returning allies' join scene;
+ *   - Negative controls: dead leader units skip CAMERA_CAHR/CUMO_CHAR without EVC_ERROR.
+ * ========================================================================= */
+static void RunCompiledReturningJoinScenesContract(void)
+{
+    struct ExecTrace tr;
+    const char * decoded;
+    int i;
+
+    sReturningJoinChaptersVerified = 0;
+    sReturningJoinSkipChaptersVerified = 0;
+    sReturningJoinAlliesVerified = 0;
+    sReturningJoinNegControlsPassed = 0;
+
+    /* 1. CH-06: Franz, Vanessa, Neimi, Colm (4 returning allies) */
+    {
+        static const u8 kCh06Join[4] = {
+            GRADO_CHAR_FRANZ, GRADO_CHAR_VANESSA, GRADO_CHAR_NEIMI, GRADO_CHAR_COLM,
+        };
+        struct Unit * franz;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        for (i = 0; i < 4; i++)
+            EXPECT(GetUnitFromCharId(kCh06Join[i]) == NULL);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
+        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES);
+        EXPECT(tr.mureBeforePrep == 1);
+        EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_FRANZ));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH06_OPEN_01_TALK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH06_JOIN_ENVOYS));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS));
+        decoded = GetStringFromIndex(GRADO_MSG_SCN_CH06_JOIN_ENVOYS);
+        EXPECT(decoded != NULL && decoded[0] != '\0');
+        decoded = GetStringFromIndex(GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS);
+        EXPECT(decoded != NULL && decoded[0] != '\0');
+        for (i = 0; i < 4; i++)
+        {
+            struct Unit * u = GetUnitFromCharId(kCh06Join[i]);
+            EXPECT(u != NULL && UNIT_FACTION(u) == FACTION_BLUE && (u->state & US_DEAD) == 0);
+            EXPECT(CountBlueUnitsWithCharId(kCh06Join[i]) == 1);
+        }
+
+        /* START-skip pass strictly before EventScr_CommonPrep (post-Prep InitOpeningState cannot mask!). */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        for (i = 0; i < 4; i++)
+        {
+            struct Unit * u = GetUnitFromCharId(kCh06Join[i]);
+            EXPECT(u != NULL && UNIT_FACTION(u) == FACTION_BLUE && (u->state & US_DEAD) == 0);
+            EXPECT(CountBlueUnitsWithCharId(kCh06Join[i]) == 1);
+        }
+        sReturningJoinSkipChaptersVerified++;
+
+        /* Prep-screen save/reload idempotency: mutate Franz HP & replay opening with PLAY_FLAG_PREPSCREEN. */
+        franz = GetUnitFromCharId(GRADO_CHAR_FRANZ);
+        franz->curHP = 17;
+        gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
+        EXPECT(franz->curHP == 17);
+        for (i = 0; i < 4; i++)
+            EXPECT(CountBlueUnitsWithCharId(kCh06Join[i]) == 1);
+
+        /* Negative control: dead Franz must not be resurrected by LOAD1(0x0) and must skip focus cleanly. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        EnsureBlueUnitAlive(GRADO_CHAR_FRANZ);
+        franz = GetUnitFromCharId(GRADO_CHAR_FRANZ);
+        franz->state |= US_DEAD;
+        franz->curHP = 0;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
+        EXPECT((franz->state & US_DEAD) != 0);
+        EXPECT(!TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_FRANZ));
+        sReturningJoinNegControlsPassed++;
+
+        sReturningJoinChaptersVerified++;
+        sReturningJoinAlliesVerified += 4;
+    }
+
+    /* 2. CH-08: Gerik, Marisa (Sword >= C), Tethys (3 returning allies) */
+    {
+        static const u8 kCh08Join[3] = {
+            GRADO_CHAR_GERIK, GRADO_CHAR_MARISA, GRADO_CHAR_TETHYS,
+        };
+        struct Unit * marisa;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        for (i = 0; i < 3; i++)
+            EXPECT(GetUnitFromCharId(kCh08Join[i]) == NULL);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH08)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
+        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES);
+        EXPECT(tr.mureBeforePrep == 1);
+        EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_GERIK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH08_JOIN_MERCS));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS));
+        for (i = 0; i < 3; i++)
+        {
+            struct Unit * u = GetUnitFromCharId(kCh08Join[i]);
+            EXPECT(u != NULL && UNIT_FACTION(u) == FACTION_BLUE && (u->state & US_DEAD) == 0);
+            EXPECT(CountBlueUnitsWithCharId(kCh08Join[i]) == 1);
+        }
+        marisa = GetUnitFromCharId(GRADO_CHAR_MARISA);
+        EXPECT(marisa != NULL && marisa->ranks[ITYPE_SWORD] >= WPN_EXP_C);
+
+        /* START-skip pass strictly before EventScr_CommonPrep (including Marisa Sword >= C). */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH08)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        for (i = 0; i < 3; i++)
+        {
+            struct Unit * u = GetUnitFromCharId(kCh08Join[i]);
+            EXPECT(u != NULL && UNIT_FACTION(u) == FACTION_BLUE && (u->state & US_DEAD) == 0);
+            EXPECT(CountBlueUnitsWithCharId(kCh08Join[i]) == 1);
+        }
+        marisa = GetUnitFromCharId(GRADO_CHAR_MARISA);
+        EXPECT(marisa != NULL && marisa->ranks[ITYPE_SWORD] >= WPN_EXP_C);
+        sReturningJoinSkipChaptersVerified++;
+
+        /* Prep-reload idempotency. */
+        marisa->ranks[ITYPE_SWORD] = WPN_EXP_A;
+        gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH08)->beginningSceneEvents, &tr);
+        EXPECT(marisa->ranks[ITYPE_SWORD] == WPN_EXP_A);
+        for (i = 0; i < 3; i++)
+            EXPECT(CountBlueUnitsWithCharId(kCh08Join[i]) == 1);
+
+        sReturningJoinChaptersVerified++;
+        sReturningJoinAlliesVerified += 3;
+    }
+
+    /* 3. CH-09: Artur (1 returning ally; pre-prep spotlight + preserved Green Talk recruitment & notice) */
+    {
+        struct Unit * artur;
+        u16 flagVal = 0;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH09;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH09)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_ARTUR));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH09_OPEN_ARTUR));
+        artur = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+        EXPECT(artur != NULL && UNIT_FACTION(artur) == FACTION_GREEN);
+
+        /* START-skip pass strictly before EventScr_CommonPrep preserves Green Artur without dialogue/focus. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH09;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH09)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.textCountBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        artur = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+        EXPECT(artur != NULL && UNIT_FACTION(artur) == FACTION_GREEN);
+        sReturningJoinSkipChaptersVerified++;
+
+        /* Execute REAL EventScr_GradoCh09_TalkArtur from characterBasedEvents. */
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(FindChapterCharEventScr(GRADO_CHAPTER_CH09, GRADO_CHAR_ARTUR), &tr);
+        EXPECT(tr.mussCount == 1 && tr.lastMussSong == SONG_COMRADES);
+        EXPECT(tr.mureCount == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH09_TALK_ARTUR) == 1);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_UI_NOTICE_SCN_CH09_TALK_ARTUR) == 1);
+        artur = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+        EXPECT(artur != NULL && UNIT_FACTION(artur) == FACTION_BLUE);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_ARTUR, GRADO_CHAPTER_CH09, &flagVal) == GRADO_STATE_VALUE_VALID
+               && flagVal == 1);
+
+        /* Negative control: dead Artur skips pre-prep focus cleanly without EVC_ERROR. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH09;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        GradoCh09_InitOpeningState();
+        artur = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+        EXPECT(artur != NULL);
+        artur->state |= US_DEAD;
+        artur->curHP = 0;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH09)->beginningSceneEvents, &tr);
+        EXPECT(!TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_ARTUR));
+        sReturningJoinNegControlsPassed++;
+
+        sReturningJoinChaptersVerified++;
+        sReturningJoinAlliesVerified += 1;
+    }
+
+    /* 4. CH-12: Saleh, Ewan (2 returning allies; active-Knoll, START-skip & retired-Knoll controls) */
+    {
+        u16 ewanFlag = 0;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_SALEH) == NULL && GetUnitFromCharId(GRADO_CHAR_EWAN) == NULL);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
+        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES && tr.mureBeforePrep == 1);
+        EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_SALEH));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH12_OPEN_01_TALK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH12_JOIN_MAGES));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES));
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_SALEH) == 1);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_EWAN) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &ewanFlag) == GRADO_STATE_VALUE_VALID
+               && ewanFlag == 1);
+
+        /* START-skip pass strictly before EventScr_CommonPrep (Saleh, Ewan & GRADO_FLAG_CH12_EWAN=1). */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        ewanFlag = 0;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_SALEH) == 1);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_EWAN) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &ewanFlag) == GRADO_STATE_VALUE_VALID
+               && ewanFlag == 1);
+        sReturningJoinSkipChaptersVerified++;
+
+        /* Retired Knoll omits Knoll's line while preserving Saleh & Ewan's join scene. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, GRADO_CHAPTER_CH12, 1);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
+        EXPECT(!TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH12_OPEN_01_TALK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH12_JOIN_MAGES));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES));
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_SALEH) == 1);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_EWAN) == 1);
+
+        sReturningJoinChaptersVerified++;
+        sReturningJoinAlliesVerified += 2;
+    }
+
+    /* 5. CH-13: Tana (1 returning ally; Lance >= A; active-Cormag, START-skip & retired-Cormag controls) */
+    {
+        struct Unit * tana;
+        u16 tanaFlag = 0;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH13;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_TANA) == NULL);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
+        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES && tr.mureBeforePrep == 1);
+        EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_TANA));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_TANA_JOIN));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_OPEN_01_TALK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_JOIN_TANA));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA));
+        tana = GetUnitFromCharId(GRADO_CHAR_TANA);
+        EXPECT(tana != NULL && UNIT_FACTION(tana) == FACTION_BLUE && tana->ranks[ITYPE_LANCE] >= WPN_EXP_A);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_TANA) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, &tanaFlag) == GRADO_STATE_VALUE_VALID
+               && tanaFlag == 1);
+
+        /* START-skip pass strictly before EventScr_CommonPrep (Tana, Lance >= A & GRADO_FLAG_CH13_TANA_RETURN=1). */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH13;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        tanaFlag = 0;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        tana = GetUnitFromCharId(GRADO_CHAR_TANA);
+        EXPECT(tana != NULL && UNIT_FACTION(tana) == FACTION_BLUE && tana->ranks[ITYPE_LANCE] >= WPN_EXP_A);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_TANA) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH13_TANA_RETURN, GRADO_CHAPTER_CH13, &tanaFlag) == GRADO_STATE_VALUE_VALID
+               && tanaFlag == 1);
+        sReturningJoinSkipChaptersVerified++;
+
+        /* Retired Cormag omits Cormag's line while preserving Tana's join scene & Lance A floor. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH13;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH13, 1);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
+        EXPECT(!TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_OPEN_01_TALK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_JOIN_TANA));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA));
+        tana = GetUnitFromCharId(GRADO_CHAR_TANA);
+        EXPECT(tana != NULL && tana->ranks[ITYPE_LANCE] >= WPN_EXP_A);
+
+        sReturningJoinChaptersVerified++;
+        sReturningJoinAlliesVerified += 1;
+    }
+
+    /* 6. CH-15: L'Arachel (Staff/Light >= C), Dozla (2 returning allies; normal, START-skip & reload) */
+    {
+        struct Unit * lar;
+        struct Unit * doz;
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH15;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_LARACHEL) == NULL && GetUnitFromCharId(GRADO_CHAR_DOZLA) == NULL);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
+        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES && tr.mureBeforePrep == 1);
+        EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_LARACHEL));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH15_OPEN_01_TALK));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH15_JOIN_RAUSTEN));
+        EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN));
+        lar = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
+        doz = GetUnitFromCharId(GRADO_CHAR_DOZLA);
+        EXPECT(lar != NULL && UNIT_FACTION(lar) == FACTION_BLUE
+               && lar->ranks[ITYPE_STAFF] >= WPN_EXP_C && lar->ranks[ITYPE_LIGHT] >= WPN_EXP_C);
+        EXPECT(doz != NULL && UNIT_FACTION(doz) == FACTION_BLUE);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_LARACHEL) == 1);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_DOZLA) == 1);
+
+        /* START-skip pass strictly before EventScr_CommonPrep (L'Arachel Staff/Light >= C, Dozla). */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH15;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        lar = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
+        doz = GetUnitFromCharId(GRADO_CHAR_DOZLA);
+        EXPECT(lar != NULL && UNIT_FACTION(lar) == FACTION_BLUE
+               && lar->ranks[ITYPE_STAFF] >= WPN_EXP_C && lar->ranks[ITYPE_LIGHT] >= WPN_EXP_C);
+        EXPECT(doz != NULL && UNIT_FACTION(doz) == FACTION_BLUE);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_LARACHEL) == 1);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_DOZLA) == 1);
+        sReturningJoinSkipChaptersVerified++;
+
+        /* Prep-reload idempotency. */
+        gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->beginningSceneEvents, &tr);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_LARACHEL) == 1);
+        EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_DOZLA) == 1);
+
+        sReturningJoinChaptersVerified++;
+        sReturningJoinAlliesVerified += 2;
+    }
+
+    /* 7. Negative control: skip-disabled ASMC2 join loads normally but FAILS to load under START-skip. */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(EventScr_NegCtrl_SkipBrokenJoin, &tr);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_FRANZ) != NULL);
+
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.simulateSkip = 1;
+        tr.stopAtPrep = 1;
+        RunEventScr(EventScr_NegCtrl_SkipBrokenJoin, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_FRANZ) == NULL);
+        sReturningJoinNegControlsPassed++;
+    }
+
+    EXPECT(sReturningJoinChaptersVerified == 6);
+    EXPECT(sReturningJoinSkipChaptersVerified == 6);
+    EXPECT(sReturningJoinAlliesVerified == 13);
+    EXPECT(sReturningJoinNegControlsPassed == 3);
+}
+
 int main(void)
 {
     int i;
@@ -4327,6 +4968,7 @@ int main(void)
     RunCompiledMidMapEnemyFocusContract();
     RunCompiledAllChaptersDestPosMarkerContract();
     RunCompiledAllCharactersDefeatQuotesContract();
+    RunCompiledReturningJoinScenesContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -4381,6 +5023,10 @@ int main(void)
     printf("  \"defeat_talk_playable_matrix_verified\": %d,\n", sDefeatTalkPlayableMatrixVerified);
     printf("  \"defeat_talk_named_officers_verified\": %d,\n", sDefeatTalkNamedOfficersVerified);
     printf("  \"defeat_talk_neg_control_passed\": %s,\n", sDefeatTalkNegControlPassed ? "true" : "false");
+    printf("  \"returning_join_chapters_verified\": %d,\n", sReturningJoinChaptersVerified);
+    printf("  \"returning_join_skip_chapters_verified\": %d,\n", sReturningJoinSkipChaptersVerified);
+    printf("  \"returning_join_allies_verified\": %d,\n", sReturningJoinAlliesVerified);
+    printf("  \"returning_join_neg_controls_passed\": %d,\n", sReturningJoinNegControlsPassed);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

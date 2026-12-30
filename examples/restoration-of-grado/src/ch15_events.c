@@ -119,25 +119,13 @@ int GradoCh15_HasEnvoyArrivedAtTemple(void)
     return FALSE;
 }
 
-void GradoCh15_InitOpeningState(void)
+static void GradoCh15_InitOpeningBase(void)
 {
     u16 med = GRADO_RAUSTEN_MED_UNSET;
 
     sGradoCh15MedGoldArmed = 0;
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh15FallbackPlayer);
-    if (GetUnitFromCharId(GRADO_CHAR_LARACHEL) == NULL)
-        Grado_LoadUnitsSafe(sGradoCh15RaustenJoin);
-    {
-        struct Unit * larachel = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
-        if (UNIT_IS_VALID(larachel) && !(larachel->state & US_DEAD))
-        {
-            if (larachel->ranks[ITYPE_STAFF] < WPN_EXP_C)
-                larachel->ranks[ITYPE_STAFF] = WPN_EXP_C;
-            if (larachel->ranks[ITYPE_LIGHT] < WPN_EXP_C)
-                larachel->ranks[ITYPE_LIGHT] = WPN_EXP_C;
-        }
-    }
     if (GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY) == NULL)
     {
         Grado_LoadUnitsSafe(sGradoCh15Envoy);
@@ -152,6 +140,28 @@ void GradoCh15_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(2, 5);
+}
+
+static void GradoCh15_FinalizeRaustenJoin(void)
+{
+    struct Unit * larachel;
+
+    if (GetUnitFromCharId(GRADO_CHAR_LARACHEL) == NULL)
+        Grado_LoadUnitsSafe(sGradoCh15RaustenJoin);
+    larachel = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
+    if (UNIT_IS_VALID(larachel) && !(larachel->state & US_DEAD))
+    {
+        if (larachel->ranks[ITYPE_STAFF] < WPN_EXP_C)
+            larachel->ranks[ITYPE_STAFF] = WPN_EXP_C;
+        if (larachel->ranks[ITYPE_LIGHT] < WPN_EXP_C)
+            larachel->ranks[ITYPE_LIGHT] = WPN_EXP_C;
+    }
+}
+
+void GradoCh15_InitOpeningState(void)
+{
+    GradoCh15_InitOpeningBase();
+    GradoCh15_FinalizeRaustenJoin();
 }
 
 /* Alive-only check used by mid-chapter negotiation (Turn 2 / Talk to envoy). */
@@ -562,10 +572,25 @@ CONST_DATA EventScr EventScr_GradoCh15_GameOverEnvoy[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh15_Opening[] = {
     MUSC(SONG_SOLVE_THE_RIDDLE)
-    ASMC(GradoCh15_InitOpeningState)
+    ASMC(GradoCh15_InitOpeningBase)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_OPEN_01_NARRATION) TEXTEND REMA
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    LOAD1(0x0, sGradoCh15RaustenJoin)
+    ENUN
+    ASMC(GradoCh15_FinalizeRaustenJoin)
+    CHECK_ALIVE(GRADO_CHAR_LARACHEL)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_LARACHEL)
+    CUMO_CHAR(GRADO_CHAR_LARACHEL)
+    STAL(45)
+    CURE
+LABEL(0x30)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH15_OPEN_01_TALK) TEXTEND REMA
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH15_JOIN_RAUSTEN) TEXTEND REMA
+    MURE(0x2)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN) TEXTEND REMA
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh15_InitOpeningState)
     FADU(16)

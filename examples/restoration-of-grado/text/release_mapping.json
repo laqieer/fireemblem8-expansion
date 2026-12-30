@@ -19655,6 +19655,234 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH07-DEATH-ORAN.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1160",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH06-JOIN-ENVOYS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch06_events.c#EventScr_GradoCh06_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH06_JOIN_ENVOYS",
+        "source_key": "SCN-CH06-JOIN-ENVOYS",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH06-JOIN-ENVOYS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1161",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH06-JOIN-ENVOYS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch06_events.c#EventScr_GradoCh06_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS",
+        "source_key": "UI-NOTICE-CH06-JOIN-ENVOYS",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH06-JOIN-ENVOYS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1162",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH08-JOIN-MERCS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch08_events.c#EventScr_GradoCh08_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH08_JOIN_MERCS",
+        "source_key": "SCN-CH08-JOIN-MERCS",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH08-JOIN-MERCS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1163",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH08-JOIN-MERCS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch08_events.c#EventScr_GradoCh08_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS",
+        "source_key": "UI-NOTICE-CH08-JOIN-MERCS",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH08-JOIN-MERCS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1164",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH09-OPEN-ARTUR"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch09_events.c#EventScr_GradoCh09_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH09_OPEN_ARTUR",
+        "source_key": "SCN-CH09-OPEN-ARTUR",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH09-OPEN-ARTUR.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1165",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-SCN-CH09-TALK-ARTUR"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch09_events.c#EventScr_GradoCh09_TalkArtur",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_SCN_CH09_TALK_ARTUR",
+        "source_key": "UI-NOTICE-SCN-CH09-TALK-ARTUR",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-SCN-CH09-TALK-ARTUR.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1166",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH12-JOIN-MAGES"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch12_events.c#EventScr_GradoCh12_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH12_JOIN_MAGES",
+        "source_key": "SCN-CH12-JOIN-MAGES",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH12-JOIN-MAGES.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1167",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH12-JOIN-MAGES"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch12_events.c#EventScr_GradoCh12_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES",
+        "source_key": "UI-NOTICE-CH12-JOIN-MAGES",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH12-JOIN-MAGES.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1168",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH13-JOIN-TANA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch13_events.c#EventScr_GradoCh13_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH13_JOIN_TANA",
+        "source_key": "SCN-CH13-JOIN-TANA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH13-JOIN-TANA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1169",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH13-JOIN-TANA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch13_events.c#EventScr_GradoCh13_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA",
+        "source_key": "UI-NOTICE-CH13-JOIN-TANA",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH13-JOIN-TANA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x116A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH15-JOIN-RAUSTEN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch15_events.c#EventScr_GradoCh15_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH15_JOIN_RAUSTEN",
+        "source_key": "SCN-CH15-JOIN-RAUSTEN",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH15-JOIN-RAUSTEN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x116B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH15-JOIN-RAUSTEN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch15_events.c#EventScr_GradoCh15_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN",
+        "source_key": "UI-NOTICE-CH15-JOIN-RAUSTEN",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH15-JOIN-RAUSTEN.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

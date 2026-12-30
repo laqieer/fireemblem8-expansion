@@ -161,14 +161,11 @@ static const u16 sGradoCh06VendorItems[] = {
     ITEM_ANIMA_FIRE, ITEM_LIGHT_LIGHTNING, ITEM_DARK_FLUX, ITEM_STAFF_HEAL, ITEM_VULNERARY, ITEM_DOORKEY, 0
 };
 
-void GradoCh06_InitOpeningState(void)
+static void GradoCh06_InitOpeningBase(void)
 {
     sGradoCh06RenaisGoldArmed = 0;
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh06FallbackPlayer);
-
-    if (GetUnitFromCharId(GRADO_CHAR_FRANZ) == NULL)
-        Grado_LoadUnitsSafe(sGradoCh06EnvoysJoin);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH06_SELAS) == NULL)
         GradoM3_LoadEnemyUnits(sGradoCh06Enemies, GRADO_CHAPTER_CH06);
@@ -177,6 +174,18 @@ void GradoCh06_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(2, 6);
+}
+
+static void GradoCh06_FinalizeEnvoysJoin(void)
+{
+    if (GetUnitFromCharId(GRADO_CHAR_FRANZ) == NULL)
+        Grado_LoadUnitsSafe(sGradoCh06EnvoysJoin);
+}
+
+void GradoCh06_InitOpeningState(void)
+{
+    GradoCh06_InitOpeningBase();
+    GradoCh06_FinalizeEnvoysJoin();
 }
 
 static int GradoCh06_ClaimNorthVillageGoldCore(void)
@@ -504,15 +513,37 @@ static void GradoCh06_SpawnT4(void) { GradoCh06_SpawnReinforceWave(4); }
 
 static CONST_DATA EventScr EventScr_GradoCh06_Opening[] = {
     MUSC(SONG_SOLVE_THE_RIDDLE)
-    ASMC(GradoCh06_InitOpeningState)
+    ASMC(GradoCh06_InitOpeningBase)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH06_OPEN_01_NARRATION)
     TEXTEND
     REMA
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    LOAD1(0x0, sGradoCh06EnvoysJoin)
+    ENUN
+    ASMC(GradoCh06_FinalizeEnvoysJoin)
+    CHECK_ALIVE(GRADO_CHAR_FRANZ)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_FRANZ)
+    CUMO_CHAR(GRADO_CHAR_FRANZ)
+    STAL(45)
+    CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH06_OPEN_01_TALK)
+    TEXTEND
+    REMA
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH06_JOIN_ENVOYS)
+    TEXTEND
+    REMA
+    MURE(0x2)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS)
     TEXTEND
     REMA
     CALL(EventScr_CommonPrep)

@@ -1475,9 +1475,51 @@
       "surface": "character_desc_192",
       "graphic_carrier": false,
       "note": "Generic hired mercenary help-box description replacing vanilla Binks/Pablo text leaks."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH06-JOIN-ENVOYS",
+      "owner": "CH-06",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Join notice popup when Franz, Vanessa, Neimi, and Colm join in CH-06 opening before prep screen."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH08-JOIN-MERCS",
+      "owner": "CH-08",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Join notice popup when Gerik, Marisa, and Tethys join in CH-08 opening before prep screen."
+    },
+    {
+      "segment_id": "UI-NOTICE-SCN-CH09-TALK-ARTUR",
+      "owner": "CH-09",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Join notice popup when Artur is recruited via Talk in CH-09."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH12-JOIN-MAGES",
+      "owner": "CH-12",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Join notice popup when Saleh and Ewan join in CH-12 opening before prep screen."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH13-JOIN-TANA",
+      "owner": "CH-13",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Join notice popup when Tana joins in CH-13 opening before prep screen."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH15-JOIN-RAUSTEN",
+      "owner": "CH-15",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "Join notice popup when L'Arachel and Dozla join in CH-15 opening before prep screen."
     }
   ],
-  "target_count": 1035,
+  "target_count": 1047,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -20090,6 +20132,204 @@
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH07_SCRIPT.md#SCN-CH07-DEATH-ORDINARY",
       "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH06-JOIN-ENVOYS",
+      "kind": "scene",
+      "chapter": "CH-06",
+      "msg_id": "0x040B",
+      "macro": "GRADO_MSG_SCN_CH06_JOIN_ENVOYS",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-VANESSA",
+        "CHAR-NEIMI",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch06_events.c#EventScr_GradoCh06_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH06-JOIN-ENVOYS",
+      "kind": "ui_notice",
+      "chapter": "CH-06",
+      "msg_id": "0x040C",
+      "macro": "GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch06_events.c#EventScr_GradoCh06_Opening",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH08-JOIN-MERCS",
+      "kind": "scene",
+      "chapter": "CH-08",
+      "msg_id": "0x040D",
+      "macro": "GRADO_MSG_SCN_CH08_JOIN_MERCS",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-GERIK",
+        "CHAR-TETHYS",
+        "CHAR-MARISA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch08_events.c#EventScr_GradoCh08_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH08-JOIN-MERCS",
+      "kind": "ui_notice",
+      "chapter": "CH-08",
+      "msg_id": "0x040E",
+      "macro": "GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch08_events.c#EventScr_GradoCh08_Opening",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH09-OPEN-ARTUR",
+      "kind": "scene",
+      "chapter": "CH-09",
+      "msg_id": "0x040F",
+      "macro": "GRADO_MSG_SCN_CH09_OPEN_ARTUR",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ARTUR",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch09_events.c#EventScr_GradoCh09_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-SCN-CH09-TALK-ARTUR",
+      "kind": "ui_notice",
+      "chapter": "CH-09",
+      "msg_id": "0x0410",
+      "macro": "GRADO_MSG_UI_NOTICE_SCN_CH09_TALK_ARTUR",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch09_events.c#EventScr_GradoCh09_TalkArtur",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH12-JOIN-MAGES",
+      "kind": "scene",
+      "chapter": "CH-12",
+      "msg_id": "0x0411",
+      "macro": "GRADO_MSG_SCN_CH12_JOIN_MAGES",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-SALEH",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch12_events.c#EventScr_GradoCh12_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH12-JOIN-MAGES",
+      "kind": "ui_notice",
+      "chapter": "CH-12",
+      "msg_id": "0x0412",
+      "macro": "GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch12_events.c#EventScr_GradoCh12_Opening",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH13-JOIN-TANA",
+      "kind": "scene",
+      "chapter": "CH-13",
+      "msg_id": "0x0413",
+      "macro": "GRADO_MSG_SCN_CH13_JOIN_TANA",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TANA",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch13_events.c#EventScr_GradoCh13_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH13-JOIN-TANA",
+      "kind": "ui_notice",
+      "chapter": "CH-13",
+      "msg_id": "0x0414",
+      "macro": "GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch13_events.c#EventScr_GradoCh13_Opening",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH15-JOIN-RAUSTEN",
+      "kind": "scene",
+      "chapter": "CH-15",
+      "msg_id": "0x0415",
+      "macro": "GRADO_MSG_SCN_CH15_JOIN_RAUSTEN",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-LARACHEL",
+        "CHAR-DOZLA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch15_events.c#EventScr_GradoCh15_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH15-JOIN-RAUSTEN",
+      "kind": "ui_notice",
+      "chapter": "CH-15",
+      "msg_id": "0x0416",
+      "macro": "GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch15_events.c#EventScr_GradoCh15_Opening",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
     }
   ]
 }
