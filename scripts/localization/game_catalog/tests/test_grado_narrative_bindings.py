@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1035)
-        self.assertEqual(info["segment_count"], 1034)
+        self.assertEqual(info["target_count"], 1047)
+        self.assertEqual(info["segment_count"], 1046)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1035
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1047
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1035
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1047
             )
-            self.assertEqual(len(ret_entries), 1035)
+            self.assertEqual(len(ret_entries), 1047)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x040B", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x0417", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1035)
+            self.assertEqual(len(parsed_msgs), 1047)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -1051,6 +1051,353 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, expect_msg, msg=seg_id):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+    def test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes(self):
+        """TC-GRADO-RETURNING-JOIN-001 (#691): all 13 returning FE8 allies have trilingual
+        pre-prep opening join/spotlight conversations, explicit UI-NOTICE join notices,
+        and parsed preprocessed EventScr bytecode (LOAD1/ENUN, MUSS/MURE, BEQ-guarded
+        CAMERA_CAHR/CUMO_CHAR/STAL/CURE, and TEXTSHOW) strictly before EventScr_CommonPrep."""
+        from scripts.localization.game_catalog.tests.test_grado_presentation_bgm import (
+            _eval_event_word,
+            _generate_msg_header,
+            _load_c_enum_constants,
+            _parse_msg_header_ids,
+        )
+
+        GradoNarrativeError = self.adapter.GradoNarrativeError
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        cats = info["catalogs"]
+        segs = {s["segment_id"]: s for s in info["bindings"]["segments"]}
+        short_ui = {r["segment_id"]: r for r in info["bindings"]["short_ui_resources"]}
+        speakers = info["bindings"]["speakers"]
+
+        chapter_specs = (
+            (
+                "ch06_events.c",
+                "EventScr_GradoCh06_Opening",
+                True,
+                ("SCN-CH06-OPEN-01.TALK", "SCN-CH06-JOIN-ENVOYS"),
+                ("CHAR-FRANZ", "CHAR-VANESSA", "CHAR-NEIMI", "CHAR-COLM"),
+                "UI-NOTICE-CH06-JOIN-ENVOYS",
+                "sGradoCh06EnvoysJoin",
+                "GRADO_CHAR_FRANZ",
+            ),
+            (
+                "ch08_events.c",
+                "EventScr_GradoCh08_Opening",
+                True,
+                ("SCN-CH08-JOIN-MERCS",),
+                ("CHAR-GERIK", "CHAR-MARISA", "CHAR-TETHYS"),
+                "UI-NOTICE-CH08-JOIN-MERCS",
+                "sGradoCh08MercJoin",
+                "GRADO_CHAR_GERIK",
+            ),
+            (
+                "ch09_events.c",
+                "EventScr_GradoCh09_Opening",
+                False,
+                ("SCN-CH09-OPEN-ARTUR",),
+                ("CHAR-ARTUR",),
+                "UI-NOTICE-SCN-CH09-TALK-ARTUR",
+                None,
+                "GRADO_CHAR_ARTUR",
+            ),
+            (
+                "ch12_events.c",
+                "EventScr_GradoCh12_Opening",
+                True,
+                ("SCN-CH12-JOIN-MAGES",),
+                ("CHAR-SALEH", "CHAR-EWAN"),
+                "UI-NOTICE-CH12-JOIN-MAGES",
+                "sGradoCh12SalehEwanJoin",
+                "GRADO_CHAR_SALEH",
+            ),
+            (
+                "ch13_events.c",
+                "EventScr_GradoCh13_Opening",
+                True,
+                ("SCN-CH13-JOIN-TANA",),
+                ("CHAR-TANA",),
+                "UI-NOTICE-CH13-JOIN-TANA",
+                "sGradoCh13TanaJoin",
+                "GRADO_CHAR_TANA",
+            ),
+            (
+                "ch15_events.c",
+                "EventScr_GradoCh15_Opening",
+                True,
+                ("SCN-CH15-JOIN-RAUSTEN",),
+                ("CHAR-LARACHEL", "CHAR-DOZLA"),
+                "UI-NOTICE-CH15-JOIN-RAUSTEN",
+                "sGradoCh15RaustenJoin",
+                "GRADO_CHAR_LARACHEL",
+            ),
+        )
+
+        env = _load_c_enum_constants(
+            ROOT / "include/event.h",
+            ROOT / "include/eventscript.h",
+            ROOT / "include/constants/characters.h",
+            ROOT / "include/constants/songs.h",
+            ROOT / "examples/restoration-of-grado/include/grado_roster.h",
+        )
+        cc = shutil.which("gcc") or shutil.which("cc")
+        self.assertIsNotNone(cc, "host C preprocessor required for EventScr bytecode audit")
+        assert cc is not None
+
+        def _parse_preprocessed_event_ops(
+            pp_text: str, sym: str
+        ) -> list[tuple[int, int, int, int | None, str | None]]:
+            m = re.search(rf"\b{sym}\s*\[\s*\]\s*=\s*\{{(.*?)\}};", pp_text, re.S)
+            self.assertIsNotNone(m, f"missing preprocessed EventScr array {sym}")
+            assert m is not None
+            raw_items = [tok.strip() for tok in m.group(1).split(",") if tok.strip()]
+            words = [_eval_event_word(tok, env) for tok in raw_items]
+            ops: list[tuple[int, int, int, int | None, str | None]] = []
+            pc = 0
+            while pc < len(words):
+                w = words[pc]
+                if w is None:
+                    pc += 1
+                    continue
+                cmd = (w >> 8) & 0xFF
+                len_half = (w >> 4) & 0xF
+                sub = w & 0xF
+                arg0 = (w >> 16) & 0xFFFF
+                stride = (len_half // 2) if len_half >= 2 else 1
+                arg1_int = words[pc + 1] if (stride >= 2 and pc + 1 < len(words)) else None
+                arg1_raw = raw_items[pc + 1] if (stride >= 2 and pc + 1 < len(raw_items)) else None
+                ops.append((cmd, sub, arg0, arg1_int, arg1_raw))
+                if cmd == env["EV_CMD_END"]:
+                    break
+                pc += stride
+            return ops
+
+        def _has_beq_guarded_focus(
+            ops: list[tuple[int, int, int, int | None, str | None]], focus_pid: int
+        ) -> bool:
+            ev_check = env["EV_CMD_CHECKSTATE"]
+            sub_alive = env["EVSUBCMD_CHECK_ALIVE"]
+            ev_branch = env["EV_CMD_BRANCH"]
+            sub_beq = env["EVSUBCMD_BEQ"]
+            ev_cam = env["EV_CMD_CAMERACONTROL"]
+            sub_cam_char = env["EVSUBCMD_CAMERA_CHAR"]
+            ev_cur = env["EV_CMD_DISPLAYCURSOR"]
+            sub_cur_unit = env["EVSUBCMD_CURSOR_UNIT"]
+            sub_cure = env["EVSUBCMD_CURE"]
+            ev_stal = env["EV_CMD_STALL"]
+            ev_label = env["EV_CMD_LABEL"]
+            expected_branch_slots = env["EVT_SLOT_C"] | (env["EVT_SLOT_0"] << 16)
+            for i in range(len(ops) - 6):
+                c0, s0, a0, _, _ = ops[i]
+                c1, s1, lbl, slots1, _ = ops[i + 1]
+                c2, s2, a2, _, _ = ops[i + 2]
+                c3, s3, a3, _, _ = ops[i + 3]
+                c4, _, a4, _, _ = ops[i + 4]
+                c5, s5, _, _, _ = ops[i + 5]
+                c6, _, a6, _, _ = ops[i + 6]
+                if (
+                    c0 == ev_check and s0 == sub_alive and a0 == focus_pid
+                    and c1 == ev_branch and s1 == sub_beq and slots1 == expected_branch_slots
+                    and c2 == ev_cam and s2 == sub_cam_char and a2 == focus_pid
+                    and c3 == ev_cur and s3 == sub_cur_unit and a3 == focus_pid
+                    and c4 == ev_stal and a4 == 45
+                    and c5 == ev_cur and s5 == sub_cure
+                    and c6 == ev_label and a6 == lbl
+                ):
+                    return True
+            return False
+
+        def _preprocess_c(c_path: Path, inc_root: Path) -> str:
+            cp = subprocess.run(
+                [
+                    cc,
+                    "-E",
+                    "-P",
+                    "-DMODERN=1",
+                    "-I", str(inc_root / "include"),
+                    "-I", str(ROOT / "include"),
+                    "-I", str(ROOT),
+                    str(c_path),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp.returncode, 0, f"gcc -E failed on {c_path}: {cp.stderr}")
+            return cp.stdout
+
+        seen_returning_allies: set[str] = set()
+        with tempfile.TemporaryDirectory(prefix="grado-returning-join-pp-") as td_s:
+            td = Path(td_s)
+            msg_h = _generate_msg_header(td)
+            macro_to_release_id = {mac: mid for mid, mac in _parse_msg_header_ids(msg_h).items()}
+
+            for c_file, open_sym, auto_join, talk_sids, expected_allies, notice_sid, load_arr, focus_char in chapter_specs:
+                # 1. Verify notice segment is bound & registered in short_ui_resources.
+                self.assertIn(notice_sid, segs)
+                self.assertEqual(segs[notice_sid]["kind"], "ui_notice")
+                self.assertEqual(segs[notice_sid]["renderer"], "box_dialogue_192")
+                self.assertIn(notice_sid, short_ui)
+                self.assertEqual(short_ui[notice_sid]["surface"], "event_popup_notice")
+                self.assertFalse(short_ui[notice_sid]["graphic_carrier"])
+
+                # 2. Verify every returning ally in this chapter is bound as a speaker AND has [LoadFace][FID_*]
+                #    in en/ja/zh-Hans pre-prep dialogue segments.
+                for ally in expected_allies:
+                    seen_returning_allies.add(ally)
+                    fid_tok = speakers[ally]["fid_token"]
+                    self.assertTrue(
+                        any(ally in segs[sid]["speakers"] for sid in talk_sids),
+                        f"{c_file}: {ally} missing from speakers of {talk_sids}",
+                    )
+                    for loc in ("en", "ja", "zh-Hans"):
+                        self.assertTrue(
+                            any(f"[LoadFace][{fid_tok}]" in cats[loc][sid] for sid in talk_sids),
+                            f"{loc}:{c_file}: [LoadFace][{fid_tok}] missing from {talk_sids}",
+                        )
+
+                # 3. Decode REAL preprocessed 32-bit FE8 EventScr bytecode strictly before CALL(EventScr_CommonPrep).
+                c_path = ROOT / "examples/restoration-of-grado/src" / c_file
+                pp_out = _preprocess_c(c_path, td)
+                open_ops = _parse_preprocessed_event_ops(pp_out, open_sym)
+                prep_pos = next(
+                    (
+                        idx
+                        for idx, (cmd, _sub, _a0, _a1i, a1r) in enumerate(open_ops)
+                        if cmd == env["EV_CMD_CALL"] and a1r is not None and re.search(r"\bEventScr_CommonPrep\b", a1r)
+                    ),
+                    -1,
+                )
+                self.assertGreater(prep_pos, 0, f"{open_sym} missing EV_CMD_CALL(EventScr_CommonPrep)")
+                pre_prep_ops = open_ops[:prep_pos]
+
+                focus_pid = env[focus_char]
+                self.assertTrue(
+                    _has_beq_guarded_focus(pre_prep_ops, focus_pid),
+                    f"{open_sym}: missing BEQ-guarded CHECK_ALIVE/CAMERA_CAHR/CUMO_CHAR/STAL(45)/CURE for {focus_char}",
+                )
+
+                shown_msg_ids = {
+                    a0
+                    for cmd, sub, a0, _a1i, _a1r in pre_prep_ops
+                    if cmd == env["EV_CMD_DISPLAYTEXT"] and sub == env["EVSUBCMD_TEXTSHOW"]
+                }
+                for sid in talk_sids:
+                    expected_mid = macro_to_release_id[segs[sid]["macro"]]
+                    self.assertIn(expected_mid, shown_msg_ids, f"{open_sym} missing TEXTSHOW({sid})")
+
+                notice_mid = macro_to_release_id[segs[notice_sid]["macro"]]
+                if auto_join:
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"]
+                            and sub == env["EVSUBCMD_MUSS"]
+                            and a0 == env["SONG_COMRADES"]
+                            for cmd, sub, a0, _a1i, _a1r in pre_prep_ops
+                        ),
+                        f"{open_sym}: missing MUSS(SONG_COMRADES) before EventScr_CommonPrep",
+                    )
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"] and sub == env["EVSUBCMD_MURE"]
+                            for cmd, sub, _a0, _a1i, _a1r in pre_prep_ops
+                        ),
+                        f"{open_sym}: missing MURE before EventScr_CommonPrep",
+                    )
+                    assert load_arr is not None
+                    self.assertTrue(
+                        any(
+                            pre_prep_ops[i][0] == env["EV_CMD_LOADUNIT"]
+                            and pre_prep_ops[i][1] == env["EVSUBCMD_LOAD1"]
+                            and pre_prep_ops[i][2] == 0
+                            and pre_prep_ops[i][4] is not None
+                            and re.search(rf"\b{load_arr}\b", pre_prep_ops[i][4])
+                            and i + 1 < len(pre_prep_ops)
+                            and pre_prep_ops[i + 1][0] == env["EV_CMD_ENUN"]
+                            for i in range(len(pre_prep_ops))
+                        ),
+                        f"{open_sym}: missing LOAD1(0x0, {load_arr}) + ENUN before EventScr_CommonPrep",
+                    )
+                    self.assertIn(notice_mid, shown_msg_ids, f"{open_sym} missing notice TEXTSHOW({notice_sid})")
+                else:
+                    talk_ops = _parse_preprocessed_event_ops(pp_out, "EventScr_GradoCh09_TalkArtur")
+                    talk_msgs = {
+                        a0
+                        for cmd, sub, a0, _a1i, _a1r in talk_ops
+                        if cmd == env["EV_CMD_DISPLAYTEXT"] and sub == env["EVSUBCMD_TEXTSHOW"]
+                    }
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"]
+                            and sub == env["EVSUBCMD_MUSS"]
+                            and a0 == env["SONG_COMRADES"]
+                            for cmd, sub, a0, _a1i, _a1r in talk_ops
+                        )
+                    )
+                    self.assertTrue(
+                        any(
+                            cmd == env["EV_CMD_BGMOVERWRITE"] and sub == env["EVSUBCMD_MURE"]
+                            for cmd, sub, _a0, _a1i, _a1r in talk_ops
+                        )
+                    )
+                    self.assertIn(notice_mid, talk_msgs)
+
+            # Bytecode-audit controls:
+            # (a) Semantics-preserving whitespace formatting `CALL ( EventScr_CommonPrep )` still passes.
+            ch06_src = (ROOT / "examples/restoration-of-grado/src/ch06_events.c").read_text(encoding="utf-8")
+            reformatted = td / "ch06_reformatted.c"
+            reformatted.write_text(
+                ch06_src
+                .replace('#include "../include/', '#include "examples/restoration-of-grado/include/')
+                .replace("CALL(EventScr_CommonPrep)", "CALL ( EventScr_CommonPrep )"),
+                encoding="utf-8",
+            )
+            rf_ops = _parse_preprocessed_event_ops(_preprocess_c(reformatted, td), "EventScr_GradoCh06_Opening")
+            rf_prep = next(
+                (
+                    idx
+                    for idx, (cmd, _sub, _a0, _a1i, a1r) in enumerate(rf_ops)
+                    if cmd == env["EV_CMD_CALL"] and a1r is not None and re.search(r"\bEventScr_CommonPrep\b", a1r)
+                ),
+                -1,
+            )
+            self.assertGreater(rf_prep, 0)
+            self.assertTrue(_has_beq_guarded_focus(rf_ops[:rf_prep], env["GRADO_CHAR_FRANZ"]))
+
+            # (b) Negative control: dropping the BEQ guard between CHECK_ALIVE and CAMERA_CAHR MUST fail!
+            unguarded = td / "ch06_unguarded.c"
+            unguarded.write_text(
+                ch06_src
+                .replace('#include "../include/', '#include "examples/restoration-of-grado/include/')
+                .replace("BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)", ""),
+                encoding="utf-8",
+            )
+            ug_ops = _parse_preprocessed_event_ops(_preprocess_c(unguarded, td), "EventScr_GradoCh06_Opening")
+            self.assertFalse(_has_beq_guarded_focus(ug_ops, env["GRADO_CHAR_FRANZ"]))
+
+        self.assertEqual(
+            seen_returning_allies,
+            {
+                "CHAR-FRANZ", "CHAR-VANESSA", "CHAR-NEIMI", "CHAR-COLM",
+                "CHAR-GERIK", "CHAR-MARISA", "CHAR-TETHYS",
+                "CHAR-ARTUR", "CHAR-SALEH", "CHAR-EWAN",
+                "CHAR-TANA", "CHAR-LARACHEL", "CHAR-DOZLA",
+            },
+        )
+
+        # Negative control: omitting a joining speaker's portrait binding fails adapter validation closed.
+        with tempfile.TemporaryDirectory(prefix="grado-returning-join-neg-") as tmp:
+            d = _copy_text_dir(Path(tmp) / "missing_speaker")
+            bdoc = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in bdoc["segments"]:
+                if seg["segment_id"] == "SCN-CH08-JOIN-MERCS":
+                    seg["speakers"] = ["CHAR-AMELIA", "CHAR-GERIK", "CHAR-TETHYS"]
+                    break
+            (d / "bindings.json").write_text(json.dumps(bdoc, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "not bound by segment speakers"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -1095,10 +1442,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1035)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 368)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 368)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 470)
+            self.assertEqual(en_report["target_count"], 1047)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 374)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 374)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 476)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 49)
             goal_target_ids = {
                 seg["msg_id"].upper().replace("0X", "0x")
@@ -1161,10 +1508,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1035)
+            self.assertEqual(build.target_count, 1047)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1035)
+                self.assertEqual(len(bundle.entries), 1047)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1180,7 +1527,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1035)
+            self.assertEqual(rep_json["target_count"], 1047)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently

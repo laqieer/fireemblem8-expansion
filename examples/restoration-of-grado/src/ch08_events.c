@@ -196,20 +196,10 @@ static const u16 sGradoCh08VendorItems[] = {
     ITEM_AXE_HANDAXE, ITEM_VULNERARY, ITEM_CHESTKEY, 0
 };
 
-void GradoCh08_InitOpeningState(void)
+static void GradoCh08_InitOpeningBase(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh08FallbackPlayer);
-
-    if (GetUnitFromCharId(GRADO_CHAR_GERIK) == NULL)
-    {
-        struct Unit * marisa;
-        Grado_LoadUnitsSafe(sGradoCh08MercJoin);
-        marisa = GetUnitFromCharId(GRADO_CHAR_MARISA);
-        if (UNIT_IS_VALID(marisa) && !(marisa->state & US_DEAD)
-            && marisa->ranks[ITYPE_SWORD] < WPN_EXP_C)
-            marisa->ranks[ITYPE_SWORD] = WPN_EXP_C;
-    }
 
     if (GetUnitFromCharId(GRADO_CHAR_HALRIC) == NULL)
         Grado_LoadUnitsSafe(sGradoCh08NpcUnits);
@@ -221,6 +211,25 @@ void GradoCh08_InitOpeningState(void)
     gPlaySt.xCursor = 4;
     gPlaySt.yCursor = 11;
     SetCursorMapPosition(4, 11);
+}
+
+static void GradoCh08_FinalizeMercJoin(void)
+{
+    struct Unit * marisa;
+
+    if (GetUnitFromCharId(GRADO_CHAR_GERIK) == NULL)
+        Grado_LoadUnitsSafe(sGradoCh08MercJoin);
+
+    marisa = GetUnitFromCharId(GRADO_CHAR_MARISA);
+    if (UNIT_IS_VALID(marisa) && !(marisa->state & US_DEAD)
+        && marisa->ranks[ITYPE_SWORD] < WPN_EXP_C)
+        marisa->ranks[ITYPE_SWORD] = WPN_EXP_C;
+}
+
+void GradoCh08_InitOpeningState(void)
+{
+    GradoCh08_InitOpeningBase();
+    GradoCh08_FinalizeMercJoin();
 }
 
 int GradoCh08_IsHalricAlive(void)
@@ -644,7 +653,7 @@ static void GradoCh08_CheckDesertTreasure5(void) { GradoCh08_TryFindDesertTreasu
 
 static CONST_DATA EventScr EventScr_GradoCh08_Opening[] = {
     MUSC(SONG_TENSION)
-    ASMC(GradoCh08_InitOpeningState)
+    ASMC(GradoCh08_InitOpeningBase)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -653,6 +662,28 @@ static CONST_DATA EventScr EventScr_GradoCh08_Opening[] = {
     REMA
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_01_TALK)
+    TEXTEND
+    REMA
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    LOAD1(0x0, sGradoCh08MercJoin)
+    ENUN
+    ASMC(GradoCh08_FinalizeMercJoin)
+    CHECK_ALIVE(GRADO_CHAR_GERIK)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_GERIK)
+    CUMO_CHAR(GRADO_CHAR_GERIK)
+    STAL(45)
+    CURE
+LABEL(0x30)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH08_JOIN_MERCS)
+    TEXTEND
+    REMA
+    MURE(0x2)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS)
     TEXTEND
     REMA
     CALL(EventScr_CommonPrep)

@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1034,
+  "segment_count": 1046,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -1038,6 +1038,18 @@
     "SCN-M5-DEATH-LARACHEL": "[OpenMidRight][LoadFace][FID_LArachel]Unthinkable! That I should[NL]falter here... Carry on![A][X]",
     "SCN-M5-DEATH-DOZLA": "[OpenMidRight][LoadFace][FID_Dozla]Gwah... Forgive me,[NL]Lady L'Arachel... Keep safe...[A][X]",
     "SCN-CH03-DEATH-KAHN": "[OpenMidLeft][LoadFace][FID_GradoKahn]Gah... So we fall without[NL]ever finding our way...[A][X]",
-    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]Urgh... My squadron...[NL]I couldn't bring them back...[A][X]"
+    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]Urgh... My squadron...[NL]I couldn't bring them back...[A][X]",
+    "SCN-CH06-JOIN-ENVOYS": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Vanessa]Amelia, I'm Vanessa of Frelia.[NL]I'll scout from the skies for you.[A][ClearFace][OpenRight][LoadFace][FID_Neimi]I'm Neimi! I'll back everyone up[NL]with my bow, so count on me![A][OpenFarRight][LoadFace][FID_Colm]Name's Colm. Watch for traps and[NL]locked doors--I'll handle those.[A][OpenMidLeft]Franz, Vanessa, Neimi, and Colm![NL]Thank you all for joining us![A][X]",
+    "UI-NOTICE-CH06-JOIN-ENVOYS": "Franz, Vanessa, Neimi, and Colm[NL]joined the party.[A][X]",
+    "SCN-CH08-JOIN-MERCS": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]You're Amelia? I'm Gerik, leader[NL]of Gerik's Mercenaries.[A][NL2]We took the escort contract.[NL]My crew is yours for this march.[A][ClearFace][OpenRight][LoadFace][FID_Tethys]I'm Tethys. One dance from me[NL]will keep your footing light.[A][OpenFarRight][LoadFace][FID_Marisa]Marisa. Point me at the enemy,[NL]and I'll cut them down.[A][OpenMidLeft]Gerik, Tethys, and Marisa...[NL]Welcome to the company![A][X]",
+    "UI-NOTICE-CH08-JOIN-MERCS": "Gerik, Marisa, and Tethys[NL]joined the party.[A][X]",
+    "SCN-CH09-OPEN-ARTUR": "[OpenMidRight][LoadFace][FID_Artur]Amelia! I'm Artur, a monk from[NL]Renais. Monsters near the camp![A][NL2]I'll guard the east tents with[NL]Elna. Speak to me to join up![A][OpenMidLeft][LoadFace][FID_Amelia]Artur! Hold on until we arrive.[NL]Let's talk to him and Elna![A][X]",
+    "UI-NOTICE-SCN-CH09-TALK-ARTUR": "Artur joined the party.[A][X]",
+    "SCN-CH12-JOIN-MAGES": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_Saleh]I am Saleh of Caer Pelyn. Until[NL]this rift closes, I stand with you.[A][OpenFarRight][LoadFace][FID_Ewan]And I'm Ewan, Teacher's pupil![NL]I trained hard--let me help too![A][OpenMidLeft]Saleh and Ewan! Having both of[NL]you here gives us real hope![A][X]",
+    "UI-NOTICE-CH12-JOIN-MAGES": "Saleh and Ewan joined the party.[A][X]",
+    "SCN-CH13-JOIN-TANA": "[OpenMidRight][LoadFace][FID_Tana]Amelia! I spotted the refugees[NL]and flew straight to help.[A][NL2]Frelia will not stand by idly.[NL]Let me fly under your command![A][OpenMidLeft][LoadFace][FID_Amelia]Princess Tana! Thank you so much![NL]Let's save everyone together![A][X]",
+    "UI-NOTICE-CH13-JOIN-TANA": "Tana joined the party.[A][X]",
+    "SCN-CH15-JOIN-RAUSTEN": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]Amelia! As princess of Rausten,[NL]I lend my radiant might to you![A][OpenFarRight][LoadFace][FID_Dozla]Gwahaha! Dozla's axe is at your[NL]service too! Count on us![A][OpenMidLeft]Princess L'Arachel and Dozla![NL]Thank you for joining our ranks![A][X]",
+    "UI-NOTICE-CH15-JOIN-RAUSTEN": "L'Arachel and Dozla[NL]joined the party.[A][X]"
   }
 }

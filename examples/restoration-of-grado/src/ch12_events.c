@@ -60,19 +60,37 @@ static const struct UnitDefinition sGradoCh12SummonWave[] = {
     { 0 },
 };
 
-void GradoCh12_InitOpeningState(void)
+static void GradoCh12_InitOpeningBase(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh12FallbackPlayer);
-    if (GetUnitFromCharId(GRADO_CHAR_SALEH) == NULL)
-        Grado_LoadUnitsSafe(sGradoCh12SalehEwanJoin);
-    if (GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL)
-        GradoState_WriteSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, 1);
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_NEWLYON) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh12Enemies, GRADO_CHAPTER_CH12);
     gPlaySt.xCursor = 8;
     gPlaySt.yCursor = 10;
     SetCursorMapPosition(8, 10);
+}
+
+static void GradoCh12_FinalizeSalehEwanJoin(void)
+{
+    if (GetUnitFromCharId(GRADO_CHAR_SALEH) == NULL)
+        Grado_LoadUnitsSafe(sGradoCh12SalehEwanJoin);
+    if (GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL)
+        GradoState_WriteSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, 1);
+}
+
+static void GradoCh12_CheckKnollRetired(void)
+{
+    u16 ret = 0;
+
+    GradoState_ReadSymbol(GRADO_STATE_RETREAT_KNOLL, GRADO_CHAPTER_CH12, &ret);
+    gEventSlots[EVT_SLOT_C] = ret;
+}
+
+void GradoCh12_InitOpeningState(void)
+{
+    GradoCh12_InitOpeningBase();
+    GradoCh12_FinalizeSalehEwanJoin();
 }
 
 /* BOSS-NEWLYON finite phantom-summon carrier; respects STATE-TRUTH == FULL_PUBLIC (reduces summons). */
@@ -204,10 +222,28 @@ static void GradoCh12_SummonT6(void) { GradoCh12_SummonPhantomWave(6); }
 
 static CONST_DATA EventScr EventScr_GradoCh12_Opening[] = {
     MUSC(SONG_LYON_ORGAN_ARRANGEMENT)
-    ASMC(GradoCh12_InitOpeningState)
+    ASMC(GradoCh12_InitOpeningBase)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH12_OPEN_01_NARRATION) TEXTEND REMA
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    LOAD1(0x0, sGradoCh12SalehEwanJoin)
+    ENUN
+    ASMC(GradoCh12_FinalizeSalehEwanJoin)
+    CHECK_ALIVE(GRADO_CHAR_SALEH)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_SALEH)
+    CUMO_CHAR(GRADO_CHAR_SALEH)
+    STAL(45)
+    CURE
+LABEL(0x30)
+    ASMC(GradoCh12_CheckKnollRetired)
+    BNE(0x31, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH12_OPEN_01_TALK) TEXTEND REMA
+LABEL(0x31)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH12_JOIN_MAGES) TEXTEND REMA
+    MURE(0x2)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES) TEXTEND REMA
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh12_InitOpeningState)
     FADU(16)

@@ -1037,6 +1037,18 @@
     "SCN-M5-DEATH-LARACHEL": "[OpenMidRight][LoadFace][FID_LArachel]本小姐竟会折在这里……[NL]后面的路，交给你们了！[A][X]",
     "SCN-M5-DEATH-DOZLA": "[OpenMidRight][LoadFace][FID_Dozla]呃啊……大小姐……[NL]请您务必保重……[A][X]",
     "SCN-CH03-DEATH-KAHN": "[OpenMidLeft][LoadFace][FID_GradoKahn]呃……终究没能看清[NL]去路，便倒在这里吗……[A][X]",
-    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]唔……动摇的弟兄们……[NL]我没能带他们回去……[A][X]"
+    "SCN-CH07-DEATH-ORAN": "[OpenMidLeft][LoadFace][FID_GradoOran]唔……动摇的弟兄们……[NL]我没能带他们回去……[A][X]",
+    "SCN-CH06-JOIN-ENVOYS": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Vanessa]阿米莉娅，我是瓦内萨。[NL]空中侦察与掩护就交给我吧。[A][ClearFace][OpenRight][LoadFace][FID_Neimi]我是梅米！我会用弓箭[NL]好好掩护大家的！[A][OpenFarRight][LoadFace][FID_Colm]我叫科曼。埋伏和锁着的门，[NL]都交给我就行。[A][OpenMidLeft]弗朗茨、瓦内萨、梅米与科曼！[NL]欢迎大家加入我们！[A][X]",
+    "UI-NOTICE-CH06-JOIN-ENVOYS": "弗朗茨、瓦内萨、梅米与科曼[NL]加入了队伍。[A][X]",
+    "SCN-CH08-JOIN-MERCS": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]你就是阿米莉娅？我是佣兵团[NL]团长杰斯特。[A][NL2]我们接下了护送车队的活，[NL]这趟行程连队伍都归你调遣。[A][ClearFace][OpenRight][LoadFace][FID_Tethys]我是舞者特缇斯。[NL]就用舞步为大家鼓劲吧。[A][OpenFarRight][LoadFace][FID_Marisa]玛莉卡。指明敌人，[NL]我的剑自会开路。[A][OpenMidLeft]杰斯特、特缇斯还有玛莉卡！[NL]欢迎你们加入队伍！[A][X]",
+    "UI-NOTICE-CH08-JOIN-MERCS": "杰斯特、玛莉卡与特缇斯[NL]加入了队伍。[A][X]",
+    "SCN-CH09-OPEN-ARTUR": "[OpenMidRight][LoadFace][FID_Artur]阿米莉娅！我是修道士阿斯雷。[NL]骚乱把魔物都引来了！[A][NL2]我和艾尔娜守在东侧帐篷。[NL]跟我搭话，我便并肩作战！[A][OpenMidLeft][LoadFace][FID_Amelia]阿斯雷！坚持住，我们马上到。[NL]快去和阿斯雷、艾尔娜会合！[A][X]",
+    "UI-NOTICE-SCN-CH09-TALK-ARTUR": "阿斯雷加入了队伍。[A][X]",
+    "SCN-CH12-JOIN-MAGES": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_Saleh]我是珀卡拉的塞勒夫。裂隙未封，[NL]我的魔道便与你们同行。[A][OpenFarRight][LoadFace][FID_Ewan]还有我，师父的弟子尤恩！[NL]我苦练了好久，也算我一份！[A][OpenMidLeft]塞勒夫先生和尤恩！[NL]有你们两位在，我们更有把握了！[A][X]",
+    "UI-NOTICE-CH12-JOIN-MAGES": "塞勒夫与尤恩加入了队伍。[A][X]",
+    "SCN-CH13-JOIN-TANA": "[OpenMidRight][LoadFace][FID_Tana]阿米莉娅！我在空中见到避难民[NL]受困，便立刻赶来了。[A][NL2]弗雷利亚不会袖手旁观。[NL]请让我听你调遣，一同出战！[A][OpenMidLeft][LoadFace][FID_Amelia]塔娜公主！真是太感谢您了！[NL]让我们一起把大家救出来吧！[A][X]",
+    "UI-NOTICE-CH13-JOIN-TANA": "塔娜加入了队伍。[A][X]",
+    "SCN-CH15-JOIN-RAUSTEN": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]阿米莉娅！作为罗斯顿公主，[NL]本小姐决定亲自助你们一臂之力！[A][OpenFarRight][LoadFace][FID_Dozla]嘎哈哈！某多兹拉的战斧也随时[NL]听候差遣！交给我们吧！[A][OpenMidLeft]拉切尔公主，还有多兹拉先生！[NL]非常感谢你们加入我们！[A][X]",
+    "UI-NOTICE-CH15-JOIN-RAUSTEN": "拉切尔与多兹拉加入了队伍。[A][X]"
   }
 }

@@ -8782,6 +8782,47 @@
       ]
     },
     {
+      "id": "TC-GRADO-RETURNING-JOIN-001",
+      "title": "Ensure all 13 returning FE8 allies have pre-prep chapter opening join scenes and conversations",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/691"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-returning-join-001-ensure-all-13-returning-fe8-allies-have-pre-prep-chapter-opening-join-scenes-and-conversations",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release & debug)",
+        "Negative controls: FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Verify all 13 returning FE8 playable allies across CH-06, CH-08, CH-09, CH-12, CH-13, and CH-15 have visible pre-prep opening join/spotlight scenes, full-cast trilingual conversations with Amelia, and explicit centered UI-NOTICE join boxes so players do not overlook newly joined characters in the Prep Screen roster.",
+      "prerequisites": "Clean repository checkout with Python 3 and a host C compiler (cc/gcc); optional live ROM verification uses a freshly built primary Restoration of Grado ROM and libmGBA.",
+      "actions": "Run adapter.py validate/check-release, test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes, test_grado_presentation_bgm, and verify_m10_slice.py check-native across CH-06, CH-08, CH-09, CH-12, CH-13, and CH-15 opening scripts plus EventScr_GradoCh09_TalkArtur.",
+      "expected_result": "CH-06 (Franz, Vanessa, Neimi, Colm), CH-08 (Gerik, Marisa, Tethys), CH-12 (Saleh, Ewan), CH-13 (Tana), and CH-15 (L'Arachel, Dozla) visibly spawn via LOAD1+ENUN with MUSS(SONG_COMRADES)/MURE(0x2), alive-guarded CAMERA_CAHR/CUMO_CHAR/STAL(45)/CURE, full-cast trilingual join conversations, and centered UI-NOTICE-* boxes strictly before CALL(EventScr_CommonPrep) while preserving weapon-rank floors, flags, START-skip loading, and Prep-reload idempotency; CH-09 preserves Artur's Green-NPC Turn-1 Talk recruitment while adding a pre-prep spotlight conversation and Talk recruitment music/notice; retired Knoll (CH-12) and Cormag (CH-13) branches omit retired lines while preserving the returning allies' join scenes.",
+      "negative_control": "Pre-fix openings loaded returning allies silently before FADU(16) without LOAD1, MUSS, focus, full-cast conversations, or UI-NOTICE boxes (CH-08 omitted Gerik/Marisa/Tethys completely; CH-06 omitted Vanessa/Neimi/Colm; CH-12 omitted Ewan; CH-09 omitted Artur from opening and omitted a Talk notice); removing a joining speaker binding fails adapter.py validate closed, and US_DEAD leader controls skip focus cleanly without EVC_ERROR or resurrection.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ (text/, src/ch{06,08,09,12,13,15}_events.c, src/grado_narrative_consumers.c); dependencies: none; conflicts: none; zero new CJK glyphs, no compile-time flag, and vanilla FE8_PROJECT=default is untouched.",
+      "save_compatibility": "Preserves Grado save schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero save-format, migration, SRAM, EWRAM, or archival-lane changes.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Automated CI deterministically covers trilingual bindings, widths, CJK glyphs, compiled EventScr bytecode, Prep reload idempotency, retired-veteran branches, and dead-unit focus controls; subjective cutscene pacing on a live ROM is optional.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
+        }
+      ]
+    },
+    {
       "id": "TC-GRADO-REINFORCE-WARN-001",
       "title": "Ensure all Restoration of Grado reinforcement warnings and summon announcements match exact spawn conditions",
       "feature_id": "grado-m10-playable-alpha",

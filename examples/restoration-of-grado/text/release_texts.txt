@@ -3103,3 +3103,39 @@ Hired mercenaries carrying out[NL]clandestine orders for an employer.[X]
 
 ## GRADO_MSG_SCN_CH07_DEATH_ORAN
 [OpenMidLeft][LoadFace][FID_GradoOran]Urgh... My squadron...[NL]I couldn't bring them back...[A][X]
+
+## GRADO_MSG_SCN_CH06_JOIN_ENVOYS
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Vanessa]Amelia, I'm Vanessa of Frelia.[NL]I'll scout from the skies for you.[A][ClearFace][OpenRight][LoadFace][FID_Neimi]I'm Neimi! I'll back everyone up[NL]with my bow, so count on me![A][OpenFarRight][LoadFace][FID_Colm]Name's Colm. Watch for traps and[NL]locked doors--I'll handle those.[A][OpenMidLeft]Franz, Vanessa, Neimi, and Colm![NL]Thank you all for joining us![A][X]
+
+## GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS
+Franz, Vanessa, Neimi, and Colm[NL]joined the party.[A][X]
+
+## GRADO_MSG_SCN_CH08_JOIN_MERCS
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]You're Amelia? I'm Gerik, leader[NL]of Gerik's Mercenaries.[A][NL2]We took the escort contract.[NL]My crew is yours for this march.[A][ClearFace][OpenRight][LoadFace][FID_Tethys]I'm Tethys. One dance from me[NL]will keep your footing light.[A][OpenFarRight][LoadFace][FID_Marisa]Marisa. Point me at the enemy,[NL]and I'll cut them down.[A][OpenMidLeft]Gerik, Tethys, and Marisa...[NL]Welcome to the company![A][X]
+
+## GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS
+Gerik, Marisa, and Tethys[NL]joined the party.[A][X]
+
+## GRADO_MSG_SCN_CH09_OPEN_ARTUR
+[OpenMidRight][LoadFace][FID_Artur]Amelia! I'm Artur, a monk from[NL]Renais. Monsters near the camp![A][NL2]I'll guard the east tents with[NL]Elna. Speak to me to join up![A][OpenMidLeft][LoadFace][FID_Amelia]Artur! Hold on until we arrive.[NL]Let's talk to him and Elna![A][X]
+
+## GRADO_MSG_UI_NOTICE_SCN_CH09_TALK_ARTUR
+Artur joined the party.[A][X]
+
+## GRADO_MSG_SCN_CH12_JOIN_MAGES
+[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_Saleh]I am Saleh of Caer Pelyn. Until[NL]this rift closes, I stand with you.[A][OpenFarRight][LoadFace][FID_Ewan]And I'm Ewan, Teacher's pupil![NL]I trained hard--let me help too![A][OpenMidLeft]Saleh and Ewan! Having both of[NL]you here gives us real hope![A][X]
+
+## GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES
+Saleh and Ewan joined the party.[A][X]
+
+## GRADO_MSG_SCN_CH13_JOIN_TANA
+[OpenMidRight][LoadFace][FID_Tana]Amelia! I spotted the refugees[NL]and flew straight to help.[A][NL2]Frelia will not stand by idly.[NL]Let me fly under your command![A][OpenMidLeft][LoadFace][FID_Amelia]Princess Tana! Thank you so much![NL]Let's save everyone together![A][X]
+
+## GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA
+Tana joined the party.[A][X]
+
+## GRADO_MSG_SCN_CH15_JOIN_RAUSTEN
+[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]Amelia! As princess of Rausten,[NL]I lend my radiant might to you![A][OpenFarRight][LoadFace][FID_Dozla]Gwahaha! Dozla's axe is at your[NL]service too! Count on us![A][OpenMidLeft]Princess L'Arachel and Dozla![NL]Thank you for joining our ranks![A][X]
+
+## GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN
+L'Arachel and Dozla[NL]joined the party.[A][X]

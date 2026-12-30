@@ -1673,3 +1673,119 @@ portrait slots were reassigned to Grado originals and therefore remain excluded
 from `[LoadFace]` defeat dialogue (matching vanilla FE8 portraitless monster
 bosses).
 
+## TC-GRADO-RETURNING-JOIN-001: Ensure all 13 returning FE8 allies have pre-prep chapter opening join scenes and conversations
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#691](https://github.com/laqieer/fireemblem8-expansion/issues/691).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (plus `en-backup`, `ja-backup`, `zh-Hans-backup`;
+  release/debug; standard & EZ-FLASH OMEGA). Negative controls:
+  `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3 and a host C compiler (`cc`/`gcc`); optional live ROM check uses a
+  freshly built `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`
+  ROM and `libmGBA`.
+
+### Actions
+
+1. Validate Restoration of Grado narrative bindings, trilingual catalogs (`en`,
+   `ja`, `zh-Hans`), map talk-bubble (`<= 208px`) and box-dialogue (`<= 192px`)
+   bounds, CJK glyph coverage, and release provider sync:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   ```
+
+2. Run the returning-ally join-scene binding and chapter-script contract test
+   plus the 22-chapter presentation/BGM EventScr bytecode audit:
+
+   ```sh
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v
+   ```
+
+3. Run the compiled C M10 native campaign suite executing real production
+   `beginningSceneEvents` for CH-06, CH-08, CH-09, CH-12, CH-13, and CH-15 plus
+   `EventScr_GradoCh09_TalkArtur` (including Prep-reload idempotency, retired
+   Knoll/Cormag branches, and dead-unit focus negative controls):
+
+   ```sh
+   python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v
+   ```
+
+4. Optionally, boot CH-06, CH-08, CH-09, CH-12, CH-13, and CH-15 on the rebuilt
+   `primary` ROM and observe the opening event before the Prep Screen (and
+   re-test with `START`-skip to verify all joining allies still appear in Pick
+   Units).
+
+### Expected result
+
+Across all six join chapters, every one of the 13 returning FE8 playable allies
+is explicitly introduced and speaks in trilingual (`en`/`ja`/`zh-Hans`)
+pre-prep opening scenes before `CALL(EventScr_CommonPrep)`:
+
+- **CH-06 (`Franz`, `Vanessa`, `Neimi`, `Colm`)**, **CH-08 (`Gerik`, `Marisa`,
+  `Tethys`)**, **CH-12 (`Saleh`, `Ewan`)**, **CH-13 (`Tana`)**, and **CH-15
+  (`L'Arachel`, `Dozla`)** spawn via `LOAD1(0x0, ...)` + `ENUN` with
+  `MUSS(SONG_COMRADES)`/`MURE(0x2)`, alive-guarded
+  `CAMERA_CAHR`/`CUMO_CHAR`/`STAL(45)`/`CURE`, full-cast portrait conversations
+  with Amelia, and centered `UI-NOTICE-*` join boxes (`box_dialogue_192`)
+  strictly before `CALL(EventScr_CommonPrep)`, preserving weapon-rank floors
+  (Marisa Sword C, Tana Lance A, L'Arachel Staff/Light C), campaign flags
+  (`GRADO_FLAG_CH12_EWAN`, `GRADO_FLAG_CH13_TANA_RETURN`), exact
+  `gUnitArrayBlue` slot ordering, `START`-skip unit loading, and Prep-reload
+  idempotency.
+- **CH-09 (`Artur`)** preserves Artur's Green-NPC Turn-1 Talk recruitment
+  contract while adding an alive-guarded pre-prep opening spotlight and
+  conversation (`SCN-CH09-OPEN-ARTUR`) before `CALL(EventScr_CommonPrep)` plus
+  `MUSS(SONG_COMRADES)`/`MURE(0x2)` and `UI-NOTICE-SCN-CH09-TALK-ARTUR` in
+  `EventScr_GradoCh09_TalkArtur`.
+- Retired-veteran paths (`GRADO_STATE_RETREAT_KNOLL` in CH-12 and
+  `GRADO_STATE_RETREAT_CORMAG` in CH-13) omit the retired veteran's dialogue
+  while still executing the returning allies' join scene and notice.
+
+### Negative control
+
+Pre-fix CH-06, CH-08, CH-12, CH-13, and CH-15 opening scripts loaded returning
+allies inside `InitOpeningState` before `FADU(16)` with no `LOAD1`, no
+`MUSS(SONG_COMRADES)`, no camera/cursor spotlight, missing portraits/dialogue
+(CH-08 had zero mention of Gerik, Marisa, or Tethys; CH-06 omitted Vanessa,
+Neimi, and Colm; CH-12 omitted Ewan), and no `UI-NOTICE-*` join boxes; CH-09
+omitted Artur from `EventScr_GradoCh09_Opening` and omitted a Talk join notice.
+Removing a joining speaker binding fails `adapter.py validate` closed, and
+pre-marked `US_DEAD` leader units (`GRADO_CHAR_FRANZ`, `GRADO_CHAR_ARTUR`)
+skip `CAMERA_CAHR`/`CUMO_CHAR` cleanly without `EVC_ERROR` or resurrection.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`text/`,
+`src/ch{06,08,09,12,13,15}_events.c`, `src/grado_narrative_consumers.c`);
+dependencies: none; conflicts: none. Uses zero new CJK glyphs, introduces no
+compile-time flag, preserves Grado save schema v1 at
+`EXPANSION_SAVE_COMPAT_EPOCH=256`, preserves M3/M4/M5 live target-ROM scenario
+behavior, and leaves vanilla `FE8_PROJECT=default` untouched.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v`
+  — `scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py`.
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+  — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v`
+  — `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`.
+
+### Cleanup and limitations
+
+Temporary build and unittest scratch directories are removed automatically on
+test exit. Automated CI deterministically validates all 13 returning allies'
+trilingual bindings, widths, CJK glyphs, compiled EventScr bytecode, Prep
+reload idempotency, retired-veteran branches, and dead-unit focus guards;
+optional subjective pacing inspection on a live ROM remains separate from
+deterministic correctness.
+
+
