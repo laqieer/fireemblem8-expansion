@@ -907,6 +907,46 @@ static void TestEscortReviewEdgeCases(void)
     EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
     EXPECT(w0->xPos <= 7 && !(w0->xPos == 7 && w0->yPos == 6));
 
+    /* 2C. Sequential two-wagon vacating corridor regression: Wagon 0 at (9,6) acts FIRST while
+     *     un-acted Wagon 1 stands on (8,6) and mobile Fighter stands at (11,6). Because Wagon 1 will
+     *     vacate (8,6) later in the same Green Phase, Wagon 0's danger map MUST clear (8,6) too so
+     *     (7,6) is marked dangerous (gBmMapOther[6][7] >= 1), preventing Wagon 0 from stopping at (7,6)! */
+    {
+        struct Unit * w1;
+        InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+        GradoCh11_InitOpeningState();
+        GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
+        GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+        GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
+        GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
+        foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+        foe->pClassData = &sClasses[CLASS_FIGHTER];
+        foe->xPos = 11;
+        foe->yPos = 6;
+        w0 = &gUnitArrayGreen[0];
+        w1 = &gUnitArrayGreen[1];
+        w0->xPos = 9;
+        w0->yPos = 6;
+        w1->xPos = 8;
+        w1->yPos = 6;
+        w0->state &= ~(US_UNSELECTABLE | US_HAS_MOVED_AI);
+        w1->state &= ~(US_UNSELECTABLE | US_HAS_MOVED_AI);
+
+        StepGreenUnit(w0);
+        w0->state |= (US_UNSELECTABLE | US_HAS_MOVED_AI);
+        /* Wagon 1's occupancy at (8,6) was restored after danger flood AND (7,6) was marked dangerous! */
+        EXPECT(gBmMapUnit[6][8] == (u8)w1->index);
+        EXPECT(gBmMapOther[6][8] >= 1 && gBmMapOther[6][7] >= 1);
+        EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
+        EXPECT(!(w0->xPos == 7 && w0->yPos == 6));
+
+        /* Now Wagon 1 acts sequentially in the same Green Phase and also retreats to safety! */
+        StepGreenUnit(w1);
+        w1->state |= (US_UNSELECTABLE | US_HAS_MOVED_AI);
+        EXPECT(gBmMapOther[w1->yPos][w1->xPos] == 0);
+        EXPECT(!(w1->xPos == 8 && w1->yPos == 6) && !(w1->xPos == 7 && w1->yPos == 6));
+    }
+
     /* 3. Signed s8 Unit.index vs u8 occ: mobile red Archer (index=(s8)0x81 == -127, Steel Bow range 2)
      *    surrounded on all 4 orthogonal neighbors by allied red units so its ONLY valid tile is its own!
      *    Its range-2 tiles MUST still be marked dangerous and Wagon MUST avoid them. */

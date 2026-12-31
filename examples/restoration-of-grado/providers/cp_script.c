@@ -106,20 +106,51 @@ static void GradoAi_MarkAttackRangeTile(int cx, int cy, int minR, int maxR)
 /* Populate gBmMapOther with exact count of hostile units able to attack each tile next turn.
  * Unlike vanilla AiFillDangerMap, this checks every usable weapon (e.g. Krahl's Longbow in
  * addition to Steel Axe), keeps stationary AI_B_03/STAY enemies anchored to their tile, and
- * clears the escort's own tile during hostile movement floods so 1-tile corridors cannot hide
- * enemy reach behind the vacating escort. */
+ * clears the active escort plus every other un-acted green escort during hostile movement
+ * floods so 1-tile corridors cannot hide enemy reach behind vacating escorts. */
 static void GradoAi_FillExactHostileDangerMap(void)
 {
     int i, j, ix, iy;
-    int selfX = gActiveUnit->xPos;
-    int selfY = gActiveUnit->yPos;
-    int clearSelf = (selfX >= 0 && selfX < gBmMapSize.x && selfY >= 0 && selfY < gBmMapSize.y);
-    u8 savedSelf = clearSelf ? gBmMapUnit[selfY][selfX] : 0;
+    u8 savedX[24];
+    u8 savedY[24];
+    u8 savedOcc[24];
+    int savedCount = 0;
     u8 activeId = (u8)gActiveUnitId;
 
     BmMapFill(gBmMapOther, 0);
-    if (clearSelf)
-        gBmMapUnit[selfY][selfX] = 0;
+
+    /* Temporarily clear gActiveUnit and any other un-acted green escort unit that can still
+     * vacate its tile later in this same Green Phase. */
+    if (gActiveUnit->xPos >= 0 && gActiveUnit->xPos < gBmMapSize.x
+        && gActiveUnit->yPos >= 0 && gActiveUnit->yPos < gBmMapSize.y
+        && gBmMapUnit[gActiveUnit->yPos][gActiveUnit->xPos] != 0)
+    {
+        savedX[savedCount] = (u8)gActiveUnit->xPos;
+        savedY[savedCount] = (u8)gActiveUnit->yPos;
+        savedOcc[savedCount] = gBmMapUnit[gActiveUnit->yPos][gActiveUnit->xPos];
+        gBmMapUnit[gActiveUnit->yPos][gActiveUnit->xPos] = 0;
+        savedCount++;
+    }
+    for (i = FACTION_GREEN + 1; i < FACTION_RED && savedCount < 24; i++)
+    {
+        struct Unit * g = GetUnit(i);
+
+        if (!UNIT_IS_VALID(g) || g == gActiveUnit)
+            continue;
+        if (g->state & (US_HIDDEN | US_DEAD | US_NOT_DEPLOYED | US_BIT16 | US_UNSELECTABLE | US_HAS_MOVED_AI))
+            continue;
+        if (g->ai2 != GRADO_AI_B_ESCORT_DEST)
+            continue;
+        if (g->xPos < 0 || g->xPos >= gBmMapSize.x || g->yPos < 0 || g->yPos >= gBmMapSize.y)
+            continue;
+        if (gBmMapUnit[g->yPos][g->xPos] == 0)
+            continue;
+        savedX[savedCount] = (u8)g->xPos;
+        savedY[savedCount] = (u8)g->yPos;
+        savedOcc[savedCount] = gBmMapUnit[g->yPos][g->xPos];
+        gBmMapUnit[g->yPos][g->xPos] = 0;
+        savedCount++;
+    }
 
     for (i = 1; i < 0xC0; i++)
     {
@@ -203,8 +234,8 @@ static void GradoAi_FillExactHostileDangerMap(void)
         }
     }
 
-    if (clearSelf)
-        gBmMapUnit[selfY][selfX] = savedSelf;
+    for (i = savedCount - 1; i >= 0; i--)
+        gBmMapUnit[savedY[i]][savedX[i]] = savedOcc[i];
 }
 
 s8 GradoAi_DecideEscortMove(const void * arg)
