@@ -1904,4 +1904,130 @@ slots' trilingual names/descriptions, cross-slot consistency invariants, pixel
 widths, CJK glyph coverage, and release-provider parity; optional live visual
 inspection confirms in-game help-box aesthetics.
 
+## TC-GRADO-ESCORT-SUBSIDY-001: Explain conditional opening/post-prep gold subsidies and move escort NPCs safely toward destinations
+
+- **Feature / originating issue:** `grado-m4-crisis-arc` /
+  [#703](https://github.com/laqieer/fireemblem8-expansion/issues/703) (originating
+  discussion: `#559` comment `#20948513`).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256; standard & EZ-FLASH OMEGA), plus negative controls
+  `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3 and a host C compiler (`cc`/`gcc`); optional live ARM7TDMI
+  verification uses a freshly built `primary` 32 MiB release ROM and `libmGBA`.
+
+### Actions
+
+1. Run the dedicated host C + real-map (`CH11.mar`, `CH15.mar`, `CH16.mar`) +
+   compiled `EventScr` bytecode regression suite exercising real
+   `providers/cp_script.c`, `providers/cp_perform.c`, `providers/cp_data.c`,
+   `src/bmidoten.c`, and `ch{02,11,15,16}_events.c`:
+
+   ```sh
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v
+   ```
+
+2. Validate Restoration of Grado trilingual text bindings, release providers,
+   and M1/M2/M4/M5/M10 native suites plus wiki validation:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-native
+   python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-native
+   python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-native
+   python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native
+   python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+   python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate
+   ```
+
+3. Optionally, boot Chapter 11 on the rebuilt `primary` 32 MiB release ROM
+   under `libmGBA` (both with `STATE-RENAIS == FULL` and `LIMITED`): confirm
+   post-prep `SCN-CH11-RENAIS-SUBSIDY` plays before `+1,000G` under `FULL` (and
+   zero dialogue / `+0G` under `LIMITED`), confirm Grain Wagons advance east
+   outside Krahl's Longbow range while enemies live, and confirm both wagons
+   autonomously cross bridge `(9, 6)` into depot `(18, 6)` with zero Rescue,
+   fire `UI-NOTICE-CH11-GRAIN-DELIVERED` once, keep `EVFLAG_GAMEOVER == 0`, and
+   unlock Amelia's Seize at `(18, 6)`.
+
+### Expected result
+
+- In **CH-11**, post-prep `EventScr_GradoCh11_Opening` plays
+  `GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY` (`NPC-RENAIS-COURIER` + `FID_Amelia`)
+  immediately before `SVAL(EVT_SLOT_3, 1000)` + `GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)`
+  strictly inside the `STATE-RENAIS == FULL` guard (paid once after Prep exit).
+- Across the full 22-chapter sibling family, **CH-16** plays
+  `GRADO_MSG_SCN_CH16_WYVERN_BONUS` before `+500G` when `STATE-WYVERN == SHIELD`,
+  and **CH-02** plays `GRADO_MSG_SCN_CH02_OPEN_STIPEND` before `+1,500G` at
+  opening. All 4 new trilingual segments (`0x0423`..`0x0426`, `1,062` segments /
+  `4,476` release slots) use zero new CJK glyphs.
+- All three destination-escort green NPC groups (**CH-11** Grain Wagons,
+  **CH-15** Rausten Envoy, **CH-16** Evacuees) bind
+  `{ AI_A_06, GRADO_AI_B_ESCORT_DEST, GRADO_AI_C_NO_RECOVERY, 0 }`
+  (`GRADO_AI_B_ESCORT_DEST = 0x13`, `GRADO_AI_C_NO_RECOVERY = 0x04`)
+  through `providers/cp_script.c::AiTryExecScriptB` -> `GradoAi_DecideEscortMove`
+  (preventing `DecideHealOrEscape` from diverting damaged `<50% HP` escorts):
+  - **CH-11 Grain Wagons** compute an exact hostile multi-weapon danger map
+    (using recovery-aware immobility and clearing all un-acted vacatable green
+    escorts during hostile floods), advance safely east without walking into
+    lethal range, cross bridge `(9, 6)` via terrain-only chokepoint fallback
+    when blocked, escape cleanly into `(18, 6)` (or adjacent `(17..19, 5..7)`
+    when Amelia stands on `(18, 6)`), mark `GRADO_FLAG_CH11_GRAIN_SAFE = 1` +
+    `EVFLAG_TMP(22)` before clearing `pCharacterData` so
+    `GradoCh11_IsConvoyLost()` never fires false Game Over, and trigger
+    `UI-NOTICE-CH11-GRAIN-DELIVERED` once via an independent
+    `EVT_LIST_CMD_E(EVFLAG_TMP(27))` misc event (including on same-turn Rescue
+    delivery after another unit enters the depot area).
+  - **CH-15 Rausten Envoy** autonomously walks into `(14..16, 4..6)` avoiding
+    enemy range and Seize throne `(15, 5)`, and stays on-map (`AI_ACTION_NONE`)
+    so `GradoCh15_IsEnvoyAlive()` remains true.
+  - **CH-16 Evacuees** autonomously advance west to `(1, 4..8)`, escape via
+    `FACING_LEFT`, increment `GRADO_FLAG_CH16_EVAC`, and trigger
+    `SCN-CH16-EVAC-DONE`.
+
+### Negative control
+
+- With `STATE-RENAIS == LIMITED`/`NONE` in CH-11 or `STATE-WYVERN != SHIELD` in
+  CH-16, zero subsidy/bonus dialogue plays and zero bonus gold is granted.
+- Replacing `GRADO_AI_B_ESCORT_DEST` with pre-fix `AI_B_03` (`0x03`) leaves
+  CH-11 Grain Wagons, CH-15 Envoy, and CH-16 Evacuees stationary (`AI_ACTION_NONE`
+  at spawn), and clearing `ai_config` (`0` instead of `GRADO_AI_C_NO_RECOVERY`)
+  causes `DecideHealOrEscape` to divert damaged `<50% HP` escorts, failing the
+  behavioral regression test closed.
+- Hoisting `TEXTSHOW` ahead of `BEQ` or replacing `TEXTSHOW` with `EV_CMD_NOP`
+  in decoded `EventScr` bytecode for CH-02, CH-11, or CH-16 fails the bytecode
+  guard audit closed.
+- `FE8_PROJECT=default`, `FE8_PROJECT_PROFILE=reference`, and archival
+  `fireemblem8.gba` builds are untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`providers/cp_script.c`,
+`providers/cp_data.c`, `providers/cp_perform.c`, `src/ch{02,11,15,16}_events.c`,
+`text/`, `wiki/`); dependencies: none; conflicts: none. Adds no compile-time
+flag, zero new CJK glyphs, preserves Grado save schema v1 at
+`EXPANSION_SAVE_COMPAT_EPOCH=256`, and preserves Rescue-carry delivery/escort
+as an optional player tactic.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v`
+  — `scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py`.
+- `python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-native` and
+  `python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native` —
+  `examples/restoration-of-grado/m4/test_m4_medical_truth_ration.c`,
+  `examples/restoration-of-grado/m5/test_m5_late_campaign.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`,
+  `scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py`.
+
+### Cleanup and limitations
+
+Temporary build and unittest scratch directories are removed automatically on
+test exit. Automated host C real-map tests, compiled `EventScr` audits, and
+live ARM7TDMI `libmGBA` CH-11/CH-15 verification deterministically cover
+dialogue gating, exact danger avoidance, autonomous bridge/depot delivery,
+non-disappearing CH-15 Envoy arrival, CH-16 west escape, and Seize unlock.
+
+
 

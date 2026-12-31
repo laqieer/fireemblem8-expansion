@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1058,
+  "segment_count": 1062,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1062,6 +1062,10 @@
     "UI-DESC-NPC-CH18-DELEGATE": "グラドの未来を定めるため[NL]制憲議場に集まった代表。[X]",
     "UI-NAME-NPC-CHFINAL-MEDIC": "医療司祭[X]",
     "UI-DESC-NPC-CHFINAL-MEDIC": "大裂谷の決戦で回復の杖により[NL]味方を支えるロストンの医療司祭。[X]",
-    "UI-DESC-ENEMY-BRIGAND": "戦後の混乱に乗じ、グラド各地の[NL]街道や町を荒らす山賊。[X]"
+    "UI-DESC-ENEMY-BRIGAND": "戦後の混乱に乗じ、グラド各地の[NL]街道や町を荒らす山賊。[X]",
+    "SCN-CH11-RENAIS-SUBSIDY": "[OpenMidRight][LoadFace][FID_Soldier1]アメリア様！ルネスとの全面協定に[NL]基づき、冬の飢饉救済金として[A][NL2]1000ゴールドが届きました！[A][OpenMidLeft][LoadFace][FID_Amelia]ありがとうございます！ルネスの[NL]支援金で、必ず糧車を守り抜きます。[A][X]",
+    "UI-NOTICE-CH11-GRAIN-DELIVERED": "糧車が東の配給営に到着した！[NL]アメリアで砦を制圧せよ。[A][X]",
+    "SCN-CH16-WYVERN-BONUS": "民の盾・竜騎士救護隊から[NL]500ゴールドの緊急支援金が届いた！[A][X]",
+    "SCN-CH02-OPEN-STIPEND": "帝都の議会から停戦と再建の[NL]初期軍費1500ゴールドが支給された。[A][X]"
   }
 }

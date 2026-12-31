@@ -350,6 +350,7 @@ struct Unit * LoadUnit(const struct UnitDefinition * d)
     u->yPos = d->yPosition;
     u->ai1 = d->ai[0];
     u->ai2 = d->ai[1];
+    u->ai_config = (u16)(d->ai[2] | (d->ai[3] << 8));
     for (k = 0; k < 8; k++)
     {
         u->ranks[k] = u->pClassData->baseRanks[k];
@@ -1911,11 +1912,17 @@ static void RunTestCh16SouthernFissure(void)
         GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, GRADO_WYVERN_SHIELD);
         gPlaySt.partyGoldAmount = 1000;
 
-        /* Fresh entry: real EventScr_GradoCh16_Opening pays +500G exactly once (pre-Prep pays, post-Prep skips). */
+        /* Fresh entry: real EventScr_GradoCh16_Opening shows SCN-CH16-WYVERN-BONUS and pays +500G once. */
         ResetEventTrace();
         RunEventScript(gGradoCh16Events.beginningSceneEvents);
         EXPECT(gPlaySt.partyGoldAmount == 1500);
         EXPECT(CheckFlag(EVFLAG_TMP(18)));
+        EXPECT(TraceHasText(GRADO_MSG_SCN_CH16_WYVERN_BONUS));
+        {
+            struct Unit * evac = GetUnitFromCharId(GRADO_CHAR_CH16_EVACUEE);
+            EXPECT(evac != NULL && evac->ai1 == AI_A_06 && evac->ai2 == GRADO_AI_B_ESCORT_DEST
+                && evac->ai_config == GRADO_AI_C_NO_RECOVERY);
+        }
 
         for (cycle = 0; cycle < 2; cycle++)
         {
@@ -1949,8 +1956,18 @@ static void RunTestCh16SouthernFissure(void)
             RunEventScript(gGradoCh16Events.beginningSceneEvents);
             EXPECT(gPlaySt.partyGoldAmount == 1500);
             EXPECT(CheckFlag(EVFLAG_TMP(18)));
+            EXPECT(!TraceHasText(GRADO_MSG_SCN_CH16_WYVERN_BONUS));
             EXPECT((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0);
         }
+
+        /* Negative control: STATE-WYVERN != SHIELD pays 0G and does NOT display SCN-CH16-WYVERN-BONUS. */
+        ResetTestWorld(GRADO_CHAPTER_CH16, 0, 1);
+        GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, GRADO_WYVERN_DISBAND);
+        gPlaySt.partyGoldAmount = 1000;
+        ResetEventTrace();
+        RunEventScript(gGradoCh16Events.beginningSceneEvents);
+        EXPECT(gPlaySt.partyGoldAmount == 1000);
+        EXPECT(!TraceHasText(GRADO_MSG_SCN_CH16_WYVERN_BONUS));
     }
 
     /* Reload main SRAM check (using 2-evacuated clear state) */

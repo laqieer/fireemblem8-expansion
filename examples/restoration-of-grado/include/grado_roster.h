@@ -513,11 +513,15 @@ int GradoCh10_CountAliveWitnesses(void);
 void GradoCh10_ApplyTruthChoice(u16 choice);
 void GradoCh10_RecordClear(void);
 
+#define GRADO_AI_B_ESCORT_DEST 0x13
+#define GRADO_AI_C_NO_RECOVERY 0x04
+
 void GradoCh11_InitOpeningState(void);
 void GradoCh11_PayPostPrepSubsidy(void);
 int GradoCh11_GetMedNetWagonHp(void);
 int GradoCh11_IsGrainDelivered(void);
 void GradoCh11_CheckGrainDelivered(void);
+int GradoCh11_RecordAutonomousWagonDelivery(void);
 int GradoCh11_IsConvoyLost(void);
 void GradoCh11_CheckConvoyLoss(void);
 void GradoCh11_ResetDeliveryAreaIfUndelivered(void);
@@ -586,9 +590,12 @@ void GradoCh16_ResetArmoryFlagIfUnclaimed(void);
 void GradoCh16_OpenChestVault(void);
 int GradoCh16_CountEvacuated(void);
 void GradoCh16_EvacuateOneSquad(struct Unit * evac);
+int GradoCh16_RecordAutonomousEvacueeEscape(void);
 void GradoCh16_CheckWestEscape(void);
 void GradoCh16_ResetEscapeFlag(void);
 void GradoCh16_RecordClear(void);
+
+s8 GradoAi_DecideEscortMove(const void * arg);
 
 /* M6 (CH17 / CH18 / CH18X / CH-FINAL) typed C hooks. */
 void GradoCh17_InitOpeningState(void);

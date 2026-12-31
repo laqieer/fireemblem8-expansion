@@ -19,12 +19,18 @@ s8 AiEscapeAction(struct CpPerformProc * proc);
 s8 AiEscapeAction(struct CpPerformProc * proc)
 {
     if (!MuExistsActive()
-        && gPlaySt.chapterIndex == CHAPTER_L_4
         && gActiveUnit != NULL
         && gActiveUnit->pCharacterData != NULL
         && UNIT_FACTION(gActiveUnit) == FACTION_GREEN)
     {
-        GradoCh04_RecordAutonomousCivilianEscape(gActiveUnit->pCharacterData->number);
+        if (gPlaySt.chapterIndex == CHAPTER_L_4)
+            GradoCh04_RecordAutonomousCivilianEscape(gActiveUnit->pCharacterData->number);
+        else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH11
+                 && gActiveUnit->pCharacterData->number == GRADO_CHAR_CH11_GRAIN_WAGON)
+            GradoCh11_RecordAutonomousWagonDelivery();
+        else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH16
+                 && gActiveUnit->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
+            GradoCh16_RecordAutonomousEvacueeEscape();
     }
 
     return GradoNative_AiEscapeAction(proc);

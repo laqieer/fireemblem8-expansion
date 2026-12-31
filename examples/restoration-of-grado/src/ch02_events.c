@@ -1232,6 +1232,12 @@ LABEL(0x2)
     REMA
     ASMC(GradoCh02_ClaimOpeningStipend)
     BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_STIPEND)
+    TEXTEND
+    REMA
+    SVAL(EVT_SLOT_3, 1500)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
 LABEL(0x3)
     /* Invoke native FE8 preparation screen with 7 nonzero deployment slots, then

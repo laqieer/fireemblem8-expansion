@@ -1061,6 +1061,10 @@
     "UI-DESC-NPC-CH18-DELEGATE": "齐聚帝都制宪会场、[NL]共商古拉德未来政体的代表。[X]",
     "UI-NAME-NPC-CHFINAL-MEDIC": "医疗司祭[X]",
     "UI-DESC-NPC-CHFINAL-MEDIC": "在大裂谷决战中以杖术[NL]支援我方的罗斯顿医疗司祭。[X]",
-    "UI-DESC-ENEMY-BRIGAND": "趁战后混乱在古拉德各地[NL]掠夺商路与城镇的山贼。[X]"
+    "UI-DESC-ENEMY-BRIGAND": "趁战后混乱在古拉德各地[NL]掠夺商路与城镇的山贼。[X]",
+    "SCN-CH11-RENAIS-SUBSIDY": "[OpenMidRight][LoadFace][FID_Soldier1]阿米莉娅大人！依古拉德与鲁内斯[NL]签署的全面协定，王室拨付了[A][NL2]1000金币冬日救灾补贴！[A][OpenMidLeft][LoadFace][FID_Amelia]太好了，鲁内斯的雪中送炭！[NL]这笔资金定能帮我们护好粮车。[A][X]",
+    "UI-NOTICE-CH11-GRAIN-DELIVERED": "粮车已安全抵达东侧配给营！[NL]由阿米莉娅制压粮仓即可过关。[A][X]",
+    "SCN-CH16-WYVERN-BONUS": "“人民之盾”飞龙救灾队空投送来[NL]500金币应急撤离支援金！[A][X]",
+    "SCN-CH02-OPEN-STIPEND": "帝都暂行议事厅拨付1500金币，[NL]作为停战与重建的初期军费。[A][X]"
   }
 }

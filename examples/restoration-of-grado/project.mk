@@ -27,6 +27,7 @@ _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
 	src/bmunit.c=examples/restoration-of-grado/providers/bmunit.c \
 	src/cp_data.c=examples/restoration-of-grado/providers/cp_data.c \
 	src/cp_perform.c=examples/restoration-of-grado/providers/cp_perform.c \
+	src/cp_script.c=examples/restoration-of-grado/providers/cp_script.c \
 	src/gamecontrol.c=examples/restoration-of-grado/providers/gamecontrol.c \
 	src/prep_sallycursor.c=examples/restoration-of-grado/providers/prep_sallycursor.c \
 	src/worldmap_path.c=examples/restoration-of-grado/providers/worldmap_path.c \
