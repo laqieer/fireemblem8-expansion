@@ -175,6 +175,7 @@ static void GradoCh06_InitOpeningBase(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(2, 6);
+    Grado_RefreshMapUnits();
 }
 
 static void GradoCh06_FinalizeEnvoysJoin(void)
@@ -553,7 +554,8 @@ static CONST_DATA EventScr EventScr_GradoCh06_Opening[] = {
     LOAD1(0x0, sGradoCh06EnvoysJoin)
     ENUN
     ASMC(GradoCh06_FinalizeEnvoysJoin)
-    CHECK_ALIVE(GRADO_CHAR_FRANZ)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_FRANZ)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_FRANZ)
     CUMO_CHAR(GRADO_CHAR_FRANZ)

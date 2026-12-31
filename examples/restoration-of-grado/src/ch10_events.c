@@ -69,6 +69,7 @@ void GradoCh10_InitOpeningState(void)
     gPlaySt.xCursor = 8;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(8, 5);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh10_OpenChestRing(void)
@@ -114,8 +115,11 @@ void GradoCh10_MarkWeissWithdraw(void)
 void GradoCh10_WithdrawWeiss(void)
 {
     struct Unit * w = GetUnitFromCharId(GRADO_CHAR_WEISS);
-    if (w != NULL)
+    if (w != NULL && !BattleEventEngineExists())
+    {
         ClearUnit(w);
+        Grado_RefreshMapUnits();
+    }
     SetFlag(EVFLAG_TMP(19));
     GradoState_WriteSymbol(GRADO_FLAG_CH10_WEISS_GONE, GRADO_CHAPTER_CH10, 1);
 }

@@ -87,13 +87,17 @@ void GradoCh09_InitOpeningState(void)
     gPlaySt.xCursor = 7;
     gPlaySt.yCursor = 8;
     SetCursorMapPosition(7, 8);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh09_RecruitElna(void)
 {
     struct Unit * u = GetUnitFromCharId(GRADO_CHAR_ELNA);
     if (u != NULL && UNIT_FACTION(u) != FACTION_BLUE)
+    {
         UnitChangeFaction(u, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH09_ELNA, GRADO_CHAPTER_CH09, 1);
 }
 
@@ -101,7 +105,10 @@ void GradoCh09_RecruitArtur(void)
 {
     struct Unit * u = GetUnitFromCharId(GRADO_CHAR_ARTUR);
     if (u != NULL && UNIT_FACTION(u) != FACTION_BLUE)
+    {
         UnitChangeFaction(u, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH09_ARTUR, GRADO_CHAPTER_CH09, 1);
 }
 
@@ -265,7 +272,8 @@ static CONST_DATA EventScr EventScr_GradoCh09_Opening[] = {
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH09_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_OPEN_01_TALK) TEXTEND REMA
-    CHECK_ALIVE(GRADO_CHAR_ARTUR)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_ARTUR)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_ARTUR)
     CUMO_CHAR(GRADO_CHAR_ARTUR)

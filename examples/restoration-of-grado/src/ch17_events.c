@@ -63,6 +63,7 @@ void GradoCh17_InitOpeningState(void)
     gPlaySt.xCursor = 9;
     gPlaySt.yCursor = 11;
     SetCursorMapPosition(9, 11);
+    Grado_RefreshMapUnits();
 }
 
 /* Reading the prayer stele visibly unlocks optional gaiden CH-18X (GRADO_FLAG_CH18X_OPEN=1). */
@@ -106,8 +107,11 @@ void GradoCh17_MarkRoderichWithdraw(void)
 void GradoCh17_WithdrawRoderich(void)
 {
     struct Unit * r = GetUnitFromCharId(GRADO_CHAR_RODERICH);
-    if (r != NULL)
+    if (r != NULL && !BattleEventEngineExists())
+    {
         ClearUnit(r);
+        Grado_RefreshMapUnits();
+    }
     SetFlag(EVFLAG_TMP(19));
     GradoState_WriteSymbol(GRADO_FLAG_CH17_RODERICH_RELICS, GRADO_CHAPTER_CH17, 1);
 }

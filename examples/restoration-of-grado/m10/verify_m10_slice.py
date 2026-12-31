@@ -973,6 +973,9 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("returning_join_neg_controls_passed") != 3
             or res.get("reinforce_warn_checks_verified") != 35
             or res.get("reinforce_warn_neg_controls_verified") != 12
+            or res.get("opening_map_sprites_chapters_verified") != 22
+            or res.get("visible_cursor_sites_verified") != 16
+            or res.get("visible_cursor_neg_controls_verified") != 8
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 

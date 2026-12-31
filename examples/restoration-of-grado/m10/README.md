@@ -280,3 +280,35 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   - `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate` — `examples/restoration-of-grado/wiki/chapters_i18n.py`
 - **Cleanup & limitations:** Temporary build directories are cleaned up automatically on test exit. Automated native C tests exhaustively verify compiled `turnBasedEvents` and `EventScr` bytecode across all 9 warning/summon chapters and all difficulty/commander states; optional manual playtest on Chapter 8 Easy confirms live emulator presentation.
 
+## Tester-Facing Case (`TC-GRADO-CURSOR-VISIBLE-001`)
+
+- **Case ID:** `TC-GRADO-CURSOR-VISIBLE-001` (Issue `#697`, Discussion `#559`)
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`; `release`/`debug`; standard & EZ-FLASH OMEGA), plus negative controls `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites & clean state:** Clean repository checkout with Python 3 and host `gcc`/`cc`; optional freshly built `primary` 32 MiB release ROM + `ch09_the_white_tents.sav` for live emulator verification on Chapter 9 (*The White Tents*).
+- **Exact steps:**
+  1. Run the compiled 22-chapter opening-sprite and 16-site visible-cursor contract in the M10 native C suite (linked against real `src/bmudisp.c` and all 22 `ch*_events.c`):
+     ```bash
+     python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+     python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v
+     ```
+  2. Run the preprocessed 32-bit `EventScr` bytecode audit across all 22 chapters' `CUMO_CHAR` sites and returning-ally join/spotlight scenes:
+     ```bash
+     python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v
+     ```
+  3. Optionally, boot Chapter 9 (*The White Tents*) on the rebuilt `primary` ROM and advance through the pre-prep opening cutscene: observe Elna, Artur `(10, 8)`, both doctors, and all 4 enemies visibly rendered on the map when `FADU(16)` fades in, and observe the cursor highlighting Artur's visible Green Monk sprite at `(10, 8)` before `SCN-CH09-OPEN-ARTUR`.
+- **Observable expected results:**
+  - Across all 22 Restoration of Grado chapters (`opening_map_sprites_chapters_verified == 22`), `ASMC(GradoChXX_InitOpening*)` calls `Grado_RefreshMapUnits()` (`RefreshEntityBmMaps()` + `RefreshUnitSprites()`) before the first `FADU(16)`, so `gSMSHandleArray[0].pNext != NULL` and every unhidden loaded unit is present in `gBmMapUnit[y][x]` with an active unhidden `pMapSpriteHandle` at `(x * 16, y * 16)` from the first visible frame (eliminating both CH-09's empty-map cursor and CH-06/08/12/13/15's pre-`LOAD1` empty-map pop-in).
+  - Across all 16 `CUMO_CHAR` sites campaign-wide (`visible_cursor_sites_verified == 16`: 6 pre-prep opening scenes in CH-06/08/09/12/13/15 + 10 mid-chapter scenes in CH-00 ×2, CH-01 ×2, CH-02 ×2, CH-03 ×2, CH-04 ×1, CH-18 ×1), every site is gated by `SVAL(EVT_SLOT_2, pid)` -> `ASMC(Grado_SlotCIsUnitVisibleOnMap)` -> `BEQ(lbl, EVT_SLOT_C, EVT_SLOT_0)` and executes cleanly with the target unit visibly rendered at its exact tile.
+  - On live ARM7TDMI `libmGBA` execution of CH-09 (`ch09_the_white_tents.sav`), `gSMSHandleArray[0].pNext != 0` and `Artur->pMapSpriteHandle != 0` at `(10, 8)` before `FADU(16)` and throughout `CAMERA_CAHR(ARTUR)` + `CUMO_CHAR(ARTUR)`.
+- **Negative controls:**
+  - Pre-fix `master @ 44b4f62c0` left `gSMSHandleArray[0].pNext == 0x00000000` and `Artur->pMapSpriteHandle == 0x00000000` while `CUMO_CHAR(GRADO_CHAR_ARTUR)` placed the cursor on empty tile `(10, 8)` during CH-09's opening cutscene, and left all 22 chapters' pre-prep openings with zero sprites at `FADU(16)`.
+  - All 8 automated C negative controls (`visible_cursor_neg_controls_verified == 8`) confirm that unrefreshed `LoadUnits()` (exact pre-fix defect), `US_HIDDEN`, `US_DEAD` (including CH-18 Lund), `US_NOT_DEPLOYED`, `US_RESCUED`, `US_BIT9`, `HideUnitSprite()` (`config & 0x80`), and stale sprite-display coordinates / cleared `gBmMapUnit` all return `FALSE` from `Grado_IsUnitVisibleOnMap()` and skip `CAMERA_CAHR`/`CUMO_CHAR` cleanly without selecting an empty tile or raising `EVC_ERROR`.
+  - Bytecode negative controls confirm dropping `BEQ` or weakening `SVAL`/`ASMC(Grado_SlotCIsUnitVisibleOnMap)` back to `CHECK_ALIVE` fails `test_grado_narrative_bindings.py`.
+- **Interactions & save compatibility:** Project-scoped under `examples/restoration-of-grado/`; dependencies: none; conflicts: none. Preserves carried-over Blue roster `US_HIDDEN` state before `EventScr_CommonPrep`, CH-02's 3 valid Armory landmark `CUMO_AT(1, 10)` highlights, Grado save schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), zero EWRAM/IWRAM/text/font/archival impact, and untouched vanilla `FE8_PROJECT=default`.
+- **Automation mapping:**
+  - `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`
+  - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v` — `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`
+  - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v` — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`
+- **Cleanup & limitations:** Temporary build and unittest scratch directories are removed automatically on test exit. Automated host C (linked against real `src/bmudisp.c`), 22-chapter `EventScr` bytecode auditing, and live ARM7TDMI `libmGBA` verification deterministically cover every opening map refresh and every `CUMO_CHAR` site.
+
+

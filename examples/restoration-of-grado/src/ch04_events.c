@@ -169,6 +169,7 @@ void GradoCh04_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 4;
     SetCursorMapPosition(2, 4);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh04_RecruitRein(void)
@@ -176,7 +177,10 @@ void GradoCh04_RecruitRein(void)
     struct Unit * rein = GetUnitFromCharId(GRADO_CHAR_REIN);
 
     if (rein != NULL && UNIT_FACTION(rein) != FACTION_BLUE)
+    {
         UnitChangeFaction(rein, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH04_REIN, CHAPTER_L_4, 1);
 }
 
@@ -406,6 +410,7 @@ int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit)
         if (GradoCh04_EvacuateCivilianByPid(unit->pCharacterData->number))
         {
             ClearUnit(unit);
+            Grado_RefreshMapUnits();
             return 1;
         }
         return 0;
@@ -441,6 +446,7 @@ int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit)
         if (unit->pCharacterData != NULL
             && unit->pCharacterData->number == GRADO_CHAR_AMELIA)
             SetFlag(EVFLAG_TMP(28));
+        Grado_RefreshMapUnits();
         return 1;
     }
 
@@ -693,10 +699,14 @@ static CONST_DATA EventScr EventScr_GradoCh04_Turn3BossAndR1[] = {
     ASMC(GradoCh04_SpawnT3)
     ASMC(GradoCh04_SwitchBossToAggro)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_BOSS_CH04_HAGEN)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_BOSS_CH04_HAGEN)
     CUMO_CHAR(GRADO_CHAR_BOSS_CH04_HAGEN)
     STAL(45)
     CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_BOSS_AGGRO)
     TEXTEND

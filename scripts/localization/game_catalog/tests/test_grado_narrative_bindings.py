@@ -1175,8 +1175,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
         def _has_beq_guarded_focus(
             ops: list[tuple[int, int, int, int | None, str | None]], focus_pid: int
         ) -> bool:
-            ev_check = env["EV_CMD_CHECKSTATE"]
-            sub_alive = env["EVSUBCMD_CHECK_ALIVE"]
+            ev_sval = env["EV_CMD_SVAL"]
+            ev_asmc = env["EV_CMD_ASMC"]
             ev_branch = env["EV_CMD_BRANCH"]
             sub_beq = env["EVSUBCMD_BEQ"]
             ev_cam = env["EV_CMD_CAMERACONTROL"]
@@ -1187,22 +1187,25 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ev_stal = env["EV_CMD_STALL"]
             ev_label = env["EV_CMD_LABEL"]
             expected_branch_slots = env["EVT_SLOT_C"] | (env["EVT_SLOT_0"] << 16)
-            for i in range(len(ops) - 6):
-                c0, s0, a0, _, _ = ops[i]
-                c1, s1, lbl, slots1, _ = ops[i + 1]
-                c2, s2, a2, _, _ = ops[i + 2]
+            for i in range(len(ops) - 7):
+                c0, _, a0, v0, _ = ops[i]
+                c1, s1, _, _, raw1 = ops[i + 1]
+                c2, s2, lbl, slots2, _ = ops[i + 2]
                 c3, s3, a3, _, _ = ops[i + 3]
-                c4, _, a4, _, _ = ops[i + 4]
-                c5, s5, _, _, _ = ops[i + 5]
-                c6, _, a6, _, _ = ops[i + 6]
+                c4, s4, a4, _, _ = ops[i + 4]
+                c5, _, a5, _, _ = ops[i + 5]
+                c6, s6, _, _, _ = ops[i + 6]
+                c7, _, a7, _, _ = ops[i + 7]
                 if (
-                    c0 == ev_check and s0 == sub_alive and a0 == focus_pid
-                    and c1 == ev_branch and s1 == sub_beq and slots1 == expected_branch_slots
-                    and c2 == ev_cam and s2 == sub_cam_char and a2 == focus_pid
-                    and c3 == ev_cur and s3 == sub_cur_unit and a3 == focus_pid
-                    and c4 == ev_stal and a4 == 45
-                    and c5 == ev_cur and s5 == sub_cure
-                    and c6 == ev_label and a6 == lbl
+                    c0 == ev_sval and a0 == env["EVT_SLOT_2"] and v0 == focus_pid
+                    and c1 == ev_asmc and s1 == 0 and raw1 is not None
+                    and re.search(r"\bGrado_SlotCIsUnitVisibleOnMap\b", raw1)
+                    and c2 == ev_branch and s2 == sub_beq and slots2 == expected_branch_slots
+                    and c3 == ev_cam and s3 == sub_cam_char and a3 == focus_pid
+                    and c4 == ev_cur and s4 == sub_cur_unit and a4 == focus_pid
+                    and c5 == ev_stal and a5 == 45
+                    and c6 == ev_cur and s6 == sub_cure
+                    and c7 == ev_label and a7 == lbl
                 ):
                     return True
             return False
@@ -1275,7 +1278,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 focus_pid = env[focus_char]
                 self.assertTrue(
                     _has_beq_guarded_focus(pre_prep_ops, focus_pid),
-                    f"{open_sym}: missing BEQ-guarded CHECK_ALIVE/CAMERA_CAHR/CUMO_CHAR/STAL(45)/CURE for {focus_char}",
+                    f"{open_sym}: missing visibility-guarded Grado_SlotCIsUnitVisibleOnMap/CAMERA_CAHR/CUMO_CHAR/STAL(45)/CURE for {focus_char}",
                 )
 
                 shown_msg_ids = {
@@ -1365,7 +1368,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertGreater(rf_prep, 0)
             self.assertTrue(_has_beq_guarded_focus(rf_ops[:rf_prep], env["GRADO_CHAR_FRANZ"]))
 
-            # (b) Negative control: dropping the BEQ guard between CHECK_ALIVE and CAMERA_CAHR MUST fail!
+            # (b) Negative controls: dropping the BEQ guard OR weakening to CHECK_ALIVE MUST fail!
             unguarded = td / "ch06_unguarded.c"
             unguarded.write_text(
                 ch06_src
@@ -1375,6 +1378,67 @@ class GradoNarrativeHostTests(unittest.TestCase):
             )
             ug_ops = _parse_preprocessed_event_ops(_preprocess_c(unguarded, td), "EventScr_GradoCh06_Opening")
             self.assertFalse(_has_beq_guarded_focus(ug_ops, env["GRADO_CHAR_FRANZ"]))
+
+            weak_alive = td / "ch06_weak_alive.c"
+            weak_alive.write_text(
+                ch06_src
+                .replace('#include "../include/', '#include "examples/restoration-of-grado/include/')
+                .replace(
+                    "SVAL(EVT_SLOT_2, GRADO_CHAR_FRANZ)\n    ASMC(Grado_SlotCIsUnitVisibleOnMap)",
+                    "CHECK_ALIVE(GRADO_CHAR_FRANZ)",
+                ),
+                encoding="utf-8",
+            )
+            wa_ops = _parse_preprocessed_event_ops(_preprocess_c(weak_alive, td), "EventScr_GradoCh06_Opening")
+            self.assertFalse(_has_beq_guarded_focus(wa_ops, env["GRADO_CHAR_FRANZ"]))
+
+            # (c) Exhaustive all-22-chapters EventScr bytecode audit (TC-GRADO-CURSOR-VISIBLE-001):
+            #     EVERY CUMO_CHAR instruction across ALL 22 Grado chapter files MUST be directly guarded
+            #     by SVAL(EVT_SLOT_2, pid) -> ASMC(Grado_SlotCIsUnitVisibleOnMap) -> BEQ(lbl, C, 0)
+            #     -> CAMERA_CAHR(pid) -> CUMO_CHAR(pid) -> STAL(...) -> CURE -> LABEL(lbl)!
+            total_cumo_char_sites = 0
+            ev_sval = env["EV_CMD_SVAL"]
+            ev_asmc = env["EV_CMD_ASMC"]
+            ev_branch = env["EV_CMD_BRANCH"]
+            sub_beq = env["EVSUBCMD_BEQ"]
+            ev_cam = env["EV_CMD_CAMERACONTROL"]
+            sub_cam_char = env["EVSUBCMD_CAMERA_CHAR"]
+            ev_cur = env["EV_CMD_DISPLAYCURSOR"]
+            sub_cur_unit = env["EVSUBCMD_CURSOR_UNIT"]
+            sub_cur_flash_unit = env["EVSUBCMD_CURSOR_FLASHING_UNIT"]
+            sub_cure = env["EVSUBCMD_CURE"]
+            ev_stal = env["EV_CMD_STALL"]
+            ev_label = env["EV_CMD_LABEL"]
+            expected_branch_slots = env["EVT_SLOT_C"] | (env["EVT_SLOT_0"] << 16)
+            for c_path in sorted((ROOT / "examples/restoration-of-grado/src").glob("ch*_events.c")):
+                pp_all = _preprocess_c(c_path, td)
+                for m_arr in re.finditer(r"\b(EventScr_\w+)\s*\[\s*\]\s*=\s*\{", pp_all):
+                    scr_sym = m_arr.group(1)
+                    ops = _parse_preprocessed_event_ops(pp_all, scr_sym)
+                    for idx, (cmd, sub, a0, _a1i, _a1r) in enumerate(ops):
+                        if cmd == ev_cur and sub in (sub_cur_unit, sub_cur_flash_unit):
+                            total_cumo_char_sites += 1
+                            self.assertGreaterEqual(idx, 4, f"{c_path.name}:{scr_sym} unguarded CUMO_CHAR({a0})")
+                            self.assertLess(idx + 3, len(ops), f"{c_path.name}:{scr_sym} truncated CUMO_CHAR({a0})")
+                            c0, _, s2_slot, s2_val, _ = ops[idx - 4]
+                            c1, s1, _, _, raw1 = ops[idx - 3]
+                            c2, s2, lbl, slots2, _ = ops[idx - 2]
+                            c3, s3, cam_pid, _, _ = ops[idx - 1]
+                            c5, _, stal_frames, _, _ = ops[idx + 1]
+                            c6, s6, _, _, _ = ops[idx + 2]
+                            c7, _, lbl_end, _, _ = ops[idx + 3]
+                            self.assertTrue(
+                                c0 == ev_sval and s2_slot == env["EVT_SLOT_2"] and s2_val == a0
+                                and c1 == ev_asmc and s1 == 0 and raw1 is not None
+                                and re.search(r"\bGrado_SlotCIsUnitVisibleOnMap\b", raw1)
+                                and c2 == ev_branch and s2 == sub_beq and slots2 == expected_branch_slots
+                                and c3 == ev_cam and s3 == sub_cam_char and cam_pid == a0
+                                and c5 == ev_stal and stal_frames > 0
+                                and c6 == ev_cur and s6 == sub_cure
+                                and c7 == ev_label and lbl_end == lbl,
+                                f"{c_path.name}:{scr_sym} CUMO_CHAR({a0}) missing Grado_SlotCIsUnitVisibleOnMap visibility guard",
+                            )
+            self.assertEqual(total_cumo_char_sites, 16)
 
         self.assertEqual(
             seen_returning_allies,

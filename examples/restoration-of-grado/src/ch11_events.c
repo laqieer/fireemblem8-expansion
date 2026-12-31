@@ -99,6 +99,7 @@ void GradoCh11_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(2, 6);
+    Grado_RefreshMapUnits();
 }
 
 static int GradoCh11_ClaimPostPrepSubsidyCore(void)

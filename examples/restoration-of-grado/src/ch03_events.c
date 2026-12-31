@@ -443,6 +443,7 @@ void GradoCh03_InitOpeningState(void)
     gPlaySt.xCursor = 8;
     gPlaySt.yCursor = 9;
     SetCursorMapPosition(8, 9);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh03_RecordReinforceWarn(void)
@@ -577,6 +578,8 @@ int GradoCh03_ApplyFactionSwitch(void)
         }
     }
 
+    if (kept > 0)
+        Grado_RefreshMapUnits();
     GradoState_WriteSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, kept);
     GradoCh03_WithdrawBaldric();
@@ -593,7 +596,10 @@ void GradoCh03_WithdrawBaldric(void)
     /* During a battle defeat event, leave pCharacterData intact until
      * BattleApplyGameStateUpdates/KillUnitOnCombatDeath finishes cleanup. */
     if (baldric != NULL && !BattleEventEngineExists())
+    {
         ClearUnit(baldric);
+        Grado_RefreshMapUnits();
+    }
     SetFlag(EVFLAG_TMP(19));
     GradoState_WriteSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, 1);
 }
@@ -863,10 +869,14 @@ static CONST_DATA EventScr EventScr_GradoCh03_Turn2Warn[] = {
     ASMC(GradoCh03_SlotCCanWarnTurn3)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordReinforceWarn)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_BALDRIC)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_BALDRIC)
     CUMO_CHAR(GRADO_CHAR_BALDRIC)
     STAL(45)
     CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_REINFORCE_WARN)
     TEXTEND
@@ -903,7 +913,8 @@ static void GradoCh03_ShouldBaldricWithdraw(void)
 static CONST_DATA EventScr EventScr_GradoCh03_PostAction[] = {
     ASMC(GradoCh03_ShouldBaldricWithdraw)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
-    CHECK_EXISTS(GRADO_CHAR_BALDRIC)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_BALDRIC)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_BALDRIC)
     CUMO_CHAR(GRADO_CHAR_BALDRIC)

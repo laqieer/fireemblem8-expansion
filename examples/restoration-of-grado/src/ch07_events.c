@@ -193,6 +193,7 @@ void GradoCh07_InitOpeningState(void)
     gPlaySt.xCursor = 8;
     gPlaySt.yCursor = 11;
     SetCursorMapPosition(8, 11);
+    Grado_RefreshMapUnits();
 }
 
 int GradoCh07_TalkOranByCormag(void)
@@ -213,6 +214,8 @@ int GradoCh07_TalkOranByCormag(void)
         }
     }
 
+    if (switched > 0)
+        Grado_RefreshMapUnits();
     GradoState_WriteSymbol(GRADO_FLAG_CH07_RALLY, GRADO_CHAPTER_CH07, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH07_GUARD_KEPT, GRADO_CHAPTER_CH07, (switched >= 2) ? 1 : 2);
     gEventSlots[EVT_SLOT_C] = (u32)switched;
@@ -229,7 +232,10 @@ int GradoCh07_TryRecruitFalk(void)
     {
         struct Unit * falk = GetUnitFromCharId(GRADO_CHAR_FALK);
         if (falk != NULL && UNIT_FACTION(falk) != FACTION_BLUE)
+        {
             UnitChangeFaction(falk, FACTION_BLUE);
+            Grado_RefreshMapUnits();
+        }
         GradoState_WriteSymbol(GRADO_FLAG_CH07_FALK, GRADO_CHAPTER_CH07, 1);
         SetFlag(EVFLAG_TMP(21));
         gEventSlots[EVT_SLOT_C] = 1;
@@ -261,8 +267,11 @@ void GradoCh07_WithdrawBaldric(void)
 {
     struct Unit * baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
 
-    if (baldric != NULL)
+    if (baldric != NULL && !BattleEventEngineExists())
+    {
         ClearUnit(baldric);
+        Grado_RefreshMapUnits();
+    }
     SetFlag(EVFLAG_TMP(19));
     ClearFlag(EVFLAG_TMP(23));
     GradoState_WriteSymbol(GRADO_FLAG_CH07_BALDRIC_GONE, GRADO_CHAPTER_CH07, 1);

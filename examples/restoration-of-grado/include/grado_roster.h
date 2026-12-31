@@ -334,6 +334,9 @@ extern CONST_DATA EventScr EventScr_GradoCh12_ChestGold[];
 /* Typed C hooks shared by event scripts and native M1 tests. */
 int Grado_IsEasyMode(void);
 int Grado_IsHardMode(void);
+void Grado_RefreshMapUnits(void);
+int Grado_IsUnitVisibleOnMap(u8 charId);
+void Grado_SlotCIsUnitVisibleOnMap(void);
 struct Unit * Grado_LoadUnitWithDifficulty(const struct UnitDefinition * def);
 int Grado_LoadEnemyUnits(const struct UnitDefinition * defs);
 int Grado_LoadUnitsSafe(const struct UnitDefinition * defs);

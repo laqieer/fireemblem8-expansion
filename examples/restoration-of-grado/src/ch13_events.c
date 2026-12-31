@@ -107,6 +107,7 @@ static void GradoCh13_InitOpeningBase(void)
     gPlaySt.xCursor = 3;
     gPlaySt.yCursor = 9;
     SetCursorMapPosition(3, 9);
+    Grado_RefreshMapUnits();
 }
 
 static void GradoCh13_FinalizeTanaJoin(void)
@@ -152,6 +153,8 @@ void GradoCh13_PersuadeOldGuard(void)
             flipped++;
         }
     }
+    if (flipped > 0)
+        Grado_RefreshMapUnits();
     if (flipped > 2)
         flipped = 2;
     GradoState_WriteSymbol(GRADO_FLAG_CH13_GUARD, GRADO_CHAPTER_CH13, (u16)flipped);
@@ -370,7 +373,8 @@ static CONST_DATA EventScr EventScr_GradoCh13_Opening[] = {
     LOAD1(0x0, sGradoCh13TanaJoin)
     ENUN
     ASMC(GradoCh13_FinalizeTanaJoin)
-    CHECK_ALIVE(GRADO_CHAR_TANA)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_TANA)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_TANA)
     CUMO_CHAR(GRADO_CHAR_TANA)

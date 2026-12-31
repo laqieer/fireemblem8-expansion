@@ -212,6 +212,7 @@ static void GradoCh08_InitOpeningBase(void)
     gPlaySt.xCursor = 4;
     gPlaySt.yCursor = 11;
     SetCursorMapPosition(4, 11);
+    Grado_RefreshMapUnits();
 }
 
 static void GradoCh08_FinalizeMercJoin(void)
@@ -250,7 +251,10 @@ void GradoCh08_RecruitHalric(void)
     struct Unit * halric = GetUnitFromCharId(GRADO_CHAR_HALRIC);
 
     if (halric != NULL && (halric->state & US_DEAD) == 0 && UNIT_FACTION(halric) != FACTION_BLUE)
+    {
         UnitChangeFaction(halric, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH08_HALRIC, GRADO_CHAPTER_CH08, 1);
 }
 
@@ -358,8 +362,11 @@ void GradoCh08_WithdrawKrahl(void)
 {
     struct Unit * krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
 
-    if (krahl != NULL)
+    if (krahl != NULL && !BattleEventEngineExists())
+    {
         ClearUnit(krahl);
+        Grado_RefreshMapUnits();
+    }
     SetFlag(EVFLAG_TMP(19));
     ClearFlag(EVFLAG_TMP(24));
     GradoState_WriteSymbol(GRADO_FLAG_CH08_KRAHL_GONE, GRADO_CHAPTER_CH08, 1);
@@ -671,7 +678,8 @@ static CONST_DATA EventScr EventScr_GradoCh08_Opening[] = {
     LOAD1(0x0, sGradoCh08MercJoin)
     ENUN
     ASMC(GradoCh08_FinalizeMercJoin)
-    CHECK_ALIVE(GRADO_CHAR_GERIK)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_GERIK)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_GERIK)
     CUMO_CHAR(GRADO_CHAR_GERIK)

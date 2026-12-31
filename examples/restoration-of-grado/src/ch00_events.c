@@ -5,6 +5,7 @@
 #include "bmmap.h"
 #include "bmsave.h"
 #include "bmtrap.h"
+#include "bmudisp.h"
 #include "bmunit.h"
 #include "chapterdata.h"
 #include "EAstdlib.h"
@@ -120,6 +121,43 @@ struct Unit * Grado_LoadUnitWithDifficulty(const struct UnitDefinition * def)
     return unit;
 }
 
+void Grado_RefreshMapUnits(void)
+{
+    RefreshEntityBmMaps();
+    RefreshUnitSprites();
+}
+
+int Grado_IsUnitVisibleOnMap(u8 charId)
+{
+    struct Unit * unit = GetUnitFromCharId(charId);
+
+    if (!UNIT_IS_VALID(unit))
+        return FALSE;
+    if ((unit->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED | US_RESCUED | US_BIT9)) != 0)
+        return FALSE;
+    if (unit->curHP <= 0)
+        return FALSE;
+    if (unit->xPos < 0 || unit->yPos < 0
+        || unit->xPos >= gBmMapSize.x || unit->yPos >= gBmMapSize.y)
+        return FALSE;
+    if (gBmMapUnit == NULL || gBmMapUnit[unit->yPos] == NULL)
+        return FALSE;
+    if (gBmMapUnit[unit->yPos][unit->xPos] != (u8)unit->index)
+        return FALSE;
+    if (unit->pMapSpriteHandle == NULL
+        || (unit->pMapSpriteHandle->config & 0x80) != 0
+        || unit->pMapSpriteHandle->xDisplay != unit->xPos * 16
+        || unit->pMapSpriteHandle->yDisplay != unit->yPos * 16)
+        return FALSE;
+
+    return TRUE;
+}
+
+void Grado_SlotCIsUnitVisibleOnMap(void)
+{
+    gEventSlots[EVT_SLOT_C] = Grado_IsUnitVisibleOnMap((u8)gEventSlots[EVT_SLOT_2]) ? 1u : 0u;
+}
+
 int Grado_LoadEnemyUnits(const struct UnitDefinition * defs)
 {
     int count = 0;
@@ -133,6 +171,8 @@ int Grado_LoadEnemyUnits(const struct UnitDefinition * defs)
             count++;
         defs++;
     }
+    if (count > 0)
+        Grado_RefreshMapUnits();
     return count;
 }
 
@@ -562,6 +602,7 @@ void GradoCh00_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(2, 5);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh00_RecordOmenFlag(void)
@@ -837,6 +878,8 @@ int Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
             loaded++;
     }
 
+    if (loaded > 0)
+        Grado_RefreshMapUnits();
     return loaded;
 }
 
@@ -955,10 +998,14 @@ static CONST_DATA EventScr EventScr_GradoCh00_Turn2Warn[] = {
     ASMC(GradoCh00_SlotCCanWarnUpcomingReinforce)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh00_RecordReinforceWarn)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_BOSS_CH00_RAIDER)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_BOSS_CH00_RAIDER)
     CUMO_CHAR(GRADO_CHAR_BOSS_CH00_RAIDER)
     STAL(45)
     CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_REINFORCE_WARN)
     TEXTEND
@@ -979,10 +1026,14 @@ static CONST_DATA EventScr EventScr_GradoCh00_Turn4AggroAndReinforce[] = {
     ASMC(GradoCh00_SpawnReinforceWave2)
     ASMC(GradoCh00_SwitchBossToAggro)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_BOSS_CH00_RAIDER)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_BOSS_CH00_RAIDER)
     CUMO_CHAR(GRADO_CHAR_BOSS_CH00_RAIDER)
     STAL(45)
     CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_BOSS_AGGRO)
     TEXTEND

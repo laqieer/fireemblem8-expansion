@@ -739,6 +739,7 @@ void FinishUpItemBattle(struct Unit * u) { (void)u; }
 void SetBattleHitAddress(void) {}
 void AddUnitTmpStatus(struct Unit * u, int s) { (void)u; (void)s; }
 void RefreshEntityBmMaps(void) {}
+void RefreshUnitSprites(void) {}
 void RenderBmMap(void) {}
 void SMS_UpdateFromGameData(void) {}
 void HideUnitSprite(struct Unit * u) { (void)u; }
