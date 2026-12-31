@@ -905,11 +905,12 @@ struct FocusStep
 
 enum BgmOpKind
 {
-    BGM_OP_MUSC = 1,
-    BGM_OP_MUSS = 2,
-    BGM_OP_MURE = 3,
-    BGM_OP_STAL = 4,
-    BGM_OP_TEXT = 5,
+    BGM_OP_MUSC  = 1,
+    BGM_OP_MUSS  = 2,
+    BGM_OP_MURE  = 3,
+    BGM_OP_STAL  = 4,
+    BGM_OP_TEXT  = 5,
+    BGM_OP_BGM13 = 6,
 };
 
 struct BgmStep
@@ -1092,14 +1093,14 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             {
                 /* Mirror Event13_BgmFadeIn: INT16_MAX fades out both BGM1 and BGM2 even when skipping. */
                 tr->activeBgm = 0u;
-                RecordBgmStep(tr, BGM_OP_MUSC, resolved);
+                RecordBgmStep(tr, BGM_OP_BGM13, resolved);
             }
             else if (!tr->simulateSkip)
             {
                 tr->activeBgm = resolved;
                 if (tr->prepHit == 0)
                     tr->muscBeforePrep++;
-                RecordBgmStep(tr, BGM_OP_MUSC, resolved);
+                RecordBgmStep(tr, BGM_OP_BGM13, resolved);
             }
             p += words;
         }
@@ -6119,6 +6120,12 @@ static const EventScr * FindChapterCharEventScrByPair(u8 chapterIndex, u8 speake
     return NULL;
 }
 
+static int IsMusicChangeOp(u8 kind)
+{
+    return (kind == BGM_OP_MUSC || kind == BGM_OP_BGM13
+            || kind == BGM_OP_MUSS || kind == BGM_OP_MURE) ? 1 : 0;
+}
+
 static int EvalRecruitOverrideBgmSequence(
     const struct ExecTrace * tr,
     u16 expectedJoinMsg,
@@ -6126,6 +6133,8 @@ static int EvalRecruitOverrideBgmSequence(
 {
     int i;
     int iMuss = -1, iText = -1, iMure = -1, iNotice = -1;
+    int mcIdx[8];
+    int mcCount = 0;
 
     if (tr == NULL || tr->mussCount != 1 || tr->mureCount != 1)
         return 0;
@@ -6137,30 +6146,44 @@ static int EvalRecruitOverrideBgmSequence(
         u8 kind = tr->bgmSteps[i].kind;
         u16 arg = tr->bgmSteps[i].arg;
 
-        if (kind == BGM_OP_MUSS && arg == SONG_COMRADES)
+        if (IsMusicChangeOp(kind))
         {
-            if (iMuss >= 0)
+            if (mcCount >= 8)
                 return 0;
-            iMuss = i;
+            mcIdx[mcCount++] = i;
         }
-        else if (kind == BGM_OP_MURE && arg == 0x2)
-        {
-            if (iMure >= 0)
-                return 0;
-            iMure = i;
-        }
-        else if (kind == BGM_OP_TEXT && arg == expectedJoinMsg && iText < 0)
-        {
+        if (kind == BGM_OP_TEXT && arg == expectedJoinMsg && iText < 0)
             iText = i;
-        }
         else if (expectedNoticeAfterRestore != 0 && kind == BGM_OP_TEXT
                  && arg == expectedNoticeAfterRestore && iNotice < 0)
-        {
             iNotice = i;
-        }
     }
 
-    if (iMuss < 0 || iText < 0 || iMure < 0)
+    if (mcCount == 2)
+    {
+        if (!(tr->bgmSteps[mcIdx[0]].kind == BGM_OP_MUSS && tr->bgmSteps[mcIdx[0]].arg == SONG_COMRADES
+              && tr->bgmSteps[mcIdx[1]].kind == BGM_OP_MURE && tr->bgmSteps[mcIdx[1]].arg == 0x2))
+            return 0;
+        iMuss = mcIdx[0];
+        iMure = mcIdx[1];
+    }
+    else if (mcCount == 3)
+    {
+        if (!(mcIdx[0] == 0
+              && tr->bgmSteps[mcIdx[0]].kind == BGM_OP_MUSC
+              && Grado_SongUsesBgm2(tr->bgmSteps[mcIdx[0]].arg)
+              && tr->bgmSteps[mcIdx[1]].kind == BGM_OP_MUSS && tr->bgmSteps[mcIdx[1]].arg == SONG_COMRADES
+              && tr->bgmSteps[mcIdx[2]].kind == BGM_OP_MURE && tr->bgmSteps[mcIdx[2]].arg == 0x2))
+            return 0;
+        iMuss = mcIdx[1];
+        iMure = mcIdx[2];
+    }
+    else
+    {
+        return 0;
+    }
+
+    if (iText < 0)
         return 0;
     if (iMuss + 1 >= tr->bgmStepCount
         || tr->bgmSteps[iMuss + 1].kind != BGM_OP_STAL
@@ -6170,11 +6193,6 @@ static int EvalRecruitOverrideBgmSequence(
         return 0;
     if (expectedNoticeAfterRestore != 0 && !(iMure < iNotice))
         return 0;
-    for (i = iMuss + 1; i < iMure; i++)
-    {
-        if (tr->bgmSteps[i].kind == BGM_OP_MUSC)
-            return 0;
-    }
     return 1;
 }
 
@@ -6186,6 +6204,8 @@ static int EvalOpeningMuscJoinBgmSequence(
 {
     int i;
     int iOpen1 = -1, iComrades = -1, iText = -1, iOpen2 = -1, iAfter = -1;
+    int mcIdx[8];
+    int mcCount = 0;
 
     if (tr == NULL || tr->mussCount != 0 || tr->mureCount != 0)
         return 0;
@@ -6197,19 +6217,28 @@ static int EvalOpeningMuscJoinBgmSequence(
         u8 kind = tr->bgmSteps[i].kind;
         u16 arg = tr->bgmSteps[i].arg;
 
-        if (kind == BGM_OP_MUSC && arg == expectedOpenSong && iOpen1 < 0)
-            iOpen1 = i;
-        else if (kind == BGM_OP_MUSC && arg == SONG_COMRADES && iOpen1 >= 0 && iComrades < 0)
-            iComrades = i;
-        else if (kind == BGM_OP_TEXT && arg == expectedJoinMsg && iComrades >= 0 && iText < 0)
+        if (IsMusicChangeOp(kind))
+        {
+            if (mcCount >= 8)
+                return 0;
+            mcIdx[mcCount++] = i;
+        }
+        else if (kind == BGM_OP_TEXT && arg == expectedJoinMsg && iText < 0)
             iText = i;
-        else if (kind == BGM_OP_MUSC && arg == expectedOpenSong && iText >= 0 && iOpen2 < 0)
-            iOpen2 = i;
         else if (expectedAfterRestoreMsg != 0 && kind == BGM_OP_TEXT
-                 && arg == expectedAfterRestoreMsg && iOpen2 >= 0 && iAfter < 0)
+                 && arg == expectedAfterRestoreMsg && iAfter < 0)
             iAfter = i;
     }
 
+    if (mcCount != 3)
+        return 0;
+    iOpen1 = mcIdx[0];
+    iComrades = mcIdx[1];
+    iOpen2 = mcIdx[2];
+    if (!(tr->bgmSteps[iOpen1].kind == BGM_OP_MUSC && tr->bgmSteps[iOpen1].arg == expectedOpenSong
+          && tr->bgmSteps[iComrades].kind == BGM_OP_MUSC && tr->bgmSteps[iComrades].arg == SONG_COMRADES
+          && tr->bgmSteps[iOpen2].kind == BGM_OP_MUSC && tr->bgmSteps[iOpen2].arg == expectedOpenSong))
+        return 0;
     if (!(iOpen1 == 0 && iOpen1 < iComrades && iComrades < iText && iText < iOpen2))
         return 0;
     if (expectedAfterRestoreMsg != 0 && !(iOpen2 < iAfter))
@@ -6221,6 +6250,8 @@ static int EvalCh02EndingKnollBgmSequence(const struct ExecTrace * tr, u16 expec
 {
     int i;
     int iComrades = -1, iLead = -1, iPart3 = -1, iVictory = -1, iNotice = -1, iEndPart1 = -1;
+    int mcIdx[8];
+    int mcCount = 0;
 
     if (tr == NULL || tr->mussCount != 0 || tr->mureCount != 0)
         return 0;
@@ -6230,10 +6261,12 @@ static int EvalCh02EndingKnollBgmSequence(const struct ExecTrace * tr, u16 expec
         u8 kind = tr->bgmSteps[i].kind;
         u16 arg = tr->bgmSteps[i].arg;
 
-        if (kind == BGM_OP_MUSC && arg == SONG_COMRADES && iComrades < 0)
-            iComrades = i;
-        else if (kind == BGM_OP_MUSC && arg == SONG_INTO_THE_SHADOW_OF_VICTORY && iVictory < 0)
-            iVictory = i;
+        if (IsMusicChangeOp(kind))
+        {
+            if (mcCount >= 8)
+                return 0;
+            mcIdx[mcCount++] = i;
+        }
         else if (kind == BGM_OP_TEXT && arg == expectedLeadMsg && iLead < 0)
             iLead = i;
         else if (kind == BGM_OP_TEXT && arg == GRADO_MSG_SCN_CH02_END_KNOLL_PART3 && iPart3 < 0)
@@ -6243,6 +6276,14 @@ static int EvalCh02EndingKnollBgmSequence(const struct ExecTrace * tr, u16 expec
         else if (kind == BGM_OP_TEXT && arg == GRADO_MSG_SCN_CH02_END_01_PART1 && iEndPart1 < 0)
             iEndPart1 = i;
     }
+
+    if (mcCount != 2)
+        return 0;
+    iComrades = mcIdx[0];
+    iVictory = mcIdx[1];
+    if (!(tr->bgmSteps[iComrades].kind == BGM_OP_MUSC && tr->bgmSteps[iComrades].arg == SONG_COMRADES
+          && tr->bgmSteps[iVictory].kind == BGM_OP_MUSC && tr->bgmSteps[iVictory].arg == SONG_INTO_THE_SHADOW_OF_VICTORY))
+        return 0;
 
     return (iComrades == 0
             && iComrades < iLead && iLead < iPart3 && iPart3 < iVictory
@@ -6294,6 +6335,36 @@ static CONST_DATA EventScr EventScr_NegCtrl_Bgm13FadeOutBeforeMuss[] = {
     MUSCFAST(SONG_SILENT)
     MUSS(SONG_COMRADES)
     STAL(33)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
+    ASMC(GradoCh09_RecruitElna)
+    MURE(0x2)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_Bgm13FadeOutInOpening[] = {
+    MUSC(SONG_INDIGNATION)
+    MUSC(SONG_COMRADES)
+    MUSCFAST(SONG_SILENT)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH03_OPEN_01_TALK) TEXTEND REMA
+    MUSC(SONG_INDIGNATION)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_Bgm13FadeOutInKnollEnding[] = {
+    MUSC(SONG_COMRADES)
+    MUSCFAST(SONG_SILENT)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE) TEXTEND REMA
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_PART3) TEXTEND REMA
+    MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE) TEXTEND REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_01_PART1) TEXTEND REMA
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_Bgm13InsideMussWindow[] = {
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    MUSCFAST(SONG_SILENT)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
     ASMC(GradoCh09_RecruitElna)
     MURE(0x2)
@@ -6702,11 +6773,37 @@ static void RunCompiledAllRecruitJoinBgmContract(void)
         EXPECT(tr.mussInterruptedSong == 0u);
         EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
         sRecruitJoinBgmNegControlsVerified++;
+
+        /* Negative control 13: extra MUSCFAST(SONG_SILENT) inside BGM1 opening join fails closed. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_Bgm13FadeOutInOpening, &tr);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(&tr, SONG_INDIGNATION, GRADO_MSG_SCN_CH03_OPEN_01_TALK, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        /* Negative control 14: extra MUSCFAST(SONG_SILENT) inside Knoll ending fails closed. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_2;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_Bgm13FadeOutInKnollEnding, &tr);
+        EXPECT(EvalCh02EndingKnollBgmSequence(&tr, GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        /* Negative control 15: intervening MUSCFAST(SONG_SILENT) inside MUSS..MURE fails closed. */
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(EventScr_NegCtrl_Bgm13InsideMussWindow, &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
     }
 
     EXPECT(sRecruitJoinBgmScriptsVerified == 18);
     EXPECT(sRecruitJoinBgmAlliesVerified == 23);
-    EXPECT(sRecruitJoinBgmNegControlsVerified == 12);
+    EXPECT(sRecruitJoinBgmNegControlsVerified == 15);
 }
 
 int main(void)

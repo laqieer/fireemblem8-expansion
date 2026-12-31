@@ -978,7 +978,7 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("visible_cursor_neg_controls_verified") != 8
             or res.get("recruit_join_bgm_scripts_verified") != 18
             or res.get("recruit_join_bgm_allies_verified") != 23
-            or res.get("recruit_join_bgm_neg_controls_verified") != 12
+            or res.get("recruit_join_bgm_neg_controls_verified") != 15
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 

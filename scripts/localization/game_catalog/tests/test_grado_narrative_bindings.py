@@ -1328,6 +1328,10 @@ class GradoNarrativeHostTests(unittest.TestCase):
                             any(cmd == env["EV_CMD_BGMOVERWRITE"] for cmd, *_ in pre_prep_ops),
                             f"{open_sym}: unexpected MUSS/MURE on BGM1 (ms=0) opening",
                         )
+                    self.assertFalse(
+                        any(cmd == env["EV_CMD_BGMCHANGE_13"] for cmd, *_ in pre_prep_ops),
+                        f"{open_sym}: unexpected EV_CMD_BGMCHANGE_13 before EventScr_CommonPrep",
+                    )
                     assert load_arr is not None
                     self.assertTrue(
                         any(
