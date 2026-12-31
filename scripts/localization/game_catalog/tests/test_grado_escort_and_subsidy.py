@@ -609,19 +609,7 @@ static void InitTablesAndMap(u8 chapter, int w, int h, const u8 * flatTerrain)
         sClasses[i].baseMov = 5;
         sClasses[i].pMovCostTable[0] = TerrainTable_MovCost_CommonT1Normal;
     }
-    sClasses[CLASS_CIVILIAN_M1].baseMov = 5;
-    sClasses[CLASS_CIVILIAN_F1].baseMov = 5;
-    sClasses[CLASS_BISHOP].baseMov = 6;
-    sClasses[CLASS_BISHOP].pMovCostTable[0] = TerrainTable_MovCost_CommonT2Normal;
-    sClasses[CLASS_WARRIOR].baseMov = 6;
-    sClasses[CLASS_WARRIOR].pMovCostTable[0] = TerrainTable_MovCost_CommonT2Normal;
-    sClasses[CLASS_BRIGAND].baseMov = 5;
-    sClasses[CLASS_REVENANT].baseMov = 4;
-    sClasses[CLASS_FIGHTER].baseMov = 5;
-    sClasses[CLASS_ARCHER].baseMov = 5;
-    sClasses[CLASS_WIGHT].baseMov = 5;
-    sClasses[CLASS_CYCLOPS].baseMov = 5;
-    sClasses[CLASS_DRUID].baseMov = 6;
+    InitProductionClassTables(sClasses);
 
     gPlaySt.chapterIndex = chapter;
     gPlaySt.faction = FACTION_GREEN;
@@ -871,10 +859,10 @@ static void TestEscortReviewEdgeCases(void)
     EXPECT(sHealHijackCount == 0);
     EXPECT(!UNIT_IS_VALID(evac) && gAiDecision.actionId == AI_ACTION_ESCAPE && gAiDecision.xMove == 1);
 
-    /* 2. 1-tile corridor vacatable origin: Wagon on CH-11 bridge (9,6) with mobile red Brigand at (11,6)
-     *    (MOV 5, Steel Axe range 1; (10,6) & (8,6) are Forest cost 2). Vacating (9,6) lets Brigand cross
-     *    (11,6)->(10,6)[2]->(9,6)[3]->(8,6)[5] and hit (7,6)/(8,5)/(8,7); pre-fix blocked at (9,6) and left
-     *    all west-bank tiles at danger == 0! Wagon MUST flee off the bridge to a genuinely safe tile! */
+    /* 2A. Production TerrainTable_MovCost_BrigandNormal river-crossing threat on CH-11:
+     *     CH-11 Brigand at (8,4) (production TerrainTable_MovCost_BrigandNormal, river cost 5) can
+     *     ford TERRAIN_RIVER at (9,5) directly rather than detouring around the bridge, so (10,5) is
+     *     threatened with danger >= 1; Wagon at (9,6) avoids any Brigand-threatened tile! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
@@ -883,6 +871,33 @@ static void TestEscortReviewEdgeCases(void)
     GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    EXPECT(foe->pClassData->pMovCostTable[0] == TerrainTable_MovCost_BrigandNormal);
+    foe->xPos = 10;
+    foe->yPos = 5; /* TERRAIN_RIVER at (10,5), adjacent to TERRAIN_RIVER (9,5) */
+    foe->xPos = 11;
+    foe->yPos = 5; /* Plains east of river (10,5)/(9,5): MOV 5 crosses (10,5) river [cost 5] and hits (9,5)/(10,4)/(10,6)! */
+    w0 = &gUnitArrayGreen[0];
+    w0->xPos = 4;
+    w0->yPos = 6;
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[5][10] >= 1 && gBmMapOther[4][10] >= 1 && gBmMapOther[5][9] >= 1);
+    EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
+
+    /* 2B. 1-tile corridor vacatable origin: Wagon on CH-11 bridge (9,6) with non-river-crossing
+     *     mobile red Fighter at (11,6) (production TerrainTable_MovCost_FighterNormal, MOV 5, Steel Axe
+     *     range 1; (10,6) & (8,6) are Forest cost 2, rivers impassable). Vacating (9,6) lets Fighter cross
+     *     (11,6)->(10,6)[2]->(9,6)[3]->(8,6)[5] and hit (7,6)/(8,5)/(8,7); pre-fix blocked at (9,6) and left
+     *     all west-bank tiles at danger == 0! Wagon MUST flee off the bridge to a genuinely safe tile! */
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    GradoCh11_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
+    gUnitArrayGreen[1].state |= US_DEAD;
+    foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    foe->pClassData = &sClasses[CLASS_FIGHTER];
+    EXPECT(foe->pClassData->pMovCostTable[0] == TerrainTable_MovCost_FighterNormal);
     foe->xPos = 11;
     foe->yPos = 6;
     w0 = &gUnitArrayGreen[0];
@@ -1058,9 +1073,25 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                 text=True,
             )
 
+            classes_data = json.loads((ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
+            class_init_lines = [
+                "static void InitProductionClassTables(struct ClassData * classes) {"
+            ]
+            for entry in classes_data["classes"]:
+                cls_sym = entry.get("class")
+                mov = entry.get("base", {}).get("mov")
+                tbls = entry.get("movCostTable") or []
+                if cls_sym and mov is not None and tbls and tbls[0]:
+                    class_init_lines.append(
+                        f"    classes[{cls_sym}].baseMov = {int(mov)};"
+                        f" classes[{cls_sym}].pMovCostTable[0] = {tbls[0]};"
+                    )
+            class_init_lines.append("}\n")
+
             maps_h = td / "grado_test_maps.h"
             maps_h.write_text(
-                _format_c_terrain_array("sCh11Terrain", game.chapters_by_key["CH11"].terrain_grid, tid)
+                "\n".join(class_init_lines)
+                + _format_c_terrain_array("sCh11Terrain", game.chapters_by_key["CH11"].terrain_grid, tid)
                 + _format_c_terrain_array("sCh15Terrain", game.chapters_by_key["CH15"].terrain_grid, tid)
                 + _format_c_terrain_array("sCh16Terrain", game.chapters_by_key["CH16"].terrain_grid, tid),
                 encoding="ascii",
@@ -1253,43 +1284,16 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     text=True,
                 )
 
-            # Verify exact opcode ordering with real compiled EventScr bytecode via C evaluator!
-            bc_c = td / "verify_subsidy_bc.c"
-            bc_c.write_text(
-                '#include <stdio.h>\n'
-                '#include <stdlib.h>\n'
-                '#include "global.h"\n'
-                '#include "event.h"\n'
-                '#include "eventscript.h"\n'
-                '#include "EAstdlib.h"\n'
-                '#include "constants/msg.h"\n'
-                'static const EventScr kRefGive[] = { GIVEITEMTOMAIN(0x12) };\n'
-                'static const EventScr kRefTextCh02[] = { TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_STIPEND) };\n'
-                'static const EventScr kRefTextCh11[] = { TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) };\n'
-                'static const EventScr kRefTextCh16[] = { TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) };\n'
-                'static const EventScr kRefNoticeCh11[] = { TEXTSHOW(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED) };\n'
-                'int main(void) {\n'
-                '    printf("{\\"give_w\\":%lu,\\"m02_w\\":%lu,\\"m11_w\\":%lu,\\"m16_w\\":%lu,\\"mn11_w\\":%lu}\\n",\n'
-                '           (unsigned long)kRefGive[0], (unsigned long)kRefTextCh02[0],\n'
-                '           (unsigned long)kRefTextCh11[0], (unsigned long)kRefTextCh16[0],\n'
-                '           (unsigned long)kRefNoticeCh11[0]);\n'
-                '    return 0;\n'
-                '}\n',
-                encoding="utf-8",
-            )
-            bc_exe = td / "verify_subsidy_bc"
-            bc_res = subprocess.run(
-                [cc, "-std=gnu11", "-DMODERN=1", "-DNONMATCHING=1", "-I", str(gen_inc), "-include", str(gen_inc / "constants/msg.h"), "-I", str(ROOT / "include"), "-I", str(ROOT), str(bc_c), "-o", str(bc_exe)],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(bc_res.returncode, 0, f"bc compile failed:\n{bc_res.stdout}\n{bc_res.stderr}")
-            ref = json.loads(subprocess.check_output([str(bc_exe)], text=True).strip())
-
-            def _assert_text_before_give(c_text: str, arr_name: str, expected_word: int, should_pass: bool = True) -> None:
-                tmp_src = td / f"check_{arr_name}.c"
+            # Execute real compiled EventScr control flow (ASMC -> BEQ -> LABEL -> TEXTSHOW -> SVAL -> GIVEITEMTOMAIN)
+            # for both claim_ret == 1 (first claim / state met) and claim_ret == 0 (Prep reload / state unmet)!
+            def _eval_opening_guard(
+                c_text: str,
+                arr_name: str,
+                claim_fn: str,
+                expected_msg_macro: str,
+                tag: str,
+            ) -> dict[str, int]:
+                tmp_src = td / f"check_{arr_name}_{tag}.c"
                 patched = c_text.replace(
                     f"static CONST_DATA EventScr {arr_name}[]",
                     f"const EventScr {arr_name}[]",
@@ -1302,10 +1306,13 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                 m = re.search(rf"\b{re.escape(arr_name)}\s*\[\s*\]\s*=\s*\{{(.*?)\}};", pp, re.S)
                 self.assertIsNotNone(m)
                 body = m.group(1)
-                int_body = re.sub(r"\b(?:Grado[A-Za-z0-9_]*|EventScr_[A-Za-z0-9_]*|sGrado[A-Za-z0-9_]*)\b", "0", body)
-                eval_c = td / f"eval_{arr_name}.c"
+                # Tag the exact claim ASMC with sentinel 0x5CA10001UL; zero all other symbol addresses.
+                tagged_body = re.sub(rf"\b{re.escape(claim_fn)}\b", "0x5CA10001UL", body)
+                int_body = re.sub(r"\b(?:Grado[A-Za-z0-9_]*|EventScr_[A-Za-z0-9_]*|sGrado[A-Za-z0-9_]*)\b", "0", tagged_body)
+                eval_c = td / f"eval_{arr_name}_{tag}.c"
                 eval_c.write_text(
                     '#include <stdio.h>\n'
+                    '#include <string.h>\n'
                     '#include "global.h"\n'
                     '#include "event.h"\n'
                     '#include "eventscript.h"\n'
@@ -1316,19 +1323,76 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     '#include "constants/songs.h"\n'
                     '#include "examples/restoration-of-grado/include/grado_roster.h"\n'
                     f'static const EventScr kArr[] = {{ {int_body} }};\n'
-                    'int main(void) {\n'
-                    '    size_t i, n = sizeof(kArr) / sizeof(kArr[0]);\n'
-                    '    int textIdx = -1, giveIdx = -1;\n'
-                    f'    for (i = 0; i < n; i++) {{\n'
-                    f'        if ((unsigned long)kArr[i] == {expected_word}UL && textIdx < 0) textIdx = (int)i;\n'
-                    f'        if ((unsigned long)kArr[i] == {ref["give_w"]}UL && giveIdx < 0) giveIdx = (int)i;\n'
+                    'struct RunOut { int claim_hits, text_hits, give_hits, text_ord, give_ord; unsigned long give_gold; };\n'
+                    'static struct RunOut RunScript(unsigned long claimRet) {\n'
+                    '    struct RunOut r;\n'
+                    '    unsigned long slots[EVENT_SLOT_COUNT];\n'
+                    '    size_t pc = 0, n = sizeof(kArr) / sizeof(kArr[0]);\n'
+                    '    int seq = 0, guard = 0;\n'
+                    '    memset(&r, 0, sizeof(r));\n'
+                    '    memset(slots, 0, sizeof(slots));\n'
+                    '    while (pc < n && ++guard < 4096) {\n'
+                    '        unsigned long w = (unsigned long)kArr[pc];\n'
+                    '        unsigned int cmd = (w >> 8) & 0xFFu;\n'
+                    '        unsigned int len = (w >> 4) & 0x0Fu;\n'
+                    '        unsigned int sub = w & 0x0Fu;\n'
+                    '        unsigned int arg0 = (w >> 16) & 0xFFFFu;\n'
+                    '        size_t step = (len >= 2u) ? (len / 2u) : 1u;\n'
+                    '        if (cmd == EV_CMD_END) break;\n'
+                    '        if (cmd == EV_CMD_SVAL && arg0 < EVENT_SLOT_COUNT && pc + 1 < n) {\n'
+                    '            slots[arg0] = (unsigned long)kArr[pc + 1];\n'
+                    '        } else if (cmd == EV_CMD_ASMC && pc + 1 < n) {\n'
+                    '            if ((unsigned long)kArr[pc + 1] == 0x5CA10001UL) {\n'
+                    '                r.claim_hits++;\n'
+                    '                slots[EVT_SLOT_C] = claimRet;\n'
+                    '            } else {\n'
+                    '                slots[EVT_SLOT_C] = 1UL;\n'
+                    '            }\n'
+                    '        } else if (cmd == EV_CMD_CHECKSTATE || cmd == EV_CMD_EVCHECK) {\n'
+                    '            slots[EVT_SLOT_C] = 1UL;\n'
+                    '        } else if (cmd == EV_CMD_BRANCH && sub == EVSUBCMD_BEQ && pc + 1 < n) {\n'
+                    '            unsigned long p1 = (unsigned long)kArr[pc + 1];\n'
+                    '            unsigned int s1 = p1 & 0xFFFFu;\n'
+                    '            unsigned int s2 = (p1 >> 16) & 0xFFFFu;\n'
+                    '            if (s1 < EVENT_SLOT_COUNT && s2 < EVENT_SLOT_COUNT && slots[s1] == slots[s2]) {\n'
+                    '                size_t scan = 0;\n'
+                    '                while (scan < n) {\n'
+                    '                    unsigned long sw = (unsigned long)kArr[scan];\n'
+                    '                    unsigned int scmd = (sw >> 8) & 0xFFu;\n'
+                    '                    unsigned int slen = (sw >> 4) & 0x0Fu;\n'
+                    '                    unsigned int sarg = (sw >> 16) & 0xFFFFu;\n'
+                    '                    size_t sstep = (slen >= 2u) ? (slen / 2u) : 1u;\n'
+                    '                    if (scmd == EV_CMD_LABEL && sarg == arg0) { pc = scan + sstep; goto jumped; }\n'
+                    '                    scan += sstep;\n'
+                    '                }\n'
+                    '            }\n'
+                    '        } else if (cmd == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW) {\n'
+                    f'            if (arg0 == (unsigned int){expected_msg_macro}) {{\n'
+                    '                r.text_hits++;\n'
+                    '                if (r.text_ord == 0) r.text_ord = ++seq;\n'
+                    '            }\n'
+                    '        } else if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTOMAIN) {\n'
+                    '            r.give_hits++;\n'
+                    '            if (r.give_ord == 0) r.give_ord = ++seq;\n'
+                    '            r.give_gold = slots[EVT_SLOT_3];\n'
+                    '        }\n'
+                    '        pc += step;\n'
+                    '    jumped:;\n'
                     '    }\n'
-                    '    printf("%d %d\\n", textIdx, giveIdx);\n'
+                    '    return r;\n'
+                    '}\n'
+                    'int main(void) {\n'
+                    '    struct RunOut r1 = RunScript(1UL);\n'
+                    '    struct RunOut r0 = RunScript(0UL);\n'
+                    '    printf("{\\"c1\\":%d,\\"t1\\":%d,\\"g1\\":%d,\\"to1\\":%d,\\"go1\\":%d,\\"gold1\\":%lu,'
+                    '\\"c0\\":%d,\\"t0\\":%d,\\"g0\\":%d}\\n",\n'
+                    '           r1.claim_hits, r1.text_hits, r1.give_hits, r1.text_ord, r1.give_ord, r1.give_gold,\n'
+                    '           r0.claim_hits, r0.text_hits, r0.give_hits);\n'
                     '    return 0;\n'
                     '}\n',
                     encoding="utf-8",
                 )
-                eval_exe = td / f"eval_{arr_name}"
+                eval_exe = td / f"eval_{arr_name}_{tag}"
                 ev_res = subprocess.run(
                     [cc, "-std=gnu11", "-DMODERN=1", "-DNONMATCHING=1", "-I", str(gen_inc), "-include", str(gen_inc / "constants/msg.h"), "-I", str(ROOT / "include"), "-I", str(ROOT), str(eval_c), "-o", str(eval_exe)],
                     cwd=ROOT,
@@ -1337,22 +1401,84 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(ev_res.returncode, 0, f"eval compile failed:\n{ev_res.stdout}\n{ev_res.stderr}")
-                t_idx, g_idx = (int(x) for x in subprocess.check_output([str(eval_exe)], text=True).strip().split())
-                if should_pass:
-                    self.assertGreaterEqual(t_idx, 0, f"{arr_name}: expected TEXTSHOW word {expected_word:#x}")
-                    self.assertGreater(g_idx, t_idx, f"{arr_name}: GIVEITEMTOMAIN ({g_idx}) must follow TEXTSHOW ({t_idx})")
-                else:
-                    self.assertTrue(t_idx < 0 or g_idx <= t_idx, f"{arr_name}: negative control must fail")
+                return json.loads(subprocess.check_output([str(eval_exe)], text=True).strip())
 
-            _assert_text_before_give((GRADO / "src/ch02_events.c").read_text(encoding="utf-8"), "EventScr_GradoCh02_Opening", ref["m02_w"], True)
-            _assert_text_before_give((GRADO / "src/ch11_events.c").read_text(encoding="utf-8"), "EventScr_GradoCh11_Opening", ref["m11_w"], True)
-            _assert_text_before_give((GRADO / "src/ch16_events.c").read_text(encoding="utf-8"), "EventScr_GradoCh16_Opening", ref["m16_w"], True)
+            def _assert_guarded_subsidy(
+                c_text: str,
+                arr_name: str,
+                claim_fn: str,
+                expected_msg_macro: str,
+                expected_gold: int,
+                tag: str,
+            ) -> None:
+                res = _eval_opening_guard(c_text, arr_name, claim_fn, expected_msg_macro, tag)
+                # Claim returns 1: dialogue executes strictly before GIVEITEMTOMAIN with exact gold in SLOT_3.
+                self.assertEqual(res["c1"], 1, f"{arr_name}: claim ASMC not executed")
+                self.assertEqual(res["t1"], 1, f"{arr_name}: expected guarded TEXTSHOW when claim==1")
+                self.assertEqual(res["g1"], 1, f"{arr_name}: expected GIVEITEMTOMAIN when claim==1")
+                self.assertGreater(res["go1"], res["to1"], f"{arr_name}: GIVEITEMTOMAIN must follow TEXTSHOW")
+                self.assertEqual(res["gold1"], expected_gold, f"{arr_name}: SLOT_3 gold mismatch")
+                # Claim returns 0 (e.g. CH-02 Prep reload, CH-11 STATE-RENAIS!=FULL, CH-16 STATE-WYVERN!=SHIELD):
+                # NEITHER TEXTSHOW nor GIVEITEMTOMAIN may execute!
+                self.assertEqual(res["c0"], 1, f"{arr_name}: claim ASMC not executed on 0-path")
+                self.assertEqual(res["t0"], 0, f"{arr_name}: TEXTSHOW leaked when claim==0 (outside BEQ guard!)")
+                self.assertEqual(res["g0"], 0, f"{arr_name}: GIVEITEMTOMAIN leaked when claim==0")
 
-            # Negative control: stripping SCN_CH11_RENAIS_SUBSIDY from CH-11 opening MUST fail the gate!
-            ch11_no_text = (GRADO / "src/ch11_events.c").read_text(encoding="utf-8").replace(
+            ch02_src = (GRADO / "src/ch02_events.c").read_text(encoding="utf-8")
+            ch11_src = (GRADO / "src/ch11_events.c").read_text(encoding="utf-8")
+            ch16_src = (GRADO / "src/ch16_events.c").read_text(encoding="utf-8")
+
+            _assert_guarded_subsidy(ch02_src, "EventScr_GradoCh02_Opening", "GradoCh02_ClaimOpeningStipend", "GRADO_MSG_SCN_CH02_OPEN_STIPEND", 1500, "pos")
+            _assert_guarded_subsidy(ch11_src, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", 1000, "pos")
+            _assert_guarded_subsidy(ch16_src, "EventScr_GradoCh16_Opening", "GradoCh16_ClaimOpeningBonus", "GRADO_MSG_SCN_CH16_WYVERN_BONUS", 500, "pos")
+
+            # Negative control 1: moving CH-02 stipend TEXTSHOW BEFORE BEQ(0x3) leaks dialogue on Prep reload (claim==0)!
+            ch02_leaked = ch02_src.replace(
+                "    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_STIPEND)\n"
+                "    TEXTEND\n"
+                "    REMA",
+                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_STIPEND)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)",
+            )
+            self.assertNotEqual(ch02_leaked, ch02_src)
+            r_ch02_leak = _eval_opening_guard(ch02_leaked, "EventScr_GradoCh02_Opening", "GradoCh02_ClaimOpeningStipend", "GRADO_MSG_SCN_CH02_OPEN_STIPEND", "neg_leak")
+            self.assertEqual(r_ch02_leak["t0"], 1, "out-of-guard CH-02 negative control must expose leaked TEXTSHOW on claim==0")
+
+            # Negative control 2: moving CH-11 subsidy TEXTSHOW BEFORE BEQ(0x1) leaks dialogue when STATE-RENAIS!=FULL!
+            ch11_leaked = ch11_src.replace(
+                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA",
+                "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA\n"
+                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)",
+            )
+            self.assertNotEqual(ch11_leaked, ch11_src)
+            r_ch11_leak = _eval_opening_guard(ch11_leaked, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", "neg_leak")
+            self.assertEqual(r_ch11_leak["t0"], 1, "out-of-guard CH-11 negative control must expose leaked TEXTSHOW on claim==0")
+
+            # Negative control 3: moving CH-16 bonus TEXTSHOW BEFORE BEQ(0x1) leaks dialogue when STATE-WYVERN!=SHIELD!
+            ch16_leaked = ch16_src.replace(
+                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) TEXTEND REMA",
+                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) TEXTEND REMA\n"
+                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)",
+            )
+            self.assertNotEqual(ch16_leaked, ch16_src)
+            r_ch16_leak = _eval_opening_guard(ch16_leaked, "EventScr_GradoCh16_Opening", "GradoCh16_ClaimOpeningBonus", "GRADO_MSG_SCN_CH16_WYVERN_BONUS", "neg_leak")
+            self.assertEqual(r_ch16_leak["t0"], 1, "out-of-guard CH-16 negative control must expose leaked TEXTSHOW on claim==0")
+
+            # Negative control 4: stripping SCN_CH11_RENAIS_SUBSIDY fails the positive claim==1 gate!
+            ch11_no_text = ch11_src.replace(
                 "TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA", ""
             )
-            _assert_text_before_give(ch11_no_text, "EventScr_GradoCh11_Opening", ref["m11_w"], False)
+            r_ch11_notext = _eval_opening_guard(ch11_no_text, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", "neg_notext")
+            self.assertEqual(r_ch11_notext["t1"], 0, "stripped CH-11 dialogue negative control must record 0 TEXTSHOW hits")
 
 
 if __name__ == "__main__":
