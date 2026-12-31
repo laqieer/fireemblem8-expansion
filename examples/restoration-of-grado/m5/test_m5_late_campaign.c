@@ -350,6 +350,7 @@ struct Unit * LoadUnit(const struct UnitDefinition * d)
     u->yPos = d->yPosition;
     u->ai1 = d->ai[0];
     u->ai2 = d->ai[1];
+    u->ai_config = (u16)(d->ai[2] | (d->ai[3] << 8));
     for (k = 0; k < 8; k++)
     {
         u->ranks[k] = u->pClassData->baseRanks[k];
@@ -1919,7 +1920,8 @@ static void RunTestCh16SouthernFissure(void)
         EXPECT(TraceHasText(GRADO_MSG_SCN_CH16_WYVERN_BONUS));
         {
             struct Unit * evac = GetUnitFromCharId(GRADO_CHAR_CH16_EVACUEE);
-            EXPECT(evac != NULL && evac->ai1 == AI_A_06 && evac->ai2 == GRADO_AI_B_ESCORT_DEST);
+            EXPECT(evac != NULL && evac->ai1 == AI_A_06 && evac->ai2 == GRADO_AI_B_ESCORT_DEST
+                && evac->ai_config == GRADO_AI_C_NO_RECOVERY);
         }
 
         for (cycle = 0; cycle < 2; cycle++)

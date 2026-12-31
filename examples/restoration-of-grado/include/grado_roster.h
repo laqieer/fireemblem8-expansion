@@ -514,6 +514,7 @@ void GradoCh10_ApplyTruthChoice(u16 choice);
 void GradoCh10_RecordClear(void);
 
 #define GRADO_AI_B_ESCORT_DEST 0x13
+#define GRADO_AI_C_NO_RECOVERY 0x04
 
 void GradoCh11_InitOpeningState(void);
 void GradoCh11_PayPostPrepSubsidy(void);

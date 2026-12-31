@@ -770,6 +770,7 @@ struct Unit * LoadUnit(const struct UnitDefinition * d)
     u->yPos = d->yPosition;
     u->ai1 = d->ai[0];
     u->ai2 = d->ai[1];
+    u->ai_config = (u16)(d->ai[2] | (d->ai[3] << 8));
     for (k = 0; k < 4; k++) u->items[k] = d->items[k];
     u->items[4] = 0;
     u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
@@ -1552,7 +1553,8 @@ static void RunTestCh11FamineRationing(void)
             EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY, NULL) < 0);
         wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
         EXPECT(wagon != NULL && wagon->maxHP == kCases[k].expectedHp && wagon->curHP == kCases[k].expectedHp);
-        EXPECT(wagon->ai1 == AI_A_06 && wagon->ai2 == GRADO_AI_B_ESCORT_DEST);
+        EXPECT(wagon->ai1 == AI_A_06 && wagon->ai2 == GRADO_AI_B_ESCORT_DEST
+            && wagon->ai_config == GRADO_AI_C_NO_RECOVERY);
         /* Repeated post-Prep call inside battle must NOT double-pay! */
         GradoCh11_InitOpeningState();
         GradoCh11_PayPostPrepSubsidy();

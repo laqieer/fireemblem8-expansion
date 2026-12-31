@@ -105,24 +105,35 @@ static void GradoAi_MarkAttackRangeTile(int cx, int cy, int minR, int maxR)
 
 /* Populate gBmMapOther with exact count of hostile units able to attack each tile next turn.
  * Unlike vanilla AiFillDangerMap, this checks every usable weapon (e.g. Krahl's Longbow in
- * addition to Steel Axe) and keeps stationary AI_B_03/STAY enemies anchored to their tile. */
+ * addition to Steel Axe), keeps stationary AI_B_03/STAY enemies anchored to their tile, and
+ * clears the escort's own tile during hostile movement floods so 1-tile corridors cannot hide
+ * enemy reach behind the vacating escort. */
 static void GradoAi_FillExactHostileDangerMap(void)
 {
     int i, j, ix, iy;
+    int selfX = gActiveUnit->xPos;
+    int selfY = gActiveUnit->yPos;
+    int clearSelf = (selfX >= 0 && selfX < gBmMapSize.x && selfY >= 0 && selfY < gBmMapSize.y);
+    u8 savedSelf = clearSelf ? gBmMapUnit[selfY][selfX] : 0;
+    u8 activeId = (u8)gActiveUnitId;
 
     BmMapFill(gBmMapOther, 0);
+    if (clearSelf)
+        gBmMapUnit[selfY][selfX] = 0;
 
     for (i = 1; i < 0xC0; i++)
     {
         struct Unit * u = GetUnit(i);
         int stationary;
         int hasWeapon = 0;
+        u8 uId;
 
         if (!UNIT_IS_VALID(u))
             continue;
         if (u->state & (US_HIDDEN | US_DEAD | US_NOT_DEPLOYED | US_BIT16))
             continue;
-        if (AreUnitsAllied(gActiveUnitId, u->index))
+        uId = (u8)u->index;
+        if (AreUnitsAllied(activeId, uId))
             continue;
 
         for (j = 0; j < UNIT_ITEM_COUNT && u->items[j] != 0; j++)
@@ -166,7 +177,7 @@ static void GradoAi_FillExactHostileDangerMap(void)
                         if (gBmMapMovement[iy][ix] > MAP_MOVEMENT_MAX)
                             continue;
                         occ = gBmMapUnit[iy][ix];
-                        if (occ != 0 && occ != u->index && occ != gActiveUnitId)
+                        if (occ != 0 && occ != uId && occ != activeId)
                             continue;
                         GradoAi_MarkAttackRangeTile(ix, iy, minR, maxR);
                     }
@@ -183,6 +194,9 @@ static void GradoAi_FillExactHostileDangerMap(void)
             }
         }
     }
+
+    if (clearSelf)
+        gBmMapUnit[selfY][selfX] = savedSelf;
 }
 
 s8 GradoAi_DecideEscortMove(const void * arg)
@@ -233,7 +247,7 @@ s8 GradoAi_DecideEscortMove(const void * arg)
                     continue;
                 if (gBmMapMovement[iy][ix] > MAP_MOVEMENT_MAX)
                     continue;
-                if (gBmMapUnit[iy][ix] != 0 && gBmMapUnit[iy][ix] != gActiveUnitId)
+                if (gBmMapUnit[iy][ix] != 0 && gBmMapUnit[iy][ix] != (u8)gActiveUnitId)
                     continue;
 
                 if (isLineExit)
@@ -266,10 +280,10 @@ s8 GradoAi_DecideEscortMove(const void * arg)
     }
     else
     {
-        /* ARRIVE_STAY mode (CH-15 Envoy): if any safe non-avoid tile inside the destination zone
-         * is reachable this turn, step into (or remain inside) the zone while keeping avoidX/Y free. */
+        /* ARRIVE_STAY mode (CH-15 Envoy): if any safe (danger == 0) non-avoid tile inside the
+         * destination zone is reachable this turn, step into (or remain inside) it while keeping
+         * avoidX/Y free. If all zone tiles are threatened, fall through to retreat to safety. */
         int foundZone = 0;
-        int bestDanger = 0x7FFF;
         int bestDist = 0x7FFF;
         int curInZone = GradoAi_IsInZone(spec, gActiveUnit->xPos, gActiveUnit->yPos)
                      && !GradoAi_IsAvoidTile(spec, gActiveUnit->xPos, gActiveUnit->yPos);
@@ -289,7 +303,7 @@ s8 GradoAi_DecideEscortMove(const void * arg)
                 continue;
             for (ix = spec->zoneX1; ix <= spec->zoneX2; ix++)
             {
-                int danger, dist;
+                int dist;
 
                 if (ix < 0 || ix >= gBmMapSize.x)
                     continue;
@@ -297,17 +311,15 @@ s8 GradoAi_DecideEscortMove(const void * arg)
                     continue;
                 if (gBmMapMovement[iy][ix] > MAP_MOVEMENT_MAX)
                     continue;
-                if (gBmMapUnit[iy][ix] != 0 && gBmMapUnit[iy][ix] != gActiveUnitId)
+                if (gBmMapUnit[iy][ix] != 0 && gBmMapUnit[iy][ix] != (u8)gActiveUnitId)
+                    continue;
+                if (gBmMapOther[iy][ix] != 0)
                     continue;
 
-                danger = gBmMapOther[iy][ix];
-                if (!curInZone && danger != 0)
-                    continue;
                 dist = GradoAi_AbsDiff(ix, spec->goalX) + GradoAi_AbsDiff(iy, spec->goalY);
-                if (!foundZone || danger < bestDanger || (danger == bestDanger && dist < bestDist))
+                if (!foundZone || dist < bestDist)
                 {
                     foundZone = 1;
-                    bestDanger = danger;
                     bestDist = dist;
                     bestX = ix;
                     bestY = iy;
@@ -335,7 +347,6 @@ s8 GradoAi_DecideEscortMove(const void * arg)
         int bestDanger = 0x7FFF;
         int bestPath = 0x7FFF;
         int bestManh = 0x7FFF;
-        int bestAvoid = 1;
 
         bestX = gActiveUnit->xPos;
         bestY = gActiveUnit->yPos;
@@ -344,25 +355,24 @@ s8 GradoAi_DecideEscortMove(const void * arg)
         {
             for (ix = gBmMapSize.x - 1; ix >= 0; ix--)
             {
-                int danger, pathDist, manh, isAvoid, better;
+                int danger, pathDist, manh, better;
 
+                if (GradoAi_IsAvoidTile(spec, ix, iy))
+                    continue;
                 if (gBmMapMovement[iy][ix] > MAP_MOVEMENT_MAX)
                     continue;
-                if (gBmMapUnit[iy][ix] != 0 && gBmMapUnit[iy][ix] != gActiveUnitId)
+                if (gBmMapUnit[iy][ix] != 0 && gBmMapUnit[iy][ix] != (u8)gActiveUnitId)
                     continue;
 
                 danger = gBmMapOther[iy][ix];
                 pathDist = gBmMapRange[iy][ix];
                 manh = GradoAi_AbsDiff(ix, spec->goalX) + GradoAi_AbsDiff(iy, spec->goalY);
-                isAvoid = GradoAi_IsAvoidTile(spec, ix, iy);
 
                 better = 0;
                 if (!found)
                     better = 1;
                 else if (danger != bestDanger)
                     better = (danger < bestDanger);
-                else if (isAvoid != bestAvoid)
-                    better = (isAvoid < bestAvoid);
                 else if (pathDist != bestPath)
                     better = (pathDist < bestPath);
                 else if (manh != bestManh)
@@ -372,7 +382,6 @@ s8 GradoAi_DecideEscortMove(const void * arg)
                 {
                     found = 1;
                     bestDanger = danger;
-                    bestAvoid = isAvoid;
                     bestPath = pathDist;
                     bestManh = manh;
                     bestX = ix;
