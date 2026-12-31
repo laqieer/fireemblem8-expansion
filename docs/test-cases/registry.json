@@ -8903,6 +8903,43 @@
           "evidence": "examples/restoration-of-grado/wiki/chapters_i18n.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-CURSOR-VISIBLE-001",
+      "title": "Ensure all Restoration of Grado opening maps refresh unit sprites before fade-in and every CUMO_CHAR cursor targets a visibly rendered on-map unit",
+      "feature_id": "grado-m10-playable-alpha",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/697"
+      ],
+      "document": "examples/restoration-of-grado/m10/README.md",
+      "anchor": "tester-facing-case-tc-grado-cursor-visible-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove all 22 Restoration of Grado chapters synchronize gBmMapUnit and standing map sprites via Grado_RefreshMapUnits() before opening FADU(16), and prove all 16 CUMO_CHAR character-cursor sites campaign-wide are gated by Grado_SlotCIsUnitVisibleOnMap so a map cursor never selects an empty, unloaded, hidden, dead, or unrendered tile.",
+      "prerequisites": "Clean repository checkout with Python 3 and host C compiler (gcc/cc); optional rebuilt primary 32 MiB release ROM for live ARM7TDMI libmGBA verification.",
+      "actions": "Run verify_m10_slice.py check-native, test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions, and test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes; optionally boot Chapter 9 on the rebuilt primary ROM to observe Artur's sprite under the pre-prep opening cursor at (10, 8).",
+      "expected_result": "All 22 chapters populate real src/bmudisp.c::gSMSHandleArray before their first FADU(16) (opening_map_sprites_chapters_verified == 22); all 16 CUMO_CHAR sites across CH-00..CH-18 are gated by SVAL(EVT_SLOT_2, pid) + ASMC(Grado_SlotCIsUnitVisibleOnMap) + BEQ and execute with the target unit rendered at (x*16, y*16) (visible_cursor_sites_verified == 16); live ARM7TDMI CH-09 opening shows non-null gSMSHandleArray[0].pNext and Artur->pMapSpriteHandle at (10, 8).",
+      "negative_control": "Pre-fix master @ 44b4f62c0 left gSMSHandleArray[0].pNext == 0 and Artur->pMapSpriteHandle == 0 during CH-09 CUMO_CHAR(ARTUR) at (10, 8) and left all 22 pre-prep openings with zero sprites at FADU(16). All 8 automated negative controls (unrefreshed LoadUnits, US_HIDDEN, US_DEAD, US_NOT_DEPLOYED, US_RESCUED, US_BIT9, HideUnitSprite config 0x80, stale display coords/cleared gBmMapUnit) plus bytecode controls rejecting CHECK_ALIVE or missing BEQ fail closed without highlighting an empty tile.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; dependencies: none; conflicts: none; preserves carried-over Blue roster US_HIDDEN state before EventScr_CommonPrep, CH-02's 3 valid Armory landmark CUMO_AT(1, 10) calls, and vanilla FE8_PROJECT=default.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero EWRAM/IWRAM/save/text/archival impact.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Automated host C checks linked against real src/bmudisp.c, 22-chapter EventScr bytecode audits, and live ARM7TDMI libmGBA probes deterministically cover all 22 openings and all 16 CUMO_CHAR sites.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
     }
   ]
 }

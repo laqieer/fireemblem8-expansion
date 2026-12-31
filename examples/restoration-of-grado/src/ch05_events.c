@@ -199,6 +199,7 @@ void GradoCh05_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(2, 5);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh05_RecruitVera(void)
@@ -206,7 +207,10 @@ void GradoCh05_RecruitVera(void)
     struct Unit * vera = GetUnitFromCharId(GRADO_CHAR_VERA);
 
     if (vera != NULL && UNIT_FACTION(vera) != FACTION_BLUE)
+    {
         UnitChangeFaction(vera, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH05_VERA, GRADO_CHAPTER_CH05, 1);
 }
 

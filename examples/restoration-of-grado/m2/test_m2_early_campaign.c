@@ -1034,6 +1034,60 @@ void SetBlendConfig(u16 effect, u8 coeffA, u8 coeffB, u8 blendY) { (void)effect;
 bool IsUnitMagicSealed(struct Unit * unit) { (void)unit; return FALSE; }
 int GetUnitItemSlot(struct Unit * unit, int itemIndex) { (void)unit; (void)itemIndex; return -1; }
 s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
+static struct SMSHandle sTestSmsHandles[100];
+
+void RefreshEntityBmMaps(void)
+{
+    int y, i;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+
+    for (y = 0; y < 20; y++)
+    {
+        sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
+        memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
+    }
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u != NULL && u->pCharacterData != NULL
+            && (u->state & (US_DEAD | US_HIDDEN)) == 0
+            && u->xPos >= 0 && u->xPos < maxX && u->yPos >= 0 && u->yPos < maxY)
+        {
+            sTestBmMapUnitRows[u->yPos][u->xPos] = u->index;
+        }
+    }
+}
+
+void RefreshUnitSprites(void)
+{
+    int i;
+    int slot = 1;
+
+    memset(sTestSmsHandles, 0, sizeof(sTestSmsHandles));
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u == NULL || u->pCharacterData == NULL)
+            continue;
+        u->pMapSpriteHandle = NULL;
+        if ((u->state & (US_HIDDEN | US_BIT9)) != 0)
+            continue;
+        if (u->xPos < 0 || u->yPos < 0 || u->xPos >= 20 || u->yPos >= 20)
+            continue;
+        if (gBmMapUnit == NULL || gBmMapUnit[u->yPos] == NULL || gBmMapUnit[u->yPos][u->xPos] == 0)
+            continue;
+        if (slot < 100)
+        {
+            struct SMSHandle * h = &sTestSmsHandles[slot++];
+            h->xDisplay = (s16)(u->xPos * 16);
+            h->yDisplay = (s16)(u->yPos * 16);
+            h->config = 0;
+            u->pMapSpriteHandle = h;
+        }
+    }
+}
+
 void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 void CpuSet(const void * src, void * dst, u32 mode)
 {

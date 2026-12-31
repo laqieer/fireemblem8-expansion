@@ -134,6 +134,7 @@ void GradoChFinal_InitOpeningState(void)
     gPlaySt.xCursor = 9;
     gPlaySt.yCursor = 12;
     SetCursorMapPosition(9, 12);
+    Grado_RefreshMapUnits();
 }
 
 /* REQ-STATE-SAFE: detect unset STATE-DIRECTION before ending so missing direction triggers explicit prompt! */

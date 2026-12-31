@@ -31,6 +31,7 @@
 #include "proc.h"
 #include "scene.h"
 #include "uimenu.h"
+#include "unit_icon_data.h"
 #include "worldmap.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
@@ -600,6 +601,53 @@ void PlaySoundEffect(int id) { (void)id; }
 void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
 s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
+extern struct SMSHandle gSMSHandleArray[100];
+UnitIconWait unit_icon_wait_table[0xD0];
+
+void RegisterDataMove(const void * src, void * dst, int size)
+{
+    (void)src;
+    (void)dst;
+    (void)size;
+}
+
+int GetUnitSMSId(struct Unit * unit)
+{
+    if (unit == NULL || unit->pClassData == NULL)
+        return 0;
+    return unit->pClassData->SMSId;
+}
+
+void RefreshEntityBmMaps(void)
+{
+    int y, i;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+
+    for (y = 0; y < 20; y++)
+    {
+        sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
+        memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
+    }
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u))
+            continue;
+        if ((u->state & (US_DEAD | US_HIDDEN)) != 0)
+            continue;
+        if (u->xPos < 0 || u->yPos < 0 || u->xPos >= maxX || u->yPos >= maxY)
+            continue;
+        if (i > FACTION_RED && gPlaySt.chapterVisionRange != 0
+            && gBmMapFog[u->yPos][u->xPos] == 0)
+        {
+            u->state |= US_BIT9;
+            continue;
+        }
+        sTestBmMapUnitRows[u->yPos][u->xPos] = (u8)i;
+    }
+}
+
 void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 int Div(int a, int b) { return b != 0 ? (a / b) : 0; }
 void CpuSet(const void * s, void * d, u32 m)
@@ -880,6 +928,8 @@ struct ExecTrace
     struct FocusStep focusSteps[32];
     int focusStepCount;
     int focusCountBeforePrep;
+    int firstFaduSeen;
+    int hasSpritesAtFirstFadu;
 };
 
 static void RecordFocusStep(struct ExecTrace * tr, u8 kind, u16 arg)
@@ -988,11 +1038,22 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             }
             p += words;
         }
+        else if (op == EV_CMD_FADE)
+        {
+            /* Mirror real Event17_Fade (sub==0 == FADU): snapshot whether unit sprites are
+             * already linked into real src/bmudisp.c::gSMSHandleArray at first fade-in! */
+            if (sub == 0 && tr->firstFaduSeen == 0)
+            {
+                tr->firstFaduSeen = 1;
+                tr->hasSpritesAtFirstFadu = (gSMSHandleArray[0].pNext != NULL) ? 1 : 0;
+            }
+            p += words;
+        }
         else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
                  || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_BGMCHANGE_13
                  || op == EV_CMD_BGMVOLUMECHANGE
-                 || op == EV_CMD_FADE || op == EV_CMD_COLORFADE
-                 || op == EV_CMD_SETTEXTTYPE
+                 || op == EV_CMD_COLORFADE
+                 || op == EV_CMD_SETTEXTTYPE || op == EV_CMD_CONTINUETEXT
                  || op == EV_CMD_CLEARSCREEN || op == EV_CMD_PLAYSE
                  || op == EV_CMD_EARTHQUAKE
                  || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARTEXTBOX
@@ -1010,9 +1071,9 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         {
             if (sub == EVSUBCMD_CAMERA_CHAR || sub == EVSUBCMD_CAMERA2_CHAR)
             {
-                struct Unit * target = GetUnitFromCharId(arg0);
-                /* Mirror real src/eventscr.c::Event26_CameraControl: missing unit is EVC_ERROR! */
-                EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
+                /* Mirror real src/eventscr.c::Event26_CameraControl + TC-GRADO-CURSOR-VISIBLE-001:
+                 * every character camera focus MUST target an alive, unhidden unit rendered on map! */
+                EXPECT(Grado_IsUnitVisibleOnMap((u8)arg0));
                 if (!tr->simulateSkip)
                     RecordFocusStep(tr, FOCUS_OP_CAMERA_CHAR, arg0);
             }
@@ -1024,9 +1085,9 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             {
                 if (sub == EVSUBCMD_CURSOR_UNIT || sub == EVSUBCMD_CURSOR_FLASHING_UNIT)
                 {
-                    struct Unit * target = GetUnitFromCharId(arg0);
-                    /* Mirror real src/eventscr.c::Event3B_DisplayCursor: missing unit is EVC_ERROR! */
-                    EXPECT(target != NULL && (target->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && target->curHP > 0);
+                    /* Mirror real src/eventscr.c::Event3B_DisplayCursor + TC-GRADO-CURSOR-VISIBLE-001:
+                     * CUMO_CHAR MUST never highlight an empty/unloaded/hidden/unrefreshed tile! */
+                    EXPECT(Grado_IsUnitVisibleOnMap((u8)arg0));
                     RecordFocusStep(tr, FOCUS_OP_CURSOR_CHAR, arg0);
                 }
                 else if (sub == EVSUBCMD_CURE)
@@ -1212,6 +1273,9 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                     LoadUnit(d);
                 }
             }
+            /* Mirror real Event2C_LoadUnits -> MoveUnitExt -> RefreshEntityBmMaps + RefreshUnitSprites. */
+            RefreshEntityBmMaps();
+            RefreshUnitSprites();
             tr->load1Count++;
             if (tr->prepHit == 0)
                 tr->load1BeforePrep++;
@@ -1223,7 +1287,11 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         {
             struct Unit * u = GetUnitFromCharId((int)arg0);
             if (u != NULL)
+            {
                 ClearUnit(u);
+                RefreshEntityBmMaps();
+                RefreshUnitSprites();
+            }
             p += words;
         }
         else if (op == EV_CMD_MOVEUNIT || op == EV_CMD_ENUN)
@@ -1307,6 +1375,10 @@ static void ResetCampaignStart(void)
     }
 
     InitUnits();
+    ResetUnitSprites();
+    memset(gSMSHandleArray, 0, sizeof(gSMSHandleArray));
+    gBmMapSize.x = 20;
+    gBmMapSize.y = 15;
     gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
     gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
     gPlaySt.config.controller = 1; /* Normal difficulty */
@@ -4084,7 +4156,8 @@ static void EnsureRedEnemyAliveAt(u8 charId, s8 x, s8 y)
     u->xPos = x;
     u->yPos = y;
     u->curHP = u->maxHP > 0 ? u->maxHP : 20;
-    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+    u->state &= ~(US_DEAD | US_HIDDEN | US_NOT_DEPLOYED | US_UNAVAILABLE | US_RESCUED | US_BIT9);
+    Grado_RefreshMapUnits();
 }
 
 static int EvalMidMapFocusSequence(const struct ExecTrace * tr, u8 speakerPid, u16 expectedMsg)
@@ -5551,6 +5624,354 @@ static void RunCompiledReturningJoinScenesContract(void)
     EXPECT(sReturningJoinNegControlsPassed == 3);
 }
 
+/* =========================================================================
+ * TC-GRADO-CURSOR-VISIBLE-001 (#697): Pre-Prep Map Sprite Refresh & Visible-Unit
+ * Cursor Contract across ALL 22 Restoration of Grado Chapters & All 16 CUMO_CHAR Sites
+ * ========================================================================= */
+static int sOpeningMapSpritesChaptersVerified = 0;
+static int sVisibleCursorSitesVerified = 0;
+static int sVisibleCursorNegControlsVerified = 0;
+
+static int CountCursorFocusOnChar(const struct ExecTrace * tr, u8 charId)
+{
+    int i, count = 0;
+
+    for (i = 0; i + 3 < tr->focusStepCount; i++)
+    {
+        if (tr->focusSteps[i].kind == FOCUS_OP_CAMERA_CHAR && tr->focusSteps[i].arg == charId
+            && tr->focusSteps[i + 1].kind == FOCUS_OP_CURSOR_CHAR && tr->focusSteps[i + 1].arg == charId
+            && tr->focusSteps[i + 2].kind == FOCUS_OP_STALL
+            && tr->focusSteps[i + 3].kind == FOCUS_OP_CURSOR_END)
+            count++;
+    }
+    return count;
+}
+
+static CONST_DATA EventScr EventScr_NegCtrl_VisibleCursorGuardArtur[] = {
+    SVAL(EVT_SLOT_2, GRADO_CHAR_ARTUR)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
+    CAMERA_CAHR(GRADO_CHAR_ARTUR)
+    CUMO_CHAR(GRADO_CHAR_ARTUR)
+    STAL(45)
+    CURE
+LABEL(0x30)
+    ENDA
+};
+
+static void RunCompiledAllChaptersVisibleCursorContract(void)
+{
+    static const u8 kAll22Chapters[22] = {
+        CHAPTER_L_PROLOGUE, CHAPTER_L_1, CHAPTER_L_2, CHAPTER_L_3, CHAPTER_L_4,
+        GRADO_CHAPTER_CH05, GRADO_CHAPTER_CH05X, GRADO_CHAPTER_CH06, GRADO_CHAPTER_CH07,
+        GRADO_CHAPTER_CH08, GRADO_CHAPTER_CH09, GRADO_CHAPTER_CH10, GRADO_CHAPTER_CH11,
+        GRADO_CHAPTER_CH12, GRADO_CHAPTER_CH13, GRADO_CHAPTER_CH14, GRADO_CHAPTER_CH15,
+        GRADO_CHAPTER_CH16, GRADO_CHAPTER_CH17, GRADO_CHAPTER_CH18, GRADO_CHAPTER_CH18X,
+        GRADO_CHAPTER_CHFINAL,
+    };
+    struct ExecTrace tr;
+    int idx;
+
+    sOpeningMapSpritesChaptersVerified = 0;
+    sVisibleCursorSitesVerified = 0;
+    sVisibleCursorNegControlsVerified = 0;
+
+    /* 1. ALL 22 chapters' pre-prep opening scenes: starting from realistic post-ChapterChangeUnitCleanup
+     *    state (empty gBmMapUnit, empty gSMSHandleArray, carried-over Amelia US_HIDDEN | US_NOT_DEPLOYED
+     *    for CH-01..CH-FINAL), EVERY chapter MUST populate real src/bmudisp.c::gSMSHandleArray BEFORE
+     *    the first FADU(16) and before any pre-prep CUMO_CHAR executes! */
+    for (idx = 0; idx < 22; idx++)
+    {
+        u8 ch = kAll22Chapters[idx];
+        const struct ChapterEventGroup * grp = GetChapterEventDataPointer(ch);
+        int i, visibleCount = 0;
+
+        EXPECT(grp != NULL && grp->beginningSceneEvents != NULL);
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = ch;
+        if (ch != CHAPTER_L_PROLOGUE)
+        {
+            struct Unit * amelia;
+            EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            EXPECT(amelia != NULL);
+            /* Mirror ChapterChangeUnitCleanup(): carried-over blue units start US_HIDDEN before Prep. */
+            amelia->state |= (US_HIDDEN | US_NOT_DEPLOYED);
+            amelia->pMapSpriteHandle = NULL;
+        }
+        EXPECT(gSMSHandleArray[0].pNext == NULL);
+
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(grp->beginningSceneEvents, &tr);
+        EXPECT(tr.firstFaduSeen == 1);
+        EXPECT(tr.hasSpritesAtFirstFadu == 1);
+        EXPECT(gSMSHandleArray[0].pNext != NULL);
+        if (ch != CHAPTER_L_PROLOGUE)
+            EXPECT(tr.prepHit == 1);
+
+        for (i = 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (!UNIT_IS_VALID(u) || (u->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED | US_RESCUED | US_BIT9)) != 0)
+                continue;
+            EXPECT(u->xPos >= 0 && u->xPos < gBmMapSize.x && u->yPos >= 0 && u->yPos < gBmMapSize.y);
+            EXPECT(gBmMapUnit[u->yPos][u->xPos] == (u8)u->index);
+            EXPECT(u->pMapSpriteHandle != NULL && (u->pMapSpriteHandle->config & 0x80) == 0);
+            EXPECT(u->pMapSpriteHandle->xDisplay == u->xPos * 16 && u->pMapSpriteHandle->yDisplay == u->yPos * 16);
+            visibleCount++;
+        }
+        EXPECT(visibleCount > 0);
+
+        /* Verify the 6 pre-prep CUMO_CHAR opening sites explicitly! */
+        if (ch == GRADO_CHAPTER_CH06)
+        {
+            EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_FRANZ));
+            EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_FRANZ) == 1);
+            sVisibleCursorSitesVerified++;
+        }
+        else if (ch == GRADO_CHAPTER_CH08)
+        {
+            EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_GERIK));
+            EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_GERIK) == 1);
+            sVisibleCursorSitesVerified++;
+        }
+        else if (ch == GRADO_CHAPTER_CH09)
+        {
+            struct Unit * artur = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+            EXPECT(artur != NULL && UNIT_FACTION(artur) == FACTION_GREEN);
+            EXPECT(artur->xPos == 10 && artur->yPos == 8);
+            EXPECT(gBmMapUnit[8][10] == (u8)artur->index);
+            EXPECT(artur->pMapSpriteHandle != NULL
+                   && artur->pMapSpriteHandle->xDisplay == 10 * 16
+                   && artur->pMapSpriteHandle->yDisplay == 8 * 16);
+            EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+            EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_ARTUR) == 1);
+            sVisibleCursorSitesVerified++;
+        }
+        else if (ch == GRADO_CHAPTER_CH12)
+        {
+            EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_SALEH));
+            EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_SALEH) == 1);
+            sVisibleCursorSitesVerified++;
+        }
+        else if (ch == GRADO_CHAPTER_CH13)
+        {
+            EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_TANA));
+            EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_TANA) == 1);
+            sVisibleCursorSitesVerified++;
+        }
+        else if (ch == GRADO_CHAPTER_CH15)
+        {
+            EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_LARACHEL));
+            EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_LARACHEL) == 1);
+            sVisibleCursorSitesVerified++;
+        }
+
+        sOpeningMapSpritesChaptersVerified++;
+    }
+    EXPECT(sOpeningMapSpritesChaptersVerified == 22);
+
+    /* 2. Verify the remaining 10 mid-chapter CUMO_CHAR sites (6 already checked via RunCompiledMidMapEnemyFocusContract
+     *    + CH-02 Turn 2 Roderich x2 + CH-03 PostAction Baldric + CH-18 LundTurnEscape Lund = all 16/16 sites!). */
+    sVisibleCursorSitesVerified += sMidMapEnemyFocusEventsVerified; /* +6 (CH-00 x2, CH-01 x2, CH-03 T2, CH-04 T3) */
+
+    /* CH-02 Turn 2 Roderich x2 (challenge + withdraw) */
+    {
+        static const int kCh02Menus[2] = { 0, 0 }; /* CENTRAL, Yes */
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+        GradoCh02_InitOpeningState();
+        EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_RODERICH));
+        QueueMenus(kCh02Menus, 2);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(FindChapterTurnEventScr(CHAPTER_L_2, 2, FACTION_BLUE), &tr);
+        QueueMenus(NULL, 0);
+        EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_RODERICH) == 2);
+        sVisibleCursorSitesVerified += 2;
+    }
+
+    /* CH-03 PostAction Baldric withdrawal focus */
+    {
+        struct Unit * baldric;
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_3);
+        GradoCh03_InitOpeningState();
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL && Grado_IsUnitVisibleOnMap(GRADO_CHAR_BALDRIC));
+        baldric->curHP = 5;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(FindChapterMiscAfevScr(CHAPTER_L_3, 0), &tr);
+        EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_BALDRIC) == 1);
+        sVisibleCursorSitesVerified++;
+    }
+
+    /* CH-18 LundTurnEscape focus */
+    {
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18);
+        GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, 1);
+        GradoState_WriteSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, 1);
+        GradoCh18_InitOpeningState();
+        EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_LUND));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_GradoCh18_LundTurnEscape, &tr);
+        EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_LUND) == 1);
+        sVisibleCursorSitesVerified++;
+    }
+    EXPECT(sVisibleCursorSitesVerified == 16);
+
+    /* 3. Eight adversarial negative controls proving Grado_IsUnitVisibleOnMap / Grado_SlotCIsUnitVisibleOnMap
+     *    rejects every non-visible unit state and skips CAMERA_CAHR / CUMO_CHAR cleanly without EVC_ERROR! */
+    {
+        static const struct UnitDefinition kRawArtur[] = {
+            { .charIndex = GRADO_CHAR_ARTUR, .classIndex = CLASS_MONK, .allegiance = FACTION_ID_GREEN, .level = 9, .xPosition = 10, .yPosition = 8 },
+            { 0 },
+        };
+        struct Unit * u;
+
+        /* Neg 1: Exact pre-fix CH-09 defect — raw LoadUnits() WITHOUT RefreshEntityBmMaps/RefreshUnitSprites! */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH09;
+        LoadUnits(kRawArtur);
+        u = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+        EXPECT(u != NULL && (u->state & US_DEAD) == 0 && u->xPos == 10 && u->yPos == 8);
+        EXPECT(gBmMapUnit[8][10] == 0 && u->pMapSpriteHandle == NULL);
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        sVisibleCursorNegControlsVerified++;
+
+        /* Positive flip check: calling Grado_RefreshMapUnits() immediately makes the exact same Artur visible! */
+        Grado_RefreshMapUnits();
+        EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_ARTUR) == 1);
+
+        /* Neg 2: US_HIDDEN unit skips cursor even with prior sprite handle */
+        u->state |= US_HIDDEN;
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        u->state &= ~US_HIDDEN;
+        sVisibleCursorNegControlsVerified++;
+
+        /* Neg 3: US_DEAD unit (including CH-18 Lund which previously used weak CHECK_EXISTS!) */
+        {
+            struct Unit * lund;
+            SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18);
+            GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, 1);
+            GradoState_WriteSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, 1);
+            GradoCh18_InitOpeningState();
+            lund = GetUnitFromCharId(GRADO_CHAR_LUND);
+            EXPECT(lund != NULL);
+            lund->state |= US_DEAD;
+            lund->curHP = 0;
+            EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_LUND));
+            memset(&tr, 0, sizeof(tr));
+            tr.mnc2Target = -1;
+            RunEventScr(EventScr_GradoCh18_LundTurnEscape, &tr);
+            EXPECT(tr.focusStepCount == 0);
+            sVisibleCursorNegControlsVerified++;
+        }
+
+        /* Neg 4: US_NOT_DEPLOYED */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH09;
+        GradoCh09_InitOpeningState();
+        u = GetUnitFromCharId(GRADO_CHAR_ARTUR);
+        EXPECT(u != NULL && Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        u->state |= US_NOT_DEPLOYED;
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        u->state &= ~US_NOT_DEPLOYED;
+        sVisibleCursorNegControlsVerified++;
+
+        /* Neg 5: US_RESCUED */
+        u->state |= US_RESCUED;
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        u->state &= ~US_RESCUED;
+        sVisibleCursorNegControlsVerified++;
+
+        /* Neg 6: US_BIT9 (fog-hidden) */
+        u->state |= US_BIT9;
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        u->state &= ~US_BIT9;
+        sVisibleCursorNegControlsVerified++;
+
+        /* Neg 7: HideUnitSprite() (real src/bmudisp.c sets config |= 0x80) */
+        HideUnitSprite(u);
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        ShowUnitSprite(u);
+        EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        sVisibleCursorNegControlsVerified++;
+
+        /* Neg 8: Stale sprite display position / overwritten gBmMapUnit tile */
+        u->pMapSpriteHandle->xDisplay = (s16)((u->xPos + 1) * 16);
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        u->pMapSpriteHandle->xDisplay = (s16)(u->xPos * 16);
+        gBmMapUnit[u->yPos][u->xPos] = 0;
+        EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_VisibleCursorGuardArtur, &tr);
+        EXPECT(tr.focusStepCount == 0);
+        sVisibleCursorNegControlsVerified++;
+
+        /* Verify event-side ClearUnit paths immediately vacate gBmMapUnit & sprite handles
+         * (e.g., CH-18 non-lethal Roderich capture & CH-03 Kahn faction switch). */
+        {
+            struct Unit * rod;
+            int rx, ry;
+            SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18);
+            GradoCh18_InitOpeningState();
+            rod = GetUnitFromCharId(GRADO_CHAR_RODERICH);
+            EXPECT(rod != NULL && Grado_IsUnitVisibleOnMap(GRADO_CHAR_RODERICH));
+            rx = rod->xPos;
+            ry = rod->yPos;
+            EXPECT(GradoCh18_CaptureRoderich() == 1);
+            EXPECT(gBmMapUnit[ry][rx] == 0);
+            EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_RODERICH));
+        }
+        {
+            struct Unit * baldric;
+            int bx, by;
+            SetupIsolatedChapterForGoldAudit(CHAPTER_L_3);
+            GradoCh03_InitOpeningState();
+            baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+            EXPECT(baldric != NULL && Grado_IsUnitVisibleOnMap(GRADO_CHAR_BALDRIC));
+            bx = baldric->xPos;
+            by = baldric->yPos;
+            EXPECT(GradoCh03_ApplyFactionSwitch() > 0);
+            EXPECT(gBmMapUnit[by][bx] == 0);
+            EXPECT(!Grado_IsUnitVisibleOnMap(GRADO_CHAR_BALDRIC));
+        }
+    }
+    EXPECT(sVisibleCursorNegControlsVerified == 8);
+}
+
 int main(void)
 {
     int i;
@@ -5565,6 +5986,7 @@ int main(void)
     RunCompiledAllCharactersDefeatQuotesContract();
     RunCompiledReturningJoinScenesContract();
     RunCompiledAllChaptersReinforceWarnConsistencyContract();
+    RunCompiledAllChaptersVisibleCursorContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -5625,6 +6047,9 @@ int main(void)
     printf("  \"returning_join_neg_controls_passed\": %d,\n", sReturningJoinNegControlsPassed);
     printf("  \"reinforce_warn_checks_verified\": %d,\n", sReinforceWarnChecksVerified);
     printf("  \"reinforce_warn_neg_controls_verified\": %d,\n", sReinforceWarnNegControlsVerified);
+    printf("  \"opening_map_sprites_chapters_verified\": %d,\n", sOpeningMapSpritesChaptersVerified);
+    printf("  \"visible_cursor_sites_verified\": %d,\n", sVisibleCursorSitesVerified);
+    printf("  \"visible_cursor_neg_controls_verified\": %d,\n", sVisibleCursorNegControlsVerified);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {

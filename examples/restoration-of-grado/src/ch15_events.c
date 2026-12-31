@@ -140,6 +140,7 @@ static void GradoCh15_InitOpeningBase(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(2, 5);
+    Grado_RefreshMapUnits();
 }
 
 static void GradoCh15_FinalizeRaustenJoin(void)
@@ -580,7 +581,8 @@ static CONST_DATA EventScr EventScr_GradoCh15_Opening[] = {
     LOAD1(0x0, sGradoCh15RaustenJoin)
     ENUN
     ASMC(GradoCh15_FinalizeRaustenJoin)
-    CHECK_ALIVE(GRADO_CHAR_LARACHEL)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_LARACHEL)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_LARACHEL)
     CUMO_CHAR(GRADO_CHAR_LARACHEL)

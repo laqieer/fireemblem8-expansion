@@ -87,6 +87,7 @@ void GradoCh18x_InitOpeningState(void)
     gPlaySt.xCursor = 9;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(9, 6);
+    Grado_RefreshMapUnits();
 }
 
 static void GradoCh18x_SyncMemoryCounter(void)

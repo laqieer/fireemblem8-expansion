@@ -570,6 +570,7 @@ void GradoCh01_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 2;
     SetCursorMapPosition(2, 2);
+    Grado_RefreshMapUnits();
 }
 
 static int GradoCh01_ClaimVillage1GoldCore(void)
@@ -900,10 +901,14 @@ static CONST_DATA EventScr EventScr_GradoCh01_Turn4R2[] = {
 static CONST_DATA EventScr EventScr_GradoCh01_Turn5BossAggro[] = {
     ASMC(GradoCh01_SwitchBossToAggro)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_BOSS_CH01_GARR)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_BOSS_CH01_GARR)
     CUMO_CHAR(GRADO_CHAR_BOSS_CH01_GARR)
     STAL(45)
     CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_BOSS_AGGRO)
     TEXTEND
@@ -916,10 +921,14 @@ LABEL(0x1)
 static CONST_DATA EventScr EventScr_GradoCh01_PostAction[] = {
     ASMC(GradoCh01_CheckBossDamagedAggro)
     BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_CH01_RESIDUE_SOLDIER)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
+    BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_CH01_RESIDUE_SOLDIER)
     CUMO_CHAR(GRADO_CHAR_CH01_RESIDUE_SOLDIER)
     STAL(45)
     CURE
+LABEL(0x30)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_OMEN_WISPER)
     TEXTEND

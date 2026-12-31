@@ -655,6 +655,7 @@ static void GradoCh02_InitOpeningUnits(void)
     gPlaySt.xCursor = 7;
     gPlaySt.yCursor = 10;
     SetCursorMapPosition(7, 10);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh02_InitOpeningState(void)
@@ -726,7 +727,10 @@ void GradoCh02_ApplyLegitimacyChoice(u16 choice)
 
     /* CENTRAL opens the Capital Armory immediately; COUNCIL opens T4; LOCAL opens T5. */
     if (effective == GRADO_LEGITIMACY_CENTRAL)
+    {
         GradoState_WriteSymbol(GRADO_FLAG_CH02_SHOP_OPEN, CHAPTER_L_2, 1);
+        Grado_RefreshMapUnits();
+    }
 
     gEventSlots[EVT_SLOT_C] = effective;
 }
@@ -734,6 +738,7 @@ void GradoCh02_ApplyLegitimacyChoice(u16 choice)
 void GradoCh02_WithdrawRoderichAndGuards(void)
 {
     int i;
+    int cleared = 0;
 
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
@@ -744,8 +749,11 @@ void GradoCh02_WithdrawRoderichAndGuards(void)
             || unit->pCharacterData->number == GRADO_CHAR_CH02_RODERICH_GUARD)
         {
             ClearUnit(unit);
+            cleared++;
         }
     }
+    if (cleared > 0)
+        Grado_RefreshMapUnits();
     SetFlag(EVFLAG_TMP(15));
 }
 
@@ -847,7 +855,10 @@ void GradoCh02_RecruitOdo(void)
     struct Unit * odo = GetUnitFromCharId(GRADO_CHAR_ODO);
 
     if (odo != NULL && (odo->state & US_DEAD) == 0 && UNIT_FACTION(odo) != FACTION_BLUE)
+    {
         UnitChangeFaction(odo, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH02_ODO, CHAPTER_L_2, 1);
 }
 
@@ -856,14 +867,20 @@ void GradoCh02_RecruitPerrin(void)
     struct Unit * perrin = GetUnitFromCharId(GRADO_CHAR_PERRIN);
 
     if (perrin != NULL && (perrin->state & US_DEAD) == 0 && UNIT_FACTION(perrin) != FACTION_BLUE)
+    {
         UnitChangeFaction(perrin, FACTION_BLUE);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH02_PERRIN, CHAPTER_L_2, 1);
 }
 
 void GradoCh02_RecruitKnollAtEnd(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_KNOLL) == NULL)
+    {
         LoadUnits(sGradoCh02KnollJoin);
+        Grado_RefreshMapUnits();
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH02_KNOLL, CHAPTER_L_2, 1);
 }
 
@@ -1228,7 +1245,8 @@ LABEL(0x3)
 
 static CONST_DATA EventScr EventScr_GradoCh02_Turn2RoderichAndChoice[] = {
     ASMC(GradoCh02_RecordRoderichSeenAndOmen)
-    CHECK_EXISTS(GRADO_CHAR_RODERICH)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_RODERICH)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_RODERICH)
     CUMO_CHAR(GRADO_CHAR_RODERICH)
@@ -1385,7 +1403,8 @@ LABEL(0x16)
     TEXTEND
     REMA
 LABEL(0x12)
-    CHECK_EXISTS(GRADO_CHAR_RODERICH)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_RODERICH)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x31, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_RODERICH)
     CUMO_CHAR(GRADO_CHAR_RODERICH)
@@ -1406,7 +1425,8 @@ LABEL(0x13)
     TEXTEND
     REMA
 LABEL(0x14)
-    CHECK_EXISTS(GRADO_CHAR_RODERICH)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_RODERICH)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x32, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA(10, 1)
     SVAL(EVT_SLOT_B, 0x0002000C)

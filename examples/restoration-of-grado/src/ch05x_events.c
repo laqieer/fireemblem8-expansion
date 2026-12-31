@@ -115,6 +115,7 @@ void GradoCh05x_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(2, 5);
+    Grado_RefreshMapUnits();
 }
 
 static void GradoCh05x_UpdateLettersAll(void)

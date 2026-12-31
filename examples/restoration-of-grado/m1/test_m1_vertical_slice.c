@@ -440,9 +440,14 @@ static u8 * sTestBmMapUnitPtrs[16];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
 struct Vec2 gBmMapSize = { 16, 12 };
 
-static void RefreshUnitMapGrid(void)
+static struct SMSHandle sTestSmsHandles[100];
+
+void RefreshEntityBmMaps(void)
 {
     int x, y, i;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 16) ? gBmMapSize.x : 16;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 16) ? gBmMapSize.y : 16;
+
     for (y = 0; y < 16; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
@@ -452,12 +457,48 @@ static void RefreshUnitMapGrid(void)
     for (i = 1; i < FACTION_PURPLE; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (u != NULL && u->pCharacterData != NULL && (u->state & US_DEAD) == 0
-            && u->xPos >= 0 && u->xPos < 16 && u->yPos >= 0 && u->yPos < 16)
+        if (u != NULL && u->pCharacterData != NULL
+            && (u->state & (US_DEAD | US_HIDDEN)) == 0
+            && u->xPos >= 0 && u->xPos < maxX && u->yPos >= 0 && u->yPos < maxY)
         {
             sTestBmMapUnitRows[u->yPos][u->xPos] = u->index;
         }
     }
+}
+
+void RefreshUnitSprites(void)
+{
+    int i;
+    int slot = 1;
+
+    memset(sTestSmsHandles, 0, sizeof(sTestSmsHandles));
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (u == NULL || u->pCharacterData == NULL)
+            continue;
+        u->pMapSpriteHandle = NULL;
+        if ((u->state & (US_HIDDEN | US_BIT9)) != 0)
+            continue;
+        if (u->xPos < 0 || u->yPos < 0 || u->xPos >= 16 || u->yPos >= 16)
+            continue;
+        if (gBmMapUnit == NULL || gBmMapUnit[u->yPos] == NULL || gBmMapUnit[u->yPos][u->xPos] == 0)
+            continue;
+        if (slot < 100)
+        {
+            struct SMSHandle * h = &sTestSmsHandles[slot++];
+            h->xDisplay = (s16)(u->xPos * 16);
+            h->yDisplay = (s16)(u->yPos * 16);
+            h->config = 0;
+            u->pMapSpriteHandle = h;
+        }
+    }
+}
+
+static void RefreshUnitMapGrid(void)
+{
+    RefreshEntityBmMaps();
+    RefreshUnitSprites();
 }
 
 u8 MenuAlwaysEnabled(const struct MenuItemDef * def, int number)

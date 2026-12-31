@@ -148,6 +148,7 @@ static void GradoCh16_InitOpeningUnits(void)
     gPlaySt.xCursor = 12;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(12, 6);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh16_InitOpeningState(void)
@@ -257,6 +258,7 @@ void GradoCh16_EvacuateOneSquad(struct Unit * evac)
         }
     }
     ClearUnit(evac);
+    Grado_RefreshMapUnits();
     GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &cur);
     if (cur < 3)
         cur++;

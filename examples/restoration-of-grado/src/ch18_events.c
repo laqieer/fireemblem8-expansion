@@ -88,6 +88,7 @@ void GradoCh18_InitOpeningState(void)
     gPlaySt.xCursor = 9;
     gPlaySt.yCursor = 4;
     SetCursorMapPosition(9, 4);
+    Grado_RefreshMapUnits();
 }
 
 void GradoCh18_FreeElwin(void)
@@ -154,6 +155,7 @@ int GradoCh18_CaptureRoderich(void)
     GradoCh18_ResolveRoderich(GRADO_RODERICH_CAPTURED);
     SetFlag(GRADO_FLAG_CH18_RODERICH_CAPTURED);
     ClearUnit(rod);
+    Grado_RefreshMapUnits();
     gEventSlots[EVT_SLOT_C] = 1;
     return 1;
 }
@@ -189,6 +191,7 @@ int GradoCh18_TryLundFailedEscape(void)
     SetFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE);
     GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
     ClearUnit(lund);
+    Grado_RefreshMapUnits();
     gEventSlots[EVT_SLOT_C] = 1;
     return 1;
 }
@@ -215,12 +218,14 @@ int GradoCh18_CheckLundEscapeArea(void)
         SetFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE);
         GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
         ClearUnit(gActiveUnit);
+        Grado_RefreshMapUnits();
         gEventSlots[EVT_SLOT_C] = 1;
         return 1;
     }
 
     GradoCh18_ResolveLund(GRADO_LUND_ESCAPED);
     ClearUnit(gActiveUnit);
+    Grado_RefreshMapUnits();
     gEventSlots[EVT_SLOT_C] = 2;
     return 2;
 }
@@ -457,7 +462,8 @@ static void GradoCh18_CommitLundFailedEscape(void)
 CONST_DATA EventScr EventScr_GradoCh18_LundTurnEscape[] = {
     ASMC(GradoCh18_ShouldLundFailEscape)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
-    CHECK_EXISTS(GRADO_CHAR_LUND)
+    SVAL(EVT_SLOT_2, GRADO_CHAR_LUND)
+    ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
     CAMERA_CAHR(GRADO_CHAR_LUND)
     CUMO_CHAR(GRADO_CHAR_LUND)
