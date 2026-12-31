@@ -704,11 +704,14 @@ LABEL(0x30)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh08_TalkHalric[] = {
+    MUSS(SONG_COMRADES)
+    STAL(33)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH08_TALK_HALRIC)
     TEXTEND
     REMA
     ASMC(GradoCh08_RecruitHalric)
+    MURE(0x2)
     EVBIT_T(7)
     ENDA
 };

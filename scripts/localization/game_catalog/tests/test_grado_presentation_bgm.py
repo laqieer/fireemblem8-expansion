@@ -854,6 +854,483 @@ int main(void)
                 f"negative control failed to reject unframed speakerless narration: {res_bad2}",
             )
 
+    @unittest.skipUnless(shutil.which("gcc"), "host gcc -E required for preprocessed EventScr bytecode audit")
+    def test_all_18_character_join_events_emit_comrades_bgm_bytecode_and_negative_controls(self) -> None:
+        """TC-GRADO-RECRUIT-BGM-001 (#699): audit real preprocessed 32-bit FE8 EventScr bytecode
+        and real sound/song_table.s player slots (ms=0 BGM1 vs ms=1 BGM2) for all 18 join/recruitment
+        scripts across all 22 chapters, plus negative controls."""
+        enum_env = _load_c_enum_constants(
+            ROOT / "include/event.h",
+            ROOT / "include/eventscript.h",
+            ROOT / "include/constants/songs.h",
+            ROOT / "include/constants/chapters.h",
+            ROOT / "include/constants/characters.h",
+            ROOT / "include/constants/event-flags.h",
+            GRADO_DIR / "include/grado_roster.h",
+        )
+        song_table_ms: list[int] = [
+            int(m.group(1))
+            for m in re.finditer(
+                r"^\s*song\s+\S+\s*,\s*(\d+)\s*,\s*\d+",
+                (ROOT / "sound/song_table.s").read_text(encoding="utf-8"),
+                re.M,
+            )
+        ]
+        self.assertGreater(len(song_table_ms), 0x50, "failed to parse sound/song_table.s")
+
+        ev_end = enum_env["EV_CMD_END"]
+        ev_call = enum_env["EV_CMD_CALL"]
+        ev_bgm12 = enum_env["EV_CMD_BGMCHANGE_12"]
+        ev_bgm13 = enum_env["EV_CMD_BGMCHANGE_13"]
+        ev_bgmov = enum_env["EV_CMD_BGMOVERWRITE"]
+        sub_muss = enum_env["EVSUBCMD_MUSS"]
+        sub_mure = enum_env["EVSUBCMD_MURE"]
+        ev_stal = enum_env["EV_CMD_STALL"]
+        ev_disptext = enum_env["EV_CMD_DISPLAYTEXT"]
+        sub_textshow = enum_env["EVSUBCMD_TEXTSHOW"]
+        song_comrades = enum_env["SONG_COMRADES"]
+        song_victory = enum_env["SONG_INTO_THE_SHADOW_OF_VICTORY"]
+        self.assertEqual(song_table_ms[song_comrades], 0, "SONG_COMRADES must use BGM1 (ms=0)")
+
+        def _decode_script_ops(pp_text: str, sym: str) -> list[tuple[str, int]]:
+            m = re.search(rf"\b{re.escape(sym)}\s*\[\s*\]\s*=\s*\{{(.*?)\}};", pp_text, re.S)
+            self.assertIsNotNone(m, f"missing EventScr array {sym}")
+            assert m is not None
+            raw_items = [tok.strip() for tok in m.group(1).split(",") if tok.strip()]
+            words = [_eval_event_word(tok, enum_env) for tok in raw_items]
+            ops: list[tuple[str, int]] = []
+            pc = 0
+            while pc < len(words):
+                w = words[pc]
+                if w is None:
+                    pc += 1
+                    continue
+                cmd = (w >> 8) & 0xFF
+                len_half = (w >> 4) & 0xF
+                sub = w & 0xF
+                arg0 = (w >> 16) & 0xFFFF
+                stride = (len_half // 2) if len_half >= 2 else 1
+                if cmd == ev_end:
+                    break
+                elif cmd == ev_call and pc + 1 < len(raw_items) and re.search(r"\bEventScr_CommonPrep\b", raw_items[pc + 1]):
+                    ops.append(("PREP", 0))
+                elif cmd == ev_bgm12:
+                    ops.append(("MUSC", arg0))
+                elif cmd == ev_bgm13:
+                    ops.append(("BGM13_FADEOUT", 0) if arg0 == 0x7FFF else ("BGM13_START", arg0))
+                elif cmd == ev_bgmov and sub == sub_muss:
+                    ops.append(("MUSS", arg0))
+                elif cmd == ev_bgmov and sub == sub_mure:
+                    ops.append(("MURE", arg0))
+                elif cmd == ev_stal:
+                    ops.append(("STAL", arg0))
+                elif cmd == ev_disptext and sub == sub_textshow:
+                    ops.append(("TEXTSHOW", arg0))
+                pc += stride
+            return ops
+
+        def _muss_respects_bgm2_player(ops: list[tuple[str, int]], initial_bgm: int) -> bool:
+            active_bgm = initial_bgm
+            for op, arg in ops:
+                if op in ("MUSC", "BGM13_START"):
+                    active_bgm = -1 if (arg >= 0x8000 or arg == 0x7FFF) else arg
+                elif op == "BGM13_FADEOUT":
+                    active_bgm = 0
+                elif op == "MUSS":
+                    if not (0 <= active_bgm < len(song_table_ms) and song_table_ms[active_bgm] == 1):
+                        return False
+            return True
+
+        music_change_ops = ("MUSC", "BGM13_START", "BGM13_FADEOUT", "MUSS", "MURE")
+
+        def _has_valid_override_join(
+            ops: list[tuple[str, int]],
+            join_msg_id: int,
+            *,
+            initial_bgm: int,
+            before_prep: bool,
+            notice_msg_id: int | None = None,
+        ) -> bool:
+            scope = ops
+            if before_prep:
+                prep_idx = next((i for i, op in enumerate(ops) if op[0] == "PREP"), -1)
+                if prep_idx < 0:
+                    return False
+                scope = ops[:prep_idx]
+            if not _muss_respects_bgm2_player(scope, initial_bgm):
+                return False
+            mc = [(i, op, arg) for i, (op, arg) in enumerate(scope) if op in music_change_ops]
+            if before_prep:
+                if len(mc) != 3:
+                    return False
+                (i_open, op0, s0), (i_muss, op1, s1), (i_mure, op2, s2) = mc
+                if not (
+                    i_open == 0
+                    and op0 == "MUSC"
+                    and 0 <= s0 < len(song_table_ms)
+                    and song_table_ms[s0] == 1
+                    and op1 == "MUSS"
+                    and s1 == song_comrades
+                    and op2 == "MURE"
+                    and s2 == 0x2
+                ):
+                    return False
+            else:
+                if len(mc) != 2:
+                    return False
+                (i_muss, op1, s1), (i_mure, op2, s2) = mc
+                if not (op1 == "MUSS" and s1 == song_comrades and op2 == "MURE" and s2 == 0x2):
+                    return False
+            if not (i_muss + 1 < len(scope) and scope[i_muss + 1] == ("STAL", 33)):
+                return False
+            text_idx = next(
+                (i for i, op in enumerate(scope) if op == ("TEXTSHOW", join_msg_id)),
+                -1,
+            )
+            if not (i_muss + 1 < text_idx < i_mure):
+                return False
+            if notice_msg_id is not None:
+                notice_idx = next(
+                    (i for i, op in enumerate(scope) if op == ("TEXTSHOW", notice_msg_id)),
+                    -1,
+                )
+                if not (i_mure < notice_idx):
+                    return False
+            return True
+
+        def _has_valid_musc_opening_join(
+            ops: list[tuple[str, int]],
+            open_song_id: int,
+            join_msg_id: int,
+            after_restore_msg_id: int | None = None,
+        ) -> bool:
+            prep_idx = next((i for i, op in enumerate(ops) if op[0] == "PREP"), -1)
+            if prep_idx < 0:
+                return False
+            scope = ops[:prep_idx]
+            if song_table_ms[open_song_id] != 0:
+                return False
+            mc = [(i, op, arg) for i, (op, arg) in enumerate(scope) if op in music_change_ops]
+            if len(mc) != 3:
+                return False
+            (i_open1, op0, s0), (i_com, op1, s1), (i_open2, op2, s2) = mc
+            if not (
+                i_open1 == 0
+                and op0 == "MUSC" and s0 == open_song_id
+                and op1 == "MUSC" and s1 == song_comrades
+                and op2 == "MUSC" and s2 == open_song_id
+            ):
+                return False
+            i_text = next((i for i, op in enumerate(scope) if op == ("TEXTSHOW", join_msg_id)), -1)
+            if not (i_com < i_text < i_open2):
+                return False
+            if after_restore_msg_id is not None:
+                i_after = next((i for i, op in enumerate(scope) if op == ("TEXTSHOW", after_restore_msg_id)), -1)
+                if not (i_open2 < i_after):
+                    return False
+            return True
+
+        def _has_valid_ch02_ending_knoll_join(
+            ops: list[tuple[str, int]],
+            *,
+            act_id: int,
+            ret_id: int,
+            part3_id: int,
+            notice_id: int,
+        ) -> bool:
+            mc = [(i, op, arg) for i, (op, arg) in enumerate(ops) if op in music_change_ops]
+            if len(mc) != 2:
+                return False
+            (i_com, op0, s0), (i_vic, op1, s1) = mc
+            if not (i_com == 0 and op0 == "MUSC" and s0 == song_comrades and op1 == "MUSC" and s1 == song_victory):
+                return False
+            try:
+                i_act = ops.index(("TEXTSHOW", act_id))
+                i_ret = ops.index(("TEXTSHOW", ret_id))
+                i_p3 = ops.index(("TEXTSHOW", part3_id))
+                i_not = ops.index(("TEXTSHOW", notice_id))
+            except ValueError:
+                return False
+            return i_com < i_act < i_ret < i_p3 < i_vic < i_not
+
+        # Parse each chapter's MAP_BGM_BLUE from providers/chapterdata.c so mid-map MUSS checks use real chapter BGM.
+        chdata_src = (GRADO_PROVIDERS_DIR / "chapterdata.c").read_text(encoding="utf-8")
+        chapter_blue_bgm: dict[str, int] = {}
+        for m_ch in re.finditer(
+            r"sGrado(Ch\w+)ChapterData\s*=\s*\{.*?\[MAP_BGM_BLUE\]\s*=\s*(SONG_[A-Z0-9_]+)",
+            chdata_src,
+            re.S,
+        ):
+            chapter_blue_bgm[f"{m_ch.group(1).lower()}_events.c"] = enum_env[m_ch.group(2)]
+        self.assertEqual(len(chapter_blue_bgm), 22)
+        for fname, blue_sid in chapter_blue_bgm.items():
+            self.assertEqual(song_table_ms[blue_sid], 1, f"{fname} MAP_BGM_BLUE 0x{blue_sid:X} must use BGM2 (ms=1)")
+
+        with tempfile.TemporaryDirectory(prefix="grado-recruit-bgm-") as td_s:
+            td = Path(td_s)
+            msg_h = _generate_msg_header(td)
+            macro_to_id = {v: k for k, v in _parse_msg_header_ids(msg_h).items()}
+
+            pp_cache: dict[str, str] = {}
+
+            def _pp(fname: str) -> str:
+                if fname not in pp_cache:
+                    cp = subprocess.run(
+                        [
+                            "gcc",
+                            "-E",
+                            "-P",
+                            "-DMODERN=1",
+                            "-DNONMATCHING=1",
+                            f"-I{td / 'include'}",
+                            f"-I{ROOT / 'include'}",
+                            f"-I{ROOT}",
+                            str(GRADO_SRC_DIR / fname),
+                        ],
+                        cwd=ROOT,
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                    pp_cache[fname] = cp.stdout
+                return pp_cache[fname]
+
+            # Global 22-chapter m4a player invariant: NO EventScr in ANY chapter may call MUSS over an ms=0 (BGM1) song!
+            for fname in EXPECTED_CHAPTER_EVENT_FILES:
+                pp_text = _pp(fname)
+                for m_arr in re.finditer(r"\b(EventScr_\w+)\s*\[\s*\]\s*=\s*\{", pp_text):
+                    sym = m_arr.group(1)
+                    ops = _decode_script_ops(pp_text, sym)
+                    init_bgm = 0 if sym.endswith(("_Opening", "_Ending")) else chapter_blue_bgm[fname]
+                    self.assertTrue(
+                        _muss_respects_bgm2_player(ops, init_bgm),
+                        f"{fname}:{sym} calls MUSS while active BGM uses BGM1 (ms=0): {ops}",
+                    )
+
+            # 12 BGM2 (ms=1) MUSS/MURE override join scripts (11 mid-map + CH-08 Opening SONG_TENSION).
+            override_specs: tuple[tuple[str, str, str, bool, str | None], ...] = (
+                ("ch01_events.c", "EventScr_GradoCh01_VisitV2",          "GRADO_MSG_SCN_CH01_TALK_REVA",         False, "GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA"),
+                ("ch02_events.c", "EventScr_GradoCh02_TalkOdoByDuessel", "GRADO_MSG_SCN_CH02_TALK_ODO_DUESSEL",  False, "GRADO_MSG_SCN_CH02_TALK_ODO_PART3"),
+                ("ch02_events.c", "EventScr_GradoCh02_TalkOdoByAmelia",  "GRADO_MSG_SCN_CH02_TALK_ODO_AMELIA",   False, "GRADO_MSG_SCN_CH02_TALK_ODO_PART3"),
+                ("ch02_events.c", "EventScr_GradoCh02_TalkPerrinByAmelia","GRADO_MSG_SCN_CH02_TALK_PERRIN_AMELIA", False, "GRADO_MSG_SCN_CH02_TALK_PERRIN_PART3"),
+                ("ch02_events.c", "EventScr_GradoCh02_TalkPerrinByDuessel","GRADO_MSG_SCN_CH02_TALK_PERRIN_DUESSEL", False, "GRADO_MSG_SCN_CH02_TALK_PERRIN_PART3"),
+                ("ch04_events.c", "EventScr_GradoCh04_TalkRein",         "GRADO_MSG_SCN_CH04_TALK_REIN",         False, "GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN"),
+                ("ch05_events.c", "EventScr_GradoCh05_TalkVera",         "GRADO_MSG_SCN_CH05_TALK_VERA",         False, None),
+                ("ch07_events.c", "EventScr_GradoCh07_TalkFalk",         "GRADO_MSG_SCN_CH07_TALK_FALK_CORMAG",  False, None),
+                ("ch08_events.c", "EventScr_GradoCh08_Opening",          "GRADO_MSG_SCN_CH08_JOIN_MERCS",        True,  "GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS"),
+                ("ch08_events.c", "EventScr_GradoCh08_TalkHalric",       "GRADO_MSG_SCN_CH08_TALK_HALRIC",       False, None),
+                ("ch09_events.c", "EventScr_GradoCh09_TalkElna",         "GRADO_MSG_SCN_CH09_TALK_ELNA",         False, None),
+                ("ch09_events.c", "EventScr_GradoCh09_TalkArtur",        "GRADO_MSG_SCN_CH09_TALK_ARTUR",        False, "GRADO_MSG_UI_NOTICE_SCN_CH09_TALK_ARTUR"),
+            )
+            self.assertEqual(len(override_specs), 12)
+            for fname, sym, msg_mac, before_prep, notice_mac in override_specs:
+                ops = _decode_script_ops(_pp(fname), sym)
+                init_bgm = 0 if before_prep else chapter_blue_bgm[fname]
+                self.assertTrue(
+                    _has_valid_override_join(
+                        ops,
+                        macro_to_id[msg_mac],
+                        initial_bgm=init_bgm,
+                        before_prep=before_prep,
+                        notice_msg_id=macro_to_id[notice_mac] if notice_mac is not None else None,
+                    ),
+                    f"{fname}:{sym} failed BGM2 MUSS(SONG_COMRADES)->STAL(33)->TEXTSHOW({msg_mac})->MURE(0x2) contract: {ops}",
+                )
+
+            # 5 BGM1 (ms=0) opening join scripts using MUSC(openSong) -> MUSC(SONG_COMRADES) -> MUSC(openSong).
+            musc_opening_specs: tuple[tuple[str, str, str, str, str], ...] = (
+                ("ch03_events.c", "EventScr_GradoCh03_Opening", "SONG_INDIGNATION",            "GRADO_MSG_SCN_CH03_OPEN_01_TALK", "GRADO_MSG_SCN_CH03_OPEN_01_LOCAL"),
+                ("ch06_events.c", "EventScr_GradoCh06_Opening", "SONG_SOLVE_THE_RIDDLE",       "GRADO_MSG_SCN_CH06_JOIN_ENVOYS",  "GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS"),
+                ("ch12_events.c", "EventScr_GradoCh12_Opening", "SONG_LYON_ORGAN_ARRANGEMENT", "GRADO_MSG_SCN_CH12_JOIN_MAGES",   "GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES"),
+                ("ch13_events.c", "EventScr_GradoCh13_Opening", "SONG_INDIGNATION",            "GRADO_MSG_SCN_CH13_JOIN_TANA",    "GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA"),
+                ("ch15_events.c", "EventScr_GradoCh15_Opening", "SONG_SOLVE_THE_RIDDLE",       "GRADO_MSG_SCN_CH15_JOIN_RAUSTEN", "GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN"),
+            )
+            self.assertEqual(len(musc_opening_specs), 5)
+            for fname, sym, open_song_mac, join_mac, after_mac in musc_opening_specs:
+                ops = _decode_script_ops(_pp(fname), sym)
+                self.assertTrue(
+                    _has_valid_musc_opening_join(
+                        ops,
+                        enum_env[open_song_mac],
+                        macro_to_id[join_mac],
+                        macro_to_id[after_mac],
+                    ),
+                    f"{fname}:{sym} failed BGM1 MUSC({open_song_mac})->MUSC(SONG_COMRADES)->MUSC({open_song_mac}) contract: {ops}",
+                )
+
+            # 18th join script: CH-02 Ending (Knoll joins via exact MUSC(SONG_COMRADES) -> MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)).
+            ch02_end_ops = _decode_script_ops(_pp("ch02_events.c"), "EventScr_GradoCh02_Ending")
+            self.assertTrue(
+                _has_valid_ch02_ending_knoll_join(
+                    ch02_end_ops,
+                    act_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE"],
+                    ret_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_RETIRED"],
+                    part3_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_PART3"],
+                    notice_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE"],
+                ),
+                f"ch02_events.c:EventScr_GradoCh02_Ending failed Knoll MUSC contract: {ch02_end_ops}",
+            )
+
+            # Non-recruit CHAR persuasion scripts must NOT emit MUSS(SONG_COMRADES).
+            for fname, sym in (
+                ("ch03_events.c", "EventScr_GradoCh03_TalkKahn"),
+                ("ch03_events.c", "EventScr_GradoCh03_TalkKahnByAmelia"),
+                ("ch07_events.c", "EventScr_GradoCh07_TalkOran"),
+                ("ch13_events.c", "EventScr_GradoCh13_TalkOldGuard"),
+            ):
+                ops = _decode_script_ops(_pp(fname), sym)
+                self.assertFalse(
+                    any(op == ("MUSS", song_comrades) for op in ops),
+                    f"non-recruit {fname}:{sym} unexpectedly emitted MUSS(SONG_COMRADES)",
+                )
+
+            # Semantics-preserving formatting control + negative controls across all 3 validator families.
+            def _decode_synthetic(snippet: str, sym: str) -> list[tuple[str, int]]:
+                cfile = td / f"{sym}.c"
+                cfile.write_text(
+                    '#include "global.h"\n#include "EAstdlib.h"\n'
+                    '#include "constants/msg.h"\n#include "constants/songs.h"\n'
+                    "extern CONST_DATA EventListScr EventScr_CommonPrep[];\n"
+                    + snippet,
+                    encoding="utf-8",
+                )
+                pp = subprocess.run(
+                    ["gcc", "-E", "-P", f"-I{td / 'include'}", f"-I{ROOT / 'include'}", str(cfile)],
+                    cwd=ROOT, check=True, capture_output=True, text=True,
+                )
+                return _decode_script_ops(pp.stdout, sym)
+
+            def _check_synthetic(snippet: str, sym: str, *, initial_bgm: int) -> bool:
+                return _has_valid_override_join(
+                    _decode_synthetic(snippet, sym),
+                    macro_to_id["GRADO_MSG_SCN_CH09_TALK_ELNA"],
+                    initial_bgm=initial_bgm,
+                    before_prep=False,
+                )
+
+            ch09_blue = chapter_blue_bgm["ch09_events.c"]
+            self.assertTrue(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_ReformattedJoin[] = {\n"
+                    "    MUSS ( SONG_COMRADES )\n    STAL ( 33 )\n"
+                    "    TEXTSTART TEXTSHOW ( GRADO_MSG_SCN_CH09_TALK_ELNA ) TEXTEND REMA\n"
+                    "    MURE ( 0x2 ) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_ReformattedJoin",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_NoBgmJoin[] = {\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_NoBgmJoin",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_NoStallJoin[] = {\n"
+                    "    MUSS(SONG_COMRADES)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_NoStallJoin",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_NoRestoreJoin[] = {\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_NoRestoreJoin",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_MussOverBgm1[] = {\n"
+                    "    MUSC(SONG_INDIGNATION)\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_MussOverBgm1",
+                    initial_bgm=0,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_MuscfastBgm1BeforeMuss[] = {\n"
+                    "    MUSCFAST(SONG_INDIGNATION)\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_MuscfastBgm1BeforeMuss",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_Bgm13FadeOutBeforeMuss[] = {\n"
+                    "    MUSCFAST(SONG_SILENT)\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_Bgm13FadeOutBeforeMuss",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_Bgm13InsideMuss[] = {\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    MUSCFAST(SONG_SILENT)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_Bgm13InsideMuss",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _has_valid_musc_opening_join(
+                    _decode_synthetic(
+                        "CONST_DATA EventScr EventScr_OpeningSilentFade[] = {\n"
+                        "    MUSC(SONG_INDIGNATION)\n"
+                        "    MUSC(SONG_COMRADES)\n"
+                        "    MUSCFAST(SONG_SILENT)\n"
+                        "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH03_OPEN_01_TALK) TEXTEND REMA\n"
+                        "    MUSC(SONG_INDIGNATION)\n"
+                        "    CALL(EventScr_CommonPrep)\n"
+                        "    EVBIT_T(7) ENDA\n};\n",
+                        "EventScr_OpeningSilentFade",
+                    ),
+                    enum_env["SONG_INDIGNATION"],
+                    macro_to_id["GRADO_MSG_SCN_CH03_OPEN_01_TALK"],
+                )
+            )
+            self.assertFalse(
+                _has_valid_ch02_ending_knoll_join(
+                    _decode_synthetic(
+                        "CONST_DATA EventScr EventScr_EndingSilentFade[] = {\n"
+                        "    MUSC(SONG_COMRADES)\n"
+                        "    MUSCFAST(SONG_SILENT)\n"
+                        "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE) TEXTEND REMA\n"
+                        "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_RETIRED) TEXTEND REMA\n"
+                        "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_PART3) TEXTEND REMA\n"
+                        "    MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)\n"
+                        "    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART\n"
+                        "    TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE) TEXTEND REMA\n"
+                        "    EVBIT_T(7) ENDA\n};\n",
+                        "EventScr_EndingSilentFade",
+                    ),
+                    act_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE"],
+                    ret_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_RETIRED"],
+                    part3_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_PART3"],
+                    notice_id=macro_to_id["GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE"],
+                )
+            )
+
     def test_project_isolation_leaves_default_framework_providers_untouched(self) -> None:
         proj_mk = (GRADO_DIR / "project.mk").read_text(encoding="utf-8")
         self.assertIn(
