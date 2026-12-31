@@ -19883,6 +19883,234 @@
         "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH15-JOIN-RAUSTEN.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x116C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH09-DOCTOR"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0x98",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH09_DOCTOR",
+        "source_key": "UI-DESC-NPC-CH09-DOCTOR",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH09-DOCTOR.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x116D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH10-WITNESS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0x9A",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH10_WITNESS",
+        "source_key": "UI-DESC-NPC-CH10-WITNESS",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH10-WITNESS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x116E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH11-WAGON"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0x9C",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH11_WAGON",
+        "source_key": "UI-DESC-NPC-CH11-WAGON",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH11-WAGON.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x116F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH13-REFUGEE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA0",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH13_REFUGEE",
+        "source_key": "UI-NAME-NPC-CH13-REFUGEE",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH13-REFUGEE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1170",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH13-REFUGEE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA0",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH13_REFUGEE",
+        "source_key": "UI-DESC-NPC-CH13-REFUGEE",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH13-REFUGEE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1171",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH16-EVACUEE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA7",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH16_EVACUEE",
+        "source_key": "UI-NAME-NPC-CH16-EVACUEE",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH16-EVACUEE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1172",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH16-EVACUEE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA7",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH16_EVACUEE",
+        "source_key": "UI-DESC-NPC-CH16-EVACUEE",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH16-EVACUEE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1173",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH18-DELEGATE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA9",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH18_DELEGATE",
+        "source_key": "UI-NAME-NPC-CH18-DELEGATE",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH18-DELEGATE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1174",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH18-DELEGATE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA9",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH18_DELEGATE",
+        "source_key": "UI-DESC-NPC-CH18-DELEGATE",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH18-DELEGATE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1175",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CHFINAL-MEDIC"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xAC",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CHFINAL_MEDIC",
+        "source_key": "UI-NAME-NPC-CHFINAL-MEDIC",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CHFINAL-MEDIC.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1176",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CHFINAL-MEDIC"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xAC",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CHFINAL_MEDIC",
+        "source_key": "UI-DESC-NPC-CHFINAL-MEDIC",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CHFINAL-MEDIC.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1177",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-ENEMY-BRIGAND"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_ENEMY_BRIGAND",
+        "source_key": "UI-DESC-ENEMY-BRIGAND",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-ENEMY-BRIGAND.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

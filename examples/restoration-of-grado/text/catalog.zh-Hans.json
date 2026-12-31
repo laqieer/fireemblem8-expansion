@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1046,
+  "segment_count": 1058,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国的葬礼[X]",
     "UI-TITLE-CH-02": "第2章 没有皇帝的帝国[X]",
@@ -1050,6 +1050,18 @@
     "SCN-CH13-JOIN-TANA": "[OpenMidRight][LoadFace][FID_Tana]阿米莉娅！我在空中见到避难民[NL]受困，便立刻赶来了。[A][NL2]弗雷利亚不会袖手旁观。[NL]请让我听你调遣，一同出战！[A][OpenMidLeft][LoadFace][FID_Amelia]塔娜公主！真是太感谢您了！[NL]让我们一起把大家救出来吧！[A][X]",
     "UI-NOTICE-CH13-JOIN-TANA": "塔娜加入了队伍。[A][X]",
     "SCN-CH15-JOIN-RAUSTEN": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]阿米莉娅！作为罗斯顿公主，[NL]本小姐决定亲自助你们一臂之力！[A][OpenFarRight][LoadFace][FID_Dozla]嘎哈哈！某多兹拉的战斧也随时[NL]听候差遣！交给我们吧！[A][OpenMidLeft]拉切尔公主，还有多兹拉先生！[NL]非常感谢你们加入我们！[A][X]",
-    "UI-NOTICE-CH15-JOIN-RAUSTEN": "拉切尔与多兹拉加入了队伍。[A][X]"
+    "UI-NOTICE-CH15-JOIN-RAUSTEN": "拉切尔与多兹拉加入了队伍。[A][X]",
+    "UI-DESC-NPC-CH09-DOCTOR": "在白色帐篷下救治伤员与难民的[NL]古拉德救护营医师。[X]",
+    "UI-DESC-NPC-CH10-WITNESS": "在帝都公开审判中作证、[NL]揭露战争真相的古拉德证人。[X]",
+    "UI-DESC-NPC-CH11-WAGON": "渡河前往配给营运送救济粮、[NL]抵御冬日饥荒的古拉德粮车。[X]",
+    "UI-NAME-NPC-CH13-REFUGEE": "避难民[X]",
+    "UI-DESC-NPC-CH13-REFUGEE": "被地震与魔物困在山谷之中、[NL]等待救援的古拉德避难民。[X]",
+    "UI-NAME-NPC-CH16-EVACUEE": "避难队[X]",
+    "UI-DESC-NPC-CH16-EVACUEE": "躲避南方强余震与地裂、[NL]向西撤离的古拉德避难队。[X]",
+    "UI-NAME-NPC-CH18-DELEGATE": "代表[X]",
+    "UI-DESC-NPC-CH18-DELEGATE": "齐聚帝都制宪会场、[NL]共商古拉德未来政体的代表。[X]",
+    "UI-NAME-NPC-CHFINAL-MEDIC": "医疗司祭[X]",
+    "UI-DESC-NPC-CHFINAL-MEDIC": "在大裂谷决战中以杖术[NL]支援我方的罗斯顿医疗司祭。[X]",
+    "UI-DESC-ENEMY-BRIGAND": "趁战后混乱在古拉德各地[NL]掠夺商路与城镇的山贼。[X]"
   }
 }

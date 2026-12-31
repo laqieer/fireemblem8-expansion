@@ -138,7 +138,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/640",
         "https://github.com/laqieer/fireemblem8-expansion/issues/657",
         "https://github.com/laqieer/fireemblem8-expansion/issues/663",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/665"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/665",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/701"
       ],
       "reference": "examples/restoration-of-grado/text/README.md",
       "status": "current",
@@ -151,7 +152,8 @@
         "TC-GRADO-REWARD-UX-001",
         "TC-GRADO-PORTRAIT-FOCUS-001",
         "TC-TALK-BUBBLE-BOUNDS-001",
-        "TC-GRADO-DEFEAT-QUOTES-001"
+        "TC-GRADO-DEFEAT-QUOTES-001",
+        "TC-GRADO-CHAR-DESC-001"
       ]
     },
     {
@@ -8940,6 +8942,39 @@
         {
           "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-CHAR-DESC-001",
+      "title": "Ensure all Restoration of Grado character names and descriptions are consistent across all 22 chapters",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/701"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-char-desc-001-ensure-all-restoration-of-grado-character-names-and-descriptions-are-consistent-across-all-22-chapters",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release & debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls: FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Verify every GRADO_CHAR_* slot across all 22 chapters resolves to non-empty, role-consistent names and help-box descriptions across en, ja, and zh-Hans, eliminating CH-04 fleeing-villager placeholder reuse on CH-09/10/11/13/16/18/FINAL NPCs and vanilla Carcino bandit text leaks (0x02AD) on Grado brigand slots.",
+      "prerequisites": "Clean repository checkout with Python 3 and a host C compiler (cc/gcc); optional live ROM verification uses a freshly built primary Restoration of Grado ROM and libmGBA.",
+      "actions": "Run adapter.py validate/check-release, test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent, and test_grado_narrative_bindings plus test_grado_m0b_qualification.",
+      "expected_result": "All 102 GRADO_CHAR_* slots resolve to non-empty, consistent trilingual names and descriptions matching build_grado_characters.py; UI-NAME-NPC-CH04-CIVILIAN and UI-DESC-NPC-CH04-CIV appear exclusively on CH-04 villager slots (0xC7, 0xC9, 0xCA, 0xCB); 0x98, 0x9A, 0x9C, 0xA0, 0xA7, 0xA9 (CLASS_CIVILIAN_M1), and 0xAC (CLASS_BISHOP) each bind dedicated chapter-accurate trilingual names/descriptions; all 5 Brigand slots (0x86, 0x88, 0x96, 0x99, 0x9D) bind (0x02DE, UI-DESC-ENEMY-BRIGAND) with zero Carcino/Binks/Pablo/Bazba leaks; every shared descTextId maps to one consistent nameTextId; all 12 new segments fit width caps and committed Grado CJK glyphs.",
+      "negative_control": "Pre-fix 0x9A (CH-10 Witness), 0x98 (CH-09 Doctor), and 0x9C (CH-11 Wagon) reused CH-04 villager desc UI-DESC-NPC-CH04-CIV; 0xA0, 0xA7, 0xA9, and 0xAC reused both Villager name and CH-04 desc; and 5 Brigand slots leaked stock 0x02AD (Carcino). Mutating characters.json to reintroduce any of these defects, cross-role description sharing, or swapped descTextId pairs across returning allies (Neimi/Colm), core allies (Amelia/Knoll), authored characters (Odo/Perrin), or generic enemy factions (Soldier/Remnant) fails the regression suite closed.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ (text/, data/, src/grado_narrative_consumers.c); dependencies: none; conflicts: none; zero new CJK glyphs, no compile-time flag, and vanilla FE8_PROJECT=default plus src/data/characters.json are untouched.",
+      "save_compatibility": "Preserves Grado save schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero save-format, migration, SRAM, EWRAM, or archival-lane changes.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Automated CI deterministically covers all 102 GRADO_CHAR_* slots, cross-slot consistency invariants, pixel widths, CJK glyphs, and release-provider parity; optional live visual inspection confirms in-game help-box aesthetics.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py"
         }
       ]
     },
