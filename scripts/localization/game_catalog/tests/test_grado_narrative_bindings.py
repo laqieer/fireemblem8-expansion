@@ -1292,21 +1292,45 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
                 notice_mid = macro_to_release_id[segs[notice_sid]["macro"]]
                 if auto_join:
-                    self.assertTrue(
-                        any(
-                            cmd == env["EV_CMD_BGMOVERWRITE"]
-                            and sub == env["EVSUBCMD_MUSS"]
-                            and a0 == env["SONG_COMRADES"]
-                            for cmd, sub, a0, _a1i, _a1r in pre_prep_ops
-                        ),
-                        f"{open_sym}: missing MUSS(SONG_COMRADES) before EventScr_CommonPrep",
-                    )
-                    self.assertTrue(
-                        any(
-                            cmd == env["EV_CMD_BGMOVERWRITE"] and sub == env["EVSUBCMD_MURE"]
-                            for cmd, sub, _a0, _a1i, _a1r in pre_prep_ops
-                        ),
-                        f"{open_sym}: missing MURE before EventScr_CommonPrep",
+                    if c_file == "ch08_events.c":
+                        self.assertTrue(
+                            any(
+                                cmd == env["EV_CMD_BGMOVERWRITE"]
+                                and sub == env["EVSUBCMD_MUSS"]
+                                and a0 == env["SONG_COMRADES"]
+                                for cmd, sub, a0, _a1i, _a1r in pre_prep_ops
+                            ),
+                            f"{open_sym}: missing MUSS(SONG_COMRADES) before EventScr_CommonPrep",
+                        )
+                        self.assertTrue(
+                            any(
+                                cmd == env["EV_CMD_BGMOVERWRITE"] and sub == env["EVSUBCMD_MURE"]
+                                for cmd, sub, _a0, _a1i, _a1r in pre_prep_ops
+                            ),
+                            f"{open_sym}: missing MURE before EventScr_CommonPrep",
+                        )
+                    else:
+                        # BGM1 (ms=0) opening songs must transition via MUSC(SONG_COMRADES) -> MUSC(<open_song>),
+                        # never MUSS/MURE (which only pause/resume gMPlayInfo_BGM2 and silence BGM1 on MURE).
+                        musc_songs = [
+                            a0
+                            for cmd, _sub, a0, _a1i, _a1r in pre_prep_ops
+                            if cmd == env["EV_CMD_BGMCHANGE_12"]
+                        ]
+                        self.assertEqual(
+                            len(musc_songs),
+                            3,
+                            f"{open_sym}: expected [openSong, SONG_COMRADES, openSong] MUSC sequence, got {musc_songs}",
+                        )
+                        self.assertEqual(musc_songs[1], env["SONG_COMRADES"])
+                        self.assertEqual(musc_songs[0], musc_songs[2])
+                        self.assertFalse(
+                            any(cmd == env["EV_CMD_BGMOVERWRITE"] for cmd, *_ in pre_prep_ops),
+                            f"{open_sym}: unexpected MUSS/MURE on BGM1 (ms=0) opening",
+                        )
+                    self.assertFalse(
+                        any(cmd == env["EV_CMD_BGMCHANGE_13"] for cmd, *_ in pre_prep_ops),
+                        f"{open_sym}: unexpected EV_CMD_BGMCHANGE_13 before EventScr_CommonPrep",
                     )
                     assert load_arr is not None
                     self.assertTrue(
