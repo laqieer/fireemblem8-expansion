@@ -3139,3 +3139,39 @@ Tana joined the party.[A][X]
 
 ## GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN
 L'Arachel and Dozla[NL]joined the party.[A][X]
+
+## GRADO_MSG_UI_DESC_NPC_CH09_DOCTOR
+A field doctor tending wounded[NL]refugees beneath the white tents.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH10_WITNESS
+A witness called to testify at[NL]Grado's public war trial.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH11_WAGON
+A relief wagon hauling winter grain[NL]across the river to the ration camp.[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH13_REFUGEE
+Refugee[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH13_REFUGEE
+A Grado refugee trapped in the[NL]mountain pass by quakes and monsters.[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH16_EVACUEE
+Evacuee[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH16_EVACUEE
+A Grado evacuee fleeing west from[NL]the southern aftershock fissures.[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH18_DELEGATE
+Delegate[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH18_DELEGATE
+A delegate gathered at Grado's[NL]assembly to decide the nation's future.[X]
+
+## GRADO_MSG_UI_NAME_NPC_CHFINAL_MEDIC
+Medic[X]
+
+## GRADO_MSG_UI_DESC_NPC_CHFINAL_MEDIC
+A Rausten medical bishop offering[NL]staff support inside the great rift.[X]
+
+## GRADO_MSG_UI_DESC_ENEMY_BRIGAND
+Lawless bandits preying on Grado's[NL]roads and towns amid postwar chaos.[X]

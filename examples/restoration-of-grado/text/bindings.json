@@ -1517,9 +1517,93 @@
       "surface": "event_popup_notice",
       "graphic_carrier": false,
       "note": "Join notice popup when L'Arachel and Dozla join in CH-15 opening before prep screen."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH09-DOCTOR",
+      "owner": "NPC-CH09-DOCTOR",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-09 field doctor NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH10-WITNESS",
+      "owner": "NPC-CH10-WITNESS",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-10 war-trial witness NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH11-WAGON",
+      "owner": "NPC-CH11-WAGON",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-11 relief grain wagon NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH13-REFUGEE",
+      "owner": "NPC-CH13-REFUGEE",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "CH-13 mountain-pass refugee NPC unit-card name."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH13-REFUGEE",
+      "owner": "NPC-CH13-REFUGEE",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-13 mountain-pass refugee NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH16-EVACUEE",
+      "owner": "NPC-CH16-EVACUEE",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "CH-16 southern-fissure evacuee NPC unit-card name."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH16-EVACUEE",
+      "owner": "NPC-CH16-EVACUEE",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-16 southern-fissure evacuee NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH18-DELEGATE",
+      "owner": "NPC-CH18-DELEGATE",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "CH-18 constitutional assembly delegate NPC unit-card name."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH18-DELEGATE",
+      "owner": "NPC-CH18-DELEGATE",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-18 constitutional assembly delegate NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CHFINAL-MEDIC",
+      "owner": "NPC-CHFINAL-MEDIC",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "CH-FINAL Rausten medical bishop NPC unit-card name."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CHFINAL-MEDIC",
+      "owner": "NPC-CHFINAL-MEDIC",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "CH-FINAL Rausten medical bishop NPC status-screen help-box description."
+    },
+    {
+      "segment_id": "UI-DESC-ENEMY-BRIGAND",
+      "owner": "GENERIC-ENEMY-BRIGAND",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "Generic Grado brigand enemy help-box description replacing stock Carcino text leak (0x02AD)."
     }
   ],
-  "target_count": 1047,
+  "target_count": 1059,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -20330,6 +20414,198 @@
       "source_ref": "laqieer/fireemblem8-expansion#691:examples/restoration-of-grado/src/ch15_events.c#EventScr_GradoCh15_Opening",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH09-DOCTOR",
+      "kind": "ui_desc",
+      "chapter": "CH-09",
+      "msg_id": "0x0417",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH09_DOCTOR",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0x98",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH10-WITNESS",
+      "kind": "ui_desc",
+      "chapter": "CH-10",
+      "msg_id": "0x0418",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH10_WITNESS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0x9A",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH11-WAGON",
+      "kind": "ui_desc",
+      "chapter": "CH-11",
+      "msg_id": "0x0419",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH11_WAGON",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0x9C",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH13-REFUGEE",
+      "kind": "ui_name",
+      "chapter": "CH-13",
+      "msg_id": "0x041A",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH13_REFUGEE",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA0",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH13-REFUGEE",
+      "kind": "ui_desc",
+      "chapter": "CH-13",
+      "msg_id": "0x041B",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH13_REFUGEE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA0",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH16-EVACUEE",
+      "kind": "ui_name",
+      "chapter": "CH-16",
+      "msg_id": "0x041C",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH16_EVACUEE",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA7",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH16-EVACUEE",
+      "kind": "ui_desc",
+      "chapter": "CH-16",
+      "msg_id": "0x041D",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH16_EVACUEE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA7",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH18-DELEGATE",
+      "kind": "ui_name",
+      "chapter": "CH-18",
+      "msg_id": "0x041E",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH18_DELEGATE",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA9",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH18-DELEGATE",
+      "kind": "ui_desc",
+      "chapter": "CH-18",
+      "msg_id": "0x041F",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH18_DELEGATE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xA9",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CHFINAL-MEDIC",
+      "kind": "ui_name",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0420",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CHFINAL_MEDIC",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xAC",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CHFINAL-MEDIC",
+      "kind": "ui_desc",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x0421",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CHFINAL_MEDIC",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#0xAC",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-ENEMY-BRIGAND",
+      "kind": "ui_desc",
+      "chapter": "CH-01",
+      "msg_id": "0x0422",
+      "macro": "GRADO_MSG_UI_DESC_ENEMY_BRIGAND",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
     }
   ]
 }

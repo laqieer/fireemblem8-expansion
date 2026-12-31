@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1046,
+  "segment_count": 1058,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -1050,6 +1050,18 @@
     "SCN-CH13-JOIN-TANA": "[OpenMidRight][LoadFace][FID_Tana]Amelia! I spotted the refugees[NL]and flew straight to help.[A][NL2]Frelia will not stand by idly.[NL]Let me fly under your command![A][OpenMidLeft][LoadFace][FID_Amelia]Princess Tana! Thank you so much![NL]Let's save everyone together![A][X]",
     "UI-NOTICE-CH13-JOIN-TANA": "Tana joined the party.[A][X]",
     "SCN-CH15-JOIN-RAUSTEN": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]Amelia! As princess of Rausten,[NL]I lend my radiant might to you![A][OpenFarRight][LoadFace][FID_Dozla]Gwahaha! Dozla's axe is at your[NL]service too! Count on us![A][OpenMidLeft]Princess L'Arachel and Dozla![NL]Thank you for joining our ranks![A][X]",
-    "UI-NOTICE-CH15-JOIN-RAUSTEN": "L'Arachel and Dozla[NL]joined the party.[A][X]"
+    "UI-NOTICE-CH15-JOIN-RAUSTEN": "L'Arachel and Dozla[NL]joined the party.[A][X]",
+    "UI-DESC-NPC-CH09-DOCTOR": "A field doctor tending wounded[NL]refugees beneath the white tents.[X]",
+    "UI-DESC-NPC-CH10-WITNESS": "A witness called to testify at[NL]Grado's public war trial.[X]",
+    "UI-DESC-NPC-CH11-WAGON": "A relief wagon hauling winter grain[NL]across the river to the ration camp.[X]",
+    "UI-NAME-NPC-CH13-REFUGEE": "Refugee[X]",
+    "UI-DESC-NPC-CH13-REFUGEE": "A Grado refugee trapped in the[NL]mountain pass by quakes and monsters.[X]",
+    "UI-NAME-NPC-CH16-EVACUEE": "Evacuee[X]",
+    "UI-DESC-NPC-CH16-EVACUEE": "A Grado evacuee fleeing west from[NL]the southern aftershock fissures.[X]",
+    "UI-NAME-NPC-CH18-DELEGATE": "Delegate[X]",
+    "UI-DESC-NPC-CH18-DELEGATE": "A delegate gathered at Grado's[NL]assembly to decide the nation's future.[X]",
+    "UI-NAME-NPC-CHFINAL-MEDIC": "Medic[X]",
+    "UI-DESC-NPC-CHFINAL-MEDIC": "A Rausten medical bishop offering[NL]staff support inside the great rift.[X]",
+    "UI-DESC-ENEMY-BRIGAND": "Lawless bandits preying on Grado's[NL]roads and towns amid postwar chaos.[X]"
   }
 }

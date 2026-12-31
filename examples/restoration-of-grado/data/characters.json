@@ -3530,7 +3530,7 @@
     {
       "characterId": 134,
       "nameTextId": 734,
-      "descTextId": 685,
+      "descTextId": 4471,
       "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "baseLevel": 1,
@@ -3564,7 +3564,7 @@
     {
       "characterId": 136,
       "nameTextId": 734,
-      "descTextId": 685,
+      "descTextId": 4471,
       "defaultClass": "CLASS_BRIGAND",
       "miniPortrait": 3,
       "baseLevel": 1,
@@ -3812,7 +3812,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 685
+      "descTextId": 4471
     },
     {
       "characterId": 151,
@@ -3844,7 +3844,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 3627
+      "descTextId": 4460
     },
     {
       "characterId": 153,
@@ -3860,7 +3860,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 685
+      "descTextId": 4471
     },
     {
       "characterId": 154,
@@ -3876,7 +3876,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 3627
+      "descTextId": 4461
     },
     {
       "characterId": 155,
@@ -3908,7 +3908,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 3627
+      "descTextId": 4462
     },
     {
       "characterId": 157,
@@ -3924,7 +3924,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 685
+      "descTextId": 4471
     },
     {
       "characterId": 158,
@@ -3960,7 +3960,7 @@
     },
     {
       "characterId": 160,
-      "nameTextId": 3554,
+      "nameTextId": 4463,
       "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 3,
       "growth": {
@@ -3972,7 +3972,7 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 3627,
+      "descTextId": 4464,
       "baseLevel": 1
     },
     {
@@ -4083,8 +4083,8 @@
     },
     {
       "characterId": 167,
-      "nameTextId": 3554,
-      "descTextId": 3627,
+      "nameTextId": 4465,
+      "descTextId": 4466,
       "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 6,
       "baseLevel": 1,
@@ -4117,9 +4117,9 @@
     },
     {
       "characterId": 169,
-      "nameTextId": 3554,
-      "descTextId": 3627,
-      "defaultClass": "CLASS_MERCENARY",
+      "nameTextId": 4467,
+      "descTextId": 4468,
+      "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 5,
       "baseLevel": 1,
       "growth": {
@@ -4170,8 +4170,8 @@
     },
     {
       "characterId": 172,
-      "nameTextId": 3554,
-      "descTextId": 3627,
+      "nameTextId": 4469,
+      "descTextId": 4470,
       "defaultClass": "CLASS_BISHOP",
       "miniPortrait": 2,
       "affinity": "UNIT_AFFIN_DARK",
