@@ -881,6 +881,7 @@ int main(void)
         ev_end = enum_env["EV_CMD_END"]
         ev_call = enum_env["EV_CMD_CALL"]
         ev_bgm12 = enum_env["EV_CMD_BGMCHANGE_12"]
+        ev_bgm13 = enum_env["EV_CMD_BGMCHANGE_13"]
         ev_bgmov = enum_env["EV_CMD_BGMOVERWRITE"]
         sub_muss = enum_env["EVSUBCMD_MUSS"]
         sub_mure = enum_env["EVSUBCMD_MURE"]
@@ -915,6 +916,8 @@ int main(void)
                     ops.append(("PREP", 0))
                 elif cmd == ev_bgm12:
                     ops.append(("MUSC", arg0))
+                elif cmd == ev_bgm13:
+                    ops.append(("BGM13_FADEOUT", 0) if arg0 == 0x7FFF else ("BGM13_START", arg0))
                 elif cmd == ev_bgmov and sub == sub_muss:
                     ops.append(("MUSS", arg0))
                 elif cmd == ev_bgmov and sub == sub_mure:
@@ -929,8 +932,10 @@ int main(void)
         def _muss_respects_bgm2_player(ops: list[tuple[str, int]], initial_bgm: int) -> bool:
             active_bgm = initial_bgm
             for op, arg in ops:
-                if op == "MUSC":
-                    active_bgm = arg
+                if op in ("MUSC", "BGM13_START"):
+                    active_bgm = -1 if (arg >= 0x8000 or arg == 0x7FFF) else arg
+                elif op == "BGM13_FADEOUT":
+                    active_bgm = 0
                 elif op == "MUSS":
                     if not (0 <= active_bgm < len(song_table_ms) and song_table_ms[active_bgm] == 1):
                         return False
@@ -966,7 +971,7 @@ int main(void)
             )
             if not (i_muss + 1 < text_idx < i_mure):
                 return False
-            if any(op[0] == "MUSC" for op in scope[i_muss + 1 : i_mure]):
+            if any(op[0] in ("MUSC", "BGM13_START", "BGM13_FADEOUT") for op in scope[i_muss + 1 : i_mure]):
                 return False
             if notice_msg_id is not None:
                 notice_idx = next(
@@ -1205,6 +1210,28 @@ int main(void)
                     "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
                     "EventScr_MussOverBgm1",
                     initial_bgm=0,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_MuscfastBgm1BeforeMuss[] = {\n"
+                    "    MUSCFAST(SONG_INDIGNATION)\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_MuscfastBgm1BeforeMuss",
+                    initial_bgm=ch09_blue,
+                )
+            )
+            self.assertFalse(
+                _check_synthetic(
+                    "CONST_DATA EventScr EventScr_Bgm13FadeOutBeforeMuss[] = {\n"
+                    "    MUSCFAST(SONG_SILENT)\n"
+                    "    MUSS(SONG_COMRADES) STAL(33)\n"
+                    "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA\n"
+                    "    MURE(0x2) EVBIT_T(7) ENDA\n};\n",
+                    "EventScr_Bgm13FadeOutBeforeMuss",
+                    initial_bgm=ch09_blue,
                 )
             )
 

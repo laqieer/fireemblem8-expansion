@@ -1075,10 +1075,31 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         {
             if (!tr->simulateSkip)
             {
-                tr->activeBgm = arg0;
+                s16 songArg = (s16)arg0;
+                u16 resolved = (u16)((songArg < 0) ? gEventSlots[EVT_SLOT_2] : (u32)(u16)songArg);
+                tr->activeBgm = (resolved == 0x7FFFu) ? 0u : resolved;
                 if (tr->prepHit == 0)
                     tr->muscBeforePrep++;
-                RecordBgmStep(tr, BGM_OP_MUSC, arg0);
+                RecordBgmStep(tr, BGM_OP_MUSC, resolved);
+            }
+            p += words;
+        }
+        else if (op == EV_CMD_BGMCHANGE_13)
+        {
+            s16 songArg = (s16)arg0;
+            u16 resolved = (u16)((songArg < 0) ? gEventSlots[EVT_SLOT_2] : (u32)(u16)songArg);
+            if (resolved == 0x7FFFu)
+            {
+                /* Mirror Event13_BgmFadeIn: INT16_MAX fades out both BGM1 and BGM2 even when skipping. */
+                tr->activeBgm = 0u;
+                RecordBgmStep(tr, BGM_OP_MUSC, resolved);
+            }
+            else if (!tr->simulateSkip)
+            {
+                tr->activeBgm = resolved;
+                if (tr->prepHit == 0)
+                    tr->muscBeforePrep++;
+                RecordBgmStep(tr, BGM_OP_MUSC, resolved);
             }
             p += words;
         }
@@ -1094,7 +1115,6 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             p += words;
         }
         else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
-                 || op == EV_CMD_BGMCHANGE_13
                  || op == EV_CMD_BGMVOLUMECHANGE
                  || op == EV_CMD_COLORFADE
                  || op == EV_CMD_SETTEXTTYPE || op == EV_CMD_CONTINUETEXT
@@ -6260,6 +6280,26 @@ static CONST_DATA EventScr EventScr_NegCtrl_MussInterruptsBgm1[] = {
     EVBIT_T(7) ENDA
 };
 
+static CONST_DATA EventScr EventScr_NegCtrl_MuscfastBgm1BeforeMuss[] = {
+    MUSCFAST(SONG_INDIGNATION)
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
+    ASMC(GradoCh09_RecruitElna)
+    MURE(0x2)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_Bgm13FadeOutBeforeMuss[] = {
+    MUSCFAST(SONG_SILENT)
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
+    ASMC(GradoCh09_RecruitElna)
+    MURE(0x2)
+    EVBIT_T(7) ENDA
+};
+
 static void InitMapBgmTrace(struct ExecTrace * tr, u8 chapterIndex)
 {
     memset(tr, 0, sizeof(*tr));
@@ -6644,11 +6684,29 @@ static void RunCompiledAllRecruitJoinBgmContract(void)
         EXPECT(tr.mussInterruptedSong == SONG_INDIGNATION);
         EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH03_OPEN_01_TALK, 0) == 0);
         sRecruitJoinBgmNegControlsVerified++;
+
+        /* Negative control 11: EV_CMD_BGMCHANGE_13 (MUSCFAST) starting an ms=0 (BGM1) song stops BGM2. */
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(EventScr_NegCtrl_MuscfastBgm1BeforeMuss, &tr);
+        EXPECT(tr.mussInterruptedSong == SONG_INDIGNATION);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        /* Negative control 12: EV_CMD_BGMCHANGE_13 fade-out sentinel (0x7FFF / SONG_SILENT) stops BGM2. */
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(EventScr_NegCtrl_Bgm13FadeOutBeforeMuss, &tr);
+        EXPECT(tr.mussInterruptedSong == 0u);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
     }
 
     EXPECT(sRecruitJoinBgmScriptsVerified == 18);
     EXPECT(sRecruitJoinBgmAlliesVerified == 23);
-    EXPECT(sRecruitJoinBgmNegControlsVerified == 10);
+    EXPECT(sRecruitJoinBgmNegControlsVerified == 12);
 }
 
 int main(void)
