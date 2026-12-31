@@ -1963,16 +1963,21 @@ inspection confirms in-game help-box aesthetics.
   `4,476` release slots) use zero new CJK glyphs.
 - All three destination-escort green NPC groups (**CH-11** Grain Wagons,
   **CH-15** Rausten Envoy, **CH-16** Evacuees) bind
-  `{ AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 }` (`GRADO_AI_B_ESCORT_DEST = 0x13`)
-  through `providers/cp_script.c::AiTryExecScriptB` -> `GradoAi_DecideEscortMove`:
+  `{ AI_A_06, GRADO_AI_B_ESCORT_DEST, GRADO_AI_C_NO_RECOVERY, 0 }`
+  (`GRADO_AI_B_ESCORT_DEST = 0x13`, `GRADO_AI_C_NO_RECOVERY = 0x04`)
+  through `providers/cp_script.c::AiTryExecScriptB` -> `GradoAi_DecideEscortMove`
+  (preventing `DecideHealOrEscape` from diverting damaged `<50% HP` escorts):
   - **CH-11 Grain Wagons** compute an exact hostile multi-weapon danger map
-    (respecting stationary Krahl's range 2–3 Longbow), advance safely east
-    without walking into lethal range, cross bridge `(9, 6)` via terrain-only
-    chokepoint fallback when blocked, escape cleanly into `(18, 6)` (or adjacent
-    `(17..19, 5..7)` when Amelia stands on `(18, 6)`), mark
-    `GRADO_FLAG_CH11_GRAIN_SAFE = 1` + `EVFLAG_TMP(22)` before clearing
-    `pCharacterData` so `GradoCh11_IsConvoyLost()` never fires false Game Over,
-    and show `UI-NOTICE-CH11-GRAIN-DELIVERED` once.
+    (using recovery-aware immobility and clearing all un-acted vacatable green
+    escorts during hostile floods), advance safely east without walking into
+    lethal range, cross bridge `(9, 6)` via terrain-only chokepoint fallback
+    when blocked, escape cleanly into `(18, 6)` (or adjacent `(17..19, 5..7)`
+    when Amelia stands on `(18, 6)`), mark `GRADO_FLAG_CH11_GRAIN_SAFE = 1` +
+    `EVFLAG_TMP(22)` before clearing `pCharacterData` so
+    `GradoCh11_IsConvoyLost()` never fires false Game Over, and trigger
+    `UI-NOTICE-CH11-GRAIN-DELIVERED` once via an independent
+    `EVT_LIST_CMD_E(EVFLAG_TMP(27))` misc event (including on same-turn Rescue
+    delivery after another unit enters the depot area).
   - **CH-15 Rausten Envoy** autonomously walks into `(14..16, 4..6)` avoiding
     enemy range and Seize throne `(15, 5)`, and stays on-map (`AI_ACTION_NONE`)
     so `GradoCh15_IsEnvoyAlive()` remains true.
@@ -1986,9 +1991,12 @@ inspection confirms in-game help-box aesthetics.
   CH-16, zero subsidy/bonus dialogue plays and zero bonus gold is granted.
 - Replacing `GRADO_AI_B_ESCORT_DEST` with pre-fix `AI_B_03` (`0x03`) leaves
   CH-11 Grain Wagons, CH-15 Envoy, and CH-16 Evacuees stationary (`AI_ACTION_NONE`
-  at spawn), failing the behavioral regression test closed.
-- Removing `TEXTSHOW` before opening/post-prep `GIVEITEMTOMAIN` in CH-02, CH-11,
-  or CH-16 fails the compiled `EventScr` bytecode audit closed.
+  at spawn), and clearing `ai_config` (`0` instead of `GRADO_AI_C_NO_RECOVERY`)
+  causes `DecideHealOrEscape` to divert damaged `<50% HP` escorts, failing the
+  behavioral regression test closed.
+- Hoisting `TEXTSHOW` ahead of `BEQ` or replacing `TEXTSHOW` with `EV_CMD_NOP`
+  in decoded `EventScr` bytecode for CH-02, CH-11, or CH-16 fails the bytecode
+  guard audit closed.
 - `FE8_PROJECT=default`, `FE8_PROJECT_PROFILE=reference`, and archival
   `fireemblem8.gba` builds are untouched.
 
