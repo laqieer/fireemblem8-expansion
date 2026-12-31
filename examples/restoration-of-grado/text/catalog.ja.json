@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1046,
+  "segment_count": 1058,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1050,6 +1050,18 @@
     "SCN-CH13-JOIN-TANA": "[OpenMidRight][LoadFace][FID_Tana]アメリア！空から避難民を見て、[NL]急いで駆けつけたの。[A][NL2]フレリアは隣国を見捨てないわ。[NL]あなたの指揮で飛ばせて！[A][OpenMidLeft][LoadFace][FID_Amelia]ターナ王女！ありがとう！[NL]一緒に皆を助け出しましょう！[A][X]",
     "UI-NOTICE-CH13-JOIN-TANA": "ターナが仲間になった。[A][X]",
     "SCN-CH15-JOIN-RAUSTEN": "[OpenMidLeft][LoadFace][FID_Amelia][OpenRight][LoadFace][FID_LArachel]アメリア！ロストン王女として、[NL]わたくしも加勢いたしますわ！[A][OpenFarRight][LoadFace][FID_Dozla]ガハハ！このドズラの斧も[NL]お貸ししますぞ！お任せあれ！[A][OpenMidLeft]ラーチェル様、ドズラさん！[NL]ご同行ありがとうございます！[A][X]",
-    "UI-NOTICE-CH15-JOIN-RAUSTEN": "ラーチェルとドズラが[NL]仲間になった。[A][X]"
+    "UI-NOTICE-CH15-JOIN-RAUSTEN": "ラーチェルとドズラが[NL]仲間になった。[A][X]",
+    "UI-DESC-NPC-CH09-DOCTOR": "白い天幕の下で負傷した避難民を[NL]治療する救護営の医師。[X]",
+    "UI-DESC-NPC-CH10-WITNESS": "帝都の公開裁判で戦争の真実を[NL]証言するグラドの証人。[X]",
+    "UI-DESC-NPC-CH11-WAGON": "冬の飢饉に備え、川を越えて[NL]配給営へ穀物を運ぶ糧車。[X]",
+    "UI-NAME-NPC-CH13-REFUGEE": "避難民[X]",
+    "UI-DESC-NPC-CH13-REFUGEE": "地震で崩れた山道に閉じ込められ、[NL]救助を待つグラドの避難民。[X]",
+    "UI-NAME-NPC-CH16-EVACUEE": "避難隊[X]",
+    "UI-DESC-NPC-CH16-EVACUEE": "南方国境の余震と地割れから[NL]西へ撤退するグラドの避難隊。[X]",
+    "UI-NAME-NPC-CH18-DELEGATE": "代表[X]",
+    "UI-DESC-NPC-CH18-DELEGATE": "グラドの未来を定めるため[NL]制憲議場に集まった代表。[X]",
+    "UI-NAME-NPC-CHFINAL-MEDIC": "医療司祭[X]",
+    "UI-DESC-NPC-CHFINAL-MEDIC": "大裂谷の決戦で回復の杖により[NL]味方を支えるロストンの医療司祭。[X]",
+    "UI-DESC-ENEMY-BRIGAND": "戦後の混乱に乗じ、グラド各地の[NL]街道や町を荒らす山賊。[X]"
   }
 }

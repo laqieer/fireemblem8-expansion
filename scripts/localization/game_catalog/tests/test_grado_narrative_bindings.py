@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1047)
-        self.assertEqual(info["segment_count"], 1046)
+        self.assertEqual(info["target_count"], 1059)
+        self.assertEqual(info["segment_count"], 1058)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1047
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1059
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1047
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1059
             )
-            self.assertEqual(len(ret_entries), 1047)
+            self.assertEqual(len(ret_entries), 1059)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x0417", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x0423", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1047)
+            self.assertEqual(len(parsed_msgs), 1059)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -1462,6 +1462,205 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, "not bound by segment speakers"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+    def test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent(self):
+        """TC-GRADO-CHAR-DESC-001 (#701): verify every GRADO_CHAR_* slot across all 22 chapters
+        has consistent, non-empty, role-accurate names and descriptions across en/ja/zh-Hans."""
+        import copy
+        from scripts.localization.game_catalog.english_source import load_english_source_entries
+        from scripts.localization.game_locales.parsers import parse_hash_indexed
+
+        # 1. Parse all GRADO_CHAR_* IDs from grado_roster.h and CHARACTER_* constants.
+        char_h = (ROOT / "include/constants/characters.h").read_text(encoding="utf-8")
+        const_to_cid = {
+            m.group(1): int(m.group(2), 0)
+            for m in re.finditer(r"(CHARACTER_[A-Za-z0-9_]+)\s*=\s*(0x[0-9A-Fa-f]+|\d+)", char_h)
+        }
+        roster_h = (ROOT / "examples/restoration-of-grado/include/grado_roster.h").read_text(encoding="utf-8")
+        grado_chars: dict[int, str] = {}
+        for m in re.finditer(
+            r"(GRADO_CHAR_[A-Z0-9_]+)\s*=\s*(CHARACTER_[A-Za-z0-9_]+|0x[0-9A-Fa-f]+|\d+)",
+            roster_h,
+        ):
+            val = m.group(2)
+            cid = const_to_cid[val] if val.startswith("CHARACTER_") else int(val, 0)
+            grado_chars[cid] = m.group(1)
+        self.assertEqual(len(grado_chars), 102)
+
+        # 2. Load committed characters.json and verify build_grado_characters.py matches it exactly.
+        chars_doc = json.loads(
+            (ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8")
+        )
+        builder_spec = importlib.util.spec_from_file_location(
+            "build_grado_characters",
+            ROOT / "examples/restoration-of-grado/data/build_grado_characters.py",
+        )
+        assert builder_spec is not None and builder_spec.loader is not None
+        builder_mod = importlib.util.module_from_spec(builder_spec)
+        builder_spec.loader.exec_module(builder_mod)
+        rebuilt_doc = builder_mod.build_characters_document(ROOT)
+        self.assertEqual(chars_doc, rebuilt_doc, "characters.json drifted from build_grado_characters.py")
+
+        # 3. Resolve all release message IDs across en, ja, and zh-Hans.
+        bindings = json.loads((GRADO_TEXT_DIR / "bindings.json").read_text(encoding="utf-8"))
+        en_entries = load_english_source_entries(
+            GRADO_TEXT_DIR / "release_texts.txt",
+            GRADO_TEXT_DIR / "textdefs.txt",
+            target_count=3414 + len(bindings["segments"]),
+        )
+        en_by_id = {e.target_id: e.message_text.strip() for e in en_entries}
+        ja_idx = {
+            m.id: m.text.strip()
+            for m in parse_hash_indexed((ROOT / "texts/locales/ja/indexed.txt").read_text(encoding="utf-8"))
+        }
+        zh_idx = {
+            m.id: m.text.strip()
+            for m in parse_hash_indexed((ROOT / "texts/locales/zh-Hans/indexed.txt").read_text(encoding="utf-8"))
+        }
+        ja_auth = json.loads((GRADO_TEXT_DIR / "release_authored_ja.json").read_text(encoding="utf-8"))["strings"]
+        zh_auth = json.loads((GRADO_TEXT_DIR / "release_authored_zh_hans.json").read_text(encoding="utf-8"))["strings"]
+        rows_by_id: dict[int, dict] = {}
+        for mp in (ROOT / "texts/locales/mapping/fe8u_target_map.json", GRADO_TEXT_DIR / "release_mapping.json"):
+            for row in json.loads(mp.read_text(encoding="utf-8"))["rows"]:
+                rows_by_id[int(row["target_id"], 16)] = row
+        key_to_tid = {
+            row["source"]["translation_key"]: int(row["target_id"], 16)
+            for row in json.loads((GRADO_TEXT_DIR / "release_mapping.json").read_text(encoding="utf-8"))["rows"]
+            if row["source"]["kind"] == "authored"
+        }
+
+        def _resolve_loc(tid: int, idx_map: dict[int, str], auth_map: dict[str, str]) -> str:
+            row = rows_by_id.get(tid)
+            if not row:
+                return ""
+            src = row["source"]
+            if src["kind"] == "authored":
+                return auth_map.get(src["translation_key"], "").strip()
+            if src["kind"] in ("fe8j_id", "indexed"):
+                sid = int(src.get("source_id") or src["id"], 16)
+                return idx_map.get(sid, "").strip()
+            return ""
+
+        ch04_civ_cids = frozenset((0xC7, 0xC9, 0xCA, 0xCB))
+        forbidden_vanilla_desc_ids = frozenset((0x02AB, 0x02AD, 0x02AE, 0x02AF, 0x02B0))
+        forbidden_desc_tokens = ("Carcino", "カルチノ", "卡尔奇诺", "Binks", "ビンクス", "西克斯", "Pablo", "パブロ", "巴勃罗", "Bazba", "バズバ", "帕滋帕")
+        repaired_npc_bindings = {
+            0x98: ("UI-NAME-NPC-CH09-DOCTOR", "UI-DESC-NPC-CH09-DOCTOR", "CLASS_CIVILIAN_M1"),
+            0x9A: ("UI-NAME-NPC-CH10-WITNESS", "UI-DESC-NPC-CH10-WITNESS", "CLASS_CIVILIAN_M1"),
+            0x9C: ("UI-NAME-NPC-CH11-WAGON", "UI-DESC-NPC-CH11-WAGON", "CLASS_CIVILIAN_M1"),
+            0xA0: ("UI-NAME-NPC-CH13-REFUGEE", "UI-DESC-NPC-CH13-REFUGEE", "CLASS_CIVILIAN_M1"),
+            0xA7: ("UI-NAME-NPC-CH16-EVACUEE", "UI-DESC-NPC-CH16-EVACUEE", "CLASS_CIVILIAN_M1"),
+            0xA9: ("UI-NAME-NPC-CH18-DELEGATE", "UI-DESC-NPC-CH18-DELEGATE", "CLASS_CIVILIAN_M1"),
+            0xAC: ("UI-NAME-NPC-CHFINAL-MEDIC", "UI-DESC-NPC-CHFINAL-MEDIC", "CLASS_BISHOP"),
+        }
+        brigand_cids = (0x86, 0x88, 0x96, 0x99, 0x9D)
+
+        def _audit_character_rows(rows: list[dict]) -> list[str]:
+            errors: list[str] = []
+            by_cid = {
+                (r["characterId"] if "characterId" in r else const_to_cid.get(r.get("character", ""), i + 1)): r
+                for i, r in enumerate(rows)
+            }
+            desc_to_names: dict[int, set[tuple[int, int, str]]] = {}
+
+            for cid, sym in sorted(grado_chars.items()):
+                row = by_cid.get(cid)
+                if row is None:
+                    errors.append(f"0x{cid:02X} ({sym}): missing row in characters.json")
+                    continue
+                nt = int(row.get("nameTextId", 0))
+                dt = int(row.get("descTextId", 0))
+                if nt <= 0 or dt <= 0:
+                    errors.append(f"0x{cid:02X} ({sym}): zero text id name=0x{nt:04X} desc=0x{dt:04X}")
+                    continue
+
+                for loc_label, ntxt, dtxt in (
+                    ("en", en_by_id.get(nt, ""), en_by_id.get(dt, "")),
+                    ("ja", _resolve_loc(nt, ja_idx, ja_auth), _resolve_loc(dt, ja_idx, ja_auth)),
+                    ("zh-Hans", _resolve_loc(nt, zh_idx, zh_auth), _resolve_loc(dt, zh_idx, zh_auth)),
+                ):
+                    if not ntxt or ntxt in ("[X]", "[.][X]"):
+                        errors.append(f"0x{cid:02X} ({sym}) [{loc_label}]: empty nameTextId 0x{nt:04X}")
+                    if not dtxt or dtxt in ("[X]", "[.][X]"):
+                        errors.append(f"0x{cid:02X} ({sym}) [{loc_label}]: empty descTextId 0x{dt:04X}")
+                    for tok in forbidden_desc_tokens:
+                        if tok in dtxt:
+                            errors.append(f"0x{cid:02X} ({sym}) [{loc_label}]: vanilla leak token {tok!r} in desc 0x{dt:04X}")
+
+                if cid not in ch04_civ_cids:
+                    if nt == key_to_tid["UI-NAME-NPC-CH04-CIVILIAN"]:
+                        errors.append(f"0x{cid:02X} ({sym}): CH-04 villager name reused outside CH-04")
+                    if dt == key_to_tid["UI-DESC-NPC-CH04-CIV"]:
+                        errors.append(f"0x{cid:02X} ({sym}): CH-04 villager desc reused outside CH-04")
+                else:
+                    if nt != key_to_tid["UI-NAME-NPC-CH04-CIVILIAN"] or dt != key_to_tid["UI-DESC-NPC-CH04-CIV"]:
+                        errors.append(f"0x{cid:02X} ({sym}): CH-04 villager missing CH-04 villager name/desc")
+
+                if dt in forbidden_vanilla_desc_ids:
+                    errors.append(f"0x{cid:02X} ({sym}): forbidden vanilla enemy descTextId 0x{dt:04X}")
+
+                if cid in repaired_npc_bindings:
+                    exp_name_k, exp_desc_k, exp_cls = repaired_npc_bindings[cid]
+                    if nt != key_to_tid[exp_name_k]:
+                        errors.append(f"0x{cid:02X} ({sym}): expected name {exp_name_k}, got 0x{nt:04X}")
+                    if dt != key_to_tid[exp_desc_k]:
+                        errors.append(f"0x{cid:02X} ({sym}): expected desc {exp_desc_k}, got 0x{dt:04X}")
+                    if row.get("defaultClass") != exp_cls:
+                        errors.append(f"0x{cid:02X} ({sym}): expected defaultClass {exp_cls}, got {row.get('defaultClass')}")
+
+                if cid in brigand_cids:
+                    if nt != 0x02DE or dt != key_to_tid["UI-DESC-ENEMY-BRIGAND"]:
+                        errors.append(f"0x{cid:02X} ({sym}): brigand slot expected (0x02DE, UI-DESC-ENEMY-BRIGAND)")
+
+                desc_to_names.setdefault(dt, set()).add((nt, cid, sym))
+
+            # Structural invariant: any GRADO_CHAR_* slots sharing one descTextId must share one nameTextId.
+            for dt, users in sorted(desc_to_names.items()):
+                distinct_names = {nt for nt, _cid, _sym in users}
+                if len(distinct_names) > 1:
+                    detail = ", ".join(f"0x{c:02X}:{s}(name=0x{n:04X})" for n, c, s in sorted(users))
+                    errors.append(f"shared descTextId 0x{dt:04X} spans inconsistent names: {detail}")
+
+            return errors
+
+        # Positive check on committed Restoration of Grado characters.json.
+        self.assertEqual(_audit_character_rows(chars_doc["characters"]), [])
+
+        # Negative controls: every regression class must fail closed.
+        def _index_by_cid(rows: list[dict]) -> dict[int, dict]:
+            return {
+                (r["characterId"] if "characterId" in r else const_to_cid.get(r.get("character", ""), i + 1)): r
+                for i, r in enumerate(rows)
+            }
+
+        # Neg 1: CH-10 Witness (0x9A) and CH-11 Grain Wagon (0x9C) regress to CH-04 villager desc (Discussion #559 #20945185).
+        for reg_cid in (0x9A, 0x9C):
+            mut1 = copy.deepcopy(chars_doc["characters"])
+            _index_by_cid(mut1)[reg_cid]["descTextId"] = key_to_tid["UI-DESC-NPC-CH04-CIV"]
+            e1 = _audit_character_rows(mut1)
+            self.assertTrue(any(f"0x{reg_cid:02X}" in e and "CH-04 villager desc reused" in e for e in e1), e1)
+            self.assertTrue(any("shared descTextId" in e and f"0x{reg_cid:02X}" in e for e in e1), e1)
+
+        # Neg 2: CH-18 Delegate (0xA9) regresses to Villager name/desc or CLASS_MERCENARY.
+        mut2 = copy.deepcopy(chars_doc["characters"])
+        _index_by_cid(mut2)[0xA9]["nameTextId"] = key_to_tid["UI-NAME-NPC-CH04-CIVILIAN"]
+        _index_by_cid(mut2)[0xA9]["defaultClass"] = "CLASS_MERCENARY"
+        e2 = _audit_character_rows(mut2)
+        self.assertTrue(any("0xA9" in e and "CH-04 villager name reused" in e for e in e2), e2)
+        self.assertTrue(any("0xA9" in e and "defaultClass" in e for e in e2), e2)
+
+        # Neg 3: CH-01 Brigand (0x88) leaks vanilla Carcino desc 0x02AD.
+        mut3 = copy.deepcopy(chars_doc["characters"])
+        _index_by_cid(mut3)[0x88]["descTextId"] = 0x02AD
+        e3 = _audit_character_rows(mut3)
+        self.assertTrue(any("0x88" in e and "Carcino" in e for e in e3), e3)
+        self.assertTrue(any("0x88" in e and "forbidden vanilla enemy descTextId" in e for e in e3), e3)
+
+        # Neg 4: Cross-role description sharing between Doctor (0x98) and Wagon (0x9C).
+        mut4 = copy.deepcopy(chars_doc["characters"])
+        _index_by_cid(mut4)[0x98]["descTextId"] = key_to_tid["UI-DESC-NPC-CH11-WAGON"]
+        e4 = _audit_character_rows(mut4)
+        self.assertTrue(any("shared descTextId" in e and "0x98" in e and "0x9C" in e for e in e4), e4)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -1506,11 +1705,11 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1047)
+            self.assertEqual(en_report["target_count"], 1059)
             self.assertEqual(en_report["reference_admission"]["event_message_count"], 374)
             self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 374)
             self.assertEqual(en_report["reference_admission"]["direct_call_count"], 476)
-            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 49)
+            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 53)
             goal_target_ids = {
                 seg["msg_id"].upper().replace("0X", "0x")
                 for seg in self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)["bindings"]["segments"]
@@ -1533,7 +1732,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
             self.assertEqual(
                 helpbox_targets,
                 {
-                "0x007A", "0x007B", "0x007C", "0x007D", "0x007E", "0x007F", "0x0080", "0x0081", "0x0082", "0x00D1", "0x00D2", "0x00D3", "0x00D4", "0x00D5", "0x00D6", "0x00EA", "0x00EB", "0x00EC", "0x00ED", "0x00EE", "0x00EF", "0x00F0", "0x00F1", "0x00F2", "0x014D", "0x015A", "0x015B", "0x015C", "0x015D", "0x01A5", "0x01A6", "0x01A7", "0x01F9", "0x01FA", "0x01FB", "0x0205", "0x023F", "0x0240", "0x0241", "0x0242", "0x0243", "0x03F4", "0x03F5", "0x03F6", "0x03F8", "0x03F9", "0x03FB"
+                "0x007A", "0x007B", "0x007C", "0x007D", "0x007E", "0x007F", "0x0080", "0x0081", "0x0082", "0x00D1", "0x00D2", "0x00D3", "0x00D4", "0x00D5", "0x00D6", "0x00EA", "0x00EB", "0x00EC", "0x00ED", "0x00EE", "0x00EF", "0x00F0", "0x00F1", "0x00F2", "0x014D", "0x015A", "0x015B", "0x015C", "0x015D", "0x01A5", "0x01A6", "0x01A7", "0x01F9", "0x01FA", "0x01FB", "0x0205", "0x023F", "0x0240", "0x0241", "0x0242", "0x0243", "0x03F4", "0x03F5", "0x03F6", "0x03F8", "0x03F9", "0x03FB", "0x0417", "0x0418", "0x0419", "0x041B", "0x041D", "0x041F", "0x0421", "0x0422"
             },
             )
 
@@ -1572,10 +1771,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1047)
+            self.assertEqual(build.target_count, 1059)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1047)
+                self.assertEqual(len(bundle.entries), 1059)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1591,7 +1790,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1047)
+            self.assertEqual(rep_json["target_count"], 1059)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently
@@ -1818,10 +2017,13 @@ class GradoNarrativeNativeTests(unittest.TestCase):
         by_cid = {c.get("characterId", i): c for i, c in enumerate(chars, start=1)}
         for cid in (0x66, 0x67, 0xFC, *range(0x80, 0xAE)):
             if cid in by_cid:
-                self.assertNotIn(by_cid[cid].get("descTextId"), (0x02AB, 0x02B0), msg=f"cid=0x{cid:02X}")
+                self.assertNotIn(by_cid[cid].get("descTextId"), (0x02AB, 0x02AD, 0x02AE, 0x02AF, 0x02B0), msg=f"cid=0x{cid:02X}")
         for cid in (0x91, 0x93, 0x9B):
             self.assertEqual(by_cid[cid]["nameTextId"], key_to_tid["UI-NAME-ENEMY-MERCENARY"])
             self.assertEqual(by_cid[cid]["descTextId"], key_to_tid["UI-DESC-ENEMY-MERCENARY"])
+        for cid in (0x86, 0x88, 0x96, 0x99, 0x9D):
+            self.assertEqual(by_cid[cid]["nameTextId"], 0x02DE)
+            self.assertEqual(by_cid[cid]["descTextId"], key_to_tid["UI-DESC-ENEMY-BRIGAND"])
 
     def test_npc_protect_reward_dialogues_all_chapters_and_trilingual_parity(self):
         """TC-GRADO-NPC-REWARD-TALK-001 (#643): every NPC protection reward has trilingual

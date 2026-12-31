@@ -1788,4 +1788,115 @@ reload idempotency, retired-veteran branches, and dead-unit focus guards;
 optional subjective pacing inspection on a live ROM remains separate from
 deterministic correctness.
 
+## TC-GRADO-CHAR-DESC-001: Ensure all Restoration of Grado character names and descriptions are consistent across all 22 chapters
+
+- **Linked issue:** [#701](https://github.com/laqieer/fireemblem8-expansion/issues/701)
+- **Feature:** `grado-narrative-bindings`
+- **Supported configurations / profiles:**
+  - `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (plus `en-backup`, `ja-backup`, `zh-Hans-backup`; release & debug; standard & EZ-FLASH OMEGA).
+  - Negative controls: `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+
+### Purpose
+
+Verify that every character slot in `examples/restoration-of-grado/include/grado_roster.h`
+(all 102 `GRADO_CHAR_*` playable allies, bosses, friendly NPCs, and generic
+enemy squads) has a non-empty, role-consistent name and help-box description
+across `en`, `ja`, and `zh-Hans`, eliminating CH-04 fleeing-villager placeholder
+reuse on CH-09/10/11/13/16/18/FINAL NPCs (including the reported CH-10 Witness
+NPC `0x9A`) and stock Carcino bandit text leaks (`0x02AD`) on Grado brigand
+slots (`0x86`, `0x88`, `0x96`, `0x99`, `0x9D`).
+
+### Prerequisites and clean state
+
+Clean repository checkout with Python 3 and a host C compiler (`cc`/`gcc`);
+optional live ROM verification uses a freshly built `primary` Restoration of
+Grado ROM and `libmGBA`.
+
+### Exact actions
+
+1. Validate Grado bindings and release text providers:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   ```
+
+2. Run the exhaustive 102-slot character name/description consistency regression
+   test and negative controls:
+
+   ```sh
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent -v
+   ```
+
+3. Run the full Grado narrative bindings and M0B qualification suites (verifying
+   pixel widths, committed CJK `system`+`talk` glyph coverage, native render
+   probes, and deterministic text/character generation):
+
+   ```sh
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v
+   ```
+
+4. Optionally, boot Chapter 10 (`ch10_whose_guilt.sav`) on the rebuilt `primary`
+   ROM in `en`, `ja`, and `zh-Hans`, open the status screen of any Witness NPC
+   (`0x9A`), press `R` on the character's name (`Witness` / `証人` / `证人`),
+   and confirm the war-trial witness help-box text renders cleanly.
+
+### Expected result
+
+- All 102 `GRADO_CHAR_*` slots resolve to non-empty, role-consistent names and
+  descriptions across `en`, `ja`, and `zh-Hans`, and `characters.json` matches
+  `build_grado_characters.py` output identically.
+- `UI-NAME-NPC-CH04-CIVILIAN` and `UI-DESC-NPC-CH04-CIV` appear exclusively on
+  the four CH-04 villager slots (`0xC7`, `0xC9`, `0xCA`, `0xCB`).
+- Each of the seven repaired friendly NPC slots binds its own accurate
+  trilingual name and description:
+  - `0x98` CH-09 Doctor (`UI-NAME-NPC-CH09-DOCTOR` / `UI-DESC-NPC-CH09-DOCTOR`),
+  - `0x9A` CH-10 Witness (`UI-NAME-NPC-CH10-WITNESS` / `UI-DESC-NPC-CH10-WITNESS`),
+  - `0x9C` CH-11 Grain Wagon (`UI-NAME-NPC-CH11-WAGON` / `UI-DESC-NPC-CH11-WAGON`),
+  - `0xA0` CH-13 Refugee (`UI-NAME-NPC-CH13-REFUGEE` / `UI-DESC-NPC-CH13-REFUGEE`),
+  - `0xA7` CH-16 Evacuee (`UI-NAME-NPC-CH16-EVACUEE` / `UI-DESC-NPC-CH16-EVACUEE`),
+  - `0xA9` CH-18 Delegate (`UI-NAME-NPC-CH18-DELEGATE` / `UI-DESC-NPC-CH18-DELEGATE`, `CLASS_CIVILIAN_M1`),
+  - `0xAC` CH-FINAL Medical Bishop (`UI-NAME-NPC-CHFINAL-MEDIC` / `UI-DESC-NPC-CHFINAL-MEDIC`, `CLASS_BISHOP`).
+- All five generic Brigand enemy slots (`0x86`, `0x88`, `0x96`, `0x99`, `0x9D`)
+  bind `(0x02DE, UI-DESC-ENEMY-BRIGAND)` with zero vanilla Carcino/Binks/Pablo/Bazba
+  description leaks (`0x02AB`, `0x02AD`, `0x02AE`, `0x02AF`, `0x02B0`).
+- Every `descTextId` shared by multiple `GRADO_CHAR_*` slots maps to one
+  consistent `nameTextId`, and all 12 new segments (`0x0417`..`0x0422`) satisfy
+  `character_name_40` (`<= 40px`) and `box_dialogue_192` (`<= 192px`/line)
+  bounds using only committed Grado CJK glyphs.
+
+### Negative control
+
+Pre-fix `0x9A` (CH-10 Witness), `0x98` (CH-09 Doctor), and `0x9C` (CH-11 Wagon)
+reused CH-04 villager description `UI-DESC-NPC-CH04-CIV`; `0xA0`, `0xA7`, `0xA9`,
+and `0xAC` reused both `UI-NAME-NPC-CH04-CIVILIAN` (`Villager`/`村人`/`村民`) and
+`UI-DESC-NPC-CH04-CIV`; and `0x86`/`0x88`/`0x96`/`0x99`/`0x9D` used stock
+`0x02AD` ("Carcino territories"). Mutating `characters.json` in memory to
+reintroduce CH-10 Witness `UI-DESC-NPC-CH04-CIV`, CH-18 Delegate `Villager` /
+`CLASS_MERCENARY`, CH-01 Brigand `0x02AD`, or cross-role description sharing
+between `0x98` and `0x9C` fails the regression test closed.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`text/`, `data/`,
+`src/grado_narrative_consumers.c`); dependencies: none; conflicts: none. Uses
+zero new CJK glyphs, adds no compile-time flag, preserves Grado save schema v1
+at `EXPANSION_SAVE_COMPAT_EPOCH=256`, and leaves vanilla `FE8_PROJECT=default`
+and `src/data/characters.json` untouched.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`, `scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py`.
+
+### Cleanup and limitations
+
+Temporary build and unittest scratch directories are removed automatically on
+test exit. Automated CI deterministically validates all 102 `GRADO_CHAR_*`
+slots' trilingual names/descriptions, cross-slot consistency invariants, pixel
+widths, CJK glyph coverage, and release-provider parity; optional live visual
+inspection confirms in-game help-box aesthetics.
+
 

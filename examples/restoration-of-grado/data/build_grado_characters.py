@@ -636,13 +636,14 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     dream["attributes"] = ["CA_BOSS"]
 
     delegate = by_cid[0xA9]
-    delegate["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
-    delegate["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    delegate["nameTextId"] = msg_ids["UI-NAME-NPC-CH18-DELEGATE"]
+    delegate["descTextId"] = msg_ids["UI-DESC-NPC-CH18-DELEGATE"]
+    delegate["defaultClass"] = "CLASS_CIVILIAN_M1"
     delegate["miniPortrait"] = 5
 
     med_npc = by_cid[0xAC]
-    med_npc["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
-    med_npc["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    med_npc["nameTextId"] = msg_ids["UI-NAME-NPC-CHFINAL-MEDIC"]
+    med_npc["descTextId"] = msg_ids["UI-DESC-NPC-CHFINAL-MEDIC"]
     med_npc["defaultClass"] = "CLASS_BISHOP"
     med_npc["miniPortrait"] = 2
     med_npc["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B"}
@@ -650,8 +651,8 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     # M5 project-owned NPC identities (0xA0 Refugee, 0xA3 Elwin, 0xA4 Village Rep,
     # 0xA5 Rausten Envoy, 0xA7 Evacuee) — replaces untouched stock "Enemy" (615) rows.
     ch13_refugee = by_cid[0xA0]
-    ch13_refugee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
-    ch13_refugee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch13_refugee["nameTextId"] = msg_ids["UI-NAME-NPC-CH13-REFUGEE"]
+    ch13_refugee["descTextId"] = msg_ids["UI-DESC-NPC-CH13-REFUGEE"]
     ch13_refugee["defaultClass"] = "CLASS_CIVILIAN_M1"
     ch13_refugee["baseLevel"] = 1
 
@@ -676,21 +677,21 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     envoy["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B", "ITYPE_LIGHT": "WPN_EXP_C"}
 
     ch16_evacuee = by_cid[0xA7]
-    ch16_evacuee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
-    ch16_evacuee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch16_evacuee["nameTextId"] = msg_ids["UI-NAME-NPC-CH16-EVACUEE"]
+    ch16_evacuee["descTextId"] = msg_ids["UI-DESC-NPC-CH16-EVACUEE"]
     ch16_evacuee["defaultClass"] = "CLASS_CIVILIAN_M1"
     ch16_evacuee["baseLevel"] = 1
 
     # M4 friendly objective NPCs (0x98 Doctor, 0x9A Witness, 0x9C Grain Wagon):
     # replace inherited stock nameTextId=615 ("Enemy") and bandit miniPortrait.
-    for npc_cid, name_seg in (
-        (0x98, "UI-NAME-NPC-CH09-DOCTOR"),
-        (0x9A, "UI-NAME-NPC-CH10-WITNESS"),
-        (0x9C, "UI-NAME-NPC-CH11-WAGON"),
+    for npc_cid, name_seg, desc_seg in (
+        (0x98, "UI-NAME-NPC-CH09-DOCTOR", "UI-DESC-NPC-CH09-DOCTOR"),
+        (0x9A, "UI-NAME-NPC-CH10-WITNESS", "UI-DESC-NPC-CH10-WITNESS"),
+        (0x9C, "UI-NAME-NPC-CH11-WAGON", "UI-DESC-NPC-CH11-WAGON"),
     ):
         npc_row = by_cid[npc_cid]
         npc_row["nameTextId"] = msg_ids[name_seg]
-        npc_row["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+        npc_row["descTextId"] = msg_ids[desc_seg]
         npc_row["defaultClass"] = "CLASS_CIVILIAN_M1"
         npc_row["miniPortrait"] = 5
 
@@ -701,15 +702,18 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
     convoy["miniPortrait"] = 5
 
-    # 8b. Issue #567 / #683: Authentic enemy faction naming and species-aligned minimug IDs
+    # 8b. Issue #567 / #683 / #701: Authentic enemy faction naming and species-aligned minimug IDs
     # across all 22 chapters using stock trilingual FE8 text IDs (0x0255 Monster/魔物,
-    # 0x02DE Brigand/山贼, 0x02C5 Thief/盗贼, 0x024D Soldier/古拉德兵, 0x024E Remnant/古拉德残部)
-    # and vanilla FE8 GetGenericChibiImg() slots (3 = red human soldier helmet, 4 = red monster eye).
+    # 0x02DE Brigand/山贼, 0x02C5 Thief/盗贼, 0x024D Soldier/古拉德兵, 0x024E Remnant/古拉德残部),
+    # project-authored Grado brigand/mercenary descriptions (avoiding stock Carcino/Binks/Pablo
+    # leaks), and vanilla FE8 GetGenericChibiImg() slots (3 = red human soldier helmet,
+    # 4 = red monster eye).
+    brigand_desc = msg_ids["UI-DESC-ENEMY-BRIGAND"]
     enemy_faction_specs: tuple[tuple[int, int, int, str | None, int | None], ...] = (
         # (cid, nameTextId, descTextId, defaultClass_or_None, miniPortrait_or_None)
         (0x85, 0x02C5, 0x02AC, "CLASS_THIEF",        3),  # CH-02 Agitator Thief
-        (0x86, 0x02DE, 0x02AD, "CLASS_BRIGAND",      3),  # CH-02 Riot Brigand
-        (0x88, 0x02DE, 0x02AD, "CLASS_BRIGAND",      3),  # CH-01 Brigand
+        (0x86, 0x02DE, brigand_desc, "CLASS_BRIGAND", 3),  # CH-02 Riot Brigand
+        (0x88, 0x02DE, brigand_desc, "CLASS_BRIGAND", 3),  # CH-01 Brigand
         (0x89, 0x024E, 0x02AA, "CLASS_MERCENARY",    3),  # CH-01 Deserter
         (0x8A, 0x024E, 0x02AA, "CLASS_FIGHTER",      3),  # CH-01 Residue Soldier
         (0x8B, 0x0255, 0x02B1, "CLASS_REVENANT",     4),  # CH-01/06/09/11 Monster (Revenant/Mogall)
@@ -720,10 +724,10 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
         (0x93, msg_ids["UI-NAME-ENEMY-MERCENARY"], msg_ids["UI-DESC-ENEMY-MERCENARY"], "CLASS_MERCENARY",  3),  # CH-06 Border Ambusher
         (0x94, 0x024E, 0x02AA, "CLASS_WYVERN_RIDER", 3),  # CH-07 Wavering Wyvern Guard
         (0x95, 0x024D, 0x02A9, "CLASS_WYVERN_RIDER", 3),  # CH-07 Hardline Wyvern Soldier
-        (0x96, 0x02DE, 0x02AD, "CLASS_BRIGAND",      3),  # CH-08 Salt Road Rebel/Brigand
-        (0x99, 0x02DE, 0x02AD, "CLASS_BRIGAND",      3),  # CH-09 Camp Rioter/Brigand
+        (0x96, 0x02DE, brigand_desc, "CLASS_BRIGAND", 3),  # CH-08 Salt Road Rebel/Brigand
+        (0x99, 0x02DE, brigand_desc, "CLASS_BRIGAND", 3),  # CH-09 Camp Rioter/Brigand
         (0x9B, msg_ids["UI-NAME-ENEMY-MERCENARY"], msg_ids["UI-DESC-ENEMY-MERCENARY"], "CLASS_MYRMIDON",   3),  # CH-10 Trial Assassin
-        (0x9D, 0x02DE, 0x02AD, "CLASS_BRIGAND",      3),  # CH-11 Famine Raider/Brigand
+        (0x9D, 0x02DE, brigand_desc, "CLASS_BRIGAND", 3),  # CH-11 Famine Raider/Brigand
         (0x9E, 0x0255, 0x02B1, "CLASS_BONEWALKER",   4),  # CH-12 Summoned Shade/Monster
         (0x9F, 0x024E, 0x02AA, "CLASS_WYVERN_RIDER", 3),  # CH-13 Old-Guard Wyvern Remnant
         (0xA1, 0x0255, 0x02B1, "CLASS_GARGOYLE",     4),  # CH-13 Mountain Monster (Gargoyle)
