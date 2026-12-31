@@ -288,8 +288,12 @@ LABEL(0x30)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh09_TalkElna[] = {
+    MUSS(SONG_COMRADES)
+    STAL(33)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
-    ASMC(GradoCh09_RecruitElna) EVBIT_T(7) ENDA
+    ASMC(GradoCh09_RecruitElna)
+    MURE(0x2)
+    EVBIT_T(7) ENDA
 };
 
 static CONST_DATA EventScr EventScr_GradoCh09_TalkArtur[] = {

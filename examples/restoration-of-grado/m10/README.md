@@ -311,4 +311,37 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v` — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`
 - **Cleanup & limitations:** Temporary build and unittest scratch directories are removed automatically on test exit. Automated host C (linked against real `src/bmudisp.c`), 22-chapter `EventScr` bytecode auditing, and live ARM7TDMI `libmGBA` verification deterministically cover every opening map refresh and every `CUMO_CHAR` site.
 
+## Tester-Facing Case (`TC-GRADO-RECRUIT-BGM-001`)
+
+- **Case ID:** `TC-GRADO-RECRUIT-BGM-001` (Issue `#699`, Discussion `#559`)
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado` (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`; `release`/`debug`; standard & EZ-FLASH OMEGA), plus negative controls `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites & clean state:** Clean repository checkout with Python 3 and host `gcc`/`cc`; optional freshly built `primary` 32 MiB release ROM + `libmGBA` for live ARM7TDMI verification of Chapter 9 (`ch09_the_white_tents.sav`) and BGM1/BGM2 openings (`ch03_wyverns_return.sav`, `ch06_renais_envoys.sav`).
+- **Exact steps:**
+  1. Run the compiled all-chapters character join/recruitment BGM contract in the M10 native C suite:
+     ```bash
+     python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+     python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v
+     ```
+  2. Run the preprocessed 32-bit FE8 `EventScr` BGM bytecode + `sound/song_table.s` player-slot audit and returning-join verification:
+     ```bash
+     python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v
+     ```
+  3. Optionally, load Chapter 9 (`ch09_the_white_tents.sav`) on the rebuilt `primary` release ROM, enter Turn 1 Player Phase, move Amelia from `(7, 8)` to `(6, 8)`, and select Talk -> Elna `(5, 8)`, confirming `gSoundSt.songId` transitions `0x0011` (`SONG_SHADOWS_APPROACH`) -> `0x0030` (`SONG_COMRADES`) during recruitment dialogue -> `0x0011` (`SONG_SHADOWS_APPROACH`) on completion with `gMPlayInfo_BGM2` actively resuming.
+- **Observable expected results:**
+  - All 18 character join/recruitment event scripts across CH-01, CH-02, CH-03, CH-04, CH-05, CH-06, CH-07, CH-08, CH-09, CH-12, CH-13, and CH-15 covering all 23 post-prologue joining playable characters (`recruit_join_bgm_scripts_verified == 18`, `recruit_join_bgm_allies_verified == 23`; plus 3 CH-00 starters = all 26 playable characters) play `SONG_COMRADES` (`0x30`) during recruitment dialogue and restore or transition BGM with active m4a playback.
+  - All 12 `BGM2` (`ms=1`)-backed override join scripts (`CH-01 VisitV2` Amelia branch, `CH-02 TalkOdoByDuessel/Amelia`, `CH-02 TalkPerrinByAmelia/Duessel`, `CH-04 TalkRein`, `CH-05 TalkVera`, `CH-07 TalkFalk` Cormag branch, `CH-08 Opening` over `SONG_TENSION`, `CH-08 TalkHalric`, `CH-09 TalkElna`, `CH-09 TalkArtur`) emit balanced `MUSS(SONG_COMRADES)` -> `STAL(33)` -> join `TEXTSHOW` -> `MURE(0x2)` interrupting an `ms=1` (`gMPlayInfo_BGM2`) track.
+  - All 6 `BGM1` (`ms=0`) / cutscene `MUSC`-transition join scripts (`CH-02 Ending` Knoll, `CH-03 Opening` Cormag [both default & `LOCAL` legitimacy paths], `CH-06 Opening`, `CH-12 Opening`, `CH-13 Opening`, `CH-15 Opening`) transition cleanly via `MUSC(SONG_COMRADES)` -> `MUSC(<restored/epilogue song>)` with zero `MUSS`/`MURE`, avoiding `MURE` silencing `gMPlayInfo_BGM1`.
+  - Across all 22 chapters, zero `EventScr` arrays call `MUSS` while active BGM plays on `gMPlayInfo_BGM1` (`ms=0`).
+- **Negative controls:**
+  - Pre-fix `EventScr_GradoCh09_TalkElna` (and 11 other join/recruit scripts) left map/scene BGM unchanged (`0x0011` in live CH-09) without playing `SONG_COMRADES`; pre-fix `CH-06`/`CH-12`/`CH-13`/`CH-15` openings called `MUSS`/`MURE` over `ms=0` (`BGM1`) tracks, dropping post-`MURE` audio to dead silence (`gMPlayInfo_BGM1` & `gMPlayInfo_BGM2` both inactive).
+  - All 10 native C negative controls (`recruit_join_bgm_neg_controls_verified == 10`) confirm non-recruiting branches (CH-01 non-Amelia V2, CH-07 Amelia -> Falk with Cormag active or retired) and non-recruit enemy persuasion talks (CH-03 TalkKahn, CH-07 TalkOran, CH-13 TalkOldGuard) emit zero `MUSS`/`MURE`, and synthetic missing-BGM, unbalanced-`MUSS`, missing-`STAL`, and `MUSS`-over-`BGM1` (`ms=0`) fixtures fail closed in both native C and Python bytecode audits.
+- **Interactions & save compatibility:** Project-scoped under `examples/restoration-of-grado/`; dependencies: none; conflicts: none; preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), zero EWRAM/IWRAM/save/text/font/archival impact, and untouched vanilla `FE8_PROJECT=default`.
+- **Automation mapping:**
+  - `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`
+  - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha.GradoM10PlayableAlphaTests.test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions -v` — `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`
+  - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v` — `scripts/localization/game_catalog/tests/test_grado_presentation_bgm.py`
+  - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_returning_join_001_all_13_returning_allies_have_pre_prep_join_scenes -v` — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`
+- **Cleanup & limitations:** Temporary build and unittest scratch directories are removed automatically on test exit. Automated native C execution, preprocessed EventScr + `sound/song_table.s` audits, and live ARM7TDMI `gSoundSt` / `gMPlayInfo_BGM{1,2}` probes deterministically cover all 18 join scripts; subjective acoustic mix balance remains part of human playtesting under Discussion `#559`.
+
+
 

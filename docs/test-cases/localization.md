@@ -1730,7 +1730,9 @@ pre-prep opening scenes before `CALL(EventScr_CommonPrep)`:
 - **CH-06 (`Franz`, `Vanessa`, `Neimi`, `Colm`)**, **CH-08 (`Gerik`, `Marisa`,
   `Tethys`)**, **CH-12 (`Saleh`, `Ewan`)**, **CH-13 (`Tana`)**, and **CH-15
   (`L'Arachel`, `Dozla`)** spawn via `LOAD1(0x0, ...)` + `ENUN` with
-  `MUSS(SONG_COMRADES)`/`MURE(0x2)`, alive-guarded
+  `SONG_COMRADES` recruitment BGM (`MUSS(SONG_COMRADES)`/`MURE(0x2)` on
+  `BGM2`-backed CH-08 `SONG_TENSION`; `MUSC(SONG_COMRADES)`/`MUSC(<open_song>)`
+  on `BGM1`-backed CH-06/12/13/15), visibility-guarded
   `CAMERA_CAHR`/`CUMO_CHAR`/`STAL(45)`/`CURE`, full-cast portrait conversations
   with Amelia, and centered `UI-NOTICE-*` join boxes (`box_dialogue_192`)
   strictly before `CALL(EventScr_CommonPrep)`, preserving weapon-rank floors

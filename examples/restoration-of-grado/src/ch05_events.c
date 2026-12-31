@@ -430,11 +430,14 @@ static CONST_DATA EventScr EventScr_GradoCh05_Opening[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh05_TalkVera[] = {
+    MUSS(SONG_COMRADES)
+    STAL(33)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_TALK_VERA)
     TEXTEND
     REMA
     ASMC(GradoCh05_RecruitVera)
+    MURE(0x2)
     EVBIT_T(7)
     ENDA
 };

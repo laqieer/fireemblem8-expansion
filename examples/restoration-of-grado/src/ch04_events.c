@@ -624,11 +624,14 @@ static CONST_DATA EventScr EventScr_GradoCh04_Opening[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh04_TalkRein[] = {
+    MUSS(SONG_COMRADES)
+    STAL(33)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_TALK_REIN)
     TEXTEND
     REMA
     ASMC(GradoCh04_RecruitRein)
+    MURE(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN)

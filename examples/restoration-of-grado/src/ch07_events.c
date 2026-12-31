@@ -462,10 +462,13 @@ static CONST_DATA EventScr EventScr_GradoCh07_TalkOran[] = {
 static CONST_DATA EventScr EventScr_GradoCh07_TalkFalk[] = {
     ASMC(GradoCh07_TryRecruitFalk)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    MUSS(SONG_COMRADES)
+    STAL(33)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_TALK_FALK_CORMAG)
     TEXTEND
     REMA
+    MURE(0x2)
     GOTO(0x3)
 LABEL(0x1)
     ASMC(GradoCh07_SlotCCormagRetired)

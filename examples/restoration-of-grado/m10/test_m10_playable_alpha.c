@@ -903,6 +903,21 @@ struct FocusStep
     u16 arg;
 };
 
+enum BgmOpKind
+{
+    BGM_OP_MUSC = 1,
+    BGM_OP_MUSS = 2,
+    BGM_OP_MURE = 3,
+    BGM_OP_STAL = 4,
+    BGM_OP_TEXT = 5,
+};
+
+struct BgmStep
+{
+    u8 kind;
+    u16 arg;
+};
+
 struct ExecTrace
 {
     u16 textShown[96];
@@ -915,6 +930,9 @@ struct ExecTrace
     int mussCount;
     int mussBeforePrep;
     u16 lastMussSong;
+    u16 activeBgm;
+    u16 mussInterruptedSong;
+    int muscBeforePrep;
     int mureCount;
     int mureBeforePrep;
     int simulateSkip;
@@ -928,6 +946,8 @@ struct ExecTrace
     struct FocusStep focusSteps[32];
     int focusStepCount;
     int focusCountBeforePrep;
+    struct BgmStep bgmSteps[128];
+    int bgmStepCount;
     int firstFaduSeen;
     int hasSpritesAtFirstFadu;
 };
@@ -939,6 +959,16 @@ static void RecordFocusStep(struct ExecTrace * tr, u8 kind, u16 arg)
         tr->focusSteps[tr->focusStepCount].kind = kind;
         tr->focusSteps[tr->focusStepCount].arg = arg;
         tr->focusStepCount++;
+    }
+}
+
+static void RecordBgmStep(struct ExecTrace * tr, u8 kind, u16 arg)
+{
+    if (tr != NULL && tr->bgmStepCount < 128)
+    {
+        tr->bgmSteps[tr->bgmStepCount].kind = kind;
+        tr->bgmSteps[tr->bgmStepCount].arg = arg;
+        tr->bgmStepCount++;
     }
 }
 
@@ -1026,8 +1056,10 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 {
                     tr->mussCount++;
                     tr->lastMussSong = arg0;
+                    tr->mussInterruptedSong = tr->activeBgm;
                     if (tr->prepHit == 0)
                         tr->mussBeforePrep++;
+                    RecordBgmStep(tr, BGM_OP_MUSS, arg0);
                 }
             }
             else if (sub == EVSUBCMD_MURE)
@@ -1035,6 +1067,18 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 tr->mureCount++;
                 if (tr->prepHit == 0)
                     tr->mureBeforePrep++;
+                RecordBgmStep(tr, BGM_OP_MURE, arg0);
+            }
+            p += words;
+        }
+        else if (op == EV_CMD_BGMCHANGE_12)
+        {
+            if (!tr->simulateSkip)
+            {
+                tr->activeBgm = arg0;
+                if (tr->prepHit == 0)
+                    tr->muscBeforePrep++;
+                RecordBgmStep(tr, BGM_OP_MUSC, arg0);
             }
             p += words;
         }
@@ -1050,7 +1094,7 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
             p += words;
         }
         else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
-                 || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_BGMCHANGE_13
+                 || op == EV_CMD_BGMCHANGE_13
                  || op == EV_CMD_BGMVOLUMECHANGE
                  || op == EV_CMD_COLORFADE
                  || op == EV_CMD_SETTEXTTYPE || op == EV_CMD_CONTINUETEXT
@@ -1064,7 +1108,10 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         else if (op == EV_CMD_STALL)
         {
             if (!tr->simulateSkip)
+            {
                 RecordFocusStep(tr, FOCUS_OP_STALL, arg0);
+                RecordBgmStep(tr, BGM_OP_STAL, arg0);
+            }
             p += words;
         }
         else if (op == EV_CMD_CAMERACONTROL)
@@ -1193,6 +1240,7 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
                 if (tr->textCount < 96)
                     tr->textShown[tr->textCount++] = arg0;
                 RecordFocusStep(tr, FOCUS_OP_TEXT, arg0);
+                RecordBgmStep(tr, BGM_OP_TEXT, arg0);
             }
             p += words;
         }
@@ -5211,8 +5259,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1);
         EXPECT(tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
-        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES);
-        EXPECT(tr.mureBeforePrep == 1);
+        EXPECT(tr.mussBeforePrep == 0 && tr.mureBeforePrep == 0 && tr.muscBeforePrep == 3);
         EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_FRANZ));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH06_OPEN_01_TALK));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH06_JOIN_ENVOYS));
@@ -5238,7 +5285,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
-        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.muscBeforePrep == 0 && tr.focusCountBeforePrep == 0);
         for (i = 0; i < 4; i++)
         {
             struct Unit * u = GetUnitFromCharId(kCh06Join[i]);
@@ -5424,7 +5471,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
-        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES && tr.mureBeforePrep == 1);
+        EXPECT(tr.mussBeforePrep == 0 && tr.mureBeforePrep == 0 && tr.muscBeforePrep == 3);
         EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_SALEH));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH12_OPEN_01_TALK));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH12_JOIN_MAGES));
@@ -5445,7 +5492,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
-        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.muscBeforePrep == 0 && tr.focusCountBeforePrep == 0);
         EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_SALEH) == 1);
         EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_EWAN) == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &ewanFlag) == GRADO_STATE_VALUE_VALID
@@ -5485,7 +5532,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
-        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES && tr.mureBeforePrep == 1);
+        EXPECT(tr.mussBeforePrep == 0 && tr.mureBeforePrep == 0 && tr.muscBeforePrep == 3);
         EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_TANA));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_TANA_JOIN));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH13_OPEN_01_TALK));
@@ -5508,7 +5555,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
-        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.muscBeforePrep == 0 && tr.focusCountBeforePrep == 0);
         tana = GetUnitFromCharId(GRADO_CHAR_TANA);
         EXPECT(tana != NULL && UNIT_FACTION(tana) == FACTION_BLUE && tana->ranks[ITYPE_LANCE] >= WPN_EXP_A);
         EXPECT(CountBlueUnitsWithCharId(GRADO_CHAR_TANA) == 1);
@@ -5549,7 +5596,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 0);
-        EXPECT(tr.mussBeforePrep == 1 && tr.lastMussSong == SONG_COMRADES && tr.mureBeforePrep == 1);
+        EXPECT(tr.mussBeforePrep == 0 && tr.mureBeforePrep == 0 && tr.muscBeforePrep == 3);
         EXPECT(TraceHasFocusOnCharBeforePrep(&tr, GRADO_CHAR_LARACHEL));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH15_OPEN_01_TALK));
         EXPECT(TraceHasMsgBeforePrep(&tr, GRADO_MSG_SCN_CH15_JOIN_RAUSTEN));
@@ -5572,7 +5619,7 @@ static void RunCompiledReturningJoinScenesContract(void)
         tr.stopAtPrep = 1;
         RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->beginningSceneEvents, &tr);
         EXPECT(tr.prepHit == 1 && tr.load1BeforePrep == 1 && tr.load1SilentSkipCount == 1);
-        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.focusCountBeforePrep == 0);
+        EXPECT(tr.textCountBeforePrep == 0 && tr.mussBeforePrep == 0 && tr.muscBeforePrep == 0 && tr.focusCountBeforePrep == 0);
         lar = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
         doz = GetUnitFromCharId(GRADO_CHAR_DOZLA);
         EXPECT(lar != NULL && UNIT_FACTION(lar) == FACTION_BLUE
@@ -5972,6 +6019,638 @@ static void RunCompiledAllChaptersVisibleCursorContract(void)
     EXPECT(sVisibleCursorNegControlsVerified == 8);
 }
 
+/* =========================================================================
+ * TC-GRADO-RECRUIT-BGM-001 (#699): Recruitment & Join Event BGM Contract
+ * Exercises ALL 18 compiled character join/recruitment event scripts across
+ * all 12 chapters where the 23 post-prologue playable characters join,
+ * enforcing FE8's m4a BGM1 (ms=0) vs BGM2 (ms=1) hardware contract:
+ *   - OverrideBgm/MUSS and _RestoreBgm/MURE pause and resume gMPlayInfo_BGM2
+ *     (ms=1) while playing the override on gMPlayInfo_BGM1 (ms=0). Therefore
+ *     MUSS/MURE is ONLY valid when interrupting an ms=1 (BGM2) track!
+ *   - All 12 BGM2-backed join scripts (11 mid-map MAP_BGM_BLUE scripts +
+ *     CH-08 Opening's SONG_TENSION [ms=1]) emit balanced
+ *     MUSS(SONG_COMRADES) -> STAL(33) -> join TEXTSHOW -> MURE(0x2) with
+ *     interrupted BGM verified ms=1 (BGM2).
+ *   - All 6 BGM1-backed / cutscene join scripts (CH-02 Ending Knoll,
+ *     CH-03 Opening Cormag [both default & LOCAL branches], CH-06 Opening,
+ *     CH-12 Opening, CH-13 Opening, CH-15 Opening) transition via
+ *     MUSC(SONG_COMRADES) -> join TEXTSHOW -> MUSC(<restored/epilogue song>)
+ *     with zero MUSS/MURE (avoiding dead silence on BGM1 after MURE).
+ *   - 10 negative controls reject non-recruiting branches, non-recruit talks,
+ *     missing BGM, unbalanced MUSS, missing STAL(33), and MUSS interrupting
+ *     an ms=0 (BGM1) track.
+ * ========================================================================= */
+static int sRecruitJoinBgmScriptsVerified = 0;
+static int sRecruitJoinBgmAlliesVerified = 0;
+static int sRecruitJoinBgmNegControlsVerified = 0;
+
+/* Mirrors sound/song_table.s player slot (ms == 1 -> gMPlayInfo_BGM2; ms == 0 -> gMPlayInfo_BGM1). */
+static int Grado_SongUsesBgm2(u16 songId)
+{
+    switch (songId)
+    {
+        case SONG_RISE_ABOVE:
+        case SONG_FOLLOW_ME:
+        case SONG_DETERMINATION:
+        case SONG_TRUTH_DESPAIR_AND_HOPE:
+        case SONG_LAND_OF_PROMISE:
+        case SONG_SHADOWS_APPROACH:
+        case SONG_CONFRONT_THE_PAST:
+        case SONG_THE_FINAL_BATTLE:
+        case SONG_TENSION:
+        case SONG_RAID:
+        case SONG_GRIM_JOURNEY:
+        case SONG_VICTORY:
+        case SONG_INTO_THE_SHADOW_OF_VICTORY:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static const EventScr * FindChapterCharEventScrByPair(u8 chapterIndex, u8 speakerPid, u8 targetPid)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(chapterIndex);
+    const EventListScr * p;
+    int guard = 0;
+
+    EXPECT(grp != NULL && grp->characterBasedEvents != NULL);
+    p = grp->characterBasedEvents;
+    while (guard++ < 128)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        int wlen = EventListCmdWordLen(cmdId);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (cmdId == EVT_LIST_CMD_CHAR)
+        {
+            u32 arg = (u32)p[2];
+            u8 pidA = (u8)(arg & 0xFFu);
+            u8 pidB = (u8)((arg >> 8) & 0xFFu);
+            if (pidA == speakerPid && pidB == targetPid)
+            {
+                EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                return (const EventScr *)(uintptr_t)p[1];
+            }
+        }
+        p += wlen;
+    }
+    FailTest("FindChapterCharEventScrByPair: pair not found in characterBasedEvents", __LINE__);
+    return NULL;
+}
+
+static int EvalRecruitOverrideBgmSequence(
+    const struct ExecTrace * tr,
+    u16 expectedJoinMsg,
+    u16 expectedNoticeAfterRestore)
+{
+    int i;
+    int iMuss = -1, iText = -1, iMure = -1, iNotice = -1;
+
+    if (tr == NULL || tr->mussCount != 1 || tr->mureCount != 1)
+        return 0;
+    if (!Grado_SongUsesBgm2(tr->mussInterruptedSong))
+        return 0;
+
+    for (i = 0; i < tr->bgmStepCount; i++)
+    {
+        u8 kind = tr->bgmSteps[i].kind;
+        u16 arg = tr->bgmSteps[i].arg;
+
+        if (kind == BGM_OP_MUSS && arg == SONG_COMRADES)
+        {
+            if (iMuss >= 0)
+                return 0;
+            iMuss = i;
+        }
+        else if (kind == BGM_OP_MURE && arg == 0x2)
+        {
+            if (iMure >= 0)
+                return 0;
+            iMure = i;
+        }
+        else if (kind == BGM_OP_TEXT && arg == expectedJoinMsg && iText < 0)
+        {
+            iText = i;
+        }
+        else if (expectedNoticeAfterRestore != 0 && kind == BGM_OP_TEXT
+                 && arg == expectedNoticeAfterRestore && iNotice < 0)
+        {
+            iNotice = i;
+        }
+    }
+
+    if (iMuss < 0 || iText < 0 || iMure < 0)
+        return 0;
+    if (iMuss + 1 >= tr->bgmStepCount
+        || tr->bgmSteps[iMuss + 1].kind != BGM_OP_STAL
+        || tr->bgmSteps[iMuss + 1].arg != 33u)
+        return 0;
+    if (!(iMuss + 1 < iText && iText < iMure))
+        return 0;
+    if (expectedNoticeAfterRestore != 0 && !(iMure < iNotice))
+        return 0;
+    for (i = iMuss + 1; i < iMure; i++)
+    {
+        if (tr->bgmSteps[i].kind == BGM_OP_MUSC)
+            return 0;
+    }
+    return 1;
+}
+
+static int EvalOpeningMuscJoinBgmSequence(
+    const struct ExecTrace * tr,
+    u16 expectedOpenSong,
+    u16 expectedJoinMsg,
+    u16 expectedAfterRestoreMsg)
+{
+    int i;
+    int iOpen1 = -1, iComrades = -1, iText = -1, iOpen2 = -1, iAfter = -1;
+
+    if (tr == NULL || tr->mussCount != 0 || tr->mureCount != 0)
+        return 0;
+    if (Grado_SongUsesBgm2(expectedOpenSong))
+        return 0;
+
+    for (i = 0; i < tr->bgmStepCount; i++)
+    {
+        u8 kind = tr->bgmSteps[i].kind;
+        u16 arg = tr->bgmSteps[i].arg;
+
+        if (kind == BGM_OP_MUSC && arg == expectedOpenSong && iOpen1 < 0)
+            iOpen1 = i;
+        else if (kind == BGM_OP_MUSC && arg == SONG_COMRADES && iOpen1 >= 0 && iComrades < 0)
+            iComrades = i;
+        else if (kind == BGM_OP_TEXT && arg == expectedJoinMsg && iComrades >= 0 && iText < 0)
+            iText = i;
+        else if (kind == BGM_OP_MUSC && arg == expectedOpenSong && iText >= 0 && iOpen2 < 0)
+            iOpen2 = i;
+        else if (expectedAfterRestoreMsg != 0 && kind == BGM_OP_TEXT
+                 && arg == expectedAfterRestoreMsg && iOpen2 >= 0 && iAfter < 0)
+            iAfter = i;
+    }
+
+    if (!(iOpen1 == 0 && iOpen1 < iComrades && iComrades < iText && iText < iOpen2))
+        return 0;
+    if (expectedAfterRestoreMsg != 0 && !(iOpen2 < iAfter))
+        return 0;
+    return 1;
+}
+
+static int EvalCh02EndingKnollBgmSequence(const struct ExecTrace * tr, u16 expectedLeadMsg)
+{
+    int i;
+    int iComrades = -1, iLead = -1, iPart3 = -1, iVictory = -1, iNotice = -1, iEndPart1 = -1;
+
+    if (tr == NULL || tr->mussCount != 0 || tr->mureCount != 0)
+        return 0;
+
+    for (i = 0; i < tr->bgmStepCount; i++)
+    {
+        u8 kind = tr->bgmSteps[i].kind;
+        u16 arg = tr->bgmSteps[i].arg;
+
+        if (kind == BGM_OP_MUSC && arg == SONG_COMRADES && iComrades < 0)
+            iComrades = i;
+        else if (kind == BGM_OP_MUSC && arg == SONG_INTO_THE_SHADOW_OF_VICTORY && iVictory < 0)
+            iVictory = i;
+        else if (kind == BGM_OP_TEXT && arg == expectedLeadMsg && iLead < 0)
+            iLead = i;
+        else if (kind == BGM_OP_TEXT && arg == GRADO_MSG_SCN_CH02_END_KNOLL_PART3 && iPart3 < 0)
+            iPart3 = i;
+        else if (kind == BGM_OP_TEXT && arg == GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE && iNotice < 0)
+            iNotice = i;
+        else if (kind == BGM_OP_TEXT && arg == GRADO_MSG_SCN_CH02_END_01_PART1 && iEndPart1 < 0)
+            iEndPart1 = i;
+    }
+
+    return (iComrades == 0
+            && iComrades < iLead && iLead < iPart3 && iPart3 < iVictory
+            && iVictory < iNotice && iNotice < iEndPart1) ? 1 : 0;
+}
+
+static CONST_DATA EventScr EventScr_NegCtrl_RecruitMissingBgm[] = {
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
+    ASMC(GradoCh09_RecruitElna)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_RecruitUnbalancedMuss[] = {
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
+    ASMC(GradoCh09_RecruitElna)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_RecruitMissingStall[] = {
+    MUSS(SONG_COMRADES)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_TALK_ELNA) TEXTEND REMA
+    ASMC(GradoCh09_RecruitElna)
+    MURE(0x2)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_MussInterruptsBgm1[] = {
+    MUSC(SONG_INDIGNATION)
+    MUSS(SONG_COMRADES)
+    STAL(33)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH03_OPEN_01_TALK) TEXTEND REMA
+    MURE(0x2)
+    EVBIT_T(7) ENDA
+};
+
+static void InitMapBgmTrace(struct ExecTrace * tr, u8 chapterIndex)
+{
+    memset(tr, 0, sizeof(*tr));
+    tr->mnc2Target = -1;
+    tr->activeBgm = GetROMChapterStruct(chapterIndex)->mapBgmIds[MAP_BGM_BLUE];
+}
+
+static void RunCompiledAllRecruitJoinBgmContract(void)
+{
+    struct ExecTrace tr;
+
+    sRecruitJoinBgmScriptsVerified = 0;
+    sRecruitJoinBgmAlliesVerified = 0;
+    sRecruitJoinBgmNegControlsVerified = 0;
+
+    /* 1. CH-01 Village 2: Amelia recruits Reva (+1 ally, BGM2); non-Amelia negative control. */
+    {
+        const EventScr * scr = FindChapterLocEventScr(CHAPTER_L_1, 11, 7);
+
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_1);
+        GradoCh01_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(gActiveUnit != NULL);
+        InitMapBgmTrace(&tr, CHAPTER_L_1);
+        RunEventScr(scr, &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH01_TALK_REVA, GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA) == 1);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_REVA)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+
+        /* Negative control 1: non-Amelia visitor gets VISIT_V2_OTHER with zero MUSS/MURE. */
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_1);
+        EnsureBlueUnitAlive(GRADO_CHAR_DUESSEL);
+        GradoCh01_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        EXPECT(gActiveUnit != NULL);
+        InitMapBgmTrace(&tr, CHAPTER_L_1);
+        RunEventScr(scr, &tr);
+        EXPECT(tr.mussCount == 0 && tr.mureCount == 0);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH01_VISIT_V2_OTHER) == 1);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) == NULL);
+        sRecruitJoinBgmNegControlsVerified++;
+    }
+
+    /* 2-3. CH-02 Odo: TalkOdoByDuessel & TalkOdoByAmelia (+1 ally, BGM2). */
+    {
+        static const struct { u8 spk; u16 msg; } kOdo[2] = {
+            { GRADO_CHAR_DUESSEL, GRADO_MSG_SCN_CH02_TALK_ODO_DUESSEL },
+            { GRADO_CHAR_AMELIA,  GRADO_MSG_SCN_CH02_TALK_ODO_AMELIA },
+        };
+        int k;
+
+        for (k = 0; k < 2; k++)
+        {
+            SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+            EnsureBlueUnitAlive(GRADO_CHAR_DUESSEL);
+            GradoCh02_InitOpeningState();
+            gActiveUnit = GetUnitFromCharId(kOdo[k].spk);
+            EXPECT(gActiveUnit != NULL);
+            InitMapBgmTrace(&tr, CHAPTER_L_2);
+            RunEventScr(FindChapterCharEventScrByPair(CHAPTER_L_2, kOdo[k].spk, GRADO_CHAR_ODO), &tr);
+            EXPECT(EvalRecruitOverrideBgmSequence(&tr, kOdo[k].msg, GRADO_MSG_SCN_CH02_TALK_ODO_PART3) == 1);
+            EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_ODO)) == FACTION_BLUE);
+            sRecruitJoinBgmScriptsVerified++;
+        }
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 4-5. CH-02 Perrin: TalkPerrinByAmelia & TalkPerrinByDuessel (+1 ally, BGM2). */
+    {
+        static const struct { u8 spk; u16 msg; } kPerrin[2] = {
+            { GRADO_CHAR_AMELIA,  GRADO_MSG_SCN_CH02_TALK_PERRIN_AMELIA },
+            { GRADO_CHAR_DUESSEL, GRADO_MSG_SCN_CH02_TALK_PERRIN_DUESSEL },
+        };
+        int k;
+
+        for (k = 0; k < 2; k++)
+        {
+            SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+            EnsureBlueUnitAlive(GRADO_CHAR_DUESSEL);
+            GradoCh02_InitOpeningState();
+            gActiveUnit = GetUnitFromCharId(kPerrin[k].spk);
+            EXPECT(gActiveUnit != NULL);
+            InitMapBgmTrace(&tr, CHAPTER_L_2);
+            RunEventScr(FindChapterCharEventScrByPair(CHAPTER_L_2, kPerrin[k].spk, GRADO_CHAR_PERRIN), &tr);
+            EXPECT(EvalRecruitOverrideBgmSequence(&tr, kPerrin[k].msg, GRADO_MSG_SCN_CH02_TALK_PERRIN_PART3) == 1);
+            EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_PERRIN)) == FACTION_BLUE);
+            sRecruitJoinBgmScriptsVerified++;
+        }
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 6. CH-02 Ending: Knoll joins (+1 ally; MUSC transition on both Duessel-active and Duessel-retired). */
+    {
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+        EnsureBlueUnitAlive(GRADO_CHAR_DUESSEL);
+        GradoCh02_InitOpeningState();
+        InitMapBgmTrace(&tr, CHAPTER_L_2);
+        RunEventScr(GetChapterEventDataPointer(CHAPTER_L_2)->endingSceneEvents, &tr);
+        EXPECT(EvalCh02EndingKnollBgmSequence(&tr, GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE) == 1);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_KNOLL)) == FACTION_BLUE);
+
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_2);
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, 1);
+        GradoCh02_InitOpeningState();
+        InitMapBgmTrace(&tr, CHAPTER_L_2);
+        RunEventScr(GetChapterEventDataPointer(CHAPTER_L_2)->endingSceneEvents, &tr);
+        EXPECT(EvalCh02EndingKnollBgmSequence(&tr, GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_RETIRED) == 1);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KNOLL) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_KNOLL)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 7. CH-03 Opening: Cormag joins pre-prep (+1 ally; BGM1 MUSC transition on both default & LOCAL). */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(CHAPTER_L_3)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(&tr, SONG_INDIGNATION, GRADO_MSG_SCN_CH03_OPEN_01_TALK, 0) == 1);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_CORMAG) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_CORMAG)) == FACTION_BLUE);
+
+        /* LOCAL legitimacy branch: post-restore GRADO_MSG_SCN_CH03_OPEN_01_LOCAL plays under restored SONG_INDIGNATION! */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        GradoState_WriteSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_3, GRADO_LEGITIMACY_LOCAL);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(CHAPTER_L_3)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(
+            &tr, SONG_INDIGNATION, GRADO_MSG_SCN_CH03_OPEN_01_TALK, GRADO_MSG_SCN_CH03_OPEN_01_LOCAL) == 1);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 8. CH-04 TalkRein: any Blue recruits Rein (+1 ally, BGM2). */
+    {
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_4);
+        GradoCh04_InitOpeningState();
+        InitMapBgmTrace(&tr, CHAPTER_L_4);
+        RunEventScr(FindChapterCharEventScrByPair(CHAPTER_L_4, 0, GRADO_CHAR_REIN), &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH04_TALK_REIN, GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_REIN)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 9. CH-05 TalkVera: any Blue recruits Vera (+1 ally, BGM2). */
+    {
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH05);
+        GradoCh05_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH05);
+        RunEventScr(FindChapterCharEventScrByPair(GRADO_CHAPTER_CH05, 0, GRADO_CHAR_VERA), &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH05_TALK_VERA, 0) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_VERA)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 10. CH-06 Opening: Franz, Vanessa, Neimi, Colm join pre-prep (+4 allies, BGM1 MUSC transition). */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(
+            &tr, SONG_SOLVE_THE_RIDDLE, GRADO_MSG_SCN_CH06_JOIN_ENVOYS, GRADO_MSG_UI_NOTICE_CH06_JOIN_ENVOYS) == 1);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 4;
+    }
+
+    /* 11. CH-07 TalkFalk: Cormag recruits Falk (+1 ally, BGM2); Amelia active/retired negative controls. */
+    {
+        const EventScr * scrCormag = FindChapterCharEventScrByPair(GRADO_CHAPTER_CH07, GRADO_CHAR_CORMAG, GRADO_CHAR_FALK);
+        const EventScr * scrAmelia = FindChapterCharEventScrByPair(GRADO_CHAPTER_CH07, GRADO_CHAR_AMELIA, GRADO_CHAR_FALK);
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH07);
+        EnsureBlueUnitAlive(GRADO_CHAR_CORMAG);
+        GradoCh07_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH07);
+        RunEventScr(scrCormag, &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH07_TALK_FALK_CORMAG, 0) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+
+        /* Negative control 2: Amelia talks to Falk while Cormag active -> no MUSS/MURE, remains Green. */
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH07);
+        EnsureBlueUnitAlive(GRADO_CHAR_CORMAG);
+        GradoCh07_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH07);
+        RunEventScr(scrAmelia, &tr);
+        EXPECT(tr.mussCount == 0 && tr.mureCount == 0);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH07_TALK_FALK_FAIL) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_GREEN);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        /* Negative control 3: Amelia talks to Falk while Cormag retired -> no MUSS/MURE, remains Green. */
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH07);
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH07, 1);
+        GradoCh07_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH07);
+        RunEventScr(scrAmelia, &tr);
+        EXPECT(tr.mussCount == 0 && tr.mureCount == 0);
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_GREEN);
+        sRecruitJoinBgmNegControlsVerified++;
+    }
+
+    /* 12. CH-08 Opening: Gerik, Marisa, Tethys join pre-prep (+3 allies; SONG_TENSION is ms=1 BGM2). */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH08)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(tr.mussInterruptedSong == SONG_TENSION);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH08_JOIN_MERCS, GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS) == 1);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 3;
+    }
+
+    /* 13. CH-08 TalkHalric: any Blue recruits Halric (+1 ally, BGM2). */
+    {
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH08);
+        GradoCh08_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH08);
+        RunEventScr(FindChapterCharEventScrByPair(GRADO_CHAPTER_CH08, 0, GRADO_CHAR_HALRIC), &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH08_TALK_HALRIC, 0) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_HALRIC)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 14. CH-09 TalkElna (reported bug): any Blue recruits Elna (+1 ally, BGM2). */
+    {
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(FindChapterCharEventScrByPair(GRADO_CHAPTER_CH09, 0, GRADO_CHAR_ELNA), &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_ELNA)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 15. CH-09 TalkArtur: any Blue recruits Artur (+1 ally, BGM2). */
+    {
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(FindChapterCharEventScrByPair(GRADO_CHAPTER_CH09, 0, GRADO_CHAR_ARTUR), &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ARTUR, GRADO_MSG_UI_NOTICE_SCN_CH09_TALK_ARTUR) == 1);
+        EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_ARTUR)) == FACTION_BLUE);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 16. CH-12 Opening: Saleh, Ewan join pre-prep (+2 allies, BGM1 MUSC transition). */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(
+            &tr, SONG_LYON_ORGAN_ARRANGEMENT, GRADO_MSG_SCN_CH12_JOIN_MAGES, GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES) == 1);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 2;
+    }
+
+    /* 17. CH-13 Opening: Tana joins pre-prep (+1 ally, BGM1 MUSC transition). */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH13;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(
+            &tr, SONG_INDIGNATION, GRADO_MSG_SCN_CH13_JOIN_TANA, GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA) == 1);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 1;
+    }
+
+    /* 18. CH-15 Opening: L'Arachel, Dozla join pre-prep (+2 allies, BGM1 MUSC transition). */
+    {
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CH15;
+        EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.stopAtPrep = 1;
+        RunEventScr(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->beginningSceneEvents, &tr);
+        EXPECT(tr.prepHit == 1);
+        EXPECT(EvalOpeningMuscJoinBgmSequence(
+            &tr, SONG_SOLVE_THE_RIDDLE, GRADO_MSG_SCN_CH15_JOIN_RAUSTEN, GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN) == 1);
+        sRecruitJoinBgmScriptsVerified++;
+        sRecruitJoinBgmAlliesVerified += 2;
+    }
+
+    /* Negative controls 4-6: non-recruit enemy persuasion CHAR events emit 0 MUSS/MURE. */
+    {
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_3);
+        GradoCh03_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        InitMapBgmTrace(&tr, CHAPTER_L_3);
+        RunEventScr(FindChapterCharEventScrByPair(CHAPTER_L_3, GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH03_KAHN), &tr);
+        EXPECT(tr.mussCount == 0 && tr.mureCount == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH07);
+        EnsureBlueUnitAlive(GRADO_CHAR_CORMAG);
+        GradoCh07_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH07);
+        RunEventScr(FindChapterCharEventScrByPair(GRADO_CHAPTER_CH07, GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH07_ORAN), &tr);
+        EXPECT(tr.mussCount == 0 && tr.mureCount == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH13);
+        EnsureBlueUnitAlive(GRADO_CHAR_CORMAG);
+        GradoCh13_InitOpeningState();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH13);
+        RunEventScr(FindChapterCharEventScrByPair(GRADO_CHAPTER_CH13, GRADO_CHAR_CORMAG, GRADO_CHAR_CH13_WYVERN_OLD), &tr);
+        EXPECT(tr.mussCount == 0 && tr.mureCount == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+    }
+
+    /* Negative controls 7-10: synthetic missing BGM, unbalanced MUSS, missing STAL(33),
+     * and MUSS interrupting an ms=0 (BGM1) track MUST all fail closed. */
+    {
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(EventScr_NegCtrl_RecruitMissingBgm, &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(EventScr_NegCtrl_RecruitUnbalancedMuss, &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
+        GradoCh09_InitOpeningState();
+        InitMapBgmTrace(&tr, GRADO_CHAPTER_CH09);
+        RunEventScr(EventScr_NegCtrl_RecruitMissingStall, &tr);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH09_TALK_ELNA, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+
+        SetupIsolatedChapterForGoldAudit(CHAPTER_L_3);
+        GradoCh03_InitOpeningState();
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        RunEventScr(EventScr_NegCtrl_MussInterruptsBgm1, &tr);
+        EXPECT(tr.mussInterruptedSong == SONG_INDIGNATION);
+        EXPECT(EvalRecruitOverrideBgmSequence(&tr, GRADO_MSG_SCN_CH03_OPEN_01_TALK, 0) == 0);
+        sRecruitJoinBgmNegControlsVerified++;
+    }
+
+    EXPECT(sRecruitJoinBgmScriptsVerified == 18);
+    EXPECT(sRecruitJoinBgmAlliesVerified == 23);
+    EXPECT(sRecruitJoinBgmNegControlsVerified == 10);
+}
+
 int main(void)
 {
     int i;
@@ -5987,6 +6666,7 @@ int main(void)
     RunCompiledReturningJoinScenesContract();
     RunCompiledAllChaptersReinforceWarnConsistencyContract();
     RunCompiledAllChaptersVisibleCursorContract();
+    RunCompiledAllRecruitJoinBgmContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -6050,6 +6730,9 @@ int main(void)
     printf("  \"opening_map_sprites_chapters_verified\": %d,\n", sOpeningMapSpritesChaptersVerified);
     printf("  \"visible_cursor_sites_verified\": %d,\n", sVisibleCursorSitesVerified);
     printf("  \"visible_cursor_neg_controls_verified\": %d,\n", sVisibleCursorNegControlsVerified);
+    printf("  \"recruit_join_bgm_scripts_verified\": %d,\n", sRecruitJoinBgmScriptsVerified);
+    printf("  \"recruit_join_bgm_allies_verified\": %d,\n", sRecruitJoinBgmAlliesVerified);
+    printf("  \"recruit_join_bgm_neg_controls_verified\": %d,\n", sRecruitJoinBgmNegControlsVerified);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {
