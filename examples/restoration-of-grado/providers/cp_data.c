@@ -2,6 +2,8 @@
 #include "cp_data.h"
 #include "constants/chapters.h"
 
+#include "../include/grado_roster.h"
+
 #define gRedAiEscapePoints GradoNative_gRedAiEscapePoints
 #define gGreenAiEscapePoints GradoNative_gGreenAiEscapePoints
 #include "../../../src/cp_data.c"
@@ -30,8 +32,28 @@ static const struct AiEscapePt sGradoCh04GreenEscapePts[] = {
     { 0xFF, 0, 0 },
 };
 
+/* CH-11 eastern ration depot fort (18,6) for green grain wagons (facing 5 = enter fort). */
+static const struct AiEscapePt sGradoCh11GreenEscapePts[] = {
+    { 18, 6, 5 },
+    { 0xFF, 0, 0 },
+};
+
+/* CH-16 western evacuation exits (1,4..8) for green evacuee squads. */
+static const struct AiEscapePt sGradoCh16GreenEscapePts[] = {
+    { 1, 4, FACING_LEFT },
+    { 1, 5, FACING_LEFT },
+    { 1, 6, FACING_LEFT },
+    { 1, 7, FACING_LEFT },
+    { 1, 8, FACING_LEFT },
+    { 0xFF, 0, 0 },
+};
+
 const struct AiEscapePt * CONST_DATA gGreenAiEscapePoints[] = {
     [0x00 ... 0x03] = AiEscapePts_None,
     [CHAPTER_L_4] = sGradoCh04GreenEscapePts,
-    [0x05 ... 0x40] = AiEscapePts_None,
+    [0x05 ... 0x0B] = AiEscapePts_None,
+    [GRADO_CHAPTER_CH11] = sGradoCh11GreenEscapePts,
+    [0x0D ... 0x10] = AiEscapePts_None,
+    [GRADO_CHAPTER_CH16] = sGradoCh16GreenEscapePts,
+    [0x12 ... 0x40] = AiEscapePts_None,
 };

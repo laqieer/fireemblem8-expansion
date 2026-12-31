@@ -3175,3 +3175,15 @@ A Rausten medical bishop offering[NL]staff support inside the great rift.[X]
 
 ## GRADO_MSG_UI_DESC_ENEMY_BRIGAND
 Lawless bandits preying on Grado's[NL]roads and towns amid postwar chaos.[X]
+
+## GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY
+[OpenMidRight][LoadFace][FID_Soldier1]Lady Amelia! Under the Full Accord[NL]signed with Renais, our crown sent[A][NL2]1,000 gold for winter famine relief![A][OpenMidLeft][LoadFace][FID_Amelia]Thank you! This relief subsidy from[NL]Renais will help guard the grain.[A][X]
+
+## GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED
+A grain wagon reached the east depot![NL]Have Amelia seize the fort.[A][X]
+
+## GRADO_MSG_SCN_CH16_WYVERN_BONUS
+The People's Shield wyvern corps[NL]airdrops 500 gold in relief funds![A][X]
+
+## GRADO_MSG_SCN_CH02_OPEN_STIPEND
+The provisional council issues 1,500[NL]gold in capital reconstruction funds.[A][X]

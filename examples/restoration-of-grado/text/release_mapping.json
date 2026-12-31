@@ -20111,6 +20111,82 @@
         "rationale": "Typed Restoration of Grado narrative segment UI-DESC-ENEMY-BRIGAND.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x1178",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH11-RENAIS-SUBSIDY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch11_events.c#EventScr_GradoCh11_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY",
+        "source_key": "SCN-CH11-RENAIS-SUBSIDY",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH11-RENAIS-SUBSIDY.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x1179",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-CH11-GRAIN-DELIVERED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch11_events.c#EventScr_GradoCh11_CheckDeliveryZone",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED",
+        "source_key": "UI-NOTICE-CH11-GRAIN-DELIVERED",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-CH11-GRAIN-DELIVERED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x117A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH16-WYVERN-BONUS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch16_events.c#EventScr_GradoCh16_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH16_WYVERN_BONUS",
+        "source_key": "SCN-CH16-WYVERN-BONUS",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH16-WYVERN-BONUS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x117B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OPEN-STIPEND"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OPEN_STIPEND",
+        "source_key": "SCN-CH02-OPEN-STIPEND",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OPEN-STIPEND.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

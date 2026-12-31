@@ -208,12 +208,14 @@
       "id": "grado-m4-crisis-arc",
       "title": "Restoration of Grado M4 crisis arc (CH-09 / CH-10 / CH-11 / CH-12)",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/332"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/332",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/703"
       ],
       "reference": "examples/restoration-of-grado/m4/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-M4-001"
+        "TC-GRADO-M4-001",
+        "TC-GRADO-ESCORT-SUBSIDY-001"
       ]
     },
     {
@@ -8973,6 +8975,43 @@
         {
           "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-ESCORT-SUBSIDY-001",
+      "title": "Explain conditional opening/post-prep gold subsidies and move escort NPCs safely toward destinations",
+      "feature_id": "grado-m4-crisis-arc",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/703"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-escort-subsidy-001-explain-conditional-openingpost-prep-gold-subsidies-and-move-escort-npcs-safely-toward-destinations",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release & debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls: FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove conditional opening/post-prep gold grants (CH-11 Renais +1,000G subsidy, CH-16 Wyvern +500G bonus, CH-02 +1,500G stipend) present narrative context before GIVEITEMTOMAIN, and prove destination-escort green NPCs (CH-11 Grain Wagons, CH-15 Rausten Envoy, CH-16 Evacuees) advance autonomously toward their destinations while avoiding hostile attack range.",
+      "prerequisites": "Clean repository checkout with Python 3 and host C compiler (cc/gcc); optional live ARM7TDMI verification uses a freshly built primary 32 MiB release ROM and libmGBA.",
+      "actions": "Run test_grado_escort_and_subsidy, adapter.py check-release, M1/M2/M4/M5/M10 check-native suites, wiki generate_wiki.py --validate, and optional live ARM7TDMI CH-11 subsidy/escort libmGBA verification.",
+      "expected_result": "CH-11 plays SCN-CH11-RENAIS-SUBSIDY before +1,000G strictly under STATE-RENAIS == FULL; CH-16 plays SCN-CH16-WYVERN-BONUS before +500G under STATE-WYVERN == SHIELD; CH-02 plays SCN-CH02-OPEN-STIPEND before +1,500G. CH-11 Grain Wagons, CH-15 Rausten Envoy, and CH-16 Evacuees bind GRADO_AI_B_ESCORT_DEST (0x13) and move safely toward their destinations via exact hostile multi-weapon danger evaluation and chokepoint-tolerant routing, with CH-11 wagons escaping into (18, 6)/(17..19, 5..7) without false Game Over and firing UI-NOTICE-CH11-GRAIN-DELIVERED once, CH-15 Envoy arriving inside (14..16, 4..6) off throne (15, 5) while staying on-map, and CH-16 Evacuees escaping west through (1, 4..8).",
+      "negative_control": "STATE-RENAIS != FULL (CH-11) and STATE-WYVERN != SHIELD (CH-16) emit zero subsidy/bonus dialogue and zero bonus gold; replacing GRADO_AI_B_ESCORT_DEST with pre-fix AI_B_03 keeps all three escort NPC groups stationary and fails test_grado_escort_and_subsidy closed; omitting TEXTSHOW before opening/post-prep GIVEITEMTOMAIN fails the compiled EventScr bytecode audit closed; FE8_PROJECT=default and archival fireemblem8.gba are untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ (providers/cp_script.c, providers/cp_data.c, providers/cp_perform.c, src/ch{02,11,15,16}_events.c, text/, wiki/); dependencies: none; conflicts: none; zero new CJK glyphs, no compile-time flag, and Rescue-carry escort remains available.",
+      "save_compatibility": "Preserves Grado save schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero save-format, migration, SRAM, EWRAM, or archival-lane changes.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Automated host C real-map tests, compiled EventScr audits, and live ARM7TDMI libmGBA verification deterministically cover dialogue gating, danger avoidance, autonomous delivery/escape, non-disappearing Envoy arrival, and Seize unlock.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m4/test_m4_medical_truth_ration.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m5/test_m5_late_campaign.c"
         }
       ]
     }

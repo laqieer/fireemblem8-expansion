@@ -2827,6 +2827,13 @@ CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH15_JOIN_RAUSTEN[] = {
     REMA
     ENDA
 };
+CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY)
+    TEXTEND
+    REMA
+    ENDA
+};
 
 void GradoNarrative_ReferenceConsumers(void)
 {
@@ -3352,4 +3359,7 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_CH12_JOIN_MAGES, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_CH13_JOIN_TANA, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_CH15_JOIN_RAUSTEN, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH16_WYVERN_BONUS, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH02_OPEN_STIPEND, 0);
 }

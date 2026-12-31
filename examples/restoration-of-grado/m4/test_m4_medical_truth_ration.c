@@ -1539,14 +1539,20 @@ static void RunTestCh11FamineRationing(void)
         EXPECT(gPlaySt.partyGoldAmount == goldBefore);
         EXPECT(!CheckFlag(EVFLAG_TMP(18)));
 
-        /* Finish Prep and run full post-Prep opening -> awards +1,000G (when FULL) EXACTLY ONCE! */
+        /* Finish Prep and run full post-Prep opening -> awards +1,000G (when FULL) EXACTLY ONCE
+         * with SCN-CH11-RENAIS-SUBSIDY dialogue strictly when FULL (never when LIMITED/DECLINE)! */
         ResetScriptTrace(0);
         sStopAtCommonPrep = 0;
         RunEventScript(gGradoCh11Events.beginningSceneEvents);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + kCases[k].expectedBonus);
         EXPECT(kCases[k].expectedBonus > 0 ? CheckFlag(EVFLAG_TMP(18)) : !CheckFlag(EVFLAG_TMP(18)));
+        if (kCases[k].expectedBonus > 0)
+            EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY, NULL) >= 0);
+        else
+            EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY, NULL) < 0);
         wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
         EXPECT(wagon != NULL && wagon->maxHP == kCases[k].expectedHp && wagon->curHP == kCases[k].expectedHp);
+        EXPECT(wagon->ai1 == AI_A_06 && wagon->ai2 == GRADO_AI_B_ESCORT_DEST);
         /* Repeated post-Prep call inside battle must NOT double-pay! */
         GradoCh11_InitOpeningState();
         GradoCh11_PayPostPrepSubsidy();
@@ -1646,7 +1652,7 @@ static void RunTestCh11FamineRationing(void)
             EXPECT(GradoCh11_IsGrainDelivered() == FALSE);
         }
 
-        /* Enemy raider entering depot delivery zone (17,5)..(19,7) breaks AREA wait loop WITHOUT false delivery! */
+        /* Enemy raider entering depot delivery zone (17,5)..(19,7) breaks AREA wait loop WITHOUT false delivery or notice! */
         raider = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
         EXPECT(raider != NULL);
         raider->xPos = 17;
@@ -1654,8 +1660,10 @@ static void RunTestCh11FamineRationing(void)
         gActiveUnit = raider;
         gPlaySt.chapterTurnNumber = 1;
         gPlaySt.faction = FACTION_RED;
+        ResetScriptTrace(0);
         EXPECT(HostRunWaitEventsBounded(8) == 1);
         EXPECT(CheckFlag(EVFLAG_TMP(23)) && !CheckFlag(EVFLAG_TMP(22)));
+        EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) < 0);
         EXPECT(!GradoCh11_IsGrainDelivered());
         /* Next Blue turn re-arms AREA delivery zone flag EVFLAG_TMP(23) */
         gPlaySt.chapterTurnNumber = 2;
@@ -1672,16 +1680,18 @@ static void RunTestCh11FamineRationing(void)
         krahl->state |= US_DEAD;
 
         /* Case (b) (Finding 4935730732): test BOTH delivery modes!
-         *   k==0: wagon walks/is dropped into depot zone (17,6) -> AREA sets EVFLAG_TMP(22)
+         *   k==0: wagon walks/is dropped into depot zone (17,6) -> AREA sets EVFLAG_TMP(22) & shows notice once
          *   k>=1: wagon is rescued/carried by Amelia onto (18,6) -> Seize detects carried wagon! */
         if (k == 0)
         {
             wagon->xPos = 17;
             wagon->yPos = 6;
             gActiveUnit = wagon;
+            ResetScriptTrace(0);
             EXPECT(HostRunWaitEventsBounded(8) == 1);
             EXPECT(CheckFlag(EVFLAG_TMP(22)));
             EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
+            EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) >= 0);
 
             /* Mid-chapter Suspend Save/Load preserves delivered grain & houses! */
             {

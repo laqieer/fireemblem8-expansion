@@ -43,9 +43,9 @@ static const struct UnitDefinition sGradoCh16FallbackPlayer[] = {
 };
 
 static const struct UnitDefinition sGradoCh16Evacuees[] = {
-    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 4, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_F1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 6, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 8, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 4, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_F1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 6, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 8, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 } },
     { 0 },
 };
 
@@ -265,7 +265,26 @@ void GradoCh16_EvacuateOneSquad(struct Unit * evac)
     GradoState_WriteSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, cur);
 }
 
+/*
+ * Record an autonomous AI_ACTION_ESCAPE evacuee exit from
+ * providers/cp_perform.c::AiEscapeAction before GradoNative_AiEscapeAction
+ * clears pCharacterData, queuing EVFLAG_TMP(24) so post-action AREA handling
+ * displays SCN-CH16-EVAC-DONE once.
+ */
+int GradoCh16_RecordAutonomousEvacueeEscape(void)
+{
+    u16 cur = 0;
+
+    GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &cur);
+    if (cur < 3)
+        cur++;
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, cur);
+    SetFlag(EVFLAG_TMP(24));
+    return 1;
+}
+
 /* Process a unit reaching western escape exits (1, 4..8):
+ *   - Autonomous AI_ACTION_ESCAPE evacuee squad (EVFLAG_TMP(24)) -> notice (EVT_SLOT_C = 1).
  *   - Evacuee squad walking directly onto (1, 4..8) -> evacuated (EVT_SLOT_C = 1).
  *   - BLUE carrier rescuing/carrying an evacuee squad -> unlinks BOTH rescue links,
  *     clears the rescued squad, increments GRADO_FLAG_CH16_EVAC (EVT_SLOT_C = 1).
@@ -275,6 +294,12 @@ void GradoCh16_EvacuateOneSquad(struct Unit * evac)
 void GradoCh16_CheckWestEscape(void)
 {
     gEventSlots[EVT_SLOT_C] = 0;
+    if (CheckFlag(EVFLAG_TMP(24)))
+    {
+        ClearFlag(EVFLAG_TMP(24));
+        gEventSlots[EVT_SLOT_C] = 1;
+        return;
+    }
     if (!UNIT_IS_VALID(gActiveUnit) || (gActiveUnit->state & US_DEAD) != 0)
         return;
     if (gActiveUnit->xPos != 1 || gActiveUnit->yPos < 4 || gActiveUnit->yPos > 8)
@@ -366,6 +391,8 @@ static CONST_DATA EventScr EventScr_GradoCh16_Opening[] = {
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_TALK) TEXTEND REMA
     ASMC(GradoCh16_ClaimOpeningBonus)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) TEXTEND REMA
+    SVAL(EVT_SLOT_3, 500)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
 LABEL(0x1)
     CALL(EventScr_CommonPrep)

@@ -54,7 +54,7 @@ static const struct UnitDefinition sGradoCh15RaustenJoin[] = {
 };
 
 static const struct UnitDefinition sGradoCh15Envoy[] = {
-    { .charIndex = GRADO_CHAR_CH15_ENVOY, .classIndex = CLASS_BISHOP, .allegiance = FACTION_ID_GREEN, .level = 6, .xPosition = 6, .yPosition = 5, .items = { ITEM_STAFF_MEND }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH15_ENVOY, .classIndex = CLASS_BISHOP, .allegiance = FACTION_ID_GREEN, .level = 6, .xPosition = 6, .yPosition = 5, .items = { ITEM_STAFF_MEND }, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 } },
     { 0 },
 };
 

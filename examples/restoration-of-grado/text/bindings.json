@@ -239,6 +239,12 @@
       "portrait_status": "authored-original",
       "slot": "OpenMidRight"
     },
+    "NPC-RENAIS-COURIER": {
+      "fid_token": "FID_Soldier1",
+      "portrait_id": 106,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidRight"
+    },
     "BOSS-CH07-DELVIN": {
       "fid_token": "FID_GradoDelvin",
       "portrait_id": 60,
@@ -1601,9 +1607,16 @@
       "surface": "character_desc_192",
       "graphic_carrier": false,
       "note": "Generic Grado brigand enemy help-box description replacing stock Carcino text leak (0x02AD)."
+    },
+    {
+      "segment_id": "UI-NOTICE-CH11-GRAIN-DELIVERED",
+      "owner": "CH-11",
+      "surface": "event_popup_notice",
+      "graphic_carrier": false,
+      "note": "One-shot delivery notice when a grain wagon reaches the eastern ration depot (17,5)..(19,7) so Amelia can seize (18,6)."
     }
   ],
-  "target_count": 1059,
+  "target_count": 1063,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -20606,6 +20619,68 @@
       "source_ref": "laqieer/fireemblem8-expansion#701:examples/restoration-of-grado/data/build_grado_characters.py#enemy_faction_specs",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "SCN-CH11-RENAIS-SUBSIDY",
+      "kind": "scene",
+      "chapter": "CH-11",
+      "msg_id": "0x0423",
+      "macro": "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NPC-RENAIS-COURIER",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch11_events.c#EventScr_GradoCh11_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NOTICE-CH11-GRAIN-DELIVERED",
+      "kind": "ui_notice",
+      "chapter": "CH-11",
+      "msg_id": "0x0424",
+      "macro": "GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch11_events.c#EventScr_GradoCh11_CheckDeliveryZone",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "event_popup_notice"
+    },
+    {
+      "segment_id": "SCN-CH16-WYVERN-BONUS",
+      "kind": "scene",
+      "chapter": "CH-16",
+      "msg_id": "0x0425",
+      "macro": "GRADO_MSG_SCN_CH16_WYVERN_BONUS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch16_events.c#EventScr_GradoCh16_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH02-OPEN-STIPEND",
+      "kind": "scene",
+      "chapter": "CH-02",
+      "msg_id": "0x0426",
+      "macro": "GRADO_MSG_SCN_CH02_OPEN_STIPEND",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#703:examples/restoration-of-grado/src/ch02_events.c#EventScr_GradoCh02_Opening",
+      "lqa_status": "ai-lqa-accepted"
     }
   ]
 }

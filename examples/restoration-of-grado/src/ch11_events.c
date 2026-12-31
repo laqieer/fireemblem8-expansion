@@ -46,8 +46,8 @@ static const struct UnitDefinition sGradoCh11FallbackPlayer[] = {
 };
 
 static const struct UnitDefinition sGradoCh11GrainWagons[] = {
-    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 6, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 7, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 6, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 7, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, 0, 0 } },
     { 0 },
 };
 
@@ -187,6 +187,47 @@ void GradoCh11_CheckGrainDelivered(void)
     {
         SetFlag(EVFLAG_TMP(22));
         GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+    }
+}
+
+/*
+ * Record an autonomous AI_ACTION_ESCAPE grain-wagon depot arrival from
+ * providers/cp_perform.c::AiEscapeAction before GradoNative_AiEscapeAction
+ * clears pCharacterData. Sets EVFLAG_TMP(22) + GRADO_FLAG_CH11_GRAIN_SAFE=1
+ * immediately (so GradoCh11_IsConvoyLost never misfires) and arms the one-shot
+ * UI-NOTICE-CH11-GRAIN-DELIVERED popup via EVFLAG_TMP(26) while re-arming
+ * EVFLAG_TMP(23) if another unit entered (17,5)..(19,7) earlier on the same turn.
+ */
+int GradoCh11_RecordAutonomousWagonDelivery(void)
+{
+    int firstDelivery = !CheckFlag(EVFLAG_TMP(22));
+
+    SetFlag(EVFLAG_TMP(22));
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
+    if (!CheckFlag(EVFLAG_TMP(27)))
+    {
+        ClearFlag(EVFLAG_TMP(23));
+        SetFlag(EVFLAG_TMP(26));
+    }
+    return firstDelivery;
+}
+
+static void GradoCh11_HandleDeliveryZoneArrival(void)
+{
+    int autonomousNotice = CheckFlag(EVFLAG_TMP(26));
+
+    if (autonomousNotice)
+        ClearFlag(EVFLAG_TMP(26));
+
+    GradoCh11_CheckGrainDelivered();
+    if ((gEventSlots[EVT_SLOT_C] != 0 || autonomousNotice) && !CheckFlag(EVFLAG_TMP(27)))
+    {
+        SetFlag(EVFLAG_TMP(27));
         gEventSlots[EVT_SLOT_C] = 1;
     }
     else
@@ -398,6 +439,8 @@ static CONST_DATA EventScr EventScr_GradoCh11_Opening[] = {
     FADU(16)
     ASMC(GradoCh11_ClaimPostPrepSubsidy)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA
+    SVAL(EVT_SLOT_3, 1000)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
 LABEL(0x1)
     EVBIT_T(7) ENDA
@@ -419,7 +462,10 @@ static CONST_DATA EventScr EventScr_GradoCh11_ResetDeliveryAreaIfUndelivered[] =
 };
 
 static CONST_DATA EventScr EventScr_GradoCh11_CheckDeliveryZone[] = {
-    ASMC(GradoCh11_CheckGrainDelivered)
+    ASMC(GradoCh11_HandleDeliveryZoneArrival)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED) TEXTEND REMA
+LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 
