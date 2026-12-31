@@ -1681,19 +1681,25 @@ static void RunTestCh11FamineRationing(void)
         EXPECT(krahl != NULL);
         krahl->state |= US_DEAD;
 
-        /* Case (b) (Finding 4935730732): test BOTH delivery modes!
-         *   k==0: wagon walks/is dropped into depot zone (17,6) -> AREA sets EVFLAG_TMP(22) & shows notice once
-         *   k>=1: wagon is rescued/carried by Amelia onto (18,6) -> Seize detects carried wagon! */
+        /* Case (b) (Finding 4935730732 + #703 Review 5110305958): test BOTH delivery modes!
+         *   k==0: wagon walks/is dropped into depot zone (17,6) -> sets EVFLAG_TMP(22) & shows notice once
+         *   k>=1: another unit consumes AREA(EVFLAG_TMP(23)) FIRST on the SAME turn, THEN Amelia rescues
+         *         and carries wagon onto (18,6) -> independent EVT_LIST_CMD_E(EVFLAG_TMP(27)) STILL fires
+         *         UI-NOTICE-CH11-GRAIN-DELIVERED exactly once! */
         if (k == 0)
         {
             wagon->xPos = 17;
             wagon->yPos = 6;
             gActiveUnit = wagon;
             ResetScriptTrace(0);
-            EXPECT(HostRunWaitEventsBounded(8) == 1);
-            EXPECT(CheckFlag(EVFLAG_TMP(22)));
+            EXPECT(HostRunWaitEventsBounded(8) == 1); /* 1 pass executes AREA(23) + one-shot notice EVT_LIST_CMD_E(27) */
+            EXPECT(CheckFlag(EVFLAG_TMP(22)) && CheckFlag(EVFLAG_TMP(27)));
             EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
             EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) >= 0);
+            /* Strictly one-shot: subsequent wait checks emit 0 events & 0 duplicate notice. */
+            ResetScriptTrace(0);
+            EXPECT(HostRunWaitEventsBounded(8) == 0);
+            EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) < 0);
 
             /* Mid-chapter Suspend Save/Load preserves delivered grain & houses! */
             {
@@ -1714,12 +1720,34 @@ static void RunTestCh11FamineRationing(void)
         }
         else
         {
+            /* Consume AREA(EVFLAG_TMP(23)) earlier on the SAME turn with a non-wagon Blue unit! */
+            struct Unit * decoy = GetUnitFromCharId(GRADO_CHAR_NATASHA);
+            EXPECT(decoy != NULL);
+            decoy->xPos = 17;
+            decoy->yPos = 5;
+            gActiveUnit = decoy;
+            ResetScriptTrace(0);
+            EXPECT(HostRunWaitEventsBounded(8) == 1);
+            EXPECT(CheckFlag(EVFLAG_TMP(23)) && !CheckFlag(EVFLAG_TMP(22)) && !CheckFlag(EVFLAG_TMP(27)));
+            EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) < 0);
+
+            /* Same-turn Rescue delivery AFTER AREA(23) was consumed MUST still fire the one-shot notice! */
             wagon->state |= US_RESCUED | US_HIDDEN;
             wagon->rescue = amelia->index;
             amelia->state |= US_RESCUING;
             amelia->rescue = wagon->index;
             amelia->xPos = 18;
             amelia->yPos = 6;
+            gActiveUnit = amelia;
+            ResetScriptTrace(0);
+            EXPECT(HostRunWaitEventsBounded(8) == 1);
+            EXPECT(CheckFlag(EVFLAG_TMP(22)) && CheckFlag(EVFLAG_TMP(27)));
+            EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
+            EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) >= 0);
+            /* One-shot invariant: second wait check does NOT repeat the notice. */
+            ResetScriptTrace(0);
+            EXPECT(HostRunWaitEventsBounded(8) == 0);
+            EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) < 0);
         }
 
         /* Amelia seizes (18,6) -> sets EVFLAG_WIN -> runs REAL EventScr_GradoCh11_Ending bytecode! */
@@ -1790,6 +1818,7 @@ static void RunTestCh11FamineRationing(void)
     ResetScriptTrace(0);
     GradoCh11_InitOpeningState();
     SetFlag(EVFLAG_TMP(22));
+    SetFlag(EVFLAG_TMP(27));
     {
         int i;
         for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)

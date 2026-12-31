@@ -199,9 +199,9 @@ void GradoCh11_CheckGrainDelivered(void)
  * Record an autonomous AI_ACTION_ESCAPE grain-wagon depot arrival from
  * providers/cp_perform.c::AiEscapeAction before GradoNative_AiEscapeAction
  * clears pCharacterData. Sets EVFLAG_TMP(22) + GRADO_FLAG_CH11_GRAIN_SAFE=1
- * immediately (so GradoCh11_IsConvoyLost never misfires) and arms the one-shot
- * UI-NOTICE-CH11-GRAIN-DELIVERED popup via EVFLAG_TMP(26) while re-arming
- * EVFLAG_TMP(23) if another unit entered (17,5)..(19,7) earlier on the same turn.
+ * immediately (so GradoCh11_IsConvoyLost never misfires); the independent
+ * one-shot EVT_LIST_CMD_E(EVFLAG_TMP(27)) misc event then fires
+ * UI-NOTICE-CH11-GRAIN-DELIVERED on post-action wait-event evaluation.
  */
 int GradoCh11_RecordAutonomousWagonDelivery(void)
 {
@@ -209,31 +209,13 @@ int GradoCh11_RecordAutonomousWagonDelivery(void)
 
     SetFlag(EVFLAG_TMP(22));
     GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
-    if (!CheckFlag(EVFLAG_TMP(27)))
-    {
-        ClearFlag(EVFLAG_TMP(23));
-        SetFlag(EVFLAG_TMP(26));
-    }
     return firstDelivery;
 }
 
-static void GradoCh11_HandleDeliveryZoneArrival(void)
+static s8 GradoCh11_IsGrainDeliveredEventCond(struct EventInfo * info)
 {
-    int autonomousNotice = CheckFlag(EVFLAG_TMP(26));
-
-    if (autonomousNotice)
-        ClearFlag(EVFLAG_TMP(26));
-
-    GradoCh11_CheckGrainDelivered();
-    if ((gEventSlots[EVT_SLOT_C] != 0 || autonomousNotice) && !CheckFlag(EVFLAG_TMP(27)))
-    {
-        SetFlag(EVFLAG_TMP(27));
-        gEventSlots[EVT_SLOT_C] = 1;
-    }
-    else
-    {
-        gEventSlots[EVT_SLOT_C] = 0;
-    }
+    (void)info;
+    return GradoCh11_IsGrainDelivered() ? TRUE : FALSE;
 }
 
 int GradoCh11_IsConvoyLost(void)
@@ -462,10 +444,13 @@ static CONST_DATA EventScr EventScr_GradoCh11_ResetDeliveryAreaIfUndelivered[] =
 };
 
 static CONST_DATA EventScr EventScr_GradoCh11_CheckDeliveryZone[] = {
-    ASMC(GradoCh11_HandleDeliveryZoneArrival)
-    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh11_CheckGrainDelivered)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_GrainDeliveredNotice[] = {
+    ASMC(GradoCh11_CheckGrainDelivered)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED) TEXTEND REMA
-LABEL(0x1)
     EVBIT_T(7) ENDA
 };
 
@@ -574,6 +559,9 @@ static CONST_DATA EventListScr sGradoCh11MiscEvents[] = {
     AREA(EVFLAG_TMP(23), EventScr_GradoCh11_CheckDeliveryZone,
          GRADO_CH11_DELIVERY_X1, GRADO_CH11_DELIVERY_Y1,
          GRADO_CH11_DELIVERY_X2, GRADO_CH11_DELIVERY_Y2)
+    _EvtParams2(EVT_LIST_CMD_E, EVFLAG_TMP(27)),
+    (EventListScr)EventScr_GradoCh11_GrainDeliveredNotice,
+    (EventListScr)GradoCh11_IsGrainDeliveredEventCond,
     _EvtParams2(EVT_LIST_CMD_E, EVFLAG_TMP(24)),
     (EventListScr)EventScr_GradoCh11_ConvoyLost,
     (EventListScr)GradoCh11_IsConvoyLostEventCond,

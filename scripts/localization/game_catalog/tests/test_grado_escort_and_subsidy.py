@@ -694,8 +694,7 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE);
     EXPECT(gAiDecision.xMove == 18 && gAiDecision.yMove == 6 && gAiDecision.xTarget == 5);
     EXPECT(CheckFlag(EVFLAG_TMP(22)));
-    EXPECT(CheckFlag(EVFLAG_TMP(26)));
-    EXPECT(!CheckFlag(EVFLAG_TMP(23))); /* re-armed so post-action AREA fires UI-NOTICE-CH11-GRAIN-DELIVERED */
+    EXPECT(!CheckFlag(EVFLAG_TMP(27))); /* independent EVT_LIST_CMD_E(27) ready to fire UI-NOTICE-CH11-GRAIN-DELIVERED */
     EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
     EXPECT(GradoCh11_IsConvoyLost() == FALSE);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, &safe) == GRADO_STATE_VALUE_VALID && safe == 1);
