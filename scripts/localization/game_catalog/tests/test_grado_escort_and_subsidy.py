@@ -922,7 +922,7 @@ static void TestEscortReviewEdgeCases(void)
     foe->items[0] = ITEM_BOW_STEEL; /* range 2 only */
     foe->items[1] = 0;
     foe->ai2 = AI_B_00; /* mobile red unit! */
-    /* Box foe in at (6,6), (8,6), (7,5), (7,7) with unarmed red blockers so only (7,6) is reachable! */
+    /* Box foe in at (6,6), (8,6), (7,5), (7,7) with stationary unarmed red blockers so ONLY (7,6) is reachable! */
     {
         const s8 dirs[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
         for (i = 0; i < 4; i++)
@@ -936,6 +936,8 @@ static void TestEscortReviewEdgeCases(void)
             blocker->xPos = (s8)(7 + dirs[i][0]);
             blocker->yPos = (s8)(6 + dirs[i][1]);
             blocker->items[0] = 0; /* unarmed so ONLY foe contributes danger */
+            blocker->ai1 = AI_A_03;
+            blocker->ai2 = AI_B_03; /* stationary blocker cannot vacate */
         }
     }
     w0 = &gUnitArrayGreen[0];
@@ -944,6 +946,41 @@ static void TestEscortReviewEdgeCases(void)
     StepGreenUnit(w0);
     EXPECT(gBmMapOther[6][5] >= 1 && gBmMapOther[5][6] >= 1 && gBmMapOther[7][6] >= 1);
     EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
+
+    /* 3B. Mobile allied enemy blocker can vacate earlier in Enemy Phase: mobile Archer at (8,4)
+     *     (MOV 5, Steel Bow range 2) with a mobile unarmed red ally at (3,4) (5 plains tiles west!).
+     *     Once the mobile ally moves off (3,4), the Archer can step onto (3,4) and shoot (1,4);
+     *     therefore (1,4) MUST have gBmMapOther[4][1] >= 1! */
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    GradoCh11_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
+    gUnitArrayGreen[1].state |= US_DEAD;
+    foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    foe->pClassData = &sClasses[CLASS_ARCHER]; /* MOV 5, CommonT1Normal */
+    foe->xPos = 8;
+    foe->yPos = 4;
+    foe->items[0] = ITEM_BOW_STEEL; /* range 2 */
+    foe->items[1] = 0;
+    foe->ai2 = AI_B_00; /* mobile attacker */
+    blocker = AllocUnitInFaction(FACTION_ID_RED);
+    EXPECT(blocker != NULL);
+    blocker->pCharacterData = &sChars[GRADO_CHAR_CH11_RAIDER];
+    blocker->pClassData = &sClasses[CLASS_FIGHTER];
+    blocker->maxHP = 20;
+    blocker->curHP = 20;
+    blocker->xPos = 3;
+    blocker->yPos = 4; /* Plains, exact distance 5 west of Archer (8,4) */
+    blocker->items[0] = 0; /* unarmed mobile red ally */
+    blocker->ai1 = AI_A_00;
+    blocker->ai2 = AI_B_00;
+    w0 = &gUnitArrayGreen[0];
+    w0->xPos = 1;
+    w0->yPos = 8;
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[4][1] >= 1); /* (3,4) mobile-ally endpoint included -> (1,4) is in bow range! */
 
     /* 4. CH-15 ARRIVE_STAY threatened-zone retreat: Envoy already inside temple zone at (14,4)
      *    while stationary Boss Holk at (15,5) (Silver Axe 1 + Steel Bow 2) threatens ALL 6 non-throne
@@ -1323,15 +1360,15 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     '#include "examples/restoration-of-grado/include/grado_roster.h"\n'
                     f'static const EventScr kArr[] = {{ {int_body} }};\n'
                     'struct RunOut { int claim_hits, text_hits, give_hits, text_ord, give_ord; unsigned long give_gold; };\n'
-                    'static struct RunOut RunScript(unsigned long claimRet) {\n'
+                    'static struct RunOut RunScript(const EventScr * arr, size_t n, unsigned long claimRet) {\n'
                     '    struct RunOut r;\n'
                     '    unsigned long slots[EVENT_SLOT_COUNT];\n'
-                    '    size_t pc = 0, n = sizeof(kArr) / sizeof(kArr[0]);\n'
+                    '    size_t pc = 0;\n'
                     '    int seq = 0, guard = 0;\n'
                     '    memset(&r, 0, sizeof(r));\n'
                     '    memset(slots, 0, sizeof(slots));\n'
                     '    while (pc < n && ++guard < 4096) {\n'
-                    '        unsigned long w = (unsigned long)kArr[pc];\n'
+                    '        unsigned long w = (unsigned long)arr[pc];\n'
                     '        unsigned int cmd = (w >> 8) & 0xFFu;\n'
                     '        unsigned int len = (w >> 4) & 0x0Fu;\n'
                     '        unsigned int sub = w & 0x0Fu;\n'
@@ -1339,9 +1376,9 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     '        size_t step = (len >= 2u) ? (len / 2u) : 1u;\n'
                     '        if (cmd == EV_CMD_END) break;\n'
                     '        if (cmd == EV_CMD_SVAL && arg0 < EVENT_SLOT_COUNT && pc + 1 < n) {\n'
-                    '            slots[arg0] = (unsigned long)kArr[pc + 1];\n'
+                    '            slots[arg0] = (unsigned long)arr[pc + 1];\n'
                     '        } else if (cmd == EV_CMD_ASMC && pc + 1 < n) {\n'
-                    '            if ((unsigned long)kArr[pc + 1] == 0x5CA10001UL) {\n'
+                    '            if ((unsigned long)arr[pc + 1] == 0x5CA10001UL) {\n'
                     '                r.claim_hits++;\n'
                     '                slots[EVT_SLOT_C] = claimRet;\n'
                     '            } else {\n'
@@ -1350,13 +1387,13 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     '        } else if (cmd == EV_CMD_CHECKSTATE || cmd == EV_CMD_EVCHECK) {\n'
                     '            slots[EVT_SLOT_C] = 1UL;\n'
                     '        } else if (cmd == EV_CMD_BRANCH && sub == EVSUBCMD_BEQ && pc + 1 < n) {\n'
-                    '            unsigned long p1 = (unsigned long)kArr[pc + 1];\n'
+                    '            unsigned long p1 = (unsigned long)arr[pc + 1];\n'
                     '            unsigned int s1 = p1 & 0xFFFFu;\n'
                     '            unsigned int s2 = (p1 >> 16) & 0xFFFFu;\n'
                     '            if (s1 < EVENT_SLOT_COUNT && s2 < EVENT_SLOT_COUNT && slots[s1] == slots[s2]) {\n'
                     '                size_t scan = 0;\n'
                     '                while (scan < n) {\n'
-                    '                    unsigned long sw = (unsigned long)kArr[scan];\n'
+                    '                    unsigned long sw = (unsigned long)arr[scan];\n'
                     '                    unsigned int scmd = (sw >> 8) & 0xFFu;\n'
                     '                    unsigned int slen = (sw >> 4) & 0x0Fu;\n'
                     '                    unsigned int sarg = (sw >> 16) & 0xFFFFu;\n'
@@ -1381,12 +1418,41 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                     '    return r;\n'
                     '}\n'
                     'int main(void) {\n'
-                    '    struct RunOut r1 = RunScript(1UL);\n'
-                    '    struct RunOut r0 = RunScript(0UL);\n'
+                    '    size_t n = sizeof(kArr) / sizeof(kArr[0]);\n'
+                    '    EventScr mutHoist[512];\n'
+                    '    EventScr mutStrip[512];\n'
+                    '    size_t pc = 0, beqPos = (size_t)-1, beqLen = 0, txtPos = (size_t)-1, txtLen = 0;\n'
+                    '    int seenClaim = 0;\n'
+                    '    struct RunOut r1 = RunScript(kArr, n, 1UL);\n'
+                    '    struct RunOut r0 = RunScript(kArr, n, 0UL);\n'
+                    '    struct RunOut rHoist0, rStrip1;\n'
+                    '    if (n > 512) return 2;\n'
+                    '    memcpy(mutHoist, kArr, n * sizeof(EventScr));\n'
+                    '    memcpy(mutStrip, kArr, n * sizeof(EventScr));\n'
+                    '    while (pc < n) {\n'
+                    '        unsigned long w = (unsigned long)kArr[pc];\n'
+                    '        unsigned int cmd = (w >> 8) & 0xFFu;\n'
+                    '        unsigned int len = (w >> 4) & 0x0Fu;\n'
+                    '        unsigned int sub = w & 0x0Fu;\n'
+                    '        unsigned int arg0 = (w >> 16) & 0xFFFFu;\n'
+                    '        size_t step = (len >= 2u) ? (len / 2u) : 1u;\n'
+                    '        if (cmd == EV_CMD_ASMC && pc + 1 < n && (unsigned long)kArr[pc + 1] == 0x5CA10001UL) seenClaim = 1;\n'
+                    '        else if (seenClaim && beqPos == (size_t)-1 && cmd == EV_CMD_BRANCH && sub == EVSUBCMD_BEQ) { beqPos = pc; beqLen = step; }\n'
+                    f'        else if (seenClaim && txtPos == (size_t)-1 && cmd == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW && arg0 == (unsigned int){expected_msg_macro}) {{ txtPos = pc; txtLen = step; }}\n'
+                    '        pc += step;\n'
+                    '    }\n'
+                    '    if (beqPos == (size_t)-1 || txtPos == (size_t)-1 || txtPos < beqPos + beqLen) return 3;\n'
+                    '    /* Out-of-guard mutation on decoded EventScr words: hoist TEXTSHOW ahead of BEQ. */\n'
+                    '    memmove(&mutHoist[beqPos + txtLen], &mutHoist[beqPos], (txtPos - beqPos) * sizeof(EventScr));\n'
+                    '    memcpy(&mutHoist[beqPos], &kArr[txtPos], txtLen * sizeof(EventScr));\n'
+                    '    /* Stripped-dialogue mutation on decoded EventScr words: replace TEXTSHOW with EV_CMD_NOP. */\n'
+                    '    mutStrip[txtPos] = (EventScr)((EV_CMD_NOP << 8) | ((txtLen * 2u) << 4));\n'
+                    '    rHoist0 = RunScript(mutHoist, n, 0UL);\n'
+                    '    rStrip1 = RunScript(mutStrip, n, 1UL);\n'
                     '    printf("{\\"c1\\":%d,\\"t1\\":%d,\\"g1\\":%d,\\"to1\\":%d,\\"go1\\":%d,\\"gold1\\":%lu,'
-                    '\\"c0\\":%d,\\"t0\\":%d,\\"g0\\":%d}\\n",\n'
+                    '\\"c0\\":%d,\\"t0\\":%d,\\"g0\\":%d,\\"hoist_t0\\":%d,\\"strip_t1\\":%d}\\n",\n'
                     '           r1.claim_hits, r1.text_hits, r1.give_hits, r1.text_ord, r1.give_ord, r1.give_gold,\n'
-                    '           r0.claim_hits, r0.text_hits, r0.give_hits);\n'
+                    '           r0.claim_hits, r0.text_hits, r0.give_hits, rHoist0.text_hits, rStrip1.text_hits);\n'
                     '    return 0;\n'
                     '}\n',
                     encoding="utf-8",
@@ -1422,6 +1488,11 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                 self.assertEqual(res["c0"], 1, f"{arr_name}: claim ASMC not executed on 0-path")
                 self.assertEqual(res["t0"], 0, f"{arr_name}: TEXTSHOW leaked when claim==0 (outside BEQ guard!)")
                 self.assertEqual(res["g0"], 0, f"{arr_name}: GIVEITEMTOMAIN leaked when claim==0")
+                # Decoded-bytecode negative controls (formatting/whitespace independent!):
+                # (a) hoisting TEXTSHOW ahead of BEQ exposes leaked dialogue on claim==0
+                self.assertEqual(res["hoist_t0"], 1, f"{arr_name}: decoded out-of-guard mutation must expose leaked TEXTSHOW on claim==0")
+                # (b) replacing TEXTSHOW with NOP exposes missing dialogue on claim==1
+                self.assertEqual(res["strip_t1"], 0, f"{arr_name}: decoded stripped-dialogue mutation must record 0 TEXTSHOW hits on claim==1")
 
             ch02_src = (GRADO / "src/ch02_events.c").read_text(encoding="utf-8")
             ch11_src = (GRADO / "src/ch11_events.c").read_text(encoding="utf-8")
@@ -1430,54 +1501,6 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
             _assert_guarded_subsidy(ch02_src, "EventScr_GradoCh02_Opening", "GradoCh02_ClaimOpeningStipend", "GRADO_MSG_SCN_CH02_OPEN_STIPEND", 1500, "pos")
             _assert_guarded_subsidy(ch11_src, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", 1000, "pos")
             _assert_guarded_subsidy(ch16_src, "EventScr_GradoCh16_Opening", "GradoCh16_ClaimOpeningBonus", "GRADO_MSG_SCN_CH16_WYVERN_BONUS", 500, "pos")
-
-            # Negative control 1: moving CH-02 stipend TEXTSHOW BEFORE BEQ(0x3) leaks dialogue on Prep reload (claim==0)!
-            ch02_leaked = ch02_src.replace(
-                "    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)\n"
-                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF)\n"
-                "    TUTORIALTEXTBOXSTART\n"
-                "    TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_STIPEND)\n"
-                "    TEXTEND\n"
-                "    REMA",
-                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF)\n"
-                "    TUTORIALTEXTBOXSTART\n"
-                "    TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_STIPEND)\n"
-                "    TEXTEND\n"
-                "    REMA\n"
-                "    BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)",
-            )
-            self.assertNotEqual(ch02_leaked, ch02_src)
-            r_ch02_leak = _eval_opening_guard(ch02_leaked, "EventScr_GradoCh02_Opening", "GradoCh02_ClaimOpeningStipend", "GRADO_MSG_SCN_CH02_OPEN_STIPEND", "neg_leak")
-            self.assertEqual(r_ch02_leak["t0"], 1, "out-of-guard CH-02 negative control must expose leaked TEXTSHOW on claim==0")
-
-            # Negative control 2: moving CH-11 subsidy TEXTSHOW BEFORE BEQ(0x1) leaks dialogue when STATE-RENAIS!=FULL!
-            ch11_leaked = ch11_src.replace(
-                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)\n"
-                "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA",
-                "    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA\n"
-                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)",
-            )
-            self.assertNotEqual(ch11_leaked, ch11_src)
-            r_ch11_leak = _eval_opening_guard(ch11_leaked, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", "neg_leak")
-            self.assertEqual(r_ch11_leak["t0"], 1, "out-of-guard CH-11 negative control must expose leaked TEXTSHOW on claim==0")
-
-            # Negative control 3: moving CH-16 bonus TEXTSHOW BEFORE BEQ(0x1) leaks dialogue when STATE-WYVERN!=SHIELD!
-            ch16_leaked = ch16_src.replace(
-                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)\n"
-                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) TEXTEND REMA",
-                "    SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) TEXTEND REMA\n"
-                "    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)",
-            )
-            self.assertNotEqual(ch16_leaked, ch16_src)
-            r_ch16_leak = _eval_opening_guard(ch16_leaked, "EventScr_GradoCh16_Opening", "GradoCh16_ClaimOpeningBonus", "GRADO_MSG_SCN_CH16_WYVERN_BONUS", "neg_leak")
-            self.assertEqual(r_ch16_leak["t0"], 1, "out-of-guard CH-16 negative control must expose leaked TEXTSHOW on claim==0")
-
-            # Negative control 4: stripping SCN_CH11_RENAIS_SUBSIDY fails the positive claim==1 gate!
-            ch11_no_text = ch11_src.replace(
-                "TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY) TEXTEND REMA", ""
-            )
-            r_ch11_notext = _eval_opening_guard(ch11_no_text, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", "neg_notext")
-            self.assertEqual(r_ch11_notext["t1"], 0, "stripped CH-11 dialogue negative control must record 0 TEXTSHOW hits")
 
 
 if __name__ == "__main__":

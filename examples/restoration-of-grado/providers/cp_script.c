@@ -178,7 +178,15 @@ static void GradoAi_FillExactHostileDangerMap(void)
                             continue;
                         occ = gBmMapUnit[iy][ix];
                         if (occ != 0 && occ != uId && occ != activeId)
-                            continue;
+                        {
+                            struct Unit * occUnit = GetUnit(occ);
+                            /* Mobile allied enemies can vacate this tile earlier in Enemy Phase;
+                             * only opposing units or stationary allies permanently block it. */
+                            if (!AreUnitsAllied(uId, occ) || !UNIT_IS_VALID(occUnit)
+                                || occUnit->ai2 == AI_B_03
+                                || (occUnit->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0)
+                                continue;
+                        }
                         GradoAi_MarkAttackRangeTile(ix, iy, minR, maxR);
                     }
                 }
