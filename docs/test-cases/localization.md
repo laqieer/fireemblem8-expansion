@@ -1872,9 +1872,12 @@ reused CH-04 villager description `UI-DESC-NPC-CH04-CIV`; `0xA0`, `0xA7`, `0xA9`
 and `0xAC` reused both `UI-NAME-NPC-CH04-CIVILIAN` (`Villager`/`村人`/`村民`) and
 `UI-DESC-NPC-CH04-CIV`; and `0x86`/`0x88`/`0x96`/`0x99`/`0x9D` used stock
 `0x02AD` ("Carcino territories"). Mutating `characters.json` in memory to
-reintroduce CH-10 Witness `UI-DESC-NPC-CH04-CIV`, CH-18 Delegate `Villager` /
-`CLASS_MERCENARY`, CH-01 Brigand `0x02AD`, or cross-role description sharing
-between `0x98` and `0x9C` fails the regression test closed.
+reintroduce CH-10 Witness or CH-11 Wagon `UI-DESC-NPC-CH04-CIV`, CH-18 Delegate
+`Villager` / `CLASS_MERCENARY`, CH-01 Brigand `0x02AD`, cross-role description
+sharing between `0x98` and `0x9C`, or swapped `descTextId` pairs across any
+roster family (returning allies Neimi/Colm, core allies Amelia/Knoll, authored
+characters Odo/Perrin, or enemy factions Soldier/Remnant) fails the regression
+test closed.
 
 ### Interactions and save compatibility
 

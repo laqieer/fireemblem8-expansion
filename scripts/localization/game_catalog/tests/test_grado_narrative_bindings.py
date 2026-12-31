@@ -1543,16 +1543,110 @@ class GradoNarrativeHostTests(unittest.TestCase):
         ch04_civ_cids = frozenset((0xC7, 0xC9, 0xCA, 0xCB))
         forbidden_vanilla_desc_ids = frozenset((0x02AB, 0x02AD, 0x02AE, 0x02AF, 0x02B0))
         forbidden_desc_tokens = ("Carcino", "カルチノ", "卡尔奇诺", "Binks", "ビンクス", "西克斯", "Pablo", "パブロ", "巴勃罗", "Bazba", "バズバ", "帕滋帕")
-        repaired_npc_bindings = {
-            0x98: ("UI-NAME-NPC-CH09-DOCTOR", "UI-DESC-NPC-CH09-DOCTOR", "CLASS_CIVILIAN_M1"),
-            0x9A: ("UI-NAME-NPC-CH10-WITNESS", "UI-DESC-NPC-CH10-WITNESS", "CLASS_CIVILIAN_M1"),
-            0x9C: ("UI-NAME-NPC-CH11-WAGON", "UI-DESC-NPC-CH11-WAGON", "CLASS_CIVILIAN_M1"),
-            0xA0: ("UI-NAME-NPC-CH13-REFUGEE", "UI-DESC-NPC-CH13-REFUGEE", "CLASS_CIVILIAN_M1"),
-            0xA7: ("UI-NAME-NPC-CH16-EVACUEE", "UI-DESC-NPC-CH16-EVACUEE", "CLASS_CIVILIAN_M1"),
-            0xA9: ("UI-NAME-NPC-CH18-DELEGATE", "UI-DESC-NPC-CH18-DELEGATE", "CLASS_CIVILIAN_M1"),
-            0xAC: ("UI-NAME-NPC-CHFINAL-MEDIC", "UI-DESC-NPC-CHFINAL-MEDIC", "CLASS_BISHOP"),
+        repaired_npc_classes = {
+            0x98: "CLASS_CIVILIAN_M1",
+            0x9A: "CLASS_CIVILIAN_M1",
+            0x9C: "CLASS_CIVILIAN_M1",
+            0xA0: "CLASS_CIVILIAN_M1",
+            0xA7: "CLASS_CIVILIAN_M1",
+            0xA9: "CLASS_CIVILIAN_M1",
+            0xAC: "CLASS_BISHOP",
         }
-        brigand_cids = (0x86, 0x88, 0x96, 0x99, 0x9D)
+
+        # Complete exact (nameTextId, descTextId) contract for all 102 GRADO_CHAR_* slots:
+        # - 13 returning FE8 allies retain exact stock (nameTextId, descTextId) from src/data/characters.json.
+        # - 5 core FE8 allies pair their Grado UI-NAME-CHAR-* with exact stock descTextId.
+        # - 49 authored Grado characters/NPCs/mercenaries pair exact symbolic UI-NAME-<S> / UI-DESC-<S>.
+        # - 4 CH-04 civilians, 2 CH-00 flag raiders, 5 brigands, 1 thief, 7 soldiers, 8 remnants, 8 monsters.
+        stock_chars = json.loads((ROOT / "src/data/characters.json").read_text(encoding="utf-8"))["characters"]
+        stock_by_cid = {
+            (r["characterId"] if "characterId" in r else const_to_cid.get(r.get("character", ""), i + 1)): r
+            for i, r in enumerate(stock_chars)
+        }
+        returning_13_cids = (0x04, 0x06, 0x08, 0x09, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x22)
+        core_5_name_keys = {
+            0x0D: "UI-NAME-CHAR-NATASHA",
+            0x0E: "UI-NAME-CHAR-CORMAG",
+            0x12: "UI-NAME-CHAR-AMELIA",
+            0x1D: "UI-NAME-CHAR-DUESSEL",
+            0x1F: "UI-NAME-CHAR-KNOLL",
+        }
+        authored_1to1_suffixes = {
+            0x03: "CHAR-ODO",
+            0x05: "CHAR-ELNA",
+            0x07: "CHAR-REVA",
+            0x0A: "CHAR-HALRIC",
+            0x0B: "CHAR-REIN",
+            0x10: "CHAR-PERRIN",
+            0x11: "CHAR-FALK",
+            0x21: "CHAR-VERA",
+            0x41: "PHANTOM-RIEV",
+            0x42: "PHANTOM-VALTER",
+            0x43: "BOSS-CH09-AGITATOR",
+            0x44: "PHANTOM-SELENA",
+            0x46: "BOSS-CH02-DRUS",
+            0x47: "BOSS-CH01-GARR",
+            0x48: "BOSS-CH04-HAGEN",
+            0x4A: "NPC-CH03-KAHN",
+            0x4B: "BOSS-CH05-CORBIN",
+            0x4C: "BOSS-CH05X-ECHO",
+            0x4D: "CHAR-BALDRIC",
+            0x4E: "BOSS-CH06-SELAS",
+            0x4F: "CHAR-LUND",
+            0x51: "NPC-CH07-ORAN",
+            0x52: "BOSS-CH07-DELVIN",
+            0x53: "CHAR-WEISS",
+            0x57: "BOSS-NEWLYON",
+            0x5A: "CHAR-KRAHL",
+            0x5B: "BOSS-CH14-VOSK",
+            0x68: "BOSS-CH00-RAIDER",
+            0x69: "PHANTOM-GLEN",
+            0x6A: "BOSS-CH15-HOLK",
+            0x6B: "CHAR-RODERICH",
+            0x6C: "BOSS-DREAM",
+            0x6D: "PHANTOM-CAELLACH",
+            0x91: "ENEMY-MERCENARY",
+            0x93: "ENEMY-MERCENARY",
+            0x97: "NPC-CH08-CONVOY",
+            0x98: "NPC-CH09-DOCTOR",
+            0x9A: "NPC-CH10-WITNESS",
+            0x9B: "ENEMY-MERCENARY",
+            0x9C: "NPC-CH11-WAGON",
+            0xA0: "NPC-CH13-REFUGEE",
+            0xA3: "NPC-ELWIN",
+            0xA4: "NPC-VILLAGE-REP",
+            0xA5: "NPC-ENVOY",
+            0xA7: "NPC-CH16-EVACUEE",
+            0xA9: "NPC-CH18-DELEGATE",
+            0xAC: "NPC-CHFINAL-MEDIC",
+            0xC8: "NPC-CH02-INGRID",
+            0xFC: "NPC-CH00-CORTEGE",
+        }
+        expected_bindings: dict[int, tuple[int, int]] = {}
+        for cid in returning_13_cids:
+            expected_bindings[cid] = (int(stock_by_cid[cid]["nameTextId"]), int(stock_by_cid[cid]["descTextId"]))
+        for cid, name_key in core_5_name_keys.items():
+            expected_bindings[cid] = (key_to_tid[name_key], int(stock_by_cid[cid]["descTextId"]))
+        for cid, suffix in authored_1to1_suffixes.items():
+            expected_bindings[cid] = (key_to_tid[f"UI-NAME-{suffix}"], key_to_tid[f"UI-DESC-{suffix}"])
+        for cid in ch04_civ_cids:
+            expected_bindings[cid] = (key_to_tid["UI-NAME-NPC-CH04-CIVILIAN"], key_to_tid["UI-DESC-NPC-CH04-CIV"])
+        for cid in (0x66, 0x67):
+            expected_bindings[cid] = (0x024D, key_to_tid["UI-DESC-ENEMY-CH00-RAIDER"])
+        for cid in (0x86, 0x88, 0x96, 0x99, 0x9D):
+            expected_bindings[cid] = (0x02DE, key_to_tid["UI-DESC-ENEMY-BRIGAND"])
+        expected_bindings[0x85] = (0x02C5, 0x02AC)
+        for cid in (0x80, 0x83, 0x87, 0x8C, 0x95, 0xA6, 0xAA):
+            expected_bindings[cid] = (0x024D, 0x02A9)
+        for cid in (0x89, 0x8A, 0x8D, 0x8E, 0x8F, 0x94, 0x9F, 0xA2):
+            expected_bindings[cid] = (0x024E, 0x02AA)
+        for cid in (0x8B, 0x90, 0x92, 0x9E, 0xA1, 0xA8, 0xAB, 0xAD):
+            expected_bindings[cid] = (0x0255, 0x02B1)
+        self.assertEqual(
+            set(expected_bindings.keys()),
+            set(grado_chars.keys()),
+            "expected_bindings must cover every GRADO_CHAR_* slot in grado_roster.h",
+        )
 
         def _audit_character_rows(rows: list[dict]) -> list[str]:
             errors: list[str] = []
@@ -1591,25 +1685,20 @@ class GradoNarrativeHostTests(unittest.TestCase):
                         errors.append(f"0x{cid:02X} ({sym}): CH-04 villager name reused outside CH-04")
                     if dt == key_to_tid["UI-DESC-NPC-CH04-CIV"]:
                         errors.append(f"0x{cid:02X} ({sym}): CH-04 villager desc reused outside CH-04")
-                else:
-                    if nt != key_to_tid["UI-NAME-NPC-CH04-CIVILIAN"] or dt != key_to_tid["UI-DESC-NPC-CH04-CIV"]:
-                        errors.append(f"0x{cid:02X} ({sym}): CH-04 villager missing CH-04 villager name/desc")
 
                 if dt in forbidden_vanilla_desc_ids:
                     errors.append(f"0x{cid:02X} ({sym}): forbidden vanilla enemy descTextId 0x{dt:04X}")
 
-                if cid in repaired_npc_bindings:
-                    exp_name_k, exp_desc_k, exp_cls = repaired_npc_bindings[cid]
-                    if nt != key_to_tid[exp_name_k]:
-                        errors.append(f"0x{cid:02X} ({sym}): expected name {exp_name_k}, got 0x{nt:04X}")
-                    if dt != key_to_tid[exp_desc_k]:
-                        errors.append(f"0x{cid:02X} ({sym}): expected desc {exp_desc_k}, got 0x{dt:04X}")
-                    if row.get("defaultClass") != exp_cls:
-                        errors.append(f"0x{cid:02X} ({sym}): expected defaultClass {exp_cls}, got {row.get('defaultClass')}")
+                exp_nt, exp_dt = expected_bindings[cid]
+                if nt != exp_nt:
+                    errors.append(f"0x{cid:02X} ({sym}): expected nameTextId 0x{exp_nt:04X}, got 0x{nt:04X}")
+                if dt != exp_dt:
+                    errors.append(f"0x{cid:02X} ({sym}): expected descTextId 0x{exp_dt:04X}, got 0x{dt:04X}")
 
-                if cid in brigand_cids:
-                    if nt != 0x02DE or dt != key_to_tid["UI-DESC-ENEMY-BRIGAND"]:
-                        errors.append(f"0x{cid:02X} ({sym}): brigand slot expected (0x02DE, UI-DESC-ENEMY-BRIGAND)")
+                if cid in repaired_npc_classes and row.get("defaultClass") != repaired_npc_classes[cid]:
+                    errors.append(
+                        f"0x{cid:02X} ({sym}): expected defaultClass {repaired_npc_classes[cid]}, got {row.get('defaultClass')}"
+                    )
 
                 desc_to_names.setdefault(dt, set()).add((nt, cid, sym))
 
@@ -1660,6 +1749,27 @@ class GradoNarrativeHostTests(unittest.TestCase):
         _index_by_cid(mut4)[0x98]["descTextId"] = key_to_tid["UI-DESC-NPC-CH11-WAGON"]
         e4 = _audit_character_rows(mut4)
         self.assertTrue(any("shared descTextId" in e and "0x98" in e and "0x9C" in e for e in e4), e4)
+
+        # Neg 5: Swapped descTextId pairs across every roster family (inherited returning allies,
+        # core allies, authored 1:1 Grado characters, and generic enemy factions) must fail closed.
+        for label, cid_a, cid_b in (
+            ("returning_neimi_colm", 0x08, 0x09),
+            ("core_amelia_knoll", 0x12, 0x1F),
+            ("authored_odo_perrin", 0x03, 0x10),
+            ("enemy_soldier_remnant", 0x80, 0x89),
+        ):
+            mut_swap = copy.deepcopy(chars_doc["characters"])
+            idx = _index_by_cid(mut_swap)
+            idx[cid_a]["descTextId"], idx[cid_b]["descTextId"] = (
+                idx[cid_b]["descTextId"],
+                idx[cid_a]["descTextId"],
+            )
+            e_swap = _audit_character_rows(mut_swap)
+            self.assertTrue(
+                any(f"0x{cid_a:02X}" in e and "expected descTextId" in e for e in e_swap)
+                and any(f"0x{cid_b:02X}" in e and "expected descTextId" in e for e in e_swap),
+                f"{label}: {e_swap}",
+            )
 
 
 @unittest.skipUnless(
