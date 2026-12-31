@@ -1022,6 +1022,74 @@ static void TestEscortReviewEdgeCases(void)
     StepGreenUnit(w0);
     EXPECT(gBmMapOther[4][1] >= 1); /* (3,4) mobile-ally endpoint included -> (1,4) is in bow range! */
 
+    /* 3C. Recovery-aware immobility (Copilot #5110584082) -- wounded attacker & wounded blocker:
+     *     (a) Full-HP Krahl (AI_A_03, AI_B_03, ai_config=0) at (11,6) is immobile so (7,6) has danger==0;
+     *         wounded Krahl (<50% HP) can move and attack via DecideHealOrEscape so (7,6) MUST have danger>=1;
+     *         wounded Krahl with AI_UNIT_CONFIG_FLAG_STAY or GRADO_AI_C_NO_RECOVERY stays anchored (danger==0)!
+     *     (b) Full-HP AI_A_03/AI_B_03 blocker at (3,4) permanently blocks Archer (8,4) so (1,4) has danger==0;
+     *         wounded (<50% HP) AI_A_03/AI_B_03 blocker can vacate via DecideHealOrEscape so (1,4) has danger>=1! */
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    GradoCh11_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
+    gUnitArrayGreen[1].state |= US_DEAD;
+    foe = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+    w0 = &gUnitArrayGreen[0];
+    foe->maxHP = 40;
+    foe->curHP = 40;
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[6][7] == 0); /* Full-HP Krahl stays anchored at (11,6), Longbow max range 3 -> (8,6) */
+
+    w0->xPos = 4;
+    w0->yPos = 6;
+    foe->curHP = 10; /* 25% HP < 50% enterThreshold -> can move via DecideHealOrEscape! */
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[6][7] >= 1); /* Wounded Krahl threatens (7,6) via movement + Longbow! */
+
+    w0->xPos = 4;
+    w0->yPos = 6;
+    foe->ai_config = GRADO_AI_C_NO_RECOVERY; /* NoRecovery keeps wounded AI_B_03 Krahl strictly immobile */
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[6][7] == 0);
+
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    GradoCh11_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
+    gUnitArrayGreen[1].state |= US_DEAD;
+    foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    foe->pClassData = &sClasses[CLASS_ARCHER];
+    foe->xPos = 8;
+    foe->yPos = 4;
+    foe->items[0] = ITEM_BOW_STEEL; /* range 2 */
+    foe->items[1] = 0;
+    foe->ai2 = AI_B_00;
+    blocker = AllocUnitInFaction(FACTION_ID_RED);
+    EXPECT(blocker != NULL);
+    blocker->pCharacterData = &sChars[GRADO_CHAR_CH11_RAIDER];
+    blocker->pClassData = &sClasses[CLASS_FIGHTER];
+    blocker->maxHP = 20;
+    blocker->curHP = 20; /* Full HP -> strictly immobile AI_A_03/AI_B_03 blocker! */
+    blocker->xPos = 3;
+    blocker->yPos = 4;
+    blocker->items[0] = 0;
+    blocker->ai1 = AI_A_03;
+    blocker->ai2 = AI_B_03;
+    blocker->ai_config = 0;
+    w0 = &gUnitArrayGreen[0];
+    w0->xPos = 1;
+    w0->yPos = 8;
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[4][1] == 0); /* Full-HP immobile blocker at (3,4) excludes (3,4) -> (1,4) safe! */
+
+    blocker->curHP = 5; /* 25% HP < 50% -> wounded AI_B_03 blocker can vacate via DecideHealOrEscape! */
+    w0->xPos = 1;
+    w0->yPos = 8;
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[4][1] >= 1); /* Vacatable wounded blocker endpoint included -> (1,4) dangerous! */
+
     /* 4. CH-15 ARRIVE_STAY threatened-zone retreat: Envoy already inside temple zone at (14,4)
      *    while stationary Boss Holk at (15,5) (Silver Axe 1 + Steel Bow 2) threatens ALL 6 non-throne
      *    tiles of (14..16,4..6). Envoy MUST step out to a safe adjacent tile (danger == 0), NOT stay! */

@@ -77,6 +77,39 @@ static int GradoAi_IsAvoidTile(const struct GradoEscortGoalSpec * spec, int x, i
     return (spec->avoidX >= 0 && x == spec->avoidX && y == spec->avoidY) ? 1 : 0;
 }
 
+/* Return 1 only when hostile unit u cannot move during the next Enemy Phase:
+ * - Berserked units ignore stay/guard scripts.
+ * - AI_UNIT_CONFIG_FLAG_STAY prevents movement across heal, escape, and combat.
+ * - Otherwise u must stay in Script B (AI_B_03), stay/do-nothing in Script A
+ *   (AI_A_03..AI_A_06), not have escape flag AI_UNIT_FLAG_3, and not trigger
+ *   DecideHealOrEscape recovery under gAI3HealingThresholdTable. */
+static int GradoAi_IsEnemyStrictlyImmobile(const struct Unit * u)
+{
+    int healIdx;
+    int hpPct;
+    const struct AiHealThreshold * thr;
+
+    if (u->statusIndex == UNIT_STATUS_BERSERK)
+        return 0;
+    if ((u->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0)
+        return 1;
+    if ((u->aiFlags & AI_UNIT_FLAG_3) != 0)
+        return 0;
+    if (u->ai2 != AI_B_03)
+        return 0;
+    if (u->ai1 < AI_A_03 || u->ai1 > AI_A_06)
+        return 0;
+
+    healIdx = u->ai_config & AI_UNIT_CONFIG_HEALTHRESHOLD_MASK;
+    if (healIdx >= 5)
+        return 0;
+    thr = &gAI3HealingThresholdTable[healIdx];
+    hpPct = (u->maxHP > 0) ? ((u->curHP * 100) / u->maxHP) : 100;
+    if ((u->aiFlags & AI_UNIT_FLAG_0) != 0)
+        return (hpPct >= thr->exitThreshold) ? 1 : 0;
+    return (hpPct >= thr->enterThreshold) ? 1 : 0;
+}
+
 static void GradoAi_MarkAttackRangeTile(int cx, int cy, int minR, int maxR)
 {
     int dy, dx;
@@ -178,7 +211,7 @@ static void GradoAi_FillExactHostileDangerMap(void)
         if (!hasWeapon)
             continue;
 
-        stationary = (u->ai2 == AI_B_03 || (u->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0);
+        stationary = GradoAi_IsEnemyStrictlyImmobile(u);
         if (!stationary)
             GenerateUnitMovementMap(u);
 
@@ -211,11 +244,11 @@ static void GradoAi_FillExactHostileDangerMap(void)
                         if (occ != 0 && occ != uId && occ != activeId)
                         {
                             struct Unit * occUnit = GetUnit(occ);
-                            /* Mobile allied enemies can vacate this tile earlier in Enemy Phase;
-                             * only opposing units or stationary allies permanently block it. */
+                            /* Mobile or recovery-eligible allied enemies can vacate this tile
+                             * earlier in Enemy Phase; only opposing or strictly immobile allies
+                             * permanently block it. */
                             if (!AreUnitsAllied(uId, occ) || !UNIT_IS_VALID(occUnit)
-                                || occUnit->ai2 == AI_B_03
-                                || (occUnit->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0)
+                                || GradoAi_IsEnemyStrictlyImmobile(occUnit))
                                 continue;
                         }
                         GradoAi_MarkAttackRangeTile(ix, iy, minR, maxR);
