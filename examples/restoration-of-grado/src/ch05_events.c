@@ -85,7 +85,7 @@ static const struct UnitDefinition sGradoCh05VeraNpc[] = {
         .level = 3,
         .xPosition = 5,
         .yPosition = 2,
-        .items = { ITEM_ANIMA_FIRE, ITEM_VULNERARY },
+        .items = { ITEM_ANIMA_FIRE, ITEM_ANIMA_THUNDER, ITEM_VULNERARY },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     { 0 },

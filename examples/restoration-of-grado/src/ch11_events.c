@@ -32,7 +32,7 @@ static const struct UnitDefinition sGradoCh11DeploySlots[] = {
     { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 1, .yPosition = 5 },
     { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 1, .yPosition = 6 },
     { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 1, .yPosition = 7 },
-    { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 1, .yPosition = 8 },
+    { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 1, .yPosition = 8 },
     { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 5 },
     { .charIndex = GRADO_CHAR_FALK,    .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 8 },
     { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 1, .yPosition = 4 },

@@ -129,8 +129,8 @@
 #endif
 
 /* --- Registration capacity -------------------------------------------------
- * Built-ins and contributors use separate bounded EWRAM arrays. IDs 1-10
- * occupy the ten built-in slots; contributors retain the originally
+ * Built-ins and contributors use separate bounded EWRAM arrays. IDs 1-13
+ * occupy the thirteen built-in slots; contributors retain the originally
  * documented nine successful registrations in their own slots.
  *
  * MENU_ITEM_MAX is 11 (include/uimenu.h) and StartMenuCore (src/uimenu.c)
@@ -148,11 +148,11 @@
  * gDebugToolsProbe address stay unchanged. */
 enum
 {
-    DEBUGTOOLS_BUILTIN_ACTION_MAX = 12,
+    DEBUGTOOLS_BUILTIN_ACTION_MAX = 13,
     DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX = 9,
-    DEBUGTOOLS_ACTION_MAX = 21,
+    DEBUGTOOLS_ACTION_MAX = 22,
     DEBUGTOOLS_HUB_PAGE_ACTION_MAX = 7,
-    DEBUGTOOLS_HUB_PAGE_MAX = 3,
+    DEBUGTOOLS_HUB_PAGE_MAX = 4,
     DEBUGTOOLS_DIAGNOSTICS_PAGE_COUNT = 2,
     DEBUGTOOLS_HUB_VIEW_MAX =
         DEBUGTOOLS_HUB_PAGE_MAX + DEBUGTOOLS_DIAGNOSTICS_PAGE_COUNT,
@@ -162,8 +162,8 @@ enum
     DEBUGTOOLS_FLAG_STATUS_CJK_WIDTH_TILES = 24,
     DEBUGTOOLS_FLAG_STATUS_NON_CJK_WIDTH_TILES = 29,
     DEBUGTOOLS_BUILTIN_ID_MIN = 1,
-    DEBUGTOOLS_BUILTIN_ID_MAX = 12,
-    DEBUGTOOLS_CONTRIBUTOR_ID_MIN = 13,
+    DEBUGTOOLS_BUILTIN_ID_MAX = 13,
+    DEBUGTOOLS_CONTRIBUTOR_ID_MIN = 14,
     DEBUGTOOLS_CONTRIBUTOR_ID_MAX = 0xFFFF,
 
     /* The default BG text font starts at tile 0x80 and Text uses two
@@ -207,16 +207,16 @@ enum DebugToolsResult
      * renumbered). */
     DEBUGTOOLS_ERR_ID_INVALID,      /* action->id == 0 (reserved/uninitialized-looking sentinel) */
     DEBUGTOOLS_ERR_LABEL_INVALID,   /* label is empty, or longer than DEBUGTOOLS_LABEL_MAX_LENGTH */
-    DEBUGTOOLS_ERR_ID_RESERVED,     /* contributor attempted to claim built-in id 1-12 */
+    DEBUGTOOLS_ERR_ID_RESERVED,     /* contributor attempted to claim built-in id 1-13 */
     DEBUGTOOLS_ERR_TEXT_CAPACITY,   /* active font cannot fit one maximum hub allocation */
     DEBUGTOOLS_ERR_INVALID_ARGUMENT,
     DEBUGTOOLS_ERR_CONTEXT_UNAVAILABLE
 };
 
 /* A single contributor-registered debug action. label remains a raw C string
- * for ABI compatibility and third-party actions. IDs 1-12 are reserved for
+ * for ABI compatibility and third-party actions. IDs 1-13 are reserved for
  * immutable built-in identities; contributors must choose an ID in
- * [DEBUGTOOLS_CONTRIBUTOR_ID_MIN, DEBUGTOOLS_CONTRIBUTOR_ID_MAX] (13-65535).
+ * [DEBUGTOOLS_CONTRIBUTOR_ID_MIN, DEBUGTOOLS_CONTRIBUTOR_ID_MAX] (14-65535).
  * Built-ins have render-time expansion-message adapters; contributor IDs keep
  * the original MenuItemDef::name/Text_DrawString raw path. onSelected has the
  * exact MenuItemDef onSelected signature, so a registered action can drive
@@ -229,11 +229,11 @@ struct DebugToolsAction
     u8 (*onSelected)(struct MenuProc* menu, struct MenuItemProc* item);
 };
 
-/* Registers a new contributor debug action. IDs 1-12 are rejected with
+/* Registers a new contributor debug action. IDs 1-13 are rejected with
  * DEBUGTOOLS_ERR_ID_RESERVED; ID 0 remains DEBUGTOOLS_ERR_ID_INVALID.
- * Valid contributor IDs are 13-65535. Exactly
+ * Valid contributor IDs are 14-65535. Exactly
  * DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX (9) contributor registrations can coexist
- * with all DEBUGTOOLS_BUILTIN_ACTION_MAX (12) built-ins (combined capacity 21).
+ * with all DEBUGTOOLS_BUILTIN_ACTION_MAX (13) built-ins (combined capacity 22).
  * Before accepting one, the shipped built-ins are initialized once in
  * deterministic ID/menu order so an early contributor call can never displace
  * a built-in. Returns DEBUGTOOLS_OK on success, or an explicit DebugToolsResult
@@ -1120,6 +1120,14 @@ struct DebugToolsMusicProbe
 
 extern struct DebugToolsMusicProbe gDebugToolsMusicProbe;
 
+enum DebugToolsWinOrigin
+{
+    DEBUGTOOLS_WIN_ORIGIN_NONE = 0,
+    DEBUGTOOLS_WIN_ORIGIN_MAP_MENU = 1,
+    DEBUGTOOLS_WIN_ORIGIN_HUB = 2,
+    DEBUGTOOLS_WIN_ORIGIN_DIRECT = 3
+};
+
 #if FE8_EXPANSION_DEBUGTOOLS_ENABLED
 enum DebugToolsFaceMouthMode
 {
@@ -1169,6 +1177,28 @@ int DebugToolsFace_BuildDisplayBits(
     enum DebugToolsFaceMouthMode mouthMode,
     enum DebugToolsFaceEyeMode eyeMode,
     int flipped);
+
+/* --- One-click chapter victory trigger (issue #714) -----------------------
+ * Shared debug-only trigger invoked from both the Map Menu ("Clear" / "过关")
+ * and Debug Tools Hub Built-in Action #13 ("Clear Chapter" / "直接过关").
+ * Omitted completely when FE8_EXPANSION_DEBUGTOOLS_ENABLED is 0. */
+struct DebugToolsWinChapterProbe
+{
+    u32 triggerCount;
+    u32 rejectCount;
+    u32 lastChapterIndex;
+    u32 lastBattleMapKind;
+    u32 lastTriggerOrigin;
+    u32 prepareHookCount;
+};
+
+extern struct DebugToolsWinChapterProbe gDebugToolsWinChapterProbe;
+
+void DebugTools_RegisterWinChapterAction(void);
+int DebugTools_CanTriggerChapterVictory(void);
+int DebugTools_PrepareChapterVictory(int chapterIndex);
+int DebugTools_TriggerChapterVictory(void);
+int DebugTools_TriggerChapterVictoryFromOrigin(enum DebugToolsWinOrigin origin);
 #endif /* FE8_EXPANSION_DEBUGTOOLS_ENABLED */
 
 #endif

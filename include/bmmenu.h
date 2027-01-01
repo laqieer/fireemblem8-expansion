@@ -15,7 +15,25 @@ u8 MapMenu_IsGuideCommandAvailable(const struct MenuItemDef * def, int number);
 int MapMenu_GuideCommandDraw(struct MenuProc * menu, struct MenuItemProc * menuItem);
 u8 MapMenu_GuideCommand(struct MenuProc * menu, struct MenuItemProc * menuItem);
 u8 MapMenu_DangerZone_UnusedEffect(void);
-#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE
+#if !defined(FE8_ARCHIVAL_BUILD) && defined(MODERN)
+#ifndef FE8_EXPANSION_DEBUGTOOLS_ENABLED
+#define FE8_EXPANSION_DEBUGTOOLS_ENABLED FE8_EXPANSION_DEBUG
+#endif
+#if FE8_EXPANSION_DEBUGTOOLS_ENABLED
+#define FE8_EXPANSION_DEBUG_MAP_WIN_MENU 1
+#else
+#define FE8_EXPANSION_DEBUG_MAP_WIN_MENU 0
+#endif
+#else
+#define FE8_EXPANSION_DEBUG_MAP_WIN_MENU 0
+#endif
+#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE \
+    || FE8_EXPANSION_DEBUG_MAP_WIN_MENU
+#define FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS 1
+#else
+#define FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS 0
+#endif
+#if FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS
 #if defined(FE8_MAP_MENU_GEOMETRY_RUNTIME_TEST)
 struct ExpansionMapMenuGeometryProbe
 {
@@ -36,6 +54,10 @@ void ExpansionMapMenu_EnsureVerticalBounds(struct MenuProc * menu);
 int ExpansionMapMenuItem_Draw(struct MenuProc * menu, struct MenuItemProc * menuItem);
 u8 ExpansionMapMenuItem_RPress(struct MenuProc * menu);
 u8 ExpansionMapMenuItem_HelpBox(struct MenuProc * menu, struct MenuItemProc * menuItem);
+#endif
+#if FE8_EXPANSION_DEBUG_MAP_WIN_MENU
+u8 MapMenu_IsDebugWinChapterAvailable(const struct MenuItemDef * def, int number);
+u8 MapMenu_DebugWinChapterCommand(struct MenuProc * menu, struct MenuItemProc * menuItem);
 #endif
 #if FE8_EXPANSION_DANGER_OVERLAY_MENU
 u8 ExpansionDangerOverlay_MenuSelect(struct MenuProc * menu, struct MenuItemProc * menuItem);

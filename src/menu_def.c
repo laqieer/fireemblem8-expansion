@@ -243,6 +243,12 @@ CONST_DATA struct MenuItemDef gMapMenuItems[] = {
     {"　設定", 0x69B, 0x6E1, 0, 0x71, MenuAlwaysEnabled, 0, MapMenu_OptionsCommand, 0, 0, 0}, // Options
     {"　退却", 0x69D, 0x6E2, 0, 0x72, MapMenu_IsRetreatCommandAvailable, 0, MapMenu_RetreatCommand, 0, 0, 0}, // Retreat
     {"　中断", 0x69F, 0x6E4, 0, 0x73, MapMenu_IsSuspendCommandAvailable, 0, MapMenu_SuspendCommand, 0, 0, 0}, // Suspend
+#if FE8_EXPANSION_DEBUG_MAP_WIN_MENU
+    {"", EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_LABEL,
+     EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_HELP, 0, 0,
+     MapMenu_IsDebugWinChapterAvailable, ExpansionMapMenuItem_Draw,
+     MapMenu_DebugWinChapterCommand, 0, 0, 0},
+#endif
     {"　終了", 0x6A0, 0x6E6, 0, 0x78, MenuAlwaysEnabled, 0, CommandEffectEndPlayerPhase, 0, 0, 0}, // End Phase
     MenuItemsEnd
 };
@@ -420,12 +426,12 @@ CONST_DATA struct MenuDef gMapMenuDef = {
     gMapMenuItems,
     0, 0, 0,
     MenuCancelSelect,
-#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE
+#if FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS
     ExpansionMapMenuItem_RPress,
 #else
     MenuAutoHelpBoxSelect,
 #endif
-#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE
+#if FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS
     ExpansionMapMenuItem_HelpBox
 #else
     MenuStdHelpBox

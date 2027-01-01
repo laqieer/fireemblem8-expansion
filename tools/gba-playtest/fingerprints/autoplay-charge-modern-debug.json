@@ -118,7 +118,7 @@
     },
     {
       "frame": 14050,
-      "framebuffer_hash": "fnv1a64-rgb24:1b93e415791c68a5",
+      "framebuffer_hash": "fnv1a64-rgb24:608a291a664195bf",
       "name": "map-menu-open",
       "probes": [
         {
@@ -175,7 +175,7 @@
     },
     {
       "frame": 14150,
-      "framebuffer_hash": "fnv1a64-rgb24:b0c9464b4ed4397a",
+      "framebuffer_hash": "fnv1a64-rgb24:8e9f54507fe9ae24",
       "name": "charge-first-row-selected",
       "probes": [
         {
@@ -232,7 +232,7 @@
     },
     {
       "frame": 14250,
-      "framebuffer_hash": "fnv1a64-rgb24:205693592304c0c3",
+      "framebuffer_hash": "fnv1a64-rgb24:46644278895f594d",
       "name": "charge-r-help-domain-guard",
       "probes": [
         {

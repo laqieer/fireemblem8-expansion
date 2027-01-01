@@ -22,7 +22,9 @@
  * title/map/prep-reachable *builtin* action ids
  * (1..DEBUGTOOLS_BUILTIN_ID_MAX, see
  * src/debugtools_launcher.c/src/debugtools_actions.c/
- * src/debugtools_tools.c/src/debugtools_music.c) -- purely additive to how those specific
+ * src/debugtools_tools.c/src/debugtools_save_fixture.c/
+ * src/debugtools_music.c/src/debugtools_face_viewer.c/
+ * src/debugtools_win.c) -- purely additive to how those specific
  * rows are *drawn*; struct DebugToolsAction/DebugToolsResult/
  * DebugTools_RegisterAction's ABI and every registered action's own
  * `id`/`label`/`onSelected` fields are completely untouched. Any
@@ -77,6 +79,7 @@ SECTION("debugtools_contributor_data") static u32 sDebugMenuState = 0;
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
 SECTION("debugtools_contributor_data") static u8 sPendingUnitStatEditorOpen = 0;
 #endif
+SECTION("debugtools_contributor_data") static u8 sPendingChapterVictory = 0;
 
 struct DebugToolsMenuTextScope
 {
@@ -336,9 +339,9 @@ CONST_DATA struct MenuDef gDebugToolsHubMenuDef = {
 };
 
 #ifdef MODERN
-/* Parallel-indexed by builtin action id (1-10); id 0 is never a real
+/* Parallel-indexed by builtin action id (1-13); id 0 is never a real
  * action (see DEBUGTOOLS_ERR_ID_INVALID), so slot 0 is an unused
- * placeholder. Every entry here is one of the ten builtin ids -- a
+ * placeholder. Every entry here is one of the thirteen builtin ids -- a
  * contributor/third-party registration always uses some other id and
  * therefore is never looked up in this table (see
  * DebugToolsHub_ResolveBuiltinLabelMsgId below). */
@@ -357,6 +360,7 @@ static const ExpansionMsgId sBuiltinActionLabelMsgIds[DEBUGTOOLS_BUILTIN_ACTION_
     EXP_MSG_DEBUG_ACTION_MUSIC_PREVIEW,     /* id 10 */
     EXP_MSG_DEBUG_ACTION_UNIT_STAT_EDITOR,  /* id 11 */
     EXP_MSG_DEBUG_ACTION_FACE_VIEWER,       /* id 12 */
+    EXP_MSG_DEBUG_ACTION_CLEAR_CHAPTER,     /* id 13 */
 };
 
 /* Returns EXPANSION_MSG_ID_INVALID for any id outside the builtin
@@ -806,6 +810,10 @@ static int DebugToolsHub_IsActionAvailableForContext(u16 actionId)
 #endif
     }
 
+    if (actionId == 13) /* Clear Chapter (map Player Phase only) */
+        return context == DEBUGTOOLS_DIAG_CONTEXT_MAP
+            && DebugTools_CanTriggerChapterVictory();
+
     if (context == DEBUGTOOLS_DIAG_CONTEXT_TITLE)
     {
         switch (actionId)
@@ -1151,6 +1159,7 @@ static void DebugTools_EnsureBuiltinActionsRegistered(void)
 #ifndef FE8_ARCHIVAL_BUILD
     DebugTools_RegisterMusicPreviewAction();
     DebugTools_RegisterFaceViewerAction();
+    DebugTools_RegisterWinChapterAction();
 #endif
     sDebugMenuState |= DEBUGTOOLS_STATE_BUILTINS_INITIALIZED;
 }
@@ -1382,11 +1391,22 @@ void DebugTools_QueueUnitStatEditorOpen(void)
 #endif
 }
 
+void DebugTools_QueueChapterVictory(void)
+{
+    sPendingChapterVictory = 1;
+}
+
+int DebugTools_IsChapterVictoryPending(void)
+{
+    return sPendingChapterVictory;
+}
+
 void DebugTools_RunMenuTransition(ProcPtr proc)
 {
     struct DebugToolsMenuTransitionProc* transition = proc;
     const struct MenuDef* submenuDef = transition->menuDef;
     int target = transition->target;
+    int triggerChapterVictory = 0;
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
     int openUnitStatEditor = 0;
 #endif
@@ -1425,6 +1445,7 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
     }
 
     sHubPage = 0;
+    triggerChapterVictory = sPendingChapterVictory;
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
     openUnitStatEditor = sPendingUnitStatEditorOpen;
     sPendingUnitStatEditorOpen = 0;
@@ -1434,11 +1455,14 @@ void DebugTools_RunMenuTransition(ProcPtr proc)
 #endif
     sDebugMenuState &= ~(DEBUGTOOLS_STATE_SESSION_ACTIVE | DEBUGTOOLS_STATE_HUB_ACTIVE);
     DebugToolsDiagnostics_EndSession(0);
+    sPendingChapterVictory = 0;
     DebugToolsDiagnostics_ClearSessionContext();
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
     if (openUnitStatEditor)
         ExpansionUnitStatDebugMenu_Open();
 #endif
+    if (triggerChapterVictory)
+        DebugTools_TriggerChapterVictoryFromOrigin(DEBUGTOOLS_WIN_ORIGIN_HUB);
 }
 
 struct ProcCmd CONST_DATA gProcScr_DebugToolsMenuTransition[] =
@@ -1548,6 +1572,7 @@ void DebugToolsDiagnostics_OnSessionRestored(void)
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
     sPendingUnitStatEditorOpen = 0;
 #endif
+    sPendingChapterVictory = 0;
     sHubPage = 0;
     sHubActive = 0;
     sDebugMenuState &=
@@ -1611,6 +1636,7 @@ void DebugTools_ForceSessionCleanup(void)
 #if FE8_EXPANSION_UNIT_STAT_DEBUG_MENU
     sPendingUnitStatEditorOpen = 0;
 #endif
+    sPendingChapterVictory = 0;
     sHubActive = 0;
     sHubPage = 0;
     sDebugMenuState &= DEBUGTOOLS_STATE_BUILTINS_INITIALIZED;

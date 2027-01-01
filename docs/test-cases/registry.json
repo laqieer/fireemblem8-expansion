@@ -81,7 +81,8 @@
       "flashcart-safe-rom-header",
       "ezflash-omega-profile",
       "map-unit-stat-debug-menu",
-      "muzaipixel-missing-glyphs"
+      "muzaipixel-missing-glyphs",
+      "grado-wiki-chapter-story"
     ],
     "deferred_issues": []
   },
@@ -297,13 +298,15 @@
       "title": "Restoration of Grado M9 economy, 8 progress anchors, three-difficulty monotonicity, no-grind progression, shop gating, and promotion qualification",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/337",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/568"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/568",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/706"
       ],
       "reference": "examples/restoration-of-grado/m9/README.md",
       "status": "current",
       "required_cases": [
         "TC-GRADO-M9-001",
-        "TC-GRADO-BALANCE-001"
+        "TC-GRADO-BALANCE-001",
+        "TC-GRADO-ROSTER-BALANCE-001"
       ]
     },
     {
@@ -812,7 +815,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/584",
         "https://github.com/laqieer/fireemblem8-expansion/issues/599",
         "https://github.com/laqieer/fireemblem8-expansion/issues/610",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/635"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/635",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/714"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -825,7 +829,8 @@
         "TC-DEBUGTOOLS-UI-CLEAN-001",
         "TC-DEBUGTOOLS-USABILITY-001",
         "TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001",
-        "TC-DEBUGTOOLS-FACE-VIEWER-001"
+        "TC-DEBUGTOOLS-FACE-VIEWER-001",
+        "TC-DEBUGTOOLS-WIN-CHAPTER-001"
       ]
     },
     {
@@ -1280,6 +1285,18 @@
       "status": "current",
       "required_cases": [
         "TC-FONTS-MUZAIPIXEL-001"
+      ]
+    },
+    {
+      "id": "grado-wiki-chapter-story",
+      "title": "Restoration of Grado standalone trilingual per-chapter Story & Dialogue Wiki pages",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/713"
+      ],
+      "reference": "examples/restoration-of-grado/wiki/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-WIKI-STORY-001"
       ]
     }
   ],
@@ -5868,6 +5885,43 @@
       ]
     },
     {
+      "id": "TC-DEBUGTOOLS-WIN-CHAPTER-001",
+      "title": "One-click chapter victory from Map Menu and Debug Tools Hub",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/714"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-win-chapter-001-one-click-chapter-victory-from-map-menu-and-debug-tools-hub",
+      "profiles": [
+        "Modern AAPCS debug source build (default and Restoration of Grado primary unified debug)",
+        "Modern AAPCS release source build (compiled-out negative control)"
+      ],
+      "purpose": "Prove one-click debug chapter victory from both the Map Menu (Clear) and Debug Tools Hub Built-in Action #13 (Clear Chapter) sets EVFLAG_WIN, runs real endingSceneEvents via CallEndEvent(), respects the 9-row GBA Map Menu screen bound, invokes weak DebugTools_PrepareChapterVictory for project escort preconditions, rejects non-battle contexts, and is physically omitted from release builds.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host C compiler, and libmGBA; start from blank or deterministic SRAM.",
+      "actions": "Enter an active battle map Player Phase, open Map Menu on an empty tile, highlight Clear above End, open/close its R Help Box, and press A to enter the real ending event and post-chapter transition; repeat from a fresh map via SELECT+R -> Page 2 -> Clear Chapter (#13); confirm Title/Prep disable Action #13 and release omits all symbols.",
+      "expected_result": "Both entry points set EVFLAG_WIN, invoke DebugTools_PrepareChapterVictory, execute the chapter's real endingSceneEvents via CallEndEvent(), and transition cleanly out of the chapter while preserving the 9-row Map Menu cap.",
+      "negative_control": "Rejected/disabled on Title, Prep, Link Arena, non-blue phases, active events, and missing endingSceneEvents; yields on 9-row Skirmish/Dungeon Map Menus; physically compiled out of MODERN_CONFIG=release and archival builds with 0-byte impact.",
+      "interactions": "Depends on src/debugtools_registry.c, src/debugtools_diagnostics.c, src/bmmenu.c, src/menu_def.c, src/eventinfo.c (CallEndEvent), and #634 unified debug builds; compatible with Danger Overlay, Charge delegation, and Restoration of Grado primary unified debug (+220 B free EWRAM).",
+      "save_compatibility": "Zero save-format, compatibility-epoch, configuration-fingerprint, or release-ROM impact.",
+      "cleanup": "Reset or close emulator after verifying the ending sequence and discard temporary artifacts under build/.",
+      "limitations": "On 9-row Skirmish/Dungeon Map Menus with both Danger and Charge visible, use Debug Hub Page 2 Action #13 (SELECT+R).",
+      "automation": [
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_debugtools_win -v",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_win.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-win-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_win_checks.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-win-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_win_checks.py"
+        }
+      ]
+    },
+    {
       "id": "TC-WORKFLOW-OWNERSHIP-PROBE-SANDBOX-001",
       "title": "Confine and bound authentic probe execution",
       "feature_id": "workflow-governance",
@@ -7818,6 +7872,43 @@
       ]
     },
     {
+      "id": "TC-GRADO-ROSTER-BALANCE-001",
+      "title": "Restoration of Grado 8 original characters stat, growth, rank, and role redesign",
+      "feature_id": "grado-m9-economy-difficulty",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/706"
+      ],
+      "document": "docs/test-cases/optional-gameplay.md",
+      "anchor": "tc-grado-roster-balance-001-restoration-of-grado-8-original-characters-stat-growth-rank-and-role-redesign",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify redesigned base stats, weapon ranks, growth rates (310%-330%), join levels/loadouts, compiled src/bmbattle.c join-chapter combat viability (Vera CH-05 Fire/Thunder, Halric CH-08 Iron/Steel Axe, Odo CH-02 Drus & Perrin Rescue relay, Rein CH-04 civilian Rescue), distinct battlefield roles, and synchronized trilingual Wiki Expected Average Stats for all 8 original playable Grado characters.",
+      "prerequisites": "Repository root with Python 3, host C compiler, and modern arm-none-eabi toolchain.",
+      "actions": "Run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v, Grado m1/m2/m3/m4/m9 roster and native checks, and examples/restoration-of-grado/wiki/test_generate_wiki.py plus generate_wiki.py --validate.",
+      "expected_result": "All 8 original Grado characters (Reva, Odo, Perrin, Rein, Vera, Falk, Halric, Elna) match redesigned bases, ranks (Odo Lance C, Perrin Sword/Lance D, Vera Anima C, Halric Axe C, Elna Staff B), growths (310%-330%), join levels (Halric Lv 8, Elna Lv 8), and join items across build_grado_characters.py, characters.json, ch*_events.c, compiled gCharacterData[], and trilingual Wiki Expected Average Stats; Vera doubles CH-05 Arsonist Archers with Fire (>=11 dmg/hit) and Thunder (>=14 dmg/hit, 0 AS penalty); Halric deals >=16 dmg at >=75% Hit without being doubled in CH-08; Odo + Perrin preserve the CH-02 Heavy Spear + Rescue relay (Perrin Aid 15 >= Odo Con 15); Rein preserves Aid 6 >= 5 for CH-04 civilians; Falk leads Cormag in Def base and growth.",
+      "negative_control": "Default vanilla FE8 src/data/characters.json remains untouched (Syrene stays CLASS_FALCON_KNIGHT with 12 Str; Garcia stays Lv 4 with 8 Str); pre-redesign Vera (3 Mag, 4 Skl, 5 Spd, Fire) fails to double CH-05 Arsonists and deals <=8 single-hit damage in compiled src/bmbattle.c.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256, zero EWRAM/IWRAM delta, zero new text segments or CJK glyphs, and zero changes to FE8_PROJECT=default or archival fireemblem8.gba.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout or migration change.",
+      "cleanup": "Disposable build artifacts stay under gitignored build/.",
+      "limitations": "Automated host C combat checks, roster checks, and trilingual Wiki validation cover all numeric contracts; subjective playtest feel remains supplementary human playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_balance_supports.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
+        },
+        {
+          "command": "python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        }
+      ]
+    },
+    {
       "id": "TC-WORKFLOW-BUILD-CI-PERF-001",
       "title": "Accelerate modern Build CI without coverage loss or stale cache hits",
       "feature_id": "workflow-governance",
@@ -8312,7 +8403,7 @@
       "purpose": "Verify English (en), Japanese (ja), and Simplified Chinese (zh-Hans) README, core docs, and single-source GitHub Wiki portal and project showcase pages remain synchronized with zero cross-language structural, command, token, table, link, reference, or script-hygiene conflicts.",
       "prerequisites": "Repository root checkout with Python 3, docs/i18n/manifest.json, docs/i18n/wiki_portal.json, scripts/docs_i18n.py, scripts/check_docs.py, and examples/restoration-of-grado/wiki/generate_wiki.py.",
       "actions": "Run python3 scripts/docs_i18n.py --check, python3 -m unittest scripts.docs_check_tests.test_docs_i18n -v, python3 scripts/check_docs.py --check --check-examples, and python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_*.py' -v.",
-      "expected_result": "All registered en, ja, and zh-Hans document sets pass reciprocal switcher, heading, fenced-code, inline technical-token, table-geometry, canonical/locale-preferred link, issue/case reference, and script-hygiene parity checks, and all 112 generated Wiki pages (including Home.md, Home-JA.md, Home-ZH.md, Projects-Built-on-FE8-Expansion.md, Projects-Built-on-FE8-Expansion-JA.md, Projects-Built-on-FE8-Expansion-ZH.md, and _Sidebar.md) resolve every repository blob/raw link (including preview/social-preview.png) and internal Wiki slug cleanly.",
+      "expected_result": "All registered en, ja, and zh-Hans document sets pass reciprocal switcher, heading, fenced-code, inline technical-token, table-geometry, canonical/locale-preferred link, issue/case reference, and script-hygiene parity checks, and all 178 generated Wiki pages (including Home.md, Home-JA.md, Home-ZH.md, Projects-Built-on-FE8-Expansion.md, Projects-Built-on-FE8-Expansion-JA.md, Projects-Built-on-FE8-Expansion-ZH.md, and _Sidebar.md) resolve every repository blob/raw link (including preview/social-preview.png) and internal Wiki slug cleanly.",
       "negative_control": "test_docs_i18n.py injects orphan translations, missing/asymmetric language switchers, missing/invalid social_preview_image or missing raw/master/... preview targets, invalid or CJK-leaking banner_alt, missing template_* portal fields or untranslated template_doc targets, heading mismatches, altered fenced code commands, mismatched inline technical tokens, altered table row/column counts, pipe characters in rendered project table cells, English-fallback or wrong-locale Wiki Home/Projects links, colliding projects_pages slugs or empty projects_list, issue/case reference drift, untranslated or mixed-script leakage, placeholders, broken Wiki blob links, stale local Wiki checkouts (--check-wiki), and canonical-only Git diffs (--check-diff), verifying each fails closed.",
       "interactions": "Integrates directly into scripts/check_docs.py and shares single-source Wiki framework portal rendering with examples/restoration-of-grado/wiki/generate_wiki.py; conflicts: none.",
       "save_compatibility": "Zero ROM, RAM, configuration, or save-format impact; EXPANSION_SAVE_COMPAT_EPOCH unchanged.",
@@ -9057,6 +9148,42 @@
         {
           "command": "python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m5/test_m5_late_campaign.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-WIKI-STORY-001",
+      "title": "Generate separate trilingual per-chapter Story & Dialogue Wiki pages directly from source",
+      "feature_id": "grado-wiki-chapter-story",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/713"
+      ],
+      "document": "examples/restoration-of-grado/wiki/README.md",
+      "anchor": "tc-grado-wiki-story-001",
+      "profiles": [
+        "Host-only documentation generator checkout (Python 3, Pillow, NumPy; no ROM, emulator, or save required)"
+      ],
+      "purpose": "Verify Restoration of Grado generates 66 separate trilingual per-chapter Story & Dialogue Wiki pages (22 chapters across zh-Hans, en, ja) directly from bindings.json, trilingual catalogs, battle-quote tables, and live chapter C event scripts with 100% lossless segment coverage, accurate speaker attribution, live event-guard conditions, and reciprocal walkthrough/portal/language navigation.",
+      "prerequisites": "Repository root checkout with Python 3, Pillow, NumPy, examples/restoration-of-grado/text/bindings.json, catalog.{zh-Hans,en,ja}.json, providers/data_battlequotes.c, and src/ch*_events.c.",
+      "actions": "Run python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_generate_wiki.py' -k story -v, python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate, python3 scripts/docs_i18n.py --check --check-diff origin/master, and python3 scripts/check_docs.py --check --check-examples.",
+      "expected_result": "All 178 Wiki pages emit deterministically with zero validation errors; all 66 standalone Restoration-of-Grado-{ZH,EN,JA}-{Ch00..ChFinal}-Story.md pages stay separate from chapter walkthroughs with reciprocal links, cover 100% of chapter narrative, choice, notice, battle/retreat/death, and Ch.Final national/character ending segments in live C playback order, attribute every speaker turn accurately without duplicated or mismatched inline prefixes, display live binding and C event-guard conditions, and leak zero raw FE8 control tags or EN CJK text.",
+      "negative_control": "Dropping any -Story page, omitting a segment_id, injecting raw FE8 control tags ([LoadFace], [NL], [X]), breaking walkthrough<->story links, injecting CJK on EN story pages, or leaving a speaker unmapped each fail validation deterministically; the pre-change generator emits only 112 pages without any -Story pages.",
+      "interactions": "Extends examples/restoration-of-grado/wiki/generate_wiki.py and wiki_slugs.py (shared with scripts/docs_i18n.py); dependencies: existing Grado text bindings/catalogs and C event scripts; conflicts: none.",
+      "save_compatibility": "Host-only Wiki generation tooling; zero ROM, RAM, save-format, configuration, or archival-lane impact; EXPANSION_SAVE_COMPAT_EPOCH unchanged.",
+      "cleanup": "Temporary --out-dir inspection directories are removed automatically on test exit.",
+      "limitations": "Automates deterministic source extraction, parsing, ordering, link closure, and parity across all 66 story pages; subjective narrative prose quality belongs separately to #712.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_generate_wiki.py' -k story -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check --check-examples",
+          "evidence": "scripts/check_docs.py"
         }
       ]
     },

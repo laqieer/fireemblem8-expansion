@@ -345,6 +345,7 @@ class TrilingualResolver:
         self.repo_root = repo_root
         grado_text = repo_root / "examples/restoration-of-grado/text"
         bindings = json.loads((grado_text / "bindings.json").read_text(encoding="utf-8"))
+        self.bindings: dict[str, Any] = bindings
         self.segment_to_msg_id: dict[str, int] = {}
         self.msg_id_to_segment: dict[int, str] = {}
         base_count = 3414

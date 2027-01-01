@@ -651,7 +651,7 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     expected_effective: dict[str, tuple[str, dict[str, int]]] = {
         "CHARACTER_ROSS": (
             "CLASS_ARCHER_F",
-            {"hp": 20, "pow": 6, "skl": 6, "spd": 6, "lck": 4, "def": 3, "res": 1, "con": 7},
+            {"hp": 21, "pow": 7, "skl": 8, "spd": 8, "lck": 5, "def": 5, "res": 2, "con": 7},
         ),
         "CHARACTER_CORMAG": (
             "CLASS_WYVERN_RIDER",
@@ -659,7 +659,7 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         ),
         "CHARACTER_INNES": (
             "CLASS_THIEF",
-            {"hp": 19, "pow": 5, "skl": 3, "spd": 10, "lck": 3, "def": 3, "res": 1, "con": 7},
+            {"hp": 21, "pow": 7, "skl": 7, "spd": 12, "lck": 6, "def": 5, "res": 2, "con": 7},
         ),
         "CHARACTER_BONE": (
             "CLASS_BRIGAND",

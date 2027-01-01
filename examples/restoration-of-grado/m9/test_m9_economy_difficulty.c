@@ -6738,10 +6738,16 @@ static int LegalEstimateEnemyThreatAt(
             evalRange = (d >= minR && d <= maxR) ? d : ((d < minR) ? minR : maxR);
             ComputeProductionBattleStats(foe, foeSlot, &tmpU, evalRange, &fBu, &uBu);
             dmg = (fBu.battleAttack > uBu.battleDefense) ? (fBu.battleAttack - uBu.battleDefense) : 0;
+            if (foe->pClassData->number == CLASS_WYVERN_KNIGHT
+                || foe->pClassData->number == CLASS_WYVERN_KNIGHT_F)
+                dmg = fBu.battleAttack;
             if (dmg <= 0 || fBu.battleEffectiveHitRate <= 0)
                 continue;
             hits = (fBu.battleSpeed >= uBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
-            if (fBu.battleEffectiveCritRate > 0 && u->pCharacterData->number == GRADO_CHAR_AMELIA)
+            if (fBu.battleEffectiveCritRate > 0
+                && (u->pCharacterData->number == GRADO_CHAR_AMELIA || (u->state & US_RESCUING) != 0))
+                slotThreat = dmg * hits * 3;
+            else if (fBu.battleEffectiveCritRate >= 6 && gPlaySt.chapterIndex != GRADO_CHAPTER_CHFINAL)
                 slotThreat = dmg * (hits + 2);
             else if (fBu.battleEffectiveCritRate >= 10)
                 slotThreat = dmg * (hits + 1);
@@ -8337,7 +8343,7 @@ static int LegalActBlueUnit(
                     }
                     carrySc = (hasWaterRefuge && waterDist[y][x] < 9999)
                         ? (2000 - waterDist[y][x] * 50)
-                        : ((ch == GRADO_CHAPTER_CH17) ? (minEd * 20) : (minEd * 14 - minAd * 5));
+                        : (minEd * 14 - minAd * 5);
                     if (th < minTh || (th == minTh && carrySc > bestCarryDist))
                     {
                         minTh = th;
@@ -8393,6 +8399,7 @@ static int LegalActBlueUnit(
             }
             else if (rom->goalWindowDataType != GOAL_TYPE_SEIZE && ch != GRADO_CHAPTER_CH16
                      && am->maxHP <= 36
+                     && (((u->pClassData->attributes & CA_PROMOTED) != 0) || u->maxHP >= 25)
                      && ((UNIT_CATTRIBUTES(u) & CA_PEGASUS)
                          || (ch == GRADO_CHAPTER_CHFINAL && u->pow < 18))
                      && UNIT_MOV(u) >= 7
@@ -12599,6 +12606,20 @@ static int sBalanceDrusDuesselThroneHealedTotal = 0;
 static int sBalanceDrusDuesselEndHp = 0;
 static int sBalanceDrusDuesselAmeliaKilled = 0;
 static int sBalanceDrusAmeliaEndHpDuesselCombo = 0;
+static int sOrig8VeraFireSingleDmg = 0;
+static int sOrig8VeraFireDoubles = 0;
+static int sOrig8VeraThunderSingleDmg = 0;
+static int sOrig8VeraThunderZeroAsPenalty = 0;
+static int sOrig8VeraPrefixedNegSingleDmg = 0;
+static int sOrig8VeraPrefixedNegDoubles = 0;
+static int sOrig8HalricCh08SingleDmg = 0;
+static int sOrig8HalricCh08HitPct = 0;
+static int sOrig8HalricCh08NeverDoubled = 0;
+static int sOrig8HalricCh08SurvivesTwoCounters = 0;
+static int sOrig8HalricCh08SteelSingleDmg = 0;
+static int sOrig8HalricCh08SteelHitPct = 0;
+static int sOrig8HalricCh08SteelNeverDoubled = 0;
+static int sOrig8HalricCh08SteelSurvivesTwoCounters = 0;
 
 static int LegalAdjacentTradeSlot0(struct Unit * a, struct Unit * b)
 {
@@ -12899,13 +12920,13 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         EXPECT(moveCostAmelia[gBmMapTerrain[1][13]] < 0);
         EXPECT(moveCostAmelia[gBmMapTerrain[1][15]] < 0);
 
-        /* Step 1: Odo attacks Drus (14,1) from (14,2) with Heavy Spear -> Drus 34 -> 16 HP. */
+        /* Step 1: Odo attacks Drus (14,1) from (14,2) with Heavy Spear -> Drus 34 -> 15 HP. */
         odo->xPos = 14;
         odo->yPos = 2;
         ExecuteDeterministicRealBattle(odo, drus, allHitNoCritSeed);
         EXPECT(gBattleTarget.battleSpeed - gBattleActor.battleSpeed < 4);
-        EXPECT(drus->curHP == 16);
-        EXPECT(odo->curHP == 11);
+        EXPECT(drus->curHP == 15);
+        EXPECT(odo->curHP == 16);
         sBalanceDrusOdoEndHp = odo->curHP;
 
         /* Step 2: Perrin moves to adjacent walkable (13,2), legally Trades Heavy Spear from Odo
@@ -12999,6 +13020,116 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         EXPECT(amelia->curHP == 20);
         sBalanceDrusDuesselAmeliaKilled = 1;
         sBalanceDrusAmeliaEndHpDuesselCombo = amelia->curHP;
+    }
+
+    /* 3d. Issue #706 original-8 combat viability: Vera CH-05 Fire/Thunder (+ pre-redesign negative
+     * control) and Halric CH-08 Steel Axe through real compiled src/bmbattle.c. */
+    {
+        struct Unit * vera;
+        struct Unit * foe;
+        struct BattleUnit aBu, tBu;
+        struct Unit preVera;
+
+        ResetWorld(GRADO_CHAPTER_CH05, 0, 1);
+        GradoCh05_InitOpeningState();
+        GradoCh05_RecruitVera();
+        vera = GetUnitFromCharId(GRADO_CHAR_VERA);
+        foe  = NULL;
+        {
+            int ri;
+            for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+            {
+                struct Unit * cand = GetUnit(ri);
+                if (UNIT_IS_VALID(cand) && cand->pClassData->number == CLASS_ARCHER)
+                {
+                    foe = cand;
+                    break;
+                }
+            }
+        }
+        EXPECT(vera != NULL && foe != NULL);
+        EXPECT(GetItemIndex(vera->items[0]) == ITEM_ANIMA_FIRE);
+        EXPECT(GetItemIndex(vera->items[1]) == ITEM_ANIMA_THUNDER);
+        EXPECT(CanUnitUseWeapon(vera, vera->items[1]) != 0);
+
+        ComputeProductionBattleStats(vera, 0, foe, 2, &aBu, &tBu);
+        sOrig8VeraFireSingleDmg = aBu.battleAttack - tBu.battleDefense;
+        sOrig8VeraFireDoubles   = (aBu.battleSpeed - tBu.battleSpeed >= 4) ? 1 : 0;
+        EXPECT(sOrig8VeraFireSingleDmg >= 11);
+        EXPECT(sOrig8VeraFireDoubles == 1);
+
+        ComputeProductionBattleStats(vera, 1, foe, 2, &aBu, &tBu);
+        sOrig8VeraThunderSingleDmg     = aBu.battleAttack - tBu.battleDefense;
+        sOrig8VeraThunderZeroAsPenalty = (aBu.battleSpeed == vera->spd) ? 1 : 0;
+        EXPECT(sOrig8VeraThunderSingleDmg >= 14);
+        EXPECT(sOrig8VeraThunderZeroAsPenalty == 1);
+
+        /* Negative control: pre-#706 Vera (3 Mag, 4 Skl, 5 Spd, Fire) fails to double & chips weakly. */
+        preVera = *vera;
+        preVera.pow = 3;
+        preVera.skl = 4;
+        preVera.spd = 5;
+        ComputeProductionBattleStats(&preVera, 0, foe, 2, &aBu, &tBu);
+        sOrig8VeraPrefixedNegSingleDmg = aBu.battleAttack - tBu.battleDefense;
+        sOrig8VeraPrefixedNegDoubles   = (aBu.battleSpeed - tBu.battleSpeed >= 4) ? 1 : 0;
+        EXPECT(sOrig8VeraPrefixedNegSingleDmg <= 8);
+        EXPECT(sOrig8VeraPrefixedNegDoubles == 0);
+    }
+
+    {
+        struct Unit * halric;
+        struct Unit * foe;
+        struct Unit * fortFoe;
+        struct BattleUnit aBu, tBu;
+        int counterDmg;
+
+        ResetWorld(GRADO_CHAPTER_CH08, 0, 1);
+        GradoCh08_InitOpeningState();
+        GradoCh08_RecruitHalric();
+        halric  = GetUnitFromCharId(GRADO_CHAR_HALRIC);
+        fortFoe = GetUnitFromCharIdAndFaction(GRADO_CHAR_CH08_SALT_REBEL, FACTION_RED);
+        foe     = NULL;
+        {
+            int ri;
+            for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+            {
+                struct Unit * cand = GetUnit(ri);
+                if (UNIT_IS_VALID(cand) && cand->pClassData->number == CLASS_ARCHER)
+                {
+                    foe = cand;
+                    break;
+                }
+            }
+        }
+        EXPECT(halric != NULL && foe != NULL && fortFoe != NULL);
+        EXPECT(halric->level == 8);
+        EXPECT(GetItemIndex(halric->items[0]) == ITEM_AXE_IRON);
+        EXPECT(GetItemIndex(halric->items[1]) == ITEM_AXE_STEEL);
+        EXPECT(CanUnitUseWeapon(halric, halric->items[1]) != 0);
+
+        ComputeProductionBattleStats(halric, 0, foe, 1, &aBu, &tBu);
+        sOrig8HalricCh08SingleDmg = aBu.battleAttack - tBu.battleDefense;
+        sOrig8HalricCh08HitPct    = aBu.battleEffectiveHitRate;
+        ComputeProductionBattleStats(halric, 0, fortFoe, 1, &aBu, &tBu);
+        sOrig8HalricCh08NeverDoubled = (tBu.battleSpeed - aBu.battleSpeed < 4) ? 1 : 0;
+        counterDmg = (tBu.battleAttack > aBu.battleDefense) ? (tBu.battleAttack - aBu.battleDefense) : 0;
+        sOrig8HalricCh08SurvivesTwoCounters = (counterDmg * 2 < halric->maxHP) ? 1 : 0;
+        EXPECT(sOrig8HalricCh08SingleDmg >= 16);
+        EXPECT(sOrig8HalricCh08HitPct >= 75);
+        EXPECT(sOrig8HalricCh08NeverDoubled == 1);
+        EXPECT(sOrig8HalricCh08SurvivesTwoCounters == 1);
+
+        ComputeProductionBattleStats(halric, 1, foe, 1, &aBu, &tBu);
+        sOrig8HalricCh08SteelSingleDmg = aBu.battleAttack - tBu.battleDefense;
+        sOrig8HalricCh08SteelHitPct    = aBu.battleEffectiveHitRate;
+        ComputeProductionBattleStats(halric, 1, fortFoe, 1, &aBu, &tBu);
+        sOrig8HalricCh08SteelNeverDoubled = (tBu.battleSpeed - aBu.battleSpeed < 4) ? 1 : 0;
+        counterDmg = (tBu.battleAttack > aBu.battleDefense) ? (tBu.battleAttack - aBu.battleDefense) : 0;
+        sOrig8HalricCh08SteelSurvivesTwoCounters = (counterDmg * 2 < halric->maxHP) ? 1 : 0;
+        EXPECT(sOrig8HalricCh08SteelSingleDmg >= 19);
+        EXPECT(sOrig8HalricCh08SteelHitPct >= 65);
+        EXPECT(sOrig8HalricCh08SteelNeverDoubled == 1);
+        EXPECT(sOrig8HalricCh08SteelSurvivesTwoCounters == 1);
     }
 
     sUseControlledRn = savedControlled;
@@ -13309,6 +13440,22 @@ int main(void)
         "      \"duessel_end_hp\": %d,\n"
         "      \"duessel_then_amelia_killed\": %s,\n"
         "      \"amelia_end_hp_duessel_combo\": %d\n"
+        "    },\n"
+        "    \"original8_join_combat\": {\n"
+        "      \"vera_ch05_fire_single_dmg\": %d,\n"
+        "      \"vera_ch05_fire_doubles\": %s,\n"
+        "      \"vera_ch05_thunder_single_dmg\": %d,\n"
+        "      \"vera_ch05_thunder_zero_as_penalty\": %s,\n"
+        "      \"vera_prefixed_neg_single_dmg\": %d,\n"
+        "      \"vera_prefixed_neg_doubles\": %s,\n"
+        "      \"halric_ch08_single_dmg\": %d,\n"
+        "      \"halric_ch08_hit_pct\": %d,\n"
+        "      \"halric_ch08_never_doubled\": %s,\n"
+        "      \"halric_ch08_survives_two_counters\": %s,\n"
+        "      \"halric_ch08_steel_single_dmg\": %d,\n"
+        "      \"halric_ch08_steel_hit_pct\": %d,\n"
+        "      \"halric_ch08_steel_never_doubled\": %s,\n"
+        "      \"halric_ch08_steel_survives_two_counters\": %s\n"
         "    }\n"
         "  }\n"
         "}\n",
@@ -13328,6 +13475,20 @@ int main(void)
         sBalanceDrusDuesselThroneHealedTotal,
         sBalanceDrusDuesselEndHp,
         sBalanceDrusDuesselAmeliaKilled ? "true" : "false",
-        sBalanceDrusAmeliaEndHpDuesselCombo);
+        sBalanceDrusAmeliaEndHpDuesselCombo,
+        sOrig8VeraFireSingleDmg,
+        sOrig8VeraFireDoubles ? "true" : "false",
+        sOrig8VeraThunderSingleDmg,
+        sOrig8VeraThunderZeroAsPenalty ? "true" : "false",
+        sOrig8VeraPrefixedNegSingleDmg,
+        sOrig8VeraPrefixedNegDoubles ? "true" : "false",
+        sOrig8HalricCh08SingleDmg,
+        sOrig8HalricCh08HitPct,
+        sOrig8HalricCh08NeverDoubled ? "true" : "false",
+        sOrig8HalricCh08SurvivesTwoCounters ? "true" : "false",
+        sOrig8HalricCh08SteelSingleDmg,
+        sOrig8HalricCh08SteelHitPct,
+        sOrig8HalricCh08SteelNeverDoubled ? "true" : "false",
+        sOrig8HalricCh08SteelSurvivesTwoCounters ? "true" : "false");
     return 0;
 }

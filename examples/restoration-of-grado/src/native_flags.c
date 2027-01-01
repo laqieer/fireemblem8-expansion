@@ -2,6 +2,9 @@
 
 #include "bmunit.h"
 #include "eventinfo.h"
+#ifndef FE8_ARCHIVAL_BUILD
+#include "expansion_debugtools.h"
+#endif
 #include "constants/chapters.h"
 #include "constants/event-flags.h"
 #include "constants/terrains.h"
@@ -260,3 +263,25 @@ void RunWaitEvents(void)
 
     GradoNative_RunWaitEvents();
 }
+
+#if !defined(FE8_ARCHIVAL_BUILD) && defined(MODERN) && FE8_EXPANSION_DEBUGTOOLS_ENABLED
+int DebugTools_PrepareChapterVictory(int chapterIndex)
+{
+    if (chapterIndex == GRADO_CHAPTER_CH11)
+    {
+        ClearFlag(EVFLAG_GAMEOVER);
+        SetFlag(EVFLAG_TMP(22));
+        GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
+        return 1;
+    }
+
+    if (chapterIndex == GRADO_CHAPTER_CH15)
+    {
+        ClearFlag(EVFLAG_GAMEOVER);
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 1);
+        return 1;
+    }
+
+    return 0;
+}
+#endif

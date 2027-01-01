@@ -42,7 +42,7 @@ static const struct UnitDefinition sGradoCh09FallbackPlayer[] = {
 };
 
 static const struct UnitDefinition sGradoCh09NpcUnits[] = {
-    { .charIndex = GRADO_CHAR_ELNA,        .classIndex = CLASS_CLERIC,      .allegiance = FACTION_ID_GREEN, .level = 6, .xPosition = 5,  .yPosition = 8, .items = { ITEM_STAFF_MEND, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_ELNA,        .classIndex = CLASS_CLERIC,      .allegiance = FACTION_ID_GREEN, .level = 8, .xPosition = 5,  .yPosition = 8, .items = { ITEM_STAFF_MEND, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_ARTUR,       .classIndex = CLASS_MONK,        .allegiance = FACTION_ID_GREEN, .level = 9, .xPosition = 10, .yPosition = 8, .items = { ITEM_LIGHT_SHINE, ITEM_LIGHT_LIGHTNING }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH09_DOCTOR, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 6,  .yPosition = 7, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH09_DOCTOR, .classIndex = CLASS_CIVILIAN_F1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 9,  .yPosition = 7, .ai = { AI_A_03, AI_B_03, 0, 0 } },

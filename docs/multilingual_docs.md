@@ -24,7 +24,7 @@ deterministically in CI without committing per-file content-hash ledgers.
   `Projects-Built-on-FE8-Expansion-ZH.md`, and `_Sidebar.md`). Both
   `scripts/docs_i18n.py` and
   `examples/restoration-of-grado/wiki/generate_wiki.py` render those pages
-  from this same specification, ensuring all 112 generated Wiki pages stay
+  from this same specification, ensuring all 178 generated Wiki pages stay
   aligned with live repository documentation.
 - **No hash ledger:** sync verification is computed directly from the live
   working tree and Git diffs rather than a committed SHA-256 ledger.
