@@ -7042,34 +7042,41 @@
       "terrainResistance": "TerrainTable_Res_Common"
     },
     {
-      "class": "CLASS_UNK77",
-      "smsId": 102,
+      "class": "CLASS_TRANSPORTER_WAGON",
+      "nameTextId": 776,
+      "descTextId": 1749,
+      "promotion": "CLASS_TENT",
+      "smsId": 107,
+      "slowWalking": true,
+      "defaultPortraitId": 174,
+      "sortOrder": 58,
       "base": {
-        "hp": 0,
+        "hp": 15,
         "pow": 0,
-        "skl": 0,
-        "spd": 0,
-        "def": 0,
+        "skl": 3,
+        "spd": 3,
+        "def": 3,
         "res": 0,
-        "con": 0,
-        "mov": 0
+        "con": 25,
+        "mov": 5
       },
       "max": {
-        "hp": 0,
-        "pow": 0,
-        "skl": 0,
-        "spd": 0,
-        "def": 0,
-        "res": 0,
-        "con": 0
+        "hp": 60,
+        "pow": 20,
+        "skl": 20,
+        "spd": 20,
+        "def": 20,
+        "res": 20,
+        "con": 25
       },
+      "classRelativePower": 1,
       "growth": {
-        "hp": 0,
+        "hp": 10,
         "pow": 0,
         "skl": 0,
         "spd": 0,
         "def": 0,
-        "res": 0,
+        "res": 10,
         "lck": 0
       },
       "promotionGain": {
@@ -7080,10 +7087,17 @@
         "def": 0,
         "res": 0
       },
+      "attributes": [
+        "CA_MOUNTEDAID",
+        "CA_CANTO",
+        "CA_SUPPLY",
+        "CA_MOUNTED"
+      ],
+      "battleAnim": "AnimConf_102",
       "movCostTable": [
-        null,
-        null,
-        null
+        "TerrainTable_MovCost_CivilianNormal",
+        "TerrainTable_MovCost_CivilianRain",
+        "TerrainTable_MovCost_CivilianSnow"
       ],
       "terrainAvoid": "TerrainTable_Avo_Common",
       "terrainDefense": "TerrainTable_Def_Common",
@@ -7142,9 +7156,13 @@
     },
     {
       "class": "CLASS_TENT",
+      "nameTextId": 776,
+      "descTextId": 1749,
+      "promotion": "CLASS_TRANSPORTER_WAGON",
       "smsId": 104,
       "slowWalking": true,
-      "defaultPortraitId": 1,
+      "defaultPortraitId": 173,
+      "sortOrder": 58,
       "base": {
         "hp": 15,
         "pow": 0,
@@ -7186,6 +7204,7 @@
         "CA_SUPPLY",
         "CA_UNSELECTABLE"
       ],
+      "battleAnim": "AnimConf_101",
       "movCostTable": [
         "TerrainTable_MovCost_CivilianNormal",
         "TerrainTable_MovCost_CivilianRain",

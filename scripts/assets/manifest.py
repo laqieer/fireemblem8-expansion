@@ -2581,8 +2581,8 @@ def _read_portrait_registry(path):
         ):
             raise ValueError("portrait registry anchors must be integers in 0..31")
         entries[portrait_id] = entry
-    if sorted(entries) != list(range(1, 0xAC + 1)):
-        raise ValueError("portrait registry IDs must form the complete 1..172 FaceData table")
+    if len(entries) < 0xAC or sorted(entries) != list(range(1, len(entries) + 1)):
+        raise ValueError("portrait registry IDs must form a complete 1..N FaceData table (N >= 172)")
     return entries
 
 

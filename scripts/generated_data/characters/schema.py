@@ -720,7 +720,7 @@ def validate(records, diagnostics, dependency_records=None,
             )
 
         diagnostics.extend(
-            validate_range(record.portrait, 0, portrait_count - 1, record.portrait_loc or record.loc,
+            validate_range(record.portrait, 0, portrait_count, record.portrait_loc or record.loc,
                             "{}.portrait".format(ref), field_name="portrait")
         )
         diagnostics.extend(

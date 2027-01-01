@@ -684,22 +684,26 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
 
     # M4 friendly objective NPCs (0x98 Doctor, 0x9A Witness, 0x9C Grain Wagon):
     # replace inherited stock nameTextId=615 ("Enemy") and bandit miniPortrait.
-    for npc_cid, name_seg, desc_seg in (
-        (0x98, "UI-NAME-NPC-CH09-DOCTOR", "UI-DESC-NPC-CH09-DOCTOR"),
-        (0x9A, "UI-NAME-NPC-CH10-WITNESS", "UI-DESC-NPC-CH10-WITNESS"),
-        (0x9C, "UI-NAME-NPC-CH11-WAGON", "UI-DESC-NPC-CH11-WAGON"),
+    for npc_cid, name_seg, desc_seg, npc_cls in (
+        (0x98, "UI-NAME-NPC-CH09-DOCTOR", "UI-DESC-NPC-CH09-DOCTOR", "CLASS_CIVILIAN_M1"),
+        (0x9A, "UI-NAME-NPC-CH10-WITNESS", "UI-DESC-NPC-CH10-WITNESS", "CLASS_CIVILIAN_M1"),
+        (0x9C, "UI-NAME-NPC-CH11-WAGON", "UI-DESC-NPC-CH11-WAGON", "CLASS_TRANSPORTER_WAGON"),
     ):
         npc_row = by_cid[npc_cid]
         npc_row["nameTextId"] = msg_ids[name_seg]
         npc_row["descTextId"] = msg_ids[desc_seg]
-        npc_row["defaultClass"] = "CLASS_CIVILIAN_M1"
+        npc_row["defaultClass"] = npc_cls
         npc_row["miniPortrait"] = 5
+
+    # Preserve CH-11 grain wagon rescueability (UNIT_CON = 25 - 15 = 10) by high-Aid
+    # mounted/flying/heavy allies while keeping authentic FE7 baseCon=25 on the class.
+    by_cid[0x9C]["base"] = {"con": -15}
 
     # CH-08 friendly supply convoy wagon (slot 0x97): replace stock "Enemy" nameTextId=615.
     convoy = by_cid[0x97]
     convoy["nameTextId"] = msg_ids["UI-NAME-NPC-CH08-CONVOY"]
     convoy["descTextId"] = msg_ids["UI-DESC-NPC-CH08-CONVOY"]
-    convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
+    convoy["defaultClass"] = "CLASS_TRANSPORTER_WAGON"
     convoy["miniPortrait"] = 5
 
     # 8b. Issue #567 / #683 / #701: Authentic enemy faction naming and species-aligned minimug IDs

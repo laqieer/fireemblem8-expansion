@@ -46,8 +46,8 @@ static const struct UnitDefinition sGradoCh11FallbackPlayer[] = {
 };
 
 static const struct UnitDefinition sGradoCh11GrainWagons[] = {
-    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 6, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, GRADO_AI_C_NO_RECOVERY, 0 } },
-    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 7, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, GRADO_AI_C_NO_RECOVERY, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_TRANSPORTER_WAGON, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 6, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, GRADO_AI_C_NO_RECOVERY, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_TRANSPORTER_WAGON, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 7, .ai = { AI_A_06, GRADO_AI_B_ESCORT_DEST, GRADO_AI_C_NO_RECOVERY, 0 } },
     { 0 },
 };
 

@@ -77,7 +77,7 @@ static const struct UnitDefinition sGradoCh08NpcUnits[] = {
     },
     {
         .charIndex = GRADO_CHAR_CH08_CONVOY_WAGON,
-        .classIndex = CLASS_CIVILIAN_M1,
+        .classIndex = CLASS_TRANSPORTER_WAGON,
         .allegiance = FACTION_ID_GREEN,
         .level = 1,
         .xPosition = 6,

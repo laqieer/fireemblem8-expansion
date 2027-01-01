@@ -81,7 +81,8 @@
       "flashcart-safe-rom-header",
       "ezflash-omega-profile",
       "map-unit-stat-debug-menu",
-      "muzaipixel-missing-glyphs"
+      "muzaipixel-missing-glyphs",
+      "transporter-tent-wagon-classes"
     ],
     "deferred_issues": []
   },
@@ -1278,6 +1279,18 @@
       "status": "current",
       "required_cases": [
         "TC-FONTS-MUZAIPIXEL-001"
+      ]
+    },
+    {
+      "id": "transporter-tent-wagon-classes",
+      "title": "Ported FE7/FE6 Transporter Tent & Wagon classes with full assets and Grado convoy/grain wagon NPCs",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/716"
+      ],
+      "reference": "docs/generated_data.md",
+      "status": "current",
+      "required_cases": [
+        "TC-CLASS-TRANSPORTER-001"
       ]
     }
   ],
@@ -9055,6 +9068,43 @@
         {
           "command": "python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m5/test_m5_late_campaign.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-CLASS-TRANSPORTER-001",
+      "title": "Port FE7/FE6 Transporter Tent and Wagon classes with full assets and Grado convoy/grain wagon NPCs",
+      "feature_id": "transporter-tent-wagon-classes",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/716"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-class-transporter-001-port-fe7fe6-transporter-tent-and-wagon-classes-with-full-assets-and-grado-convoygrain-wagon-npcs",
+      "profiles": [
+        "FE8_PROJECT=default (modern debug & release, all localization profiles, archival make legacy)",
+        "FE8_PROJECT=restoration-of-grado (primary, en-backup, ja-backup, zh-Hans-backup; debug & release)"
+      ],
+      "purpose": "Prove CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) provide complete FE7/FE6 class data, standing/moving map sprites, 4-faction battle animations, 80x72 class cards, Tent->Wagon promotion, 7-bit save compatibility, and 7-locale text without altering the 3,414-message FE8U catalog, and prove Restoration of Grado CH-08/CH-11 wagon NPCs use CLASS_TRANSPORTER_WAGON cleanly.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler (cc/gcc), arm-none-eabi toolchain, and optional headless libmGBA.",
+      "actions": "Run scripts/assets/tests/test_transporter_classes.py, make generated-data-check, test_classes_roundtrip.py, test_manifest.py, test_grado_escort_and_subsidy.py, wiki generate_wiki.py --validate, and verify live animated combat for CLASS_TENT (0xC9) and CLASS_TRANSPORTER_WAGON (0xCA) in headless libmGBA.",
+      "expected_result": "CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) round-trip cleanly through 7-bit GameSavePackedUnit.jid, resolve 7-locale Supply text (0x0308/0x06D5), bind SMS 104/107, moving sprites 120/118, class cards 173/174, gPromoJidLut Tent->Wagon, and battle animations 0xC9/0xCA (4-faction palettes, C01 blocking), execute full live animated combat in libmGBA, and spawn CH-08 convoy and CH-11 grain wagons as CLASS_TRANSPORTER_WAGON while keeping CH-11 wagons rescuable (Con=10) and CH-09 Doctors as civilians.",
+      "negative_control": "0x80 truncates to 0x00 in 7-bit GameSavePackedUnit.jid; passing ITYPE_SWORD to AnimConf_101/AnimConf_102 returns -1; stock Wagon (baseCon=25) is unrescuable while low-Aid allies (Aid<10) cannot rescue CH-11 Grain Wagons.",
+      "interactions": "Core class, unit_icon, banim, and portrait_registry tables plus Restoration of Grado CH-08/CH-11 events and characters.json; dependencies: none; conflicts: none; no compile-time flag or base text catalog mutation.",
+      "save_compatibility": "Preserves existing 7-bit GameSavePackedUnit.jid layout with zero save-format or epoch migration.",
+      "cleanup": "Temporary compile and scratch directories are removed automatically on test exit.",
+      "limitations": "Automated host C, binary asset, ARM assembly, Grado escort/native suites, and headless libmGBA combat verification cover every deterministic criterion.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts/assets/tests/test_transporter_classes.py -v",
+          "evidence": "scripts/assets/tests/test_transporter_classes.py"
+        },
+        {
+          "command": "make generated-data-check",
+          "evidence": "src/data/classes.json"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py"
         }
       ]
     }

@@ -486,4 +486,8 @@ u8 __attribute__((aligned(4))) portrait_Mystery_1_palette[] = INCBIN_U8("graphic
 u8 __attribute__((aligned(4))) portrait_Mystery_1_mouth[] = INCBIN_U8("graphics/portrait/portrait_Mystery_1_mouth.4bpp");
 u8 __attribute__((aligned(4))) portrait_Mystery_1_chibi[] = INCBIN_U8("graphics/portrait/portrait_Mystery_1_chibi.4bpp.lz");
 u8 __attribute__((aligned(4))) portrait_Mystery_1_tileset[] = INCBIN_U8("graphics/portrait/portrait_Mystery_1_tileset.4bpp.fk");
+u8 __attribute__((aligned(4))) portrait_Tent_palette[] = INCBIN_U8("graphics/portrait/portrait_Tent_palette.agbpal");
+u8 __attribute__((aligned(4))) portrait_Tent_card[] = INCBIN_U8("graphics/portrait/portrait_Tent_card.4bpp.lz");
+u8 __attribute__((aligned(4))) portrait_Wagon_palette[] = INCBIN_U8("graphics/portrait/portrait_Wagon_palette.agbpal");
+u8 __attribute__((aligned(4))) portrait_Wagon_card[] = INCBIN_U8("graphics/portrait/portrait_Wagon_card.4bpp.lz");
 #include "portrait_components.inc"
