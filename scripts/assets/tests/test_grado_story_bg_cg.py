@@ -161,6 +161,8 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
     ev_loadunit = env["EV_CMD_LOADUNIT"]
     ev_giveitem = env["EV_CMD_GIVEITEM"]
     ev_changech = env["EV_CMD_CHANGECHAPTER"]
+    sub_enda = env["EVSUBCMD_ENDA"]
+    sub_endb = env["EVSUBCMD_ENDB"]
     sub_rem_portraits = env["EVSUBCMD_REMOVEPORTRAITS"]
     sub_cg = env["EVSUBCMD_0x1A22"]
     sub_bacg = env["EVSUBCMD_BACG"]
@@ -229,7 +231,7 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
         if cache_key in summary_cache:
             return summary_cache[cache_key]
         if sym in call_stack:
-            return frozenset({(entry_bg, entry_tt)})
+            return frozenset()
 
         insns = scripts[sym]
         lmap = label_maps[sym]
@@ -249,9 +251,18 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
             _pc, cmd, sub, arg0, next_raw = insns[idx]
 
             if cmd == ev_end:
-                if is_root and bg_active:
-                    violations.append(f"{filename}:{sym}: reached ENDA/ENDB with active BG/CG not cleared by CLEAN")
-                exits.add((bg_active, text_type))
+                if sub == sub_endb:
+                    # Event01_End(EVSUBCMD_ENDB) clears gEventActiveQueue[0..7] and terminates
+                    # the entire event call stack without returning to any caller.
+                    if bg_active:
+                        violations.append(f"{filename}:{sym}: reached ENDB with active BG/CG not cleared by CLEAN")
+                else:
+                    # Event01_End(EVSUBCMD_ENDA) pops the call queue for helpers or ends root scripts.
+                    if is_root:
+                        if bg_active:
+                            violations.append(f"{filename}:{sym}: reached ENDA with active BG/CG not cleared by CLEAN")
+                    elif sub == sub_enda:
+                        exits.add((bg_active, text_type))
                 continue
 
             if cmd == ev_settext:
@@ -322,7 +333,7 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
             else:
                 queue.append((idx + 1, bg_active, text_type))
 
-        res = frozenset(exits) if exits else frozenset({(entry_bg, entry_tt)})
+        res = frozenset(exits)
         summary_cache[cache_key] = res
         return res
 
@@ -482,6 +493,66 @@ class GradoStoryBgCgTests(unittest.TestCase):
             self.assertTrue(
                 any("EventScr_HelperCursor" in v and "map cursor opcode" in v for v in bad_interproc["violations"]),
                 f"interprocedural CALL failed to catch cursor inside helper: {bad_interproc}",
+            )
+
+            # ENDB inside a called helper aborts the entire call stack (src/eventscr.c::Event01_End):
+            # caller's post-CALL CLEAN is unreachable, so active BG at helper ENDB MUST fail closed.
+            endb_active_c = td / "InterprocEndbWithActiveBg.c"
+            endb_active_c.write_text(
+                '#include "global.h"\n#include "EAstdlib.h"\n'
+                '#include "constants/backgrounds.h"\n'
+                "static CONST_DATA EventScr EventScr_HelperEndb[] = {\n"
+                "    ENDB\n};\n"
+                "CONST_DATA EventScr EventScr_CallerEndbWithBg[] = {\n"
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) FADU(16)\n"
+                "    CALL(EventScr_HelperEndb)\n"
+                "    FADI(16) CLEAN ENDA\n};\n",
+                encoding="utf-8",
+            )
+            bad_endb = _audit_bg_cg_cfg(
+                _pp(endb_active_c), filename="InterprocEndbWithActiveBg.c", env=enum_env
+            )
+            self.assertTrue(
+                any("EventScr_HelperEndb" in v and "reached ENDB" in v for v in bad_endb["violations"]),
+                f"interprocedural CALL failed to catch active BG at helper ENDB: {bad_endb}",
+            )
+
+            # Positive control: helper clears BG with CLEAN before ENDB; post-CALL map opcodes in
+            # caller are unreachable and must not produce false violations.
+            endb_clean_c = td / "InterprocEndbAfterClean.c"
+            endb_clean_c.write_text(
+                '#include "global.h"\n#include "EAstdlib.h"\n'
+                '#include "constants/backgrounds.h"\n#include "constants/characters.h"\n'
+                "static CONST_DATA EventScr EventScr_HelperCleanEndb[] = {\n"
+                "    FADI(16) CLEAN ENDB\n};\n"
+                "CONST_DATA EventScr EventScr_CallerCleanEndb[] = {\n"
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) FADU(16)\n"
+                "    CALL(EventScr_HelperCleanEndb)\n"
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) CUMO_CHAR(CHARACTER_AMELIA) ENDA\n};\n",
+                encoding="utf-8",
+            )
+            ok_endb = _audit_bg_cg_cfg(
+                _pp(endb_clean_c), filename="InterprocEndbAfterClean.c", env=enum_env
+            )
+            self.assertEqual(ok_endb["violations"], [])
+
+            # Negative control: helper opens BG and returns via ENDA; caller forgets CLEAN before ENDA.
+            helper_opens_c = td / "InterprocHelperOpensBg.c"
+            helper_opens_c.write_text(
+                '#include "global.h"\n#include "EAstdlib.h"\n'
+                '#include "constants/backgrounds.h"\n'
+                "static CONST_DATA EventScr EventScr_HelperOpenBg[] = {\n"
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) FADU(16)\n    ENDA\n};\n"
+                "CONST_DATA EventScr EventScr_CallerForgetsClean[] = {\n"
+                "    CALL(EventScr_HelperOpenBg)\n    ENDA\n};\n",
+                encoding="utf-8",
+            )
+            bad_helper_open = _audit_bg_cg_cfg(
+                _pp(helper_opens_c), filename="InterprocHelperOpensBg.c", env=enum_env
+            )
+            self.assertTrue(
+                any("EventScr_CallerForgetsClean" in v and "reached ENDA" in v for v in bad_helper_open["violations"]),
+                f"interprocedural CALL failed to propagate helper-opened BG back to caller: {bad_helper_open}",
             )
 
             bad_no_mode = _audit_snippet(
