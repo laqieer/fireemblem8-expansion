@@ -2226,7 +2226,9 @@ static bool gCurLegalIsFull = false;
 static uint32_t gShoppedPidMask = 0;
 static uint32_t gShoppedVendorPidMask = 0;
 
-static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct EnemyThreat * dm)
+static void compute_enemy_danger_map_with_cfg_or(
+    struct mCore * core, int w, int h, struct EnemyThreat * dm,
+    uint32_t override_unit_addr, uint16_t ai_config_or_mask)
 {
     dm->count = 0;
     static const int dx4[4] = { 1, -1, 0, 0 };
@@ -2272,7 +2274,10 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         int mov = (pclass ? (int)(int8_t)rd8(core, pclass + 0x12u) : 5) + (int)(int8_t)rd8(core, e + 0x1Du);
         if (mov < 0) mov = 0;
         if (mov > 10) mov = 10;
-        bool no_move_attack = (rd8(core, e + 0x42u) == 3u) || ((rd16(core, e + 0x40u) & 0x2000u) != 0u);
+        uint16_t ai_cfg = rd16(core, e + 0x40u);
+        if (override_unit_addr != 0u && e == override_unit_addr)
+            ai_cfg |= ai_config_or_mask;
+        bool no_move_attack = (rd8(core, e + 0x42u) == 3u) || ((ai_cfg & 0x2000u) != 0u);
         bool is_stat = (rd8(core, e + 0x44u) == 3u);
 
         int max_r_all = 1;
@@ -2405,6 +2410,11 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
             }
         }
     }
+}
+
+static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct EnemyThreat * dm)
+{
+    compute_enemy_danger_map_with_cfg_or(core, w, h, dm, 0u, 0u);
 }
 
 static int single_enemy_dmg_to_unit(const struct EnemyThreat * dm, int ti, struct mCore * core,
@@ -5227,12 +5237,16 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
     }
 
     /* Live CH-00 compute_enemy_danger_map regression (#724, zero RAM writes):
-     *   - Range Guard { AI_A_00, AI_B_03 } (CH-00 Archer at (13,7), Iron Bow range 2, MOV 5):
-     *     dm.stationary == 1 (AI2==3) AND movement-required tile (10,9) (dist 5 > range 2) MUST be
-     *     marked in hit_strict (fails if no_move_attack reverts to reading AI2 at +0x44!).
-     *   - Stationary Boss { AI_A_03, AI_B_03 } (CH-00 Boss at (14,5), Iron Axe range 1, MOV 5):
+     *   - Range Guard { AI_A_00, AI_B_03, ai_config=0 } (CH-00 Archer at (13,7), Iron Bow range 2, MOV 5):
+     *     dm.stationary == 1 (AI2==3) AND movement-required tiles (dist > 2) MUST be marked in hit_strict
+     *     (fails if no_move_attack reverts to reading AI2 at +0x44!).
+     *   - Stationary Boss { AI_A_03, AI_B_03, ai_config=0 } (CH-00 Boss at (14,5), Iron Axe range 1, MOV 5):
      *     dm.stationary == 1, standing adjacent tile (13,5) MUST be marked in hit_strict, and
-     *     movement-required tile (12,5) (dist 2 > range 1) MUST be excluded from hit_strict! */
+     *     movement-required tiles (dist > 1) MUST be excluded from hit_strict!
+     *   - Config-STAY fixture { AI_A_00, AI_B_03, ai_config|=0x2000 } vs cleared-bit control (0x0000)
+     *     on the live CH-00 Archer without mutating GBA RAM: STAY=0x2000 MUST still mark standing bow
+     *     range (dist == 2) while excluding ALL movement-required tiles (dist > 2), whereas 0x0000 keeps
+     *     movement-required tiles marked (fails if the 0x2000 check is removed!). */
     bool live_ai_pair_ok = false;
     {
         static struct EnemyThreat sLiveDm;
@@ -5242,11 +5256,15 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
             compute_enemy_danger_map(core, mw, mh, &sLiveDm);
             bool saw_range_guard_ok = false;
             bool saw_stationary_ok = false;
+            bool saw_stay_cfg_ok = false;
+            bool saw_clear_cfg_ok = false;
+            uint32_t rg_unit_addr = 0u;
             for (int k = 0; k < sLiveDm.count; ++k) {
                 uint8_t ai1 = rd8(core, sLiveDm.unit_addr[k] + 0x42u);
                 uint8_t ai2 = rd8(core, sLiveDm.unit_addr[k] + 0x44u);
                 int beyond_standing = 0;
                 if (ai1 == 0u && ai2 == 3u && sLiveDm.x[k] == 13 && sLiveDm.y[k] == 7) {
+                    rg_unit_addr = sLiveDm.unit_addr[k];
                     for (int yy = 0; yy < mh; ++yy)
                         for (int xx = 0; xx < mw; ++xx)
                             if (sLiveDm.hit_strict[k][yy][xx] != 0
@@ -5265,7 +5283,38 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
                         saw_stationary_ok = true;
                 }
             }
-            live_ai_pair_ok = saw_range_guard_ok && saw_stationary_ok;
+            if (rg_unit_addr != 0u) {
+                compute_enemy_danger_map_with_cfg_or(core, mw, mh, &sLiveDm, rg_unit_addr, 0x2000u);
+                for (int k = 0; k < sLiveDm.count; ++k) {
+                    if (sLiveDm.unit_addr[k] != rg_unit_addr)
+                        continue;
+                    int standing_hits = 0, beyond_standing = 0;
+                    for (int yy = 0; yy < mh; ++yy)
+                        for (int xx = 0; xx < mw; ++xx)
+                            if (sLiveDm.hit_strict[k][yy][xx] != 0) {
+                                int d = abs(xx - 13) + abs(yy - 7);
+                                if (d == 2) ++standing_hits;
+                                else if (d > 2) ++beyond_standing;
+                            }
+                    if (standing_hits > 0 && beyond_standing == 0)
+                        saw_stay_cfg_ok = true;
+                }
+                compute_enemy_danger_map_with_cfg_or(core, mw, mh, &sLiveDm, rg_unit_addr, 0x0000u);
+                for (int k = 0; k < sLiveDm.count; ++k) {
+                    if (sLiveDm.unit_addr[k] != rg_unit_addr)
+                        continue;
+                    int beyond_standing = 0;
+                    for (int yy = 0; yy < mh; ++yy)
+                        for (int xx = 0; xx < mw; ++xx)
+                            if (sLiveDm.hit_strict[k][yy][xx] != 0
+                                && abs(xx - 13) + abs(yy - 7) > 2)
+                                ++beyond_standing;
+                    if (beyond_standing > 0)
+                        saw_clear_cfg_ok = true;
+                }
+            }
+            live_ai_pair_ok = saw_range_guard_ok && saw_stationary_ok
+                              && saw_stay_cfg_ok && saw_clear_cfg_ok;
         }
     }
 
