@@ -1047,12 +1047,12 @@ def check_m4_emulator(
         def _run_ch09(natasha_retires: bool) -> dict[str, Any]:
             label = "CH09_NATASHA_RETIRE" if natasha_retires else "CH09"
             nat = (
-                _pack_game_save_unit(0x0D, 0x4A, 20, 10, ((20 << 8) | 0x4C,), pow_=1, skl=1, spd=0, def_=0, res=0, lck=0, mov_bonus=7)
+                _pack_game_save_unit(0x0D, 0x4A, 20, 10, ((20 << 8) | 0x4C,), pow_=1, skl=1, spd=0, def_=0, res=0, lck=0, mov_bonus=10)
                 if natasha_retires
                 else _pack_game_save_unit(0x0D, 0x4A, 20, 35, ((20 << 8) | 0x4C,))
             )
             roster = [
-                _pack_game_save_unit(0x12, 0x3D, 20, 45, ((15 << 8) | 0x1D, (3 << 8) | 0x6C), mov_bonus=7),
+                _pack_game_save_unit(0x12, 0x3D, 20, 45, ((20 << 8) | 0x1C, (3 << 8) | 0x6C), mov_bonus=10),
                 nat,
                 _pack_game_save_unit(0x1D, 0x35, 20, 50, ((15 << 8) | 0x1D,), mov_bonus=9),
                 _pack_game_save_unit(0x1F, 0x2B, 20, 38, ((45 << 8) | 0x45,)),
@@ -1064,32 +1064,34 @@ def check_m4_emulator(
 
             inp = _InputBuilder(boot_to_turn1_frames).at(2600)
             # Turn 1: Cormag (11,13) -> (11,3) kills Fighter (11,2)
-            inp.move(1, 1).tap("A", gap=28).move(0, -10).tap("A", gap=64).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+            inp.move(1, 1).tap("A", gap=28).move(0, -10).tap("A", gap=100).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
             if not natasha_retires:
-                # Duessel (9,13) -> (4,4) kills Brigand (4,2) w/ Spear; Amelia (10,12) -> (17,5) kills Revenant (18,4)
-                inp.move(-2, 10).tap("A", gap=28).move(-5, -9).tap("A", gap=72).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
-                inp.move(6, 8).tap("A", gap=28).move(7, -7).tap("A", gap=72).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+                # Duessel (9,13) -> (4,4) kills Brigand (4,2) w/ Spear; Amelia (10,12) -> (18,6) kills Revenant (18,4) w/ Spear (2-range!)
+                inp.move(-2, 10).tap("A", gap=28).move(-5, -9).tap("A", gap=120).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+                inp.move(6, 8).tap("A", gap=28).move(8, -6).tap("A", gap=120).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
                 inp.move(1, 0).end_turn_from_empty().wait(600)
             else:
-                # Amelia (10,12) -> (17,5) kills Revenant (18,4); weak Natasha (11,12) -> (4,7) falls to Brigand (4,2) on EP1!
-                inp.move(-1, 9).tap("A", gap=28).move(7, -7).tap("A", gap=72).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
-                inp.move(-6, 7).tap("A", gap=28).move(-7, -5).tap("A", gap=64).tap("UP", gap=24).tap("A", gap=36)
+                # Amelia (10,12) -> (18,6) kills Revenant (18,4) w/ Spear; weak Natasha (11,12) -> (4,6) falls to Brigand (4,2) on EP1!
+                inp.move(-1, 9).tap("A", gap=28).move(8, -6).tap("A", gap=120).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+                inp.move(-7, 6).tap("A", gap=28).move(-7, -6).tap("A", gap=120).tap("UP", gap=24).tap("A", gap=36)
                 inp.move(-1, 0).end_turn_from_empty().wait(320)
                 for _ in range(6):
                     inp.tap("A", gap=80)
                 inp.wait(700)
             cp_t2 = inp.mark()
-            # Turn 2: Cormag (11,3) -> (11,2) Wait -> triggers real EventScr_GradoCh09_RetakeDepot + Restore staff!
-            inp.move(-6, -2).tap("A", gap=28).move(0, -1).tap("A", gap=36).tap("UP", gap=24).tap("A", gap=80)
-            inp.tap("START", gap=80).tap("B", gap=80).tap("B", gap=80).wait(120)
+            # Turn 2: cursor resets to Amelia (18,6); Cormag (11,3) -> (11,2) Wait -> triggers real EventScr_GradoCh09_RetakeDepot + Restore staff!
+            if natasha_retires:
+                inp.tap("B", gap=20)
+            inp.move(-7, -3).tap("A", gap=28).move(0, -1).tap("A", gap=36).tap("UP", gap=24).tap("A", gap=80)
+            inp.tap("START", gap=80).tap("A", gap=80).tap("A", gap=80).wait(200)
             cp_depot = inp.mark()
             if natasha_retires:
-                # Duessel (9,13) -> (4,7) kills Brigand (4,6); Amelia (17,5) -> (17,4) kills Boss (17,3)
-                inp.move(-2, 11).tap("A", gap=28).move(-5, -6).tap("A", gap=64).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
-                inp.move(13, -2).tap("A", gap=28).move(0, -1).tap("A", gap=36).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
+                # Duessel (9,13) -> (4,6) kills Brigand (4,5); Amelia (18,6) -> (17,4) kills Boss (17,3) w/ Spear
+                inp.move(-2, 11).tap("A", gap=28).move(-5, -7).tap("A", gap=115).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+                inp.move(14, 0).tap("A", gap=28).move(-1, -2).tap("A", gap=90).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
             else:
-                # Amelia (17,5) -> (17,4) kills Boss (17,3)
-                inp.move(6, 3).tap("A", gap=28).move(0, -1).tap("A", gap=36).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
+                # Amelia (18,6) -> (17,4) kills Boss (17,3) w/ Spear
+                inp.move(7, 4).tap("A", gap=28).move(-1, -2).tap("A", gap=90).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
             inp.wait(100)
             for _ in range(10):
                 inp.tap("A", gap=70)
@@ -1118,7 +1120,7 @@ def check_m4_emulator(
                 sram_out=sav_out,
             )
             blue_pids, green_pids, red_pids = _check_entry(
-                label, cps, 10, (22, 16), (0x12, 0x0D), (0x05, 0x13, 0x98, 0x98), (0x99, 0x99, 0x99, 0x43)
+                label, cps, 10, (22, 16), (0x12, 0x0D), (0x05, 0x13, 0x98, 0x98), (0x99, 0x99, 0x8B, 0x43)
             )
             t2_cp, dep_cp, sv_cp = cps["turn2"], cps["depot"], cps["saved"]
             if natasha_retires:
@@ -1175,13 +1177,13 @@ def check_m4_emulator(
             inp = _InputBuilder(boot_to_turn1_frames).at(2600)
             # 1. Amelia (10,7) -> (10,12) defeats Weiss (10,13) -> WeissWithdraw + AFEV CleanupWeiss
             inp.tap("A", gap=28).move(0, 5).tap("A", gap=56).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
-            for f in (2960, 3040, 3120, 3200, 3280):
+            for f in (2960, 3040, 3120, 3200, 3280, 3400, 3550, 3700):
                 inp.at(f).tap("A", gap=40)
-            inp.at(4000)
+            inp.at(4550)
             cp_weiss = inp.mark()
             # 2. Cormag (8,2) -> (2,11) defeats Myrmidon (2,12); Duessel (11,2) -> (16,11) defeats Shaman (16,12) -> DefeatAll!
-            inp.move(-2, -10).tap("A", gap=28).move(-6, 9).tap("A", gap=72).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
-            inp.move(9, -9).tap("A", gap=28).move(5, 9).tap("A", gap=72).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(680)
+            inp.move(-2, -10).tap("A", gap=28).move(-6, 9).tap("A", gap=120).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+            inp.move(9, -9).tap("A", gap=28).move(5, 9).tap("A", gap=120).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(680)
             # 3. EventScr_GradoCh10_Ending: START skip protection -> B-block -> SEALED cancel -> FULL confirm!
             inp.tap("START", gap=80).tap("START", gap=80)
             cp_open = inp.mark()
@@ -1265,7 +1267,7 @@ def check_m4_emulator(
         def _run_ch10_witness_collapse() -> dict[str, Any]:
             label = "CH10_WITNESS_COLLAPSE"
             roster = [
-                _pack_game_save_unit(0x12, 0x3D, 20, 45, ((15 << 8) | 0x1D,), mov_bonus=6),
+                _pack_game_save_unit(0x12, 0x3D, 20, 45, ((15 << 8) | 0x1D,), mov_bonus=8),
                 _pack_game_save_unit(0x0D, 0x4A, 20, 35, ((20 << 8) | 0x4C,)),
                 _pack_game_save_unit(0x1D, 0x35, 20, 50, ((15 << 8) | 0x1D,), mov_bonus=9),
                 _pack_game_save_unit(0x1F, 0x2B, 20, 38, ((45 << 8) | 0x45,)),
@@ -1278,18 +1280,20 @@ def check_m4_emulator(
             )
             inp = _InputBuilder(boot_to_turn1_frames).at(2600)
             inp.tap("A", gap=28).move(0, 5).tap("A", gap=56).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
-            for f in (2960, 3040, 3120, 3200, 3280):
+            for f in (2960, 3040, 3120, 3200, 3280, 3400, 3550, 3700):
                 inp.at(f).tap("A", gap=40)
-            inp.at(4000)
-            # Let Assassins kill all 3 Witnesses organically across EP1..EP4!
+            inp.at(4550)
+            # End Turn 1, then retreat Amelia (10,12) -> (10,2) on Turn 2 so Assassins kill all 3 Witnesses organically!
             inp.move(-1, 0).end_turn_from_empty().wait(1400)
-            inp.move(-1, 0).end_turn_from_empty().wait(1400)
-            inp.move(-1, 0).end_turn_from_empty().wait(1400)
-            inp.move(-1, 0).end_turn_from_empty().wait(1400)
+            inp.tap("A", gap=28).move(0, -10).tap("A", gap=90).tap("UP", gap=24).tap("A", gap=40)
+            inp.move(2, 0).end_turn_from_empty().wait(1400)
+            inp.move(2, 0).end_turn_from_empty().wait(1400)
+            inp.move(2, 0).end_turn_from_empty().wait(1400)
+            inp.move(2, 0).end_turn_from_empty().wait(1400)
             cp_0wit = inp.mark()
-            # Turn 5: Duessel/Cormag sweep remaining assassins
-            inp.move(-1, -2).tap("A", gap=28).move(1, -2).tap("A", gap=40).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
-            inp.move(-2, 3).tap("A", gap=28).move(3, -2).tap("A", gap=44).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+            # Turn 5: cursor on Amelia (10,2); Duessel (11,2) -> (11,4) kills (10,4), Cormag (8,2) -> (9,5) kills (10,5)
+            inp.move(1, 0).tap("A", gap=28).move(0, 2).tap("A", gap=44).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+            inp.move(-3, -2).tap("A", gap=28).move(1, 3).tap("A", gap=52).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
             cp_nomenu = inp.mark()
             for _ in range(4):
                 inp.tap("A", gap=80)
@@ -1333,11 +1337,11 @@ def check_m4_emulator(
         def _run_ch11_chain() -> dict[str, Any]:
             label = "CH11"
             roster = [
-                _pack_game_save_unit(0x12, 0x3D, 20, 45, ((15 << 8) | 0x1D,), mov_bonus=7),
+                _pack_game_save_unit(0x12, 0x3D, 20, 45, ((15 << 8) | 0x1D,), mov_bonus=10),
                 _pack_game_save_unit(0x0D, 0x4A, 20, 35, ((20 << 8) | 0x4C,)),
                 _pack_game_save_unit(0x1D, 0x35, 20, 50, ((15 << 8) | 0x1D,), mov_bonus=9),
                 _pack_game_save_unit(0x1F, 0x2B, 20, 38, ((45 << 8) | 0x45,)),
-                _pack_game_save_unit(0x0E, 0x1F, 20, 48, ((15 << 8) | 0x1D,), mov_bonus=8),
+                _pack_game_save_unit(0x0E, 0x1F, 20, 48, ((15 << 8) | 0x1D,), mov_bonus=9),
             ]
             ch11_seed = td / "ch11_seed.sav"
             ch11_seed.write_bytes(
@@ -1374,12 +1378,16 @@ def check_m4_emulator(
                 raise M4VerificationError("CH11: Prep Save did not update SRAM")
 
             ch11_turn1_sus = td / "ch11_turn1_suspend.sav"
+            ch11_reload_frames = boot_to_turn1_frames + [
+                {"start": 2500, "end": 2505, "keys": ["START"]},
+                {"start": 2700, "end": 2705, "keys": ["START"]},
+            ]
             cps_11b = _run_scen(
                 "grado-m4-ch11-reload-battle",
-                boot_to_turn1_frames,
+                ch11_reload_frames,
                 [
                     {"name": "reloaded_prep", "frame": 2150, "framebuffer": False, "probes": rp11},
-                    {"name": "turn1", "frame": 2550, "framebuffer": False, "probes": rp11},
+                    {"name": "turn1", "frame": 2850, "framebuffer": False, "probes": rp11},
                 ],
                 sram_in=ch11_prep_saved,
                 sram_out=ch11_turn1_sus,
@@ -1396,7 +1404,7 @@ def check_m4_emulator(
                 )
             ch11_green = _decode_unit_pids(t1_cp, "gUnitArrayGreen", 3, char_data_addr)
             ch11_red = _decode_unit_pids(t1_cp, "gUnitArrayRed", 4, char_data_addr)
-            if sorted(ch11_green) != [0x9C, 0x9C] or sorted(ch11_red) != [0x5A, 0x9D, 0x9D]:
+            if sorted(ch11_green) != [0x9C, 0x9C] or sorted(ch11_red) != [0x5A, 0x8B, 0x9D]:
                 raise M4VerificationError(f"CH11: live Green/Red roster mismatch (green={ch11_green}, red={ch11_red})")
             wagon0_hp = t1_cp["gunitarraygreen+0x12"]
             if (wagon0_hp & 0xFF, (wagon0_hp >> 8) & 0xFF) != (25, 25):
@@ -1408,22 +1416,23 @@ def check_m4_emulator(
             inp = _InputBuilder(resume_frames).at(1650)
             cp_resumed = inp.mark()
             inp.at(1750)
-            # 1. Duessel (1,7) -> (13,8) defeats Krahl (14,8)
-            inp.move(-1, -1, gap=18).tap("A", gap=28).move(12, 1, gap=18).tap("A", gap=72).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
+            # 1. Duessel (1,7) -> (12,8) defeats Krahl (14,8) at 2-range w/ Spear
+            inp.move(-1, -1, gap=18).tap("A", gap=28).move(11, 1, gap=18).tap("A", gap=115).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28)
             inp.wait(100)
             for _ in range(10):
                 inp.tap("A", gap=65)
             inp.wait(600)
-            # 2. Amelia (2,8) -> (15,8) Wait; Cormag (1,9) -> (3,8) Rescues Wagon0 (4,8) -> Canto to (14,8) Wait
-            inp.move(-11, 0, gap=18).tap("A", gap=28).move(13, 0, gap=18).tap("A", gap=76).tap("UP", gap=24).tap("A", gap=40)
-            inp.move(-14, 1, gap=18).tap("A", gap=28).move(2, -1, gap=18).tap("A", gap=44).tap("A", gap=32).tap("A", gap=60)
-            inp.move(11, 0, gap=18).tap("A", gap=76).tap("UP", gap=24).tap("A", gap=40)
+            # 2. Amelia (2,8) -> (13,8) Wait; Cormag (1,9) -> (3,8) Rescues Wagon0 (4,8) -> Canto to (14,8) Wait
+            inp.move(-10, 0, gap=18).tap("A", gap=28).move(11, 0, gap=18).tap("A", gap=115).tap("UP", gap=24).tap("A", gap=40)
+            inp.move(-12, 1, gap=18).tap("A", gap=28).move(2, -1, gap=18).tap("A", gap=44).tap("A", gap=32).tap("A", gap=60)
+            inp.move(11, 0, gap=18).tap("A", gap=105).tap("UP", gap=24).tap("A", gap=40)
             inp.move(0, -1, gap=18).end_turn_from_empty().wait(2000)
-            # 3. Turn 2 negative control: Amelia (15,8) -> (24,8) Seize BEFORE grain delivery -> BLOCKED!
-            inp.tap("A", gap=28).move(9, 0, gap=18).tap("A", gap=72).tap("A", gap=80).tap("START", gap=80).wait(100)
+            # 3. Turn 2 negative control: Amelia (13,8) -> (24,8) Seize BEFORE grain delivery -> BLOCKED!
+            inp.tap("A", gap=28).move(11, 0, gap=18).tap("A", gap=115).tap("A", gap=80).tap("START", gap=80).wait(100)
             cp_sz_blk = inp.mark()
-            # 4. Cormag carrying Wagon0 flies (14,8) -> (23,8) Wait; End Turn 2 -> Turn 3 Amelia Seizes (24,8)!
-            inp.move(-10, 0, gap=18).tap("A", gap=28).move(9, 0, gap=18).tap("A", gap=72).tap("UP", gap=24).tap("A", gap=80)
+            # 4. Cormag carrying Wagon0 flies (14,8) -> (23,8) Wait; dismiss GrainDelivered notice; End Turn 2 -> Turn 3 Amelia Seizes (24,8)!
+            inp.move(-10, 0, gap=18).tap("A", gap=28).move(9, 0, gap=18).tap("A", gap=95).tap("UP", gap=24).tap("A", gap=80)
+            inp.tap("START", gap=80).tap("A", gap=80).wait(80)
             inp.move(0, -1, gap=18).end_turn_from_empty().wait(700)
             inp.tap("A", gap=28).tap("A", gap=36).tap("A", gap=80).wait(140)
             # 5. EventScr_GradoCh11_Ending: START skip lock -> B-block -> CAPITAL cancel -> FRONTIER confirm!
@@ -1516,16 +1525,16 @@ def check_m4_emulator(
             label = "CH12_CORE_RETIRE" if retire_knoll else "CH12"
             truth_flag = 148 if retire_knoll else 150
             knoll = (
-                _pack_game_save_unit(0x1F, 0x2B, 20, 10, ((45 << 8) | 0x45,), pow_=1, skl=1, spd=0, def_=0, res=0, lck=0, mov_bonus=8)
+                _pack_game_save_unit(0x1F, 0x2B, 20, 10, ((45 << 8) | 0x45,), pow_=1, skl=1, spd=0, def_=0, res=0, lck=0, mov_bonus=9)
                 if retire_knoll
                 else _pack_game_save_unit(0x1F, 0x2B, 20, 40, ((45 << 8) | 0x45,))
             )
             roster = [
-                _pack_game_save_unit(0x12, 0x3D, 20, 48, ((15 << 8) | 0x1D,), mov_bonus=7),
+                _pack_game_save_unit(0x12, 0x3D, 20, 48, ((15 << 8) | 0x1D,), mov_bonus=9),
                 _pack_game_save_unit(0x0D, 0x4A, 20, 40, ((20 << 8) | 0x4C,)),
                 _pack_game_save_unit(0x1D, 0x35, 20, 52, ((15 << 8) | 0x1D,), mov_bonus=9),
                 knoll,
-                _pack_game_save_unit(0x0E, 0x1F, 20, 50, ((15 << 8) | 0x1D,), mov_bonus=8),
+                _pack_game_save_unit(0x0E, 0x1F, 20, 50, ((15 << 8) | 0x1D,), mov_bonus=9),
             ]
             sav_in = td / f"{label.lower()}_in.sav"
             sav_out = td / f"{label.lower()}_out.sav"
@@ -1539,23 +1548,28 @@ def check_m4_emulator(
                     roster=roster,
                 )
             )
-            inp = _InputBuilder(boot_to_turn1_frames).at(2600)
+            ch12_boot_to_turn1_frames = boot_to_prep_frames + [
+                {"start": 1950, "end": 1955, "keys": ["START"]},
+                {"start": 2050, "end": 2055, "keys": ["START"]},
+                {"start": 2350, "end": 2355, "keys": ["START"]},
+            ]
+            inp = _InputBuilder(ch12_boot_to_turn1_frames).at(2600)
             # Turn 1: Duessel (10,15) -> (9,8) defeats Mogall (9,7)
-            inp.move(-1, 1).tap("A", gap=28).move(-1, -7).tap("A", gap=64).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+            inp.move(-1, 1).tap("A", gap=28).move(-1, -7).tap("A", gap=90).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
             if retire_knoll:
                 # Weak Knoll (11,15) -> (15,8) Wait -> EP1 Bonewalker (15,7) defeats Knoll via real defeat-talk!
-                inp.move(2, 7).tap("A", gap=28).move(4, -7).tap("A", gap=68).tap("UP", gap=24).tap("A", gap=40)
+                inp.move(2, 7).tap("A", gap=28).move(4, -7).tap("A", gap=105).tap("UP", gap=24).tap("A", gap=40)
                 inp.move(-1, 0).end_turn_from_empty().wait(260)
-                for _ in range(6):
+                for _ in range(3):
                     inp.tap("A", gap=80)
-                inp.wait(700)
+                inp.wait(860)
                 cp_t2 = inp.mark()
-                # Turn 2: Cormag (12,15) -> (15,8) defeats Bonewalker (15,7)
-                inp.move(1, 1).tap("A", gap=28).move(3, -7).tap("A", gap=64).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+                # Turn 2: Cormag (12,15) -> (15,8) defeats Bonewalker (16,8)
+                inp.move(1, 1).tap("A", gap=28).move(3, -7).tap("A", gap=100).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
                 inp.move(-1, 0).end_turn_from_empty().wait(600)
             else:
                 # Cormag (12,15) -> (15,8) defeats Bonewalker (15,7)
-                inp.move(3, 7).tap("A", gap=28).move(3, -7).tap("A", gap=64).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
+                inp.move(3, 7).tap("A", gap=28).move(3, -7).tap("A", gap=100).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(650)
                 inp.move(-1, 0).end_turn_from_empty().wait(500)
                 cp_t2 = inp.mark()
                 inp.move(0, -1).end_turn_from_empty().wait(500)
@@ -1568,7 +1582,7 @@ def check_m4_emulator(
                 inp.move(0, -1).end_turn_from_empty().wait(1100)
             cp_t7 = inp.mark()
             # Turn 7: Amelia (11,14) -> (12,3) defeats Boss NewLyon (12,2) -> EVFLAG_DEFEAT_BOSS -> AFEV -> Ending!
-            inp.tap("A", gap=28).move(1, -11).tap("A", gap=76).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(100)
+            inp.tap("A", gap=28).move(1, -11).tap("A", gap=115).tap("A", gap=28).tap("A", gap=28).tap("A", gap=28).wait(100)
             for _ in range(10):
                 inp.tap("A", gap=70)
             inp.wait(700)
