@@ -69,10 +69,10 @@ static const struct UnitDefinition sGradoCh08NpcUnits[] = {
         .charIndex = GRADO_CHAR_HALRIC,
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_GREEN,
-        .level = 5,
+        .level = 8,
         .xPosition = 8,
         .yPosition = 10,
-        .items = { ITEM_AXE_IRON, ITEM_AXE_HANDAXE, ITEM_VULNERARY },
+        .items = { ITEM_AXE_IRON, ITEM_AXE_STEEL, ITEM_AXE_HANDAXE, ITEM_VULNERARY },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     {

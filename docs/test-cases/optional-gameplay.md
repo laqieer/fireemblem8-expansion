@@ -732,3 +732,85 @@ Disposable build artifacts stay under gitignored `build/`. Automated checks
 establish exact combat math, binary ROM/ELF table integrity, 66-run difficulty
 monotonicity, 20/20 legal-turn clearability, and live `libmGBA` execution;
 subjective pacing feel remains supplementary human playtesting.
+
+## TC-GRADO-ROSTER-BALANCE-001: Restoration of Grado 8 original characters stat, growth, rank, and role redesign
+
+- **Feature / originating issue:** `grado-m9-economy-difficulty` /
+  [#706](https://github.com/laqieer/fireemblem8-expansion/issues/706).
+- **Supported configuration or artifact:**
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (`en`, `ja`,
+  `zh-Hans`; default `en`; 32 MiB; save epoch `256`), plus negative control
+  `FE8_PROJECT=default`.
+- **Prerequisites and clean starting state:** repository root with Python 3,
+  host C compiler, modern `arm-none-eabi` toolchain, and clean build output.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v`.
+2. Run
+   `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-roster`,
+   `python3 examples/restoration-of-grado/m2/verify_m2_slice.py check-roster`,
+   `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-roster`,
+   `python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-roster`,
+   and `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`.
+3. Run `python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+
+### Expected result
+
+All 8 original playable Grado characters (`Reva`, `Odo`, `Perrin`, `Rein`,
+`Vera`, `Falk`, `Halric`, `Elna`) match their redesigned base stats, weapon
+ranks, growth totals (`310%`–`330%`), join levels (`Halric` Lv 8, `Elna` Lv 8),
+and join loadouts across `build_grado_characters.py`, `characters.json`,
+`ch*_events.c`, compiled `gCharacterData[]`, and trilingual Wiki Expected
+Average Stats pages (`en`, `ja`, `zh-Hans`):
+
+- **Vera** (`CH-05` Lv 3 Mage F, `20/8/7/9/6/4/7` Con 6, Anima `C`, `Fire` +
+  `Thunder`) incurs zero AS penalty with `Thunder`, doubles `CH-05` Arsonist
+  Soldiers through real compiled `src/bmbattle.c`, deals `>= 11` single-hit
+  `Fire` and `>= 14` single-hit `Thunder` damage, and caps Mag/Spd/Res at 20/20
+  Sage F.
+- **Halric** (`CH-08` Lv 8 Fighter, `34/14/9/10/6/8/2` Con 14, Axe `C`,
+  `Iron Axe` + `Steel Axe` + `Hand Axe`) deals `>= 16` single-hit damage at
+  `>= 75%` Hit against open-ground CH-08 foes, is never doubled by `CH-08` Salt
+  Rebels, survives `>= 2` counter hits, and caps HP/Str at 20/20 Warrior.
+- **Odo** (`CH-02` Lv 4 Armor Knight, `26/9/6/4/5/12/3` Con 15, Lance `C`,
+  `55%` Def growth) and **Perrin** (`CH-02` Lv 3 Cavalier, `23/8/7/9/5/7/2`
+  Con 10, Sword `D` / Lance `D`) preserve the legal CH-02 Heavy Spear + Rescue
+  relay (`Perrin Aid 15 >= Odo Con 15`, Drus `34 -> 15 -> 0` same-phase KO with
+  Odo surviving at `16 HP`).
+- **Reva** (`21/7/8/8/5/5/2`), **Rein** (`21/7/7/12/6/5/2`, Aid `6 >= 5` for
+  CH-04 civilians), **Falk** (`30/13/9/9/5/15/3`, higher base Def and Def
+  growth than Cormag, `Steel Lance` + `Javelin`), and **Elna** (Lv 8,
+  `24/10/9/11/10/5/13`, Staff `B` for immediate `Physic`/`Restore` utility)
+  each hold a distinct, immediately viable battlefield role.
+
+### Negative control
+
+Default vanilla FE8 (`src/data/characters.json`) remains untouched (`Syrene`
+stays `CLASS_FALCON_KNIGHT` with `12 Str`; `Garcia` stays Lv 4 with `8 Str`);
+pre-redesign Vera (`3 Mag / 4 Skl / 5 Spd`, `Fire`) fails to double CH-05
+Arsonists and deals `<= 8` single-hit damage in compiled `src/bmbattle.c`.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/`; preserves Grado schema
+v1 at `EXPANSION_SAVE_COMPAT_EPOCH=256`, zero EWRAM/IWRAM delta, zero new text
+segments or CJK glyphs, and zero changes to `FE8_PROJECT=default`,
+`FE8_PROJECT_PROFILE=reference`, or archival `fireemblem8.gba`.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v`
+  — `scripts/localization/game_catalog/tests/test_grado_balance_supports.py`.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+  — `examples/restoration-of-grado/m9/test_m9_economy_difficulty.c`.
+- `python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v`
+  — `examples/restoration-of-grado/wiki/test_generate_wiki.py`.
+
+### Cleanup and limitations
+
+Disposable build artifacts stay under gitignored `build/`. Automated host C
+combat checks, roster checks, and trilingual Wiki validation cover all numeric
+contracts; subjective playtest feel remains supplementary human playtesting.

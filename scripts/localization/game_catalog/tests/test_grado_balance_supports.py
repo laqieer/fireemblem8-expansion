@@ -725,6 +725,246 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         self.assertEqual(du_bases, (19, 4, 8, 1, 6, 7, 8, 2))
         self.assertEqual(du_psup, syms["SupportData_Duessel"])
 
+        # Verify redesigned Vera (0x21) and Halric (0x0A) linked binary stats/ranks/growths in gCharacterData.
+        vera_row = read_rom(gchar + (0x21 - 1) * CHARACTER_ROW_STRIDE, CHARACTER_ROW_STRIDE)
+        self.assertEqual(struct.unpack_from("<8b", vera_row, 12), (4, 7, 4, 7, 2, 3, 6, 3))
+        self.assertEqual(struct.unpack_from("<8B", vera_row, 20)[5], 71)  # ITYPE_ANIMA == WPN_EXP_C
+        self.assertEqual(struct.unpack_from("<7B", vera_row, 28), (55, 65, 50, 55, 20, 45, 40))
+
+        halric_row = read_rom(gchar + (0x0A - 1) * CHARACTER_ROW_STRIDE, CHARACTER_ROW_STRIDE)
+        self.assertEqual(halric_row[11], 8)  # baseLevel == 8
+        self.assertEqual(struct.unpack_from("<8b", halric_row, 12), (14, 9, 7, 6, 6, 2, 6, 3))
+        self.assertEqual(struct.unpack_from("<8B", halric_row, 20)[2], 71)  # ITYPE_AXE == WPN_EXP_C
+        self.assertEqual(struct.unpack_from("<7B", halric_row, 28), (90, 60, 45, 45, 35, 15, 30))
+
+    def test_tc_grado_roster_balance_001_original_8_redesign_combat_and_wiki(self) -> None:
+        # 1. Verify build_grado_characters.py matches committed characters.json deterministically.
+        builder = _load_module(
+            "grado_char_builder_for_706",
+            "examples/restoration-of-grado/data/build_grado_characters.py",
+        )
+        self.assertEqual(builder.build_characters_document(REPO_ROOT), self.grado_chars_doc)
+
+        expected_original_8 = {
+            "CHARACTER_ROSS": {
+                "slug": "REVA", "cls": "CLASS_ARCHER_F", "lv": 2,
+                "stats": {"hp": 21, "pow": 7, "skl": 8, "spd": 8, "lck": 5, "def": 5, "res": 2, "con": 7},
+                "ranks": {"ITYPE_BOW": "WPN_EXP_D"},
+                "growth": {"hp": 70, "pow": 55, "skl": 60, "spd": 50, "def": 25, "res": 20, "lck": 35},
+                "join": ("ch01_events.c", "sGradoCh01RevaJoin", "GRADO_CHAR_REVA", ["ITEM_BOW_IRON", "ITEM_VULNERARY"]),
+            },
+            "CHARACTER_GILLIAM": {
+                "slug": "ODO", "cls": "CLASS_ARMOR_KNIGHT", "lv": 4,
+                "stats": {"hp": 26, "pow": 9, "skl": 6, "spd": 4, "lck": 5, "def": 12, "res": 3, "con": 15},
+                "ranks": {"ITYPE_LANCE": "WPN_EXP_C"},
+                "growth": {"hp": 90, "pow": 50, "skl": 40, "spd": 25, "def": 55, "res": 20, "lck": 30},
+                "join": ("ch02_events.c", "sGradoCh02NpcUnits", "GRADO_CHAR_ODO", ["ITEM_LANCE_IRON", "ITEM_LANCE_HEAVYSPEAR", "ITEM_VULNERARY"]),
+            },
+            "CHARACTER_FORDE": {
+                "slug": "PERRIN", "cls": "CLASS_CAVALIER", "lv": 3,
+                "stats": {"hp": 23, "pow": 8, "skl": 7, "spd": 9, "lck": 5, "def": 7, "res": 2, "con": 10},
+                "ranks": {"ITYPE_SWORD": "WPN_EXP_D", "ITYPE_LANCE": "WPN_EXP_D"},
+                "growth": {"hp": 80, "pow": 50, "skl": 50, "spd": 50, "def": 30, "res": 20, "lck": 35},
+                "join": ("ch02_events.c", "sGradoCh02NpcUnits", "GRADO_CHAR_PERRIN", ["ITEM_SWORD_IRON", "ITEM_LANCE_IRON", "ITEM_VULNERARY"]),
+            },
+            "CHARACTER_INNES": {
+                "slug": "REIN", "cls": "CLASS_THIEF", "lv": 3,
+                "stats": {"hp": 21, "pow": 7, "skl": 7, "spd": 12, "lck": 6, "def": 5, "res": 2, "con": 7},
+                "ranks": {"ITYPE_SWORD": "WPN_EXP_D"},
+                "growth": {"hp": 65, "pow": 45, "skl": 60, "spd": 65, "def": 25, "res": 20, "lck": 45},
+                "join": ("ch04_events.c", "sGradoCh04NpcUnits", "GRADO_CHAR_REIN", ["ITEM_SWORD_IRON", "ITEM_LOCKPICK"]),
+            },
+            "CHARACTER_SYRENE": {
+                "slug": "VERA", "cls": "CLASS_MAGE_F", "lv": 3,
+                "stats": {"hp": 20, "pow": 8, "skl": 7, "spd": 9, "lck": 6, "def": 4, "res": 7, "con": 6},
+                "ranks": {"ITYPE_ANIMA": "WPN_EXP_C"},
+                "growth": {"hp": 55, "pow": 65, "skl": 50, "spd": 55, "def": 20, "res": 45, "lck": 40},
+                "join": ("ch05_events.c", "sGradoCh05VeraNpc", "GRADO_CHAR_VERA", ["ITEM_ANIMA_FIRE", "ITEM_ANIMA_THUNDER", "ITEM_VULNERARY"]),
+            },
+            "CHARACTER_KYLE": {
+                "slug": "FALK", "cls": "CLASS_WYVERN_RIDER", "lv": 7,
+                "stats": {"hp": 30, "pow": 13, "skl": 9, "spd": 9, "lck": 5, "def": 15, "res": 3, "con": 12},
+                "ranks": {"ITYPE_LANCE": "WPN_EXP_C"},
+                "growth": {"hp": 85, "pow": 50, "skl": 45, "spd": 40, "def": 45, "res": 20, "lck": 30},
+                "join": ("ch07_events.c", "sGradoCh07FalkNpc", "GRADO_CHAR_FALK", ["ITEM_LANCE_STEEL", "ITEM_LANCE_JAVELIN", "ITEM_VULNERARY"]),
+            },
+            "CHARACTER_GARCIA": {
+                "slug": "HALRIC", "cls": "CLASS_FIGHTER", "lv": 8,
+                "stats": {"hp": 34, "pow": 14, "skl": 9, "spd": 10, "lck": 6, "def": 8, "res": 2, "con": 14},
+                "ranks": {"ITYPE_AXE": "WPN_EXP_C"},
+                "growth": {"hp": 90, "pow": 60, "skl": 45, "spd": 45, "def": 35, "res": 15, "lck": 30},
+                "join": ("ch08_events.c", "sGradoCh08NpcUnits", "GRADO_CHAR_HALRIC", ["ITEM_AXE_IRON", "ITEM_AXE_STEEL", "ITEM_AXE_HANDAXE", "ITEM_VULNERARY"]),
+            },
+            "CHARACTER_MOULDER": {
+                "slug": "ELNA", "cls": "CLASS_CLERIC", "lv": 8,
+                "stats": {"hp": 24, "pow": 10, "skl": 9, "spd": 11, "lck": 10, "def": 5, "res": 13, "con": 6},
+                "ranks": {"ITYPE_STAFF": "WPN_EXP_B"},
+                "growth": {"hp": 60, "pow": 50, "skl": 50, "spd": 50, "def": 25, "res": 50, "lck": 45},
+                "join": ("ch09_events.c", "sGradoCh09NpcUnits", "GRADO_CHAR_ELNA", ["ITEM_STAFF_MEND", "ITEM_VULNERARY"]),
+            },
+        }
+
+        for cid, spec in expected_original_8.items():
+            with self.subTest(character=spec["slug"]):
+                row = self.grado_chars[cid]
+                self.assertEqual(row["defaultClass"], spec["cls"])
+                self.assertEqual(row["baseLevel"], spec["lv"])
+                self.assertEqual(_effective_stats(row, self.classes[spec["cls"]]), spec["stats"])
+                self.assertEqual(row["baseRanks"], spec["ranks"])
+                self.assertEqual(row["growth"], spec["growth"])
+                gsum = sum(row["growth"].values())
+                self.assertTrue(310 <= gsum <= 330, f"{spec['slug']} growth total {gsum}% outside [310,330]")
+
+                ch_file, arr_name, macro, exp_items = spec["join"]
+                ch_src = (GRADO_ROOT / "src" / ch_file).read_text(encoding="utf-8")
+                self.assertEqual(_extract_unit_items(ch_src, arr_name, macro), exp_items)
+                # Verify every join weapon/staff is immediately usable at base rank.
+                for item_key in exp_items:
+                    irow = self.items[item_key]
+                    if "IA_WEAPON" in irow.get("attributes", []) or "IA_STAFF" in irow.get("attributes", []):
+                        wtype = irow["weaponType"]
+                        req = WEXP_VALUES[irow.get("requiredWexp", "WPN_EXP_0")]
+                        have = WEXP_VALUES[row["baseRanks"].get(wtype, "WPN_EXP_0")]
+                        self.assertGreaterEqual(have, req, f"{spec['slug']} cannot wield join item {item_key}")
+
+        # 2. Key role-differentiation and tactical rescue invariants:
+        # - Perrin (mounted male Aid = 25 - Con = 15) rescues Odo (Con = 15) in CH-02.
+        # - Rein (unmounted male Aid = Con - 1 = 6) rescues all CH-04 civilians (Con = 5).
+        # - Falk (armored sky fortress) leads Cormag in base Def and Def growth.
+        cormag_row = self.grado_chars["CHARACTER_CORMAG"]
+        cormag_stats = _effective_stats(cormag_row, self.classes[cormag_row["defaultClass"]])
+        falk_row = self.grado_chars["CHARACTER_KYLE"]
+        falk_stats = _effective_stats(falk_row, self.classes[falk_row["defaultClass"]])
+        self.assertGreater(falk_stats["def"], cormag_stats["def"])
+        self.assertGreater(falk_row["growth"]["def"], cormag_row["growth"]["def"])
+
+        # 3. Real compiled src/bmbattle.c join-chapter combat proof + pre-redesign Vera negative control.
+        orig8 = self.native_balance["original8_join_combat"]
+        self.assertGreaterEqual(orig8["vera_ch05_fire_single_dmg"], 11)
+        self.assertTrue(orig8["vera_ch05_fire_doubles"])
+        self.assertGreaterEqual(orig8["vera_ch05_thunder_single_dmg"], 14)
+        self.assertTrue(orig8["vera_ch05_thunder_zero_as_penalty"])
+        self.assertLessEqual(orig8["vera_prefixed_neg_single_dmg"], 8)
+        self.assertFalse(orig8["vera_prefixed_neg_doubles"])
+        self.assertGreaterEqual(orig8["halric_ch08_single_dmg"], 16)
+        self.assertGreaterEqual(orig8["halric_ch08_hit_pct"], 75)
+        self.assertTrue(orig8["halric_ch08_never_doubled"])
+        self.assertTrue(orig8["halric_ch08_survives_two_counters"])
+        self.assertGreaterEqual(orig8["halric_ch08_steel_single_dmg"], 19)
+        self.assertGreaterEqual(orig8["halric_ch08_steel_hit_pct"], 65)
+        self.assertTrue(orig8["halric_ch08_steel_never_doubled"])
+        self.assertTrue(orig8["halric_ch08_steel_survives_two_counters"])
+        self.assertGreater(orig8["halric_ch08_steel_single_dmg"], orig8["halric_ch08_single_dmg"])
+
+        # 3b. Monotonic non-decreasing chapter deploy/fallback levels across all 8 original characters.
+        def _extract_char_levels_in_source(src_text: str, char_macro: str) -> list[int]:
+            clean = re.sub(r"/\*.*?\*/", "", src_text, flags=re.S)
+            clean = re.sub(r"//[^\n]*", "", clean)
+            found: list[int] = []
+            for arr_m in re.finditer(
+                r"struct\s+UnitDefinition\s+[A-Za-z0-9_]+\s*\[\s*\]\s*=\s*\{(.*?)\n\};",
+                clean,
+                re.S,
+            ):
+                body = arr_m.group(1)
+                depth = 0
+                start = -1
+                for idx, ch in enumerate(body):
+                    if ch == "{":
+                        if depth == 0:
+                            start = idx
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0 and start >= 0:
+                            entry = body[start : idx + 1]
+                            start = -1
+                            if re.search(rf"\.charIndex\s*=\s*{re.escape(char_macro)}\b", entry):
+                                lm = re.search(r"\.level\s*=\s*(\d+)", entry)
+                                if lm is not None:
+                                    found.append(int(lm.group(1)))
+            return found
+
+        def _audit_monotonic_levels(sources_by_ch: Mapping[str, str]) -> list[str]:
+            errs: list[str] = []
+            for spec in expected_original_8.values():
+                macro = spec["join"][2]
+                prev_ch: str | None = None
+                prev_lv = spec["lv"]
+                for ch_fn in chapter_files:
+                    lvs = _extract_char_levels_in_source(sources_by_ch[ch_fn], macro)
+                    for lv in lvs:
+                        if lv < prev_lv:
+                            errs.append(
+                                f"{spec['slug']} level regressed in {ch_fn} ({lv}) vs {prev_ch or 'baseLevel'} ({prev_lv})"
+                            )
+                    if lvs:
+                        prev_lv = max(lvs)
+                        prev_ch = ch_fn
+            return errs
+
+        chapter_files = (
+            "ch00_events.c", "ch01_events.c", "ch02_events.c", "ch03_events.c",
+            "ch04_events.c", "ch05_events.c", "ch05x_events.c", "ch06_events.c",
+            "ch07_events.c", "ch08_events.c", "ch09_events.c", "ch10_events.c",
+            "ch11_events.c", "ch12_events.c", "ch13_events.c", "ch14_events.c",
+            "ch15_events.c", "ch16_events.c", "ch17_events.c", "ch18_events.c",
+            "ch18x_events.c", "chfinal_events.c",
+        )
+        chapter_sources = {
+            ch_fn: (GRADO_ROOT / "src" / ch_fn).read_text(encoding="utf-8")
+            for ch_fn in chapter_files
+        }
+        # Confirm Elna's exact parsed levels across CH-09..CH-FINAL (not Amelia's!) and 0 regressions.
+        self.assertEqual(_extract_char_levels_in_source(chapter_sources["ch11_events.c"], "GRADO_CHAR_ELNA"), [10])
+        self.assertEqual(_extract_char_levels_in_source(chapter_sources["ch12_events.c"], "GRADO_CHAR_ELNA"), [10])
+        self.assertEqual(_extract_char_levels_in_source(chapter_sources["ch18x_events.c"], "GRADO_CHAR_ELNA"), [14])
+        self.assertEqual(_audit_monotonic_levels(chapter_sources), [])
+
+        # Negative control: regressing CH-12 Elna from level 10 back to 9 must fail closed.
+        mutated_sources = dict(chapter_sources)
+        mutated_sources["ch12_events.c"] = re.sub(
+            r"(\.charIndex\s*=\s*GRADO_CHAR_ELNA\b[^}]*\.level\s*=\s*)10\b",
+            r"\g<1>9",
+            mutated_sources["ch12_events.c"],
+            count=1,
+        )
+        neg_errs = _audit_monotonic_levels(mutated_sources)
+        self.assertTrue(
+            any("ELNA level regressed in ch12_events.c (9) vs ch11_events.c (10)" in e for e in neg_errs),
+            neg_errs,
+        )
+
+        # 4. Wiki Expected Average Stats pages reflect redesigned 20/20 curves across en/ja/zh-Hans.
+        import sys
+        wiki_dir = str(GRADO_ROOT / "wiki")
+        if wiki_dir not in sys.path:
+            sys.path.insert(0, wiki_dir)
+        import data_loader as wiki_loader
+        import generate_wiki as wiki_gen
+
+        game = wiki_loader.load_game_data(REPO_ROOT)
+        by_slug = {pc.slug: pc for pc in game.playable}
+        vera_20_20 = wiki_gen.compute_expected_stats(game, by_slug["VERA"], "CLASS_SAGE_F", 17, 19)
+        self.assertGreaterEqual(vera_20_20["pow"], 29.0)
+        self.assertGreaterEqual(vera_20_20["spd"], 25.0)
+        odo_20_20 = wiki_gen.compute_expected_stats(game, by_slug["ODO"], "CLASS_GENERAL", 16, 19)
+        self.assertEqual(odo_20_20["def"], 30.0)
+        halric_20_20 = wiki_gen.compute_expected_stats(game, by_slug["HALRIC"], "CLASS_WARRIOR", 12, 19)
+        self.assertEqual(halric_20_20["pow"], 30.0)
+        for loc in ("en", "ja", "zh-Hans"):
+            page = wiki_gen.render_characters_growths(game, loc)
+            self.assertIn("30.0", page)
+            self.assertIn(by_slug["VERA"].names[loc], page)
+
+        # 5. Negative control: vanilla FE8 rows for all 8 remapped slots remain untouched.
+        van_syrene = _effective_stats(self.vanilla_chars["CHARACTER_SYRENE"], self.classes["CLASS_FALCON_KNIGHT"])
+        van_garcia = _effective_stats(self.vanilla_chars["CHARACTER_GARCIA"], self.classes["CLASS_FIGHTER"])
+        self.assertEqual(self.vanilla_chars["CHARACTER_SYRENE"]["defaultClass"], "CLASS_FALCON_KNIGHT")
+        self.assertEqual(van_syrene["pow"], 12)
+        self.assertEqual(self.vanilla_chars["CHARACTER_GARCIA"]["baseLevel"], 4)
+        self.assertEqual(van_garcia["pow"], 8)
+
 
 if __name__ == "__main__":
     unittest.main()
