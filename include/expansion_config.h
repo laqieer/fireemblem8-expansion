@@ -578,6 +578,40 @@
 #pragma GCC diagnostic pop
 #endif
 
+/* --- Story Auto-Play Config option & dialogue toggle (issue #710) -------- */
+
+/*
+ * Enables the in-game Options/Config Story Auto-Play row (default OFF in-game)
+ * and live dialogue L-button toggle hotkey (1, modern default). Setting 0
+ * (--disable-story-autoplay) compiles the Config row, hotkey, indicator, and
+ * auto-advance logic out completely. Standalone/archival compiles keep 0.
+ */
+#ifndef FE8_EXPANSION_STORY_AUTOPLAY
+#if FE8_EXPANSION_MODERN_BUILD
+#define FE8_EXPANSION_STORY_AUTOPLAY 1
+#else
+#define FE8_EXPANSION_STORY_AUTOPLAY 0
+#endif
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
+#if (FE8_EXPANSION_STORY_AUTOPLAY != 0) \
+    && (FE8_EXPANSION_STORY_AUTOPLAY != 1)
+#error "FE8_EXPANSION_STORY_AUTOPLAY must be 0 or 1"
+#endif
+
+#if FE8_EXPANSION_STORY_AUTOPLAY && !FE8_EXPANSION_MODERN_BUILD
+#error "FE8_EXPANSION_STORY_AUTOPLAY=1 requires the modern expansion build"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
+#endif
+
 /* Defence in depth: the same relationships expansion_config.py rejects at
  * configure time are hard compile errors here, so a hand-passed -D (or a
  * future include-only consumer) can never build a sample with no registry,

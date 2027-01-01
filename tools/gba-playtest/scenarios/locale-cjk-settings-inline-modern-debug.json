@@ -66,7 +66,7 @@
         {"address": "gExpansionLanguageMenuProbe+0x0e", "size": 2, "expected": "0x0000"}
       ],
       "regions": [
-        {"name": "language-globe-icon", "x": 16, "y": 120, "width": 16, "height": 16}
+        {"name": "language-globe-icon", "x": 16, "y": 104, "width": 16, "height": 16}
       ]
     },
     {
@@ -83,7 +83,7 @@
         {"address": "gExpansionLanguageMenuProbe+0x10", "size": 2, "expected": "0x0001"}
       ],
       "regions": [
-        {"name": "language-globe-icon", "x": 16, "y": 120, "width": 16, "height": 16}
+        {"name": "language-globe-icon", "x": 16, "y": 104, "width": 16, "height": 16}
       ]
     },
     {
@@ -101,7 +101,7 @@
         {"address": "0x0e0073d6", "size": 1, "expected": "0x02"}
       ],
       "regions": [
-        {"name": "language-globe-icon", "x": 16, "y": 120, "width": 16, "height": 16}
+        {"name": "language-globe-icon", "x": 16, "y": 104, "width": 16, "height": 16}
       ]
     }
   ]

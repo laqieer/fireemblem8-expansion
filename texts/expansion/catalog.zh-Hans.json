@@ -178,6 +178,8 @@
     "debug.action.face_viewer": "头像查看",
     "debug.action.clear_chapter": "直接过关",
     "debug.map_menu.clear_chapter_label": "过关",
-    "debug.map_menu.clear_chapter_help": "直接达成胜利条件\n并进入胜利事件。"
+    "debug.map_menu.clear_chapter_help": "直接达成胜利条件\n并进入胜利事件。",
+    "story_autoplay.settings_label": "自动推进",
+    "story_autoplay.settings_help": "自动推进剧情对话 (L键切换)"
   }
 }

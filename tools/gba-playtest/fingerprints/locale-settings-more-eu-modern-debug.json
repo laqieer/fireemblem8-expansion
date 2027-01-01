@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 5550,
-      "framebuffer_hash": "fnv1a64-rgb24:d0c2e0d48eea2f0c",
+      "framebuffer_hash": "fnv1a64-rgb24:2a52194c6c99d698",
       "name": "five-locale-row-ready",
       "probes": [
         {
@@ -51,7 +51,7 @@
     },
     {
       "frame": 7000,
-      "framebuffer_hash": "fnv1a64-rgb24:1c1256b6406030dd",
+      "framebuffer_hash": "fnv1a64-rgb24:86d75ca261b28dbd",
       "name": "more-selected-parent-redrawn",
       "probes": [
         {

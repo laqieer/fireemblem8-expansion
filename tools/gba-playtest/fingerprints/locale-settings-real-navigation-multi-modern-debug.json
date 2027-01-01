@@ -33,7 +33,7 @@
     },
     {
       "frame": 5550,
-      "framebuffer_hash": "fnv1a64-rgb24:2b835f301ca4b602",
+      "framebuffer_hash": "fnv1a64-rgb24:e614eab1375c3de8",
       "name": "cursor-on-language-row",
       "probes": [
         {
@@ -50,7 +50,7 @@
     },
     {
       "frame": 5800,
-      "framebuffer_hash": "fnv1a64-rgb24:3cf9058ebfa10bcc",
+      "framebuffer_hash": "fnv1a64-rgb24:c8e07f1ca2a6885a",
       "name": "qps-inline-selected",
       "probes": [
         {
@@ -72,7 +72,7 @@
     },
     {
       "frame": 6200,
-      "framebuffer_hash": "fnv1a64-rgb24:8adadf56e9b403a0",
+      "framebuffer_hash": "fnv1a64-rgb24:9b393928c7d14106",
       "name": "english-inline-selected",
       "probes": [
         {
@@ -160,7 +160,7 @@
     },
     {
       "frame": 6500,
-      "framebuffer_hash": "fnv1a64-rgb24:85c47bb2aabbebd3",
+      "framebuffer_hash": "fnv1a64-rgb24:e683c96f836b8bd9",
       "name": "qps-inline-reselected",
       "probes": [
         {
