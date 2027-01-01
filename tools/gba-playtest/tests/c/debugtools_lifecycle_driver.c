@@ -40,6 +40,7 @@ extern u8 DebugToolsLifecycle_Builtin9Selected(struct MenuProc*, struct MenuItem
 extern u8 DebugToolsLifecycle_Builtin10Selected(struct MenuProc*, struct MenuItemProc*);
 extern u8 DebugToolsLifecycle_Builtin11Selected(struct MenuProc*, struct MenuItemProc*);
 extern u8 DebugToolsLifecycle_Builtin12Selected(struct MenuProc*, struct MenuItemProc*);
+extern u8 DebugToolsLifecycle_Builtin13Selected(struct MenuProc*, struct MenuItemProc*);
 
 extern struct MenuDef CONST_DATA gDebugToolsHubMenuDef;
 extern struct Font* gActiveFont;
@@ -171,7 +172,7 @@ static u8 Contributor0Selected(struct MenuProc* menu, struct MenuItemProc* item)
 
 int main(void)
 {
-    static const char* const expectedLabels[12] =
+    static const char* const expectedLabels[13] =
     {
         "Fast Boot: Chapter 2",
         "Weather",
@@ -184,9 +185,10 @@ int main(void)
         "Save State",
         "Music Preview",
         "Unit Stat Editor",
-        "Face Viewer"
+        "Face Viewer",
+        "Clear Chapter"
     };
-    static u8 (*const expectedCallbacks[12])(struct MenuProc*, struct MenuItemProc*) =
+    static u8 (*const expectedCallbacks[13])(struct MenuProc*, struct MenuItemProc*) =
     {
         DebugToolsLifecycle_Builtin1Selected,
         DebugToolsLifecycle_Builtin2Selected,
@@ -199,7 +201,8 @@ int main(void)
         DebugToolsLifecycle_Builtin9Selected,
         DebugToolsLifecycle_Builtin10Selected,
         DebugToolsLifecycle_Builtin11Selected,
-        DebugToolsLifecycle_Builtin12Selected
+        DebugToolsLifecycle_Builtin12Selected,
+        DebugToolsLifecycle_Builtin13Selected
     };
     static const char* const contributorLabels[9] =
     {
@@ -234,20 +237,20 @@ int main(void)
     int i;
     int cycle;
 
-    CHECK(DEBUGTOOLS_BUILTIN_ID_MIN == 1 && DEBUGTOOLS_BUILTIN_ID_MAX == 12,
-          "built-in IDs must remain the closed range 1-12");
-    CHECK(DEBUGTOOLS_CONTRIBUTOR_ID_MIN == 13
+    CHECK(DEBUGTOOLS_BUILTIN_ID_MIN == 1 && DEBUGTOOLS_BUILTIN_ID_MAX == 13,
+          "built-in IDs must remain the closed range 1-13");
+    CHECK(DEBUGTOOLS_CONTRIBUTOR_ID_MIN == 14
           && DEBUGTOOLS_CONTRIBUTOR_ID_MAX == 0xFFFF,
-          "contributor IDs must remain the explicit range 13-65535");
-    CHECK(DEBUGTOOLS_BUILTIN_ACTION_MAX == 12,
-          "built-in storage must contain exactly twelve actions");
+          "contributor IDs must remain the explicit range 14-65535");
+    CHECK(DEBUGTOOLS_BUILTIN_ACTION_MAX == 13,
+          "built-in storage must contain exactly thirteen actions");
     CHECK(DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX == 9,
           "public contributor storage must preserve nine actions");
-    CHECK(DEBUGTOOLS_ACTION_MAX == 21,
-          "combined introspection capacity must be 21");
+    CHECK(DEBUGTOOLS_ACTION_MAX == 22,
+          "combined introspection capacity must be 22");
     CHECK(DEBUGTOOLS_HUB_PAGE_ACTION_MAX == 7
-          && DEBUGTOOLS_HUB_PAGE_MAX == 3,
-          "the full registry must render as at most three bounded pages");
+          && DEBUGTOOLS_HUB_PAGE_MAX == 4,
+          "the full registry must render as at most four bounded pages");
     CHECK(DEBUGTOOLS_TEXT_ALLOC_CAPACITY == 448,
           "the default BG text allocator capacity must remain 448 columns");
     CHECK(DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET == 153,
@@ -409,21 +412,24 @@ int main(void)
               "page two row 3 must be built-in ID 11 (Unit Stat Editor)");
         CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[4].name, "Face Viewer") == 0,
               "page two row 4 must be built-in ID 12 (Face Viewer)");
+        CHECK(strcmp(gDebugToolsHubMenuDef.menuItems[5].name, "Clear Chapter") == 0,
+              "page two row 5 must be built-in ID 13 (Clear Chapter)");
         CHECK(gDebugToolsHubMenuDef.menuItems[0].onDraw != NULL
               && gDebugToolsHubMenuDef.menuItems[1].onDraw != NULL
               && gDebugToolsHubMenuDef.menuItems[2].onDraw != NULL
               && gDebugToolsHubMenuDef.menuItems[3].onDraw != NULL
-              && gDebugToolsHubMenuDef.menuItems[4].onDraw != NULL,
+              && gDebugToolsHubMenuDef.menuItems[4].onDraw != NULL
+              && gDebugToolsHubMenuDef.menuItems[5].onDraw != NULL,
               "page-two built-ins must retain localized drawing");
 
-        for (i = 0; i < 2; ++i)
+        for (i = 0; i < 1; ++i)
         {
-            CHECK(gDebugToolsHubMenuDef.menuItems[i + 5].name == contributors[i].label,
+            CHECK(gDebugToolsHubMenuDef.menuItems[i + 6].name == contributors[i].label,
                   "page two must preserve contributor label pointer identity");
-            CHECK(gDebugToolsHubMenuDef.menuItems[i + 5].onSelected
+            CHECK(gDebugToolsHubMenuDef.menuItems[i + 6].onSelected
                   == contributors[i].onSelected,
                   "page two must preserve contributor callback identity");
-            CHECK(gDebugToolsHubMenuDef.menuItems[i + 5].onDraw == NULL,
+            CHECK(gDebugToolsHubMenuDef.menuItems[i + 6].onDraw == NULL,
                   "QPS must preserve contributor rows on the raw label renderer");
         }
 
@@ -443,10 +449,10 @@ int main(void)
         action = DebugTools_GetRegisteredAction(DEBUGTOOLS_BUILTIN_ACTION_MAX);
         CHECK(action != NULL && action->onSelected == Contributor0Selected,
               "the first contributor row must expose the real submenu callback");
-        CHECK(gDebugToolsLifecycleLastMenuDef->menuItems[5].onSelected
+        CHECK(gDebugToolsLifecycleLastMenuDef->menuItems[6].onSelected
               == Contributor0Selected,
               "the rendered contributor row must retain the registered callback");
-        gDebugToolsLifecycleLastMenuProc->itemCurrent = 5;
+        gDebugToolsLifecycleLastMenuProc->itemCurrent = 6;
         DispatchMenuKey(A_BUTTON);
         CHECK(DebugToolsLifecycle_GetTextCounter() == hubCounter,
               "ordinary A dispatch must not rewind live hub Text before deferred handoff");
@@ -499,7 +505,7 @@ int main(void)
         InitText(&statusText, DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
         CHECK(gDebugToolsLifecycleLastMenuItemCount
               == DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1,
-              "page three must contain the final seven contributors plus Back");
+              "page three must contain seven contributors plus Back");
         CHECK(DebugToolsLifecycle_GetTextCounter()
               == textBase + DEBUGTOOLS_HUB_TEXT_ALLOC_BUDGET,
               "page three must use only its bounded live-row allocation");
@@ -508,6 +514,19 @@ int main(void)
         DispatchMenuKey(R_BUTTON);
         CHECK(DebugToolsLifecycle_GetTextCounter() == hubCounter,
               "page-three onEnd must not rewind its live Text rows");
+        DebugToolsLifecycle_RunPendingTransition();
+        InitText(&statusText, DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES);
+        CHECK(gDebugToolsLifecycleLastMenuItemCount == 2,
+              "page four must contain the final contributor plus Back");
+        CHECK(DebugToolsLifecycle_GetTextCounter()
+              == textBase + 2 * (DEBUGTOOLS_MENU_WIDTH_TILES - 1)
+                 + DEBUGTOOLS_STATUS_TEXT_WIDTH_TILES,
+              "page four must use only its bounded live-row allocation");
+
+        hubCounter = DebugToolsLifecycle_GetTextCounter();
+        DispatchMenuKey(R_BUTTON);
+        CHECK(DebugToolsLifecycle_GetTextCounter() == hubCounter,
+              "page-four onEnd must not rewind its live Text rows");
         DebugToolsLifecycle_RunPendingTransition();
         CHECK(gDebugToolsLifecycleLastMenuItemCount
               == DEBUGTOOLS_HUB_PAGE_ACTION_MAX + 1,
@@ -553,7 +572,7 @@ int main(void)
               "page two must reuse the same allocation scope");
     }
 
-    CHECK(gDebugToolsLifecycleTransitionProcCount == 1 + 64 * 7,
+    CHECK(gDebugToolsLifecycleTransitionProcCount == 1 + 64 * 8,
           "action, music, diagnostics, and submenu views must schedule exact deferred transitions");
     CHECK(sFakeSubmenuFont.chr_counter
           == SUBMENU_FONT_TEXT_BASE + 64 * SUBMENU_FONT_TEXT_WIDTH,

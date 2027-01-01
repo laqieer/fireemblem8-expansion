@@ -32,6 +32,8 @@ void DebugTools_QueueSubmenuTransitionWithBuilder(
     const struct MenuDef* menuDef,
     void (*builder)(void));
 void DebugTools_QueueUnitStatEditorOpen(void);
+void DebugTools_QueueChapterVictory(void);
+int DebugTools_IsChapterVictoryPending(void);
 u8 DebugTools_CancelMenu(struct MenuProc* menu, struct MenuItemProc* item);
 void DebugToolsSaveState_OnHubReturn(void);
 void DebugTools_MarkPrepMenuRedrawPending(void);

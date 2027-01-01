@@ -302,6 +302,21 @@ void DebugTools_CleanupFaceViewer(void)
 {
 }
 
+void DebugTools_RegisterWinChapterAction(void)
+{
+}
+
+int DebugTools_CanTriggerChapterVictory(void)
+{
+    return 0;
+}
+
+int DebugTools_TriggerChapterVictoryFromOrigin(enum DebugToolsWinOrigin origin)
+{
+    (void)origin;
+    return 0;
+}
+
 void DebugToolsPhaseControl_Reset(void)
 {
 }

@@ -93,29 +93,32 @@ def _write_message_header(directory):
         "#define EXP_MSG_AUTOPLAY_CHARGE_LABEL 80u\n"
         "#define EXP_MSG_AUTOPLAY_CHARGE_HELP 81u\n"
         "#define EXP_MSG_DANGER_OVERLAY_LABEL 144u\n"
-        "#define EXP_MSG_DANGER_OVERLAY_HELP 145u\n",
+        "#define EXP_MSG_DANGER_OVERLAY_HELP 145u\n"
+        "#define EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_LABEL 176u\n"
+        "#define EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_HELP 177u\n",
         encoding="utf-8",
     )
 
 
-def _menu_entries(directory, danger, charge):
+def _menu_entries(directory, danger, charge, release=False):
     _write_message_header(directory)
-    completed = _run(
-        [
-            CC,
-            "-E",
-            "-P",
-            "-I",
-            str(directory),
-            "-I",
-            str(ROOT / "include"),
-            "-DMODERN=1",
-            "-DFE8_EXPANSION_MODERN_BUILD=1",
-            f"-DFE8_EXPANSION_DANGER_OVERLAY_MENU={int(danger)}",
-            f"-DFE8_EXPANSION_BLUE_PHASE_DELEGATE={int(charge)}",
-            str(MENU_DEF),
-        ]
-    )
+    cmd = [
+        CC,
+        "-E",
+        "-P",
+        "-I",
+        str(directory),
+        "-I",
+        str(ROOT / "include"),
+        "-DMODERN=1",
+        "-DFE8_EXPANSION_MODERN_BUILD=1",
+        f"-DFE8_EXPANSION_DANGER_OVERLAY_MENU={int(danger)}",
+        f"-DFE8_EXPANSION_BLUE_PHASE_DELEGATE={int(charge)}",
+    ]
+    if release:
+        cmd.append("-DNDEBUG")
+    cmd.append(str(MENU_DEF))
+    completed = _run(cmd)
     if completed.returncode:
         raise AssertionError(completed.stdout + completed.stderr)
     match = re.search(
@@ -155,25 +158,32 @@ class MapMenuCompositionTests(unittest.TestCase):
 
     def test_disabled_and_enabled_compositions_keep_end_last(self):
         with tempfile.TemporaryDirectory(dir=BUILD) as temporary:
-            for danger, charge, expected_prefix in (
-                (False, False, ()),
-                (True, False, ("144u",)),
-                (False, True, ("80u",)),
-                (True, True, ("144u", "80u")),
-            ):
-                with self.subTest(danger=danger, charge=charge):
-                    entries = _menu_entries(temporary, danger, charge)
-                    definitions = entries[:-1]
-                    message_ids = [entry[1] for entry in definitions]
-                    self.assertEqual(
-                        tuple(message_ids[: len(expected_prefix)]),
-                        expected_prefix,
-                    )
-                    self.assertEqual(message_ids[-1], "0x6A0")
-                    self.assertEqual(
-                        len(definitions),
-                        8 + int(danger) + int(charge),
-                    )
+            for release, base_count in ((True, 8), (False, 9)):
+                for danger, charge, expected_prefix in (
+                    (False, False, ()),
+                    (True, False, ("144u",)),
+                    (False, True, ("80u",)),
+                    (True, True, ("144u", "80u")),
+                ):
+                    with self.subTest(release=release, danger=danger, charge=charge):
+                        entries = _menu_entries(
+                            temporary, danger, charge, release=release
+                        )
+                        definitions = entries[:-1]
+                        message_ids = [entry[1] for entry in definitions]
+                        self.assertEqual(
+                            tuple(message_ids[: len(expected_prefix)]),
+                            expected_prefix,
+                        )
+                        self.assertEqual(message_ids[-1], "0x6A0")
+                        if not release:
+                            self.assertEqual(message_ids[-2], "176u")
+                        else:
+                            self.assertNotIn("176u", message_ids)
+                        self.assertEqual(
+                            len(definitions),
+                            base_count + int(danger) + int(charge),
+                        )
 
     def test_optional_rows_use_stable_ids_and_native_geometry(self):
         with tempfile.TemporaryDirectory(dir=BUILD) as temporary:

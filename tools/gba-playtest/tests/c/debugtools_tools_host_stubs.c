@@ -735,6 +735,21 @@ void DebugTools_CleanupFaceViewer(void)
 {
 }
 
+void DebugTools_RegisterWinChapterAction(void)
+{
+}
+
+int DebugTools_CanTriggerChapterVictory(void)
+{
+    return 0;
+}
+
+int DebugTools_TriggerChapterVictoryFromOrigin(enum DebugToolsWinOrigin origin)
+{
+    (void)origin;
+    return 0;
+}
+
 /* --- gPlaySt: DebugTools_PrepHotkeyCheck (src/debugtools_registry.c) and
  * this driver's own Flag-tool inspect assertions read
  * gPlaySt.chapterStateBits/chapterIndex. --------------------------------- */

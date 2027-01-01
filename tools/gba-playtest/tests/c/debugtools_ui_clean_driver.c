@@ -178,6 +178,9 @@ void DebugTools_RegisterMusicPreviewAction(void)
 void DebugTools_CleanupMusicPreview(void) {}
 void DebugTools_RegisterFaceViewerAction(void) {}
 void DebugTools_CleanupFaceViewer(void) {}
+void DebugTools_RegisterWinChapterAction(void) {}
+int DebugTools_CanTriggerChapterVictory(void) { return 0; }
+int DebugTools_TriggerChapterVictoryFromOrigin(enum DebugToolsWinOrigin origin) { (void)origin; return 0; }
 void DebugToolsPhaseControl_Reset(void) {}
 void DebugToolsSaveState_OnHubReturn(void) {}
 int DebugTools_IsTargetLaunchPending(void) { return 0; }

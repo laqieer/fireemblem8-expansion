@@ -59,6 +59,7 @@ make MODERN_CONFIG=release
 | 10. `Music Preview` / `BGM查看` | `2/2` | 可用 | 可用 | 可用 | 可用 | 不可用（中心不打开） |
 | 11. `Unit Stat Editor` / `能力编辑器` | `2/2` | 禁用（灰色） | 禁用（灰色） | 禁用（灰色） | 可用（地图中也可直接按 `SELECT + A`） | 不可用（中心不打开） |
 | 12. `Face Viewer` / `头像查看` | `2/2` | 可用 | 可用 | 可用 | 可用 | 不可用（中心不打开） |
+| 13. `Clear Chapter` / `直接过关` | `2/2` | 禁用（灰色） | 禁用（灰色） | 禁用（灰色） | 可用（地图菜单中 `End` 上方也提供 `Clear` / `过关` 入口） | 不可用（中心不打开） |
 | `State` / `状态` 与 `Engine` / `系统` | `L` / `R` | 可用（仅公共 + RNG 字段；地图/单位显示 `<Field> N/A`） | 可用（含地图字段；空地格上单位显示 `<Field> N/A`） | 可用（完整地图 + 光标处单位） | 可用（完整地图 + 光标处单位） | 不可用（中心不打开） |
 
 ### 4. 内置工具参考
@@ -179,6 +180,14 @@ make MODERN_CONFIG=release
   - **`B`**：退出头像查看器，精确恢复 `PAL_OBJ(8)` 与显示控制位并返回调试中心第 2 页。
 - **可用范围：** 所有 `MODERN_CONFIG=debug` 构建中的标题画面、出击准备界面与地图玩家回合（`MODERN_CONFIG=release` 与归档构建完全编译剔除，零 SRAM 影响）。
 
+#### 13. `Clear Chapter` (`直接过关` / `章クリア`) 与地图菜单 `过关` (`Clear` / `クリア`)
+- **功能：** 立即满足本关胜利标志（`EVFLAG_WIN` + `EVFLAG_HIDE_BLINKING_ICON`）并通过 `CallEndEvent()` 进入关卡真正的过关结局事件（主线/迷宫执行 `endingSceneEvents`，魔物遭遇战执行 `EventScr_SkirmishCommonEnd`），方便手工测试剧情时直接查看每关结局对话、章末选项与下一章衔接，无需逐关手动打完战斗（[`TC-DEBUGTOOLS-WIN-CHAPTER-001`](../test-cases/debugtools.md#tc-debugtools-win-chapter-001-one-click-chapter-victory-from-map-menu-and-debug-tools-hub)）。
+- **入口与操作：**
+  - **地图菜单（玩家回合在空地格或已待机单位上按 `A`）：** 选中位于结束（`End`）正上方的 **`Clear`**（`过关` / `クリア`），按 **`R`** 可查看本地化帮助说明，按 **`A`** 立即触发胜利并进入过关事件。若在遭遇战/迷宫中其他地图菜单项已占满 GBA 20 图块屏幕上限（9 行，例如同时启用危险范围 + 托管冲锋 + 图鉴），地图菜单项会自动让位避免底部裁切，此时可通过下方的调试中心入口触发。
+  - **调试中心（`SELECT + R` → 第 2 页 → 第 6 行）：** 选中 **`Clear Chapter`**（`直接过关` / `章クリア`）并按 **`A`**，干净关闭调试中心后执行同一胜利流程。
+- **项目扩展钩子：** 框架核心在 `SetFlag(EVFLAG_WIN)` / `CallEndEvent()` 之前提供弱符号钩子 `int DebugTools_PrepareChapterVictory(int chapterIndex)`。结局脚本自带额外前置校验的下游战役（如 Restoration of Grado 的第 11 章粮车送达与第 15 章使节护送校验）可通过强符号覆写先置好前置条件，再进入真正的胜利结局事件。
+- **可用范围：** 仅限处于地图蓝方玩家回合且无事件运行时（标题画面、出击准备界面、联机竞技场、敌/友军回合均禁用或隐藏）。在 `MODERN_CONFIG=release` 与归档构建中完全编译剔除（发布/归档 `0` 字节影响，不改动存档格式）。
+
 ### 5. 诊断视图：`State` (`状态`) 与 `Engine` (`系统`)
 
 在调试中心根菜单内按 **`L`** 或 **`R`** 可切换至两个只读实时诊断页面。光标默认停留在 **`Refresh`**（`更新`）上，可随时按 **`A`** 重新采样，或按 **`B`** / **`Back`**（`返回`）退出。
@@ -265,10 +274,10 @@ make MODERN_CONFIG=release
 
 - `MENU_ITEM_MAX` 为 11，且 `StartMenuCore` 向 `MenuProc::menuItems` 追加条目时**不做边界检查** — 写入第 12 个活动条目将破坏相邻的 `MenuProc` 字段。在 20 图块高（`160px`）的 GBA 屏幕上，每个调试工具菜单窗口都从 `rect.y = 2` 开始，紧接位于第 `0..1` 行的专用不透明 2 图块状态横幅之下（`header_bottom_tile = 1 <
   item0_top_tile = 3`），因此每个中心页面最多只渲染 `DEBUGTOOLS_HUB_PAGE_ACTION_MAX`（7）个动作加 Back/Exit（共 8 个活动行 -> 18 图块，占第 `2..19` 行），在确保零标题重叠与零纵向溢出的同时，在 11 个活动槽中保留 3 个安全余量。内置 1–7 占据第 1 页，内置 8–10（以及存在时的贡献者动作）占据第 2、3 页；按 `R`（下一页）或 `L`（上一页）可在动作页与紧凑的 6 行 State/Engine 诊断页之间循环。`ProcessMenuSelectInput()` 刻意忽略 `onRPress` 的返回值，且 `Menu_OnIdle()` 在该回调之后仍会继续使用当前 `MenuProc`。因此调试中心在 `onRPress`/`onIdle` 中仅记录目标页、调度其切换 Proc 并冻结输入；待当前分发调用返回后，切换 Proc 的前导 yield 抵达安全点，随后结束旧菜单、清空所拥有的 `18x20` `BG0`/`BG1` 区域并启动下一页。绝不会在 `onRPress` 中同步调用 `EndMenu()`。
-- 贡献者仅通过 `DebugTools_RegisterAction()` 注册 — 绝不直接编辑引擎所有的 `const MenuItemDef` 表。每次打开调试中心时，都会根据当前注册表页面重建位于 RAM 中的 `MenuItemDef` 适配器（`sHubMenuItemDefs`，大小为 `DEBUGTOOLS_HUB_MENU_SLOTS = 11`）。内置动作、Back/Confirm 行、传输进度与状态诊断通过稳定扩展消息 ID 解析 `en`/`ja`/`zh-Hans` 文本；CJK 诊断则使用支持 UTF-8 的系统文本渲染器。ID 1–12 为保留内置身份，只能通过私有内置注册路径进入，从而杜绝贡献者可控 ID 选中本地化标签查表路径。贡献者 ID 被显式限定在 13–65535，并保留原有的原始字符串 ABI 与渲染路径。
+- 贡献者仅通过 `DebugTools_RegisterAction()` 注册 — 绝不直接编辑引擎所有的 `const MenuItemDef` 表。每次打开调试中心时，都会根据当前注册表页面重建位于 RAM 中的 `MenuItemDef` 适配器（`sHubMenuItemDefs`，大小为 `DEBUGTOOLS_HUB_MENU_SLOTS = 11`）。内置动作、Back/Confirm 行、传输进度与状态诊断通过稳定扩展消息 ID 解析 `en`/`ja`/`zh-Hans` 文本；CJK 诊断则使用支持 UTF-8 的系统文本渲染器。ID 1–13 为保留内置身份，只能通过私有内置注册路径进入，从而杜绝贡献者可控 ID 选中本地化标签查表路径。贡献者 ID 被显式限定在 14–65535，并保留原有的原始字符串 ABI 与渲染路径。
 - 每次重建前都会将数组完全清零，因此首个未使用槽位（及其后全部槽位）均表现为全零的 `MenuItemsEnd` — 这正是终止 `StartMenuCore` 扫描循环的哨兵。保留的 Back 条目始终紧跟在该页最后一个可见动作之后，终止符位于 Back 的下一槽位。
-- 存储由两块固定大小的 EWRAM 数组构成：12 个不可变身份内置槽（`DEBUGTOOLS_BUILTIN_ACTION_MAX`）与 9 个公共贡献者槽（`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`）。`DEBUGTOOLS_ACTION_MAX` 为二者合计的自省容量（21）。新增的贡献者/页面状态链接在既有 EWRAM 布局末尾，因此公共探针与后续运行时状态保持既有地址不变。全程无堆分配。
-- 内置存储按 ID 索引：ID `N` 始终占据槽位 `N-1`。自省按 ID 升序扫描稀疏槽位，因此无论先调用哪个公共内置初始化函数（`DebugTools_RegisterBuiltinActions`、`DebugTools_RegisterWeatherFogActions`、`DebugTools_RegisterChapter4PrepAction`、`DebugTools_RegisterExtendedToolActions`、`DebugTools_RegisterMusicPreviewAction` 或 `DebugTools_RegisterFaceViewerAction`），内置项都始终保持 1–12 的 ID/菜单顺序。Weather 与 Fog 因而固定保持在中心第 1、2 行索引。重复调用任意初始化函数都是成功的空操作，保留当前计数、结果、标签与回调。贡献者条目按仅追加注册顺序排列在独立页面中。
+- 存储由两块固定大小的 EWRAM 数组构成：13 个不可变身份内置槽（`DEBUGTOOLS_BUILTIN_ACTION_MAX`）与 9 个公共贡献者槽（`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`）。`DEBUGTOOLS_ACTION_MAX` 为二者合计的自省容量（22）。新增的贡献者/页面状态链接在既有 EWRAM 布局末尾，因此公共探针与后续运行时状态保持既有地址不变。全程无堆分配。
+- 内置存储按 ID 索引：ID `N` 始终占据槽位 `N-1`。自省按 ID 升序扫描稀疏槽位，因此无论先调用哪个公共内置初始化函数（`DebugTools_RegisterBuiltinActions`、`DebugTools_RegisterWeatherFogActions`、`DebugTools_RegisterChapter4PrepAction`、`DebugTools_RegisterExtendedToolActions`、`DebugTools_RegisterMusicPreviewAction`、`DebugTools_RegisterFaceViewerAction` 或 `DebugTools_RegisterWinChapterAction`），内置项都始终保持 1–13 的 ID/菜单顺序。Weather 与 Fog 因而固定保持在中心第 1、2 行索引。重复调用任意初始化函数都是成功的空操作，保留当前计数、结果、标签与回调。贡献者条目按仅追加注册顺序排列在独立页面中。
 
 ### 结果码
 
@@ -282,16 +291,16 @@ make MODERN_CONFIG=release
 | `DEBUGTOOLS_ERR_DUPLICATE` | `id` 或 `label` 已被注册 |
 | `DEBUGTOOLS_ERR_CAPACITY_FULL` | 9 槽贡献者存储（或私有内置存储）已满 |
 | `DEBUGTOOLS_ERR_ALREADY_ACTIVE` | 中心已打开时再次调用 `DebugTools_OpenHub()` |
-| `DEBUGTOOLS_ERR_ID_INVALID`（收尾） | `action->id == 0`（保留/疑似未初始化哨兵值；所有内置动作均使用 ID 1–12） |
+| `DEBUGTOOLS_ERR_ID_INVALID`（收尾） | `action->id == 0`（保留/疑似未初始化哨兵值；所有内置动作均使用 ID 1–13） |
 | `DEBUGTOOLS_ERR_LABEL_INVALID`（收尾） | `label` 为空（`""`）或超过 `DEBUGTOOLS_LABEL_MAX_LENGTH`（24） |
-| `DEBUGTOOLS_ERR_ID_RESERVED` | 公共贡献者试图占用内置 ID 1–12；有效贡献者 ID 为 13–65535 |
+| `DEBUGTOOLS_ERR_ID_RESERVED` | 公共贡献者试图占用内置 ID 1–13；有效贡献者 ID 为 14–65535 |
 | `DEBUGTOOLS_ERR_TEXT_CAPACITY` | 当前活动字体无法容纳单次最大中心/状态文本分配 |
 
 收尾阶段新增的全部结果码均追加在 `enum DebugToolsResult` **末尾**，确保既有命名值全部保留原整数编码 — 多个场景 JSON 文件直接按原始整数探测 `gDebugToolsProbe.lastRegisterResult`，因此严禁重新编号任何已有值。标签校验除存储指针本身外不复制或持有任何字节（`src/debugtools_registry.c` 中的 `sContributorActions[sContributorActionCount] = *action` 仍仅保存指针）— 贡献者需自行保证传入具有静态/持久存储期的标签（代码库内所有动作均使用普通 C 字符串字面量，天然满足）；长度上限属于渲染/策略契约，而非 C89 可在运行时检查的生命期校验。两项新结果码的主机执行实证（含精确边界：恰好 `DEBUGTOOLS_LABEL_MAX_LENGTH` 字符的标签被接受，多 1 个字符即拒绝）见 `tools/gba-playtest/tests/c/debugtools_registry_label_validation_driver.c`。
 
 `DebugTools_GetLastRegistrationResult()` 始终镜像最近一次调用结果；`gDebugToolsProbe.lastRegisterResult` 同步镜像同一数值供 playtest 探针读取。
 
-在接纳任意有效公共贡献者注册之前，内置动作会严格按菜单/ID 顺序 1–12 初始化且仅初始化一次。因此在首次打开中心之前发起的贡献者注册，绝不可能占据内置槽位并在之后保留自定义回调却窃取该内置项的本地化标签。首个有效贡献者 ID（13 及以上）必定成功，文档规定的全部 9 个贡献者槽位可与全部 12 个内置动作共存，只有第 10 个贡献者才会收到 `DEBUGTOOLS_ERR_CAPACITY_FULL`。
+在接纳任意有效公共贡献者注册之前，内置动作会严格按菜单/ID 顺序 1–13 初始化且仅初始化一次。因此在首次打开中心之前发起的贡献者注册，绝不可能占据内置槽位并在之后保留自定义回调却窃取该内置项的本地化标签。首个有效贡献者 ID（14 及以上）必定成功，文档规定的全部 9 个贡献者槽位可与全部 13 个内置动作共存，只有第 10 个贡献者才会收到 `DEBUGTOOLS_ERR_CAPACITY_FULL`。
 
 ## 文本分配器生命周期
 

@@ -99,6 +99,11 @@ int DebugTools_IsTargetLaunchPending(void)
     return 0;
 }
 
+int DebugTools_IsChapterVictoryPending(void)
+{
+    return 0;
+}
+
 void InitText(struct Text* text, int tileWidth)
 {
     (void)text;

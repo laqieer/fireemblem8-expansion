@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Live libmGBA target-ROM verification for one-click Clear Chapter (issue #714).
+
+Proves on real ARM7TDMI GBA execution:
+1. Map Menu entry ("Clear" / "过关"): on live Chapter 2 Player Phase, opening the
+   Map Menu on an empty tile exposes Clear right above End, opens its localized R
+   Help Box cleanly, and pressing A immediately sets EVFLAG_WIN, triggers the real
+   EventScr_Ch2_EndingScene via CallEndEvent(), records DEBUGTOOLS_WIN_ORIGIN_MAP_MENU,
+   and exits the Chapter 2 battle map cleanly.
+2. Debug Tools Hub Action #13 ("Clear Chapter" / "直接过关"): rejected (disabled) on
+   Title Screen; from live Chapter 2 Player Phase via SELECT+R -> Page 2 -> row 5,
+   closes the hub cleanly, sets EVFLAG_WIN, triggers EventScr_Ch2_EndingScene with
+   DEBUGTOOLS_WIN_ORIGIN_HUB, and exits Chapter 2 cleanly.
+3. Negative control: MODERN_CONFIG=release ELF omits all WinChapter/ChapterVictory
+   symbols and keeps gMapMenuItems at vanilla size (324 bytes).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+PLAYTEST_DIR = Path(__file__).resolve().parent
+ROOT = PLAYTEST_DIR.parents[1]
+sys.path.insert(0, str(PLAYTEST_DIR))
+
+import gba_playtest  # noqa: E402
+from probe_bindings import ElfSymbolResolver  # noqa: E402
+
+
+class WinChapterCheckError(RuntimeError):
+    """Raised when live Clear Chapter runtime or symbol checks fail."""
+
+
+def _nm_symbols_with_sizes(elf_path: Path, nm_path: str) -> dict[str, int]:
+    proc = subprocess.run(
+        [nm_path, "-S", "-P", str(elf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise WinChapterCheckError(f"nm failed on {elf_path}: {proc.stderr}")
+    syms: dict[str, int] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[1].upper() != "U":
+            size = int(parts[3], 16) if len(parts) >= 4 else 0
+            syms[parts[0]] = size
+    return syms
+
+
+def _verify_symbols(elf_path: Path, config: str, nm_path: str) -> None:
+    syms = _nm_symbols_with_sizes(elf_path, nm_path)
+    win_syms = sorted(
+        s for s in syms
+        if "WinChapter" in s or "ChapterVictory" in s
+    )
+    if config == "debug":
+        required = {
+            "gDebugToolsWinChapterProbe",
+            "DebugTools_CanTriggerChapterVictory",
+            "DebugTools_PrepareChapterVictory",
+            "DebugTools_TriggerChapterVictory",
+            "DebugTools_TriggerChapterVictoryFromOrigin",
+            "DebugTools_RegisterWinChapterAction",
+            "DebugTools_QueueChapterVictory",
+            "DebugTools_IsChapterVictoryPending",
+            "MapMenu_IsDebugWinChapterAvailable",
+            "MapMenu_DebugWinChapterCommand",
+        }
+        missing = sorted(required - set(syms))
+        if missing:
+            raise WinChapterCheckError(
+                f"debug ELF {elf_path} missing Clear Chapter symbols: {missing}"
+            )
+    else:
+        if win_syms:
+            raise WinChapterCheckError(
+                f"release ELF {elf_path} must omit all Clear Chapter symbols, found: {win_syms}"
+            )
+        if syms.get("gMapMenuItems") != 324:
+            raise WinChapterCheckError(
+                f"release ELF {elf_path} expected vanilla gMapMenuItems size 324, got {syms.get('gMapMenuItems')}"
+            )
+
+
+def _ch2_prefix_frames() -> list[dict[str, Any]]:
+    base = json.loads(
+        (PLAYTEST_DIR / "scenarios" / "savesuspend-resume-modern-debug.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    return [
+        copy.deepcopy(frame)
+        for frame in base["frames"]
+        if frame["end"] <= 13686
+    ]
+
+
+def _nm_symbol_addr(elf_path: Path, nm_path: str, symbol: str) -> int:
+    proc = subprocess.run(
+        [nm_path, "-P", str(elf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise WinChapterCheckError(f"nm failed on {elf_path}: {proc.stderr}")
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == symbol and parts[1].upper() != "U":
+            return int(parts[2], 16)
+    raise WinChapterCheckError(f"symbol {symbol!r} not found in {elf_path}")
+
+
+def _win_probes(chapter_flags_addr: int) -> list[dict[str, Any]]:
+    return [
+        {"address": "gPlaySt+0x0e", "size": 1},
+        {"address": "gPlaySt+0x0f", "size": 1},
+        {"address": "gPlaySt+0x4a", "size": 1},
+        {"address": f"0x{chapter_flags_addr:08x}", "size": 1},
+        {"address": "gDebugToolsWinChapterProbe+0x00", "size": 4},
+        {"address": "gDebugToolsWinChapterProbe+0x04", "size": 4},
+        {"address": "gDebugToolsWinChapterProbe+0x08", "size": 4},
+        {"address": "gDebugToolsWinChapterProbe+0x0c", "size": 4},
+        {"address": "gDebugToolsWinChapterProbe+0x10", "size": 4},
+        {"address": "gDebugToolsWinChapterProbe+0x14", "size": 4},
+    ]
+
+
+def _probe_map(checkpoint: dict[str, Any]) -> dict[str, int]:
+    return {
+        p["address"]: int(p["value"], 16)
+        for p in checkpoint["probes"]
+    }
+
+
+def _run_scenario(
+    rom_path: Path,
+    elf_path: Path,
+    scenario: dict[str, Any],
+    out_dir: Path,
+) -> dict[str, Any]:
+    backend = out_dir / "gba-playtest-backend"
+    gba_playtest.build_backend(backend)
+    parsed = gba_playtest.parse_scenario_data(
+        scenario,
+        source=f"debugtools-win:{scenario['name']}",
+        symbol_resolver=ElfSymbolResolver(elf_path),
+    )
+    work_dir = out_dir / scenario["name"]
+    work_dir.mkdir(parents=True, exist_ok=True)
+    return gba_playtest.capture(
+        rom_path,
+        parsed,
+        backend_path=backend,
+        work_dir=work_dir,
+    )
+
+
+def _run_map_menu_check(
+    rom_path: Path,
+    elf_path: Path,
+    nm_path: str,
+    out_dir: Path,
+) -> None:
+    flags_addr = _nm_symbol_addr(elf_path, nm_path, "gChapterFlagBits")
+    flags_key = f"0x{flags_addr:08x}"
+    prefix = _ch2_prefix_frames()
+    frames = [
+        *prefix,
+        # Move right onto an empty Peak tile and open the Map Menu.
+        {"start": 13850, "end": 13856, "keys": ["RIGHT"]},
+        {"start": 14000, "end": 14006, "keys": ["A"]},
+        # Step DOWN 5 times past Unit, Status, Guide, Options, Suspend -> Clear.
+        {"start": 14100, "end": 14106, "keys": ["DOWN"]},
+        {"start": 14160, "end": 14166, "keys": ["DOWN"]},
+        {"start": 14220, "end": 14226, "keys": ["DOWN"]},
+        {"start": 14280, "end": 14286, "keys": ["DOWN"]},
+        {"start": 14340, "end": 14346, "keys": ["DOWN"]},
+        # Open localized R Help Box on Clear, then close it.
+        {"start": 14420, "end": 14426, "keys": ["R"]},
+        {"start": 14520, "end": 14526, "keys": ["B"]},
+        # Select Clear -> triggers EVFLAG_WIN + EventScr_Ch2_EndingScene.
+        {"start": 14620, "end": 14626, "keys": ["A"]},
+        # Skip through the real Chapter 2 ending cutscene into post-chapter transition.
+        *[
+            {"start": frame, "end": frame + 6, "keys": ["START"]}
+            for frame in range(14800, 17500, 90)
+        ],
+    ]
+    scenario = {
+        "schema_version": 1,
+        "name": "debugtools-win-map-menu-modern-debug",
+        "description": "TC-DEBUGTOOLS-WIN-CHAPTER-001 Map Menu positive check.",
+        "frames": frames,
+        "checkpoints": [
+            {
+                "name": "ch2-before-map-menu",
+                "frame": 13920,
+                "framebuffer": False,
+                "probes": _win_probes(flags_addr),
+            },
+            {
+                "name": "map-menu-clear-highlighted",
+                "frame": 14380,
+                "framebuffer": True,
+                "probes": _win_probes(flags_addr),
+            },
+            {
+                "name": "map-menu-clear-helpbox",
+                "frame": 14480,
+                "framebuffer": True,
+                "probes": _win_probes(flags_addr),
+            },
+            {
+                "name": "ch2-victory-triggered",
+                "frame": 14720,
+                "framebuffer": True,
+                "probes": _win_probes(flags_addr),
+            },
+            {
+                "name": "ch2-post-ending-transition",
+                "frame": 17800,
+                "framebuffer": False,
+                "probes": _win_probes(flags_addr),
+            },
+        ],
+    }
+
+    capture = _run_scenario(rom_path, elf_path, scenario, out_dir)
+    by_name = {cp["name"]: cp for cp in capture["checkpoints"]}
+
+    before = _probe_map(by_name["ch2-before-map-menu"])
+    if before["gPlaySt+0x0e"] != 0x02 or before["gDebugToolsWinChapterProbe+0x00"] != 0:
+        raise WinChapterCheckError(f"Map Menu pre-state invalid: {before}")
+    if (before[flags_key] & (1 << 2)) != 0:
+        raise WinChapterCheckError("EVFLAG_WIN unexpectedly set before Clear selection")
+
+    menu_fb = by_name["map-menu-clear-highlighted"]["framebuffer_hash"]
+    help_fb = by_name["map-menu-clear-helpbox"]["framebuffer_hash"]
+    if menu_fb == help_fb:
+        raise WinChapterCheckError("R Help Box on Map Menu Clear produced identical framebuffer")
+
+    triggered = _probe_map(by_name["ch2-victory-triggered"])
+    if triggered["gDebugToolsWinChapterProbe+0x00"] != 1:
+        raise WinChapterCheckError(f"Expected triggerCount == 1, got {triggered}")
+    if triggered["gDebugToolsWinChapterProbe+0x04"] != 0:
+        raise WinChapterCheckError(f"Expected rejectCount == 0, got {triggered}")
+    if triggered["gDebugToolsWinChapterProbe+0x08"] != 0x02:
+        raise WinChapterCheckError(f"Expected lastChapterIndex == 2, got {triggered}")
+    if triggered["gDebugToolsWinChapterProbe+0x0c"] != 0:
+        raise WinChapterCheckError(f"Expected lastBattleMapKind == STORY(0), got {triggered}")
+    if triggered["gDebugToolsWinChapterProbe+0x10"] != 1:
+        raise WinChapterCheckError(f"Expected lastTriggerOrigin == MAP_MENU(1), got {triggered}")
+    if (triggered[flags_key] & (1 << 2)) == 0:
+        raise WinChapterCheckError("EVFLAG_WIN bit not set after Map Menu Clear selection")
+
+    post = _probe_map(by_name["ch2-post-ending-transition"])
+    if post["gPlaySt+0x4a"] == 0 and post["gPlaySt+0x0e"] == 0x02:
+        raise WinChapterCheckError(
+            f"EndingScene did not transition out of Chapter 2 battle map: {post}"
+        )
+
+
+def _run_hub_check(
+    rom_path: Path,
+    elf_path: Path,
+    nm_path: str,
+    out_dir: Path,
+) -> None:
+    flags_addr = _nm_symbol_addr(elf_path, nm_path, "gChapterFlagBits")
+    flags_key = f"0x{flags_addr:08x}"
+    prefix = _ch2_prefix_frames()
+    # First test Title Screen negative control (action #13 disabled) before launching Ch2,
+    # then open Hub on Ch2 map -> Page 2 -> Action #13 (Clear Chapter).
+    title_only_frames = [
+        {"start": 90, "end": 95, "keys": ["A"]},
+        {"start": 150, "end": 155, "keys": ["START"]},
+        {"start": 210, "end": 215, "keys": ["A"]},
+        {"start": 270, "end": 275, "keys": ["START"]},
+        {"start": 330, "end": 335, "keys": ["A"]},
+        {"start": 390, "end": 395, "keys": ["START"]},
+        {"start": 450, "end": 455, "keys": ["A"]},
+        {"start": 600, "end": 606, "keys": ["SELECT", "R"]},
+        {"start": 660, "end": 666, "keys": ["R"]},
+        # Page 2 has 6 actions (8..13) + Back = 7 rows; UP wraps to Back, UP -> row 5 (#13).
+        {"start": 720, "end": 726, "keys": ["UP"]},
+        {"start": 780, "end": 786, "keys": ["UP"]},
+        # Attempt to select disabled Clear Chapter on Title Screen -> must reject.
+        {"start": 840, "end": 846, "keys": ["A"]},
+    ]
+    title_scenario = {
+        "schema_version": 1,
+        "name": "debugtools-win-title-negative-modern-debug",
+        "description": "TC-DEBUGTOOLS-WIN-CHAPTER-001 Title Screen disabled control.",
+        "frames": title_only_frames,
+        "checkpoints": [
+            {
+                "name": "title-clear-rejected",
+                "frame": 900,
+                "framebuffer": False,
+                "probes": _win_probes(flags_addr),
+            },
+        ],
+    }
+    title_cap = _run_scenario(rom_path, elf_path, title_scenario, out_dir)
+    title_vals = _probe_map(title_cap["checkpoints"][0])
+    if title_vals["gDebugToolsWinChapterProbe+0x00"] != 0:
+        raise WinChapterCheckError(
+            f"Title Screen Clear Chapter unexpectedly triggered: {title_vals}"
+        )
+
+    hub_frames = [
+        *prefix,
+        # Open Debug Hub on Chapter 2 map Player Phase.
+        {"start": 13900, "end": 13906, "keys": ["SELECT", "R"]},
+        # Switch to Page 2 (actions 8..13 + Back).
+        {"start": 14000, "end": 14006, "keys": ["R"]},
+        # Step DOWN 5 times past RNG(0), Save(1), Music(2), UnitStat(3), Face(4) -> Clear Chapter(5).
+        {"start": 14100, "end": 14106, "keys": ["DOWN"]},
+        {"start": 14160, "end": 14166, "keys": ["DOWN"]},
+        {"start": 14220, "end": 14226, "keys": ["DOWN"]},
+        {"start": 14280, "end": 14286, "keys": ["DOWN"]},
+        {"start": 14340, "end": 14346, "keys": ["DOWN"]},
+        # Trigger Clear Chapter from Hub.
+        {"start": 14420, "end": 14426, "keys": ["A"]},
+        *[
+            {"start": frame, "end": frame + 6, "keys": ["START"]}
+            for frame in range(14650, 17500, 90)
+        ],
+    ]
+    hub_scenario = {
+        "schema_version": 1,
+        "name": "debugtools-win-hub-modern-debug",
+        "description": "TC-DEBUGTOOLS-WIN-CHAPTER-001 Debug Hub Action #13 positive check.",
+        "frames": hub_frames,
+        "checkpoints": [
+            {
+                "name": "hub-victory-triggered",
+                "frame": 14560,
+                "framebuffer": False,
+                "probes": _win_probes(flags_addr),
+            },
+            {
+                "name": "hub-post-ending-transition",
+                "frame": 17800,
+                "framebuffer": False,
+                "probes": _win_probes(flags_addr),
+            },
+        ],
+    }
+    hub_cap = _run_scenario(rom_path, elf_path, hub_scenario, out_dir)
+    hub_by_name = {cp["name"]: cp for cp in hub_cap["checkpoints"]}
+    triggered = _probe_map(hub_by_name["hub-victory-triggered"])
+    if triggered["gDebugToolsWinChapterProbe+0x00"] != 1:
+        raise WinChapterCheckError(f"Hub Clear Chapter expected triggerCount == 1, got {triggered}")
+    if triggered["gDebugToolsWinChapterProbe+0x08"] != 0x02:
+        raise WinChapterCheckError(f"Hub Clear Chapter expected chapter 2, got {triggered}")
+    if triggered["gDebugToolsWinChapterProbe+0x10"] != 2:
+        raise WinChapterCheckError(f"Hub Clear Chapter expected origin == HUB(2), got {triggered}")
+    if (triggered[flags_key] & (1 << 2)) == 0:
+        raise WinChapterCheckError("EVFLAG_WIN bit not set after Hub Clear Chapter")
+
+    post = _probe_map(hub_by_name["hub-post-ending-transition"])
+    if post["gPlaySt+0x4a"] == 0 and post["gPlaySt+0x0e"] == 0x02:
+        raise WinChapterCheckError(
+            f"Hub Clear Chapter ending did not transition out of Chapter 2: {post}"
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rom", required=True, type=Path)
+    parser.add_argument("--elf", required=True, type=Path)
+    parser.add_argument("--nm", default="arm-none-eabi-nm")
+    parser.add_argument("--config", required=True, choices=("debug", "release"))
+    parser.add_argument("--out-dir", required=True, type=Path)
+    args = parser.parse_args(argv)
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    nm_path = shutil.which(args.nm) or args.nm
+    _verify_symbols(args.elf, args.config, nm_path)
+
+    if args.config == "debug":
+        _run_map_menu_check(args.rom, args.elf, nm_path, args.out_dir)
+        _run_hub_check(args.rom, args.elf, nm_path, args.out_dir)
+
+    print(
+        f"debugtools-win-check: PASS (config={args.config}, rom={args.rom})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
