@@ -27,6 +27,7 @@
 #define GRADO_TC6_TILE_VILLAGE_RUINS   0x0E1C /* TC6 idx 903 -> TERRAIN_RUINS_REGULAR */
 
 #define GRADO_TC10_TILE_CHEST_EMPTY    0x0004 /* TC10 idx 1   -> TERRAIN_CHEST_EMPTY */
+#define GRADO_TC10_TILE_CLEAN_FLOOR    0x0684 /* TC10 idx 417 -> TERRAIN_FLOOR_REGULAR (clean stone floor) */
 #define GRADO_TC10_TILE_FLOOR          0x080C /* TC10 idx 515 -> TERRAIN_FLOOR_REGULAR */
 #define GRADO_TC10_TILE_STELE_READ     0x012C /* TC10 idx 75  -> TERRAIN_FLOOR_MAGIC (illuminated Dark Shrine seal) */
 
@@ -62,8 +63,15 @@ static const u16 sGradoTc6VillageRuins3x3[] = {
 static const u16 sGradoTc10ChestEmpty1x1[] = { GRADO_TC10_TILE_CHEST_EMPTY };
 static const u16 sGradoTc10Closed1x1[]     = { GRADO_TC10_TILE_FLOOR };
 static const u16 sGradoTc10Closed1x2[]     = { 0x0000, GRADO_TC10_TILE_FLOOR };
-static const u16 sGradoTc10Stele1x1[]      = { GRADO_TC10_TILE_STELE_READ };
-static const u16 sGradoTc10Stele1x2[]      = { 0x0000, GRADO_TC10_TILE_STELE_READ };
+/* Reading the CH-17 prayer stele pillar at (13,2) illuminates it to magic floor (75)
+ * and clears the adjacent west-shadow floor (416 -> 417) at (14,2) so no unbacked shadow remains. */
+static const u16 sGradoTc10Stele2x1[]      = {
+    GRADO_TC10_TILE_STELE_READ, GRADO_TC10_TILE_CLEAN_FLOOR,
+};
+static const u16 sGradoTc10Stele2x2[]      = {
+    0x0000,                     0x0000,
+    GRADO_TC10_TILE_STELE_READ, GRADO_TC10_TILE_CLEAN_FLOOR,
+};
 
 /*
  * CH-01 (17x12, TC1) village map changes:
@@ -213,10 +221,10 @@ static const struct MapChange sGradoCh16MapChanges[] = {
     },
 };
 
-/* CH-17 (26x18, TC10 Grado Dark Shrine) prayer stele pillar (13,2) and relic chests (3,2), (22,2), (22,15). */
+/* CH-17 (26x18, TC10 Grado Dark Shrine) prayer stele pillar (13,2) + adjacent west shadow (14,2) and relic chests (3,2), (22,2), (22,15). */
 static const struct MapChange sGradoCh17MapChanges[] = {
-    { .id = 0, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc10Stele1x2 },
-    { .id = 1, .xOrigin = 13, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc10Stele1x1 },
+    { .id = 0, .xOrigin = 13, .yOrigin = 1,  .xSize = 2, .ySize = 2, .data = sGradoTc10Stele2x2 },
+    { .id = 1, .xOrigin = 13, .yOrigin = 2,  .xSize = 2, .ySize = 1, .data = sGradoTc10Stele2x1 },
     { .id = 2, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc10ChestEmpty1x1 },
     { .id = 3, .xOrigin = 22, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc10ChestEmpty1x1 },
     { .id = 4, .xOrigin = 22, .yOrigin = 15, .xSize = 1, .ySize = 1, .data = sGradoTc10ChestEmpty1x1 },

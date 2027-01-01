@@ -1276,15 +1276,29 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             errs.append(f"{ch_all} ({x},{y}) uses TERRAIN_WALL_DAMAGED {mt} without obstacle HP/MapChange")
 
             # 1. All 9 TC10 indoor maps: no unbacked directional shadow floor tiles (416=left shadow, 418=top shadow)
+            #    on either the base map OR any post-MapChange grid.
             tc10 = self.tile_configs[10]
-            for ch_tc10 in ("CH00", "CH02", "CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
-                g10 = grids[ch_tc10]
+            map_changes = parse_map_change_tiles()
+
+            def _check_tc10_shadows(label: str, g10: list[list[int]]) -> None:
                 for y, row in enumerate(g10):
                     for x, mt in enumerate(row):
                         if mt == 416 and not (x > 0 and tc10[g10[y][x - 1]] in tc10_shadow_casters):
-                            errs.append(f"{ch_tc10} ({x},{y}) unbacked left-shadow floor tile 416")
+                            errs.append(f"{label} ({x},{y}) unbacked left-shadow floor tile 416")
                         if mt == 418 and not (y > 0 and tc10[g10[y - 1][x]] in tc10_shadow_casters):
-                            errs.append(f"{ch_tc10} ({x},{y}) unbacked top-shadow floor tile 418")
+                            errs.append(f"{label} ({x},{y}) unbacked top-shadow floor tile 418")
+
+            for ch_tc10 in ("CH00", "CH02", "CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
+                g10 = grids[ch_tc10]
+                _check_tc10_shadows(ch_tc10, g10)
+                for ox, oy, xs, ys, mc_name, mc_vals in map_changes.get(ch_tc10, []):
+                    g_post = [r[:] for r in g10]
+                    for dy in range(ys):
+                        for dx in range(xs):
+                            val = mc_vals[dy * xs + dx]
+                            if val != 0:
+                                g_post[oy + dy][ox + dx] = val >> 2
+                    _check_tc10_shadows(f"{ch_tc10}[post-{mc_name}]", g_post)
 
             # 2. TC1 outdoor maps + CH07 (TC4): zero crater/dirt blemish metatiles & subpalette-2 green continuity on CH07
             tc1 = self.tile_configs[1]
@@ -1384,6 +1398,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_tc10_shadow = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_tc10_shadow["CH02"][5][7] = 416
         self.assertTrue(any("unbacked left-shadow" in e for e in _audit_maps_003(bad_tc10_shadow)))
+        # Post-MapChange negative control: a 1x1 CH17 stele change that leaves (14,2)==416 unbacked must fail closed
+        bad_stele_post = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_stele_post["CH17"][2][13] = 75  # TERRAIN_FLOOR_MAGIC without clearing (14,2) west-shadow 416
+        self.assertTrue(
+            any("CH17 (14,2) unbacked left-shadow" in e for e in _audit_maps_003(bad_stele_post))
+        )
 
         # 2. Reintroducing invalid TERRAIN_NONE (0) on CH05 (3,2) or breaking CH18 Throne must fail
         bad_none = {k: [r[:] for r in g] for k, g in real_grids.items()}
