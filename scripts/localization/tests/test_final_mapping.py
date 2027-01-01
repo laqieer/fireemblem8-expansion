@@ -1260,7 +1260,7 @@ class FinalMappingTests(unittest.TestCase):
             metrics["summary"],
             {
                 "alias_count": 10,
-                "label_count": 664,
+                "label_count": 666,
                 "locale_count": 2,
                 "overflow_count": 0,
                 "surface_count": 3,

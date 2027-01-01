@@ -16,7 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _read_indexed_png(path: Path) -> tuple[int, int, int, bytes, list[tuple[int, int, int]]]:
+def _read_indexed_png(path: Path) -> tuple[int, int, int, list[list[int]], list[tuple[int, int, int]]]:
     data = path.read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise AssertionError(f"{path} is not a PNG")
@@ -41,13 +41,73 @@ def _read_indexed_png(path: Path) -> tuple[int, int, int, bytes, list[tuple[int,
     if depth != 4 or color_type != 3:
         raise AssertionError(f"{path} must be 4bpp indexed PNG (got depth={depth}, color_type={color_type})")
     raw = zlib.decompress(bytes(idat))
-    return width, height, depth, raw, palette
+    row_bytes = (width + 1) // 2
+    expected_len = height * (1 + row_bytes)
+    if len(raw) != expected_len:
+        raise AssertionError(f"{path}: decompressed IDAT len {len(raw)} != {expected_len}")
+
+    # Properly unfilter all 5 PNG scanline filters (0..4) before decoding 4bpp palette indices.
+    pixels: list[list[int]] = []
+    prev = bytearray(row_bytes)
+    off = 0
+    for _ in range(height):
+        ftype = raw[off]
+        off += 1
+        row = bytearray(raw[off : off + row_bytes])
+        off += row_bytes
+        if ftype == 0:
+            pass
+        elif ftype == 1:
+            for i in range(1, row_bytes):
+                row[i] = (row[i] + row[i - 1]) & 0xFF
+        elif ftype == 2:
+            for i in range(row_bytes):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(row_bytes):
+                left = row[i - 1] if i > 0 else 0
+                row[i] = (row[i] + ((left + prev[i]) // 2)) & 0xFF
+        elif ftype == 4:
+            for i in range(row_bytes):
+                a = row[i - 1] if i > 0 else 0
+                b = prev[i]
+                c = prev[i - 1] if i > 0 else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pred) & 0xFF
+        else:
+            raise AssertionError(f"{path}: unsupported PNG filter type {ftype}")
+        prev = row
+        decoded_row: list[int] = []
+        for byte in row:
+            decoded_row.append((byte >> 4) & 0xF)
+            if len(decoded_row) < width:
+                decoded_row.append(byte & 0xF)
+        pixels.append(decoded_row)
+    return width, height, depth, pixels, palette
+
+
+def _extract_c_function(source: str, signature_prefix: str) -> str:
+    start = source.index(signature_prefix)
+    brace = source.index("{", start)
+    depth = 0
+    for idx in range(brace, len(source)):
+        ch = source[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : idx + 1]
+    raise AssertionError(f"unterminated C function {signature_prefix!r}")
 
 
 class TransporterClassesTests(unittest.TestCase):
     def test_host_c_class_data_save_promotion_banim_and_rescue_behavior(self):
-        """Compile real FE8 headers/tables with host cc and exercise 7-bit save packing,
-        promotion lookup, unarmed battle animation selection, and rescue Con/Aid math."""
+        """Compile real FE8 production functions (GetBattleAnimationId, IsItemDisplayedInBattle,
+        GetUnitAid, CanUnitRescue) and real tables (gItemData, AnimConf_101/102, gPromoJidLut,
+        GameSavePackedUnit) with host cc and exercise positive and negative contracts."""
         classes_doc = json.loads((REPO_ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
         by_class = {row["class"]: row for row in classes_doc["classes"]}
         grado_chars = json.loads(
@@ -58,6 +118,18 @@ class TransporterClassesTests(unittest.TestCase):
 
         tent_row = by_class["CLASS_TENT"]
         wagon_row = by_class["CLASS_TRANSPORTER_WAGON"]
+
+        ekrcmd_src = (REPO_ROOT / "src/banim-ekrcmd.c").read_text(encoding="utf-8")
+        bmunit_src = (REPO_ROOT / "src/bmunit.c").read_text(encoding="utf-8")
+        bmitem_src = (REPO_ROOT / "src/bmitem.c").read_text(encoding="utf-8")
+
+        prod_get_banim = _extract_c_function(ekrcmd_src, "u16 GetBattleAnimationId(")
+        prod_is_disp = _extract_c_function(ekrcmd_src, "u16 IsItemDisplayedInBattle(")
+        prod_get_aid = _extract_c_function(bmunit_src, "int GetUnitAid(")
+        prod_can_rescue = _extract_c_function(bmunit_src, "s8 CanUnitRescue(")
+        prod_get_item_index = _extract_c_function(bmitem_src, "inline int GetItemIndex(")
+        prod_get_item_data = _extract_c_function(bmitem_src, "inline const struct ItemData* GetItemData(")
+        prod_get_item_type = _extract_c_function(bmitem_src, "inline int GetItemType(")
 
         driver = f"""
 #include <stdio.h>
@@ -72,42 +144,33 @@ class TransporterClassesTests(unittest.TestCase):
 #include "constants/classes.h"
 #include "constants/items.h"
 
-/* Pull in real production tables */
+/* Pull in real production tables (zero stubbed item/effectiveness tables) */
+#include "src/data_itemuse.c"
+#include "src/data_itembonus.c"
+#include "src/data_items.c"
 #include "src/data_banimconf.c"
 #include "src/classchg-data.c"
+
+/* Real production functions extracted verbatim from src/bmitem.c, src/banim-ekrcmd.c, src/bmunit.c */
+{prod_get_item_index.replace("inline ", "")}
+{prod_get_item_data.replace("inline ", "")}
+{prod_get_item_type.replace("inline ", "")}
+{prod_is_disp}
+{prod_get_banim}
+{prod_get_aid}
+{prod_can_rescue}
 
 static int fail(const char * msg) {{
     fprintf(stderr, "FAIL: %s\\n", msg);
     return 1;
 }}
 
-static int resolve_banim_id(const struct BattleAnimDef * anim_def, int wpn_type) {{
-    int i, j;
-    if (!anim_def) return -1;
-    for (i = 0; i < 2; i++) {{
-        const struct BattleAnimDef * src = anim_def;
-        for (j = 0; src->wtype; j++, src++) {{
-            if ((i || src->wtype < 0x100)
-                && (i != 1 || src->wtype >= 0x100)
-                && ((src->wtype - 0x100) == wpn_type)) {{
-                return src->index - 1;
-            }}
-        }}
-    }}
-    return -1;
-}}
-
-static int calc_aid(int con, u32 attrs) {{
-    if (attrs & CA_MOUNTEDAID) {{
-        if (attrs & CA_FEMALE)
-            return 20 - con;
-        return 25 - con;
-    }}
-    return con - 1;
-}}
-
 int main(void) {{
     struct GameSavePackedUnit packed;
+    struct Unit dummyUnit;
+    u32 animEntry = 0;
+
+    memset(&dummyUnit, 0, sizeof(dummyUnit));
 
     /* 1. Enum values & aliases within 7-bit GameSavePackedUnit.jid cap */
     if (CLASS_TRANSPORTER_WAGON != 0x77) return fail("CLASS_TRANSPORTER_WAGON != 0x77");
@@ -129,30 +192,57 @@ int main(void) {{
     if (gPromoJidLut[CLASS_TENT][1] != CLASS_NONE) return fail("gPromoJidLut[CLASS_TENT][1] != CLASS_NONE");
     if (gPromoJidLut[CLASS_TRANSPORTER_WAGON][0] != CLASS_NONE) return fail("Wagon unexpectedly promotes");
 
-    /* 4. Real BattleAnimDef lookup: unarmed (ITYPE_ITEM) -> 0xC9 Tent / 0xCA Wagon; sword negative control -> -1 */
-    if (resolve_banim_id(AnimConf_101, ITYPE_ITEM) != 0xC9) return fail("AnimConf_101 unarmed != 0xC9");
-    if (resolve_banim_id(AnimConf_102, ITYPE_ITEM) != 0xCA) return fail("AnimConf_102 unarmed != 0xCA");
-    if (resolve_banim_id(AnimConf_101, ITYPE_SWORD) != -1) return fail("AnimConf_101 sword negative control failed");
-    if (resolve_banim_id(AnimConf_102, ITYPE_SWORD) != -1) return fail("AnimConf_102 sword negative control failed");
+    /* 4. Real production GetBattleAnimationId with real items (ITEM_NONE, ITEM_SWORD_IRON, ITEM_VULNERARY) */
+    if (GetBattleAnimationId(&dummyUnit, AnimConf_101, ITEM_NONE, &animEntry) != 0x00C9)
+        return fail("Production GetBattleAnimationId(AnimConf_101, ITEM_NONE) != 0xC9");
+    if (GetBattleAnimationId(&dummyUnit, AnimConf_102, ITEM_NONE, &animEntry) != 0x00CA)
+        return fail("Production GetBattleAnimationId(AnimConf_102, ITEM_NONE) != 0xCA");
+    if (GetBattleAnimationId(&dummyUnit, AnimConf_101, ITEM_SWORD_IRON, &animEntry) != (u16)-1)
+        return fail("Negative control: GetBattleAnimationId(AnimConf_101, ITEM_SWORD_IRON) != -1");
+    if (GetBattleAnimationId(&dummyUnit, AnimConf_102, ITEM_SWORD_IRON, &animEntry) != (u16)-1)
+        return fail("Negative control: GetBattleAnimationId(AnimConf_102, ITEM_SWORD_IRON) != -1");
+    if (GetBattleAnimationId(&dummyUnit, AnimConf_101, ITEM_VULNERARY, &animEntry) != (u16)-1)
+        return fail("Negative control: GetBattleAnimationId(AnimConf_101, ITEM_VULNERARY) != -1");
+    if (GetBattleAnimationId(&dummyUnit, NULL, ITEM_NONE, &animEntry) != (u16)-1)
+        return fail("Negative control: GetBattleAnimationId(NULL, ITEM_NONE) != -1");
 
-    /* 5. Rescue Aid/Con contract: stock Wagon (Con=25) is unrescuable; Grado CH-11 Wagon (Con=10) is rescuable by mounted/flying allies */
+    /* 5. Real production GetUnitAid + CanUnitRescue: stock Wagon (Con=25) unrescuable; Grado CH-11 Wagon (Con=10) rescuable */
     {{
-        int stockWagonCon = {int(wagon_row["base"]["con"])};
-        int tentCon = {int(tent_row["base"]["con"])};
-        int ch11WagonCon = stockWagonCon + ({ch11_con_delta});
-        int duesselAid = calc_aid(15, CA_MOUNTEDAID | CA_MOUNTED); /* 10 */
-        int franzAid = calc_aid(9, CA_MOUNTEDAID | CA_MOUNTED);    /* 16 */
-        int vanessaAid = calc_aid(5, CA_MOUNTEDAID | CA_FEMALE);   /* 15 */
-        int natashaAid = calc_aid(4, CA_FEMALE);                   /* 3 */
+        struct CharacterData stockChar = {{ 0 }};
+        struct CharacterData ch11Char = {{ 0 }};
+        struct ClassData tentCls = {{ 0 }};
+        struct ClassData wagonCls = {{ 0 }};
+        struct ClassData duesselCls = {{ 0 }};
+        struct ClassData franzCls = {{ 0 }};
+        struct ClassData vanessaCls = {{ 0 }};
+        struct ClassData natashaCls = {{ 0 }};
+        struct CharacterData actorChar = {{ 0 }};
+        struct Unit stockWagon = {{ 0 }}, stockTent = {{ 0 }}, ch11Wagon = {{ 0 }};
+        struct Unit duessel = {{ 0 }}, franz = {{ 0 }}, vanessa = {{ 0 }}, natasha = {{ 0 }};
 
-        if (stockWagonCon != 25 || tentCon != 25) return fail("Stock Tent/Wagon baseCon != 25");
-        if (stockWagonCon <= franzAid) return fail("Stock Wagon should not be rescuable by Cavalier");
-        if (tentCon <= franzAid) return fail("Stock Tent should not be rescuable by Cavalier");
-        if (ch11WagonCon != 10) return fail("Grado CH-11 Wagon Con != 10");
-        if (!(ch11WagonCon <= duesselAid && ch11WagonCon <= franzAid && ch11WagonCon <= vanessaAid))
-            return fail("Grado CH-11 Wagon must be rescuable by Duessel/Franz/Vanessa");
-        if (ch11WagonCon <= natashaAid)
-            return fail("Negative control: low-Aid Natasha should not rescue CH-11 Wagon");
+        tentCls.baseCon = {int(tent_row["base"]["con"])};
+        wagonCls.baseCon = {int(wagon_row["base"]["con"])};
+        ch11Char.baseCon = {ch11_con_delta};
+
+        duesselCls.baseCon = 15; duesselCls.attributes = CA_MOUNTEDAID | CA_MOUNTED;
+        franzCls.baseCon = 9;    franzCls.attributes = CA_MOUNTEDAID | CA_MOUNTED;
+        vanessaCls.baseCon = 5;  vanessaCls.attributes = CA_MOUNTEDAID | CA_FEMALE;
+        natashaCls.baseCon = 4;  natashaCls.attributes = CA_FEMALE;
+
+        stockWagon.pCharacterData = &stockChar; stockWagon.pClassData = &wagonCls;
+        stockTent.pCharacterData = &stockChar;  stockTent.pClassData = &tentCls;
+        ch11Wagon.pCharacterData = &ch11Char;   ch11Wagon.pClassData = &wagonCls;
+        duessel.pCharacterData = &actorChar;    duessel.pClassData = &duesselCls;
+        franz.pCharacterData = &actorChar;      franz.pClassData = &franzCls;
+        vanessa.pCharacterData = &actorChar;    vanessa.pClassData = &vanessaCls;
+        natasha.pCharacterData = &actorChar;    natasha.pClassData = &natashaCls;
+
+        if (CanUnitRescue(&franz, &stockWagon)) return fail("Stock Wagon (Con=25) should not be rescuable by Cavalier");
+        if (CanUnitRescue(&franz, &stockTent))  return fail("Stock Tent (Con=25) should not be rescuable by Cavalier");
+        if (!CanUnitRescue(&duessel, &ch11Wagon)) return fail("Duessel (Aid=10) must rescue Grado CH-11 Wagon (Con=10)");
+        if (!CanUnitRescue(&franz, &ch11Wagon))   return fail("Franz (Aid=16) must rescue Grado CH-11 Wagon (Con=10)");
+        if (!CanUnitRescue(&vanessa, &ch11Wagon)) return fail("Vanessa (Aid=15) must rescue Grado CH-11 Wagon (Con=10)");
+        if (CanUnitRescue(&natasha, &ch11Wagon))  return fail("Negative control: Natasha (Aid=3) must not rescue CH-11 Wagon");
     }}
 
     return 0;
@@ -217,33 +307,33 @@ int main(void) {{
             {"CA_MOUNTEDAID", "CA_CANTO", "CA_SUPPLY", "CA_MOUNTED"},
         )
 
-        # Standing & moving map sprite PNGs + palette parity
-        w_w, h_w, _, raw_w, pal_w = _read_indexed_png(
+        # Standing & moving map sprite PNGs + palette parity (decoded 4bpp pixels, not raw filtered IDAT)
+        w_w, h_w, _, px_w, pal_w = _read_indexed_png(
             REPO_ROOT / "graphics/unit_icon/wait/unit_icon_wait_Wagon_sheet.png"
         )
         self.assertEqual((w_w, h_w), (16, 96))
         self.assertEqual(len(pal_w), 16)
-        self.assertTrue(any(b != 0 for b in raw_w))
+        self.assertTrue(any(p != 0 for row in px_w for p in row))
 
         _, _, _, _, pal_tent = _read_indexed_png(
             REPO_ROOT / "graphics/unit_icon/wait/unit_icon_wait_Tent_sheet.png"
         )
         self.assertEqual(pal_w, pal_tent)
 
-        w_m, h_m, _, raw_m, pal_m = _read_indexed_png(
+        w_m, h_m, _, px_m, pal_m = _read_indexed_png(
             REPO_ROOT / "graphics/unit_icon/move/unit_icon_move_Wagon_sheet.png"
         )
         self.assertEqual((w_m, h_m), (32, 480))
         self.assertEqual(pal_m, pal_tent)
-        self.assertTrue(any(b != 0 for b in raw_m))
+        self.assertTrue(any(p != 0 for row in px_m for p in row))
 
         # Battle animation sheet + 4-faction palettes (Blue/Red/Green/Purple must all differ!)
-        w_b, h_b, _, raw_b, pal_b = _read_indexed_png(
+        w_b, h_b, _, px_b, pal_b = _read_indexed_png(
             REPO_ROOT / "graphics/banim/banim_yuso_no1_sheet_0.png"
         )
         self.assertEqual((w_b, h_b), (256, 64))
         self.assertEqual(len(pal_b), 16)
-        self.assertTrue(any(b != 0 for b in raw_b))
+        self.assertTrue(any(p != 0 for row in px_b for p in row))
 
         for pal_name in ("banim_yuso_no1_tent.agbpal", "banim_yuso_no1_wagon.agbpal"):
             pal_bytes = (REPO_ROOT / "graphics/banim" / pal_name).read_bytes()
@@ -259,12 +349,12 @@ int main(void) {{
         self.assertEqual(by_pid[174]["imgCard"], "portrait_Wagon_card")
         self.assertEqual(by_pid[174]["pal"], "portrait_Wagon_palette")
         for card_stem in ("Tent", "Wagon"):
-            cw, ch, _, craw, cpal = _read_indexed_png(
+            cw, ch, _, cpx, cpal = _read_indexed_png(
                 REPO_ROOT / f"graphics/portrait/portrait_{card_stem}_card.png"
             )
             self.assertEqual((cw, ch), (80, 72))
             self.assertEqual(len(cpal), 16)
-            self.assertTrue(any(b != 0 for b in craw))
+            self.assertTrue(any(p != 0 for row in cpx for p in row))
             self.assertEqual(
                 len((REPO_ROOT / f"graphics/portrait/portrait_{card_stem}_palette.agbpal").read_bytes()),
                 32,
@@ -272,7 +362,8 @@ int main(void) {{
 
     def test_banim_motion_assembly_builds_valid_modes_oam_and_c01_blocking(self):
         """Assemble Tent and Wagon banim motion .s files with arm-none-eabi-as and verify
-        12 valid mode offsets, non-empty OAM_R/OAM_L tables, and C01 blocking opcodes."""
+        aligned/in-bounds mode offsets (without assuming storage order), OAM terminators,
+        and per-mode bytecode sequence ordering (frame -> C01 wait_hp_deplete -> end_mode)."""
         arm_as = shutil.which("arm-none-eabi-as")
         arm_objcopy = shutil.which("arm-none-eabi-objcopy")
         if arm_as is None or arm_objcopy is None:
@@ -289,6 +380,7 @@ int main(void) {{
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
 
+                sections: dict[str, bytes] = {}
                 for sec in (".data.modes", ".data.oam_l", ".data.oam_r", ".data.script"):
                     out_bin = Path(tmp) / f"{stem}_{sec.lstrip('.')}.bin"
                     oc = subprocess.run(
@@ -297,25 +389,53 @@ int main(void) {{
                         text=True,
                     )
                     self.assertEqual(oc.returncode, 0, msg=oc.stderr)
-                    blob = out_bin.read_bytes()
-                    if sec == ".data.modes":
-                        self.assertEqual(len(blob), 96)
-                        offsets = struct.unpack("<24I", blob)
-                        # First 12 mode offsets strictly increasing; trailing 12 unused words zero
-                        self.assertEqual(offsets[0], 0)
-                        for a, b in zip(offsets[:11], offsets[1:12]):
-                            self.assertLess(a, b)
-                        self.assertEqual(offsets[12:], (0,) * 12)
-                    elif sec in (".data.oam_l", ".data.oam_r"):
-                        self.assertGreaterEqual(len(blob), 24)
-                        self.assertEqual(len(blob) % 12, 0)
-                        # Final 12-byte entry must be banim_frame_end (1, 0, 0)
-                        self.assertEqual(struct.unpack_from("<3I", blob, len(blob) - 12), (1, 0, 0))
-                    elif sec == ".data.script":
-                        words = struct.unpack(f"<{len(blob) // 4}I", blob)
-                        # Must include C01 wait_hp_deplete (0x85000001) and end_mode (0x80000000)
-                        self.assertGreaterEqual(words.count(0x85000001), 12)
-                        self.assertEqual(words.count(0x80000000), 12)
+                    sections[sec] = out_bin.read_bytes()
+
+                modes_blob = sections[".data.modes"]
+                script_blob = sections[".data.script"]
+                self.assertEqual(len(modes_blob), 96)
+                self.assertEqual(len(script_blob) % 4, 0)
+                offsets = struct.unpack("<24I", modes_blob)
+                self.assertEqual(offsets[12:], (0,) * 12)
+
+                for oam_sec in (".data.oam_l", ".data.oam_r"):
+                    oam_blob = sections[oam_sec]
+                    self.assertGreaterEqual(len(oam_blob), 24)
+                    self.assertEqual(len(oam_blob) % 12, 0)
+                    self.assertEqual(struct.unpack_from("<3I", oam_blob, len(oam_blob) - 12), (1, 0, 0))
+
+                script_words = struct.unpack(f"<{len(script_blob) // 4}I", script_blob)
+                standing_modes = {8, 9, 10}
+
+                # Parse each mode independently starting at offsets[mode] (allows shared or reordered scripts).
+                for mode_idx in range(12):
+                    byte_off = offsets[mode_idx]
+                    self.assertEqual(byte_off % 4, 0, f"{stem} mode {mode_idx} offset {byte_off} unaligned")
+                    self.assertLess(byte_off, len(script_blob), f"{stem} mode {mode_idx} offset out of bounds")
+                    pos = byte_off // 4
+                    ops: list[int] = []
+                    while pos < len(script_words):
+                        word = script_words[pos]
+                        if (word >> 24) == 0x86:
+                            self.assertLess(pos + 2, len(script_words), f"{stem} mode {mode_idx} truncated 0x86 frame")
+                            ops.append(0x86000000)
+                            pos += 3
+                        else:
+                            ops.append(word)
+                            pos += 1
+                            if word == 0x80000000:
+                                break
+                    self.assertTrue(ops and ops[-1] == 0x80000000, f"{stem} mode {mode_idx} missing end_mode terminator")
+                    if mode_idx in standing_modes:
+                        # Standing modes: frame -> C01 wait_hp_deplete (0x85000001) -> end_mode (0x80000000)
+                        self.assertEqual(ops, [0x86000000, 0x85000001, 0x80000000], f"{stem} mode {mode_idx}: {ops}")
+                    else:
+                        # Dodge/unarmed modes: dodge_to_back -> frame -> start_dodge -> frame -> C01 -> frame -> end_dodge -> end_mode
+                        self.assertEqual(
+                            ops,
+                            [0x85000002, 0x86000000, 0x8500000E, 0x86000000, 0x85000001, 0x86000000, 0x8500000D, 0x80000000],
+                            f"{stem} mode {mode_idx}: {ops}",
+                        )
 
     def test_localized_texts_preserved_and_grado_wagons_wired(self):
         # Verify FE8U base text count untouched (0x0D56 == 3414) and 0x0308 / 0x06D5 verified in target map

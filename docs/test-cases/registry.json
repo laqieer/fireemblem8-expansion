@@ -9086,13 +9086,13 @@
       ],
       "purpose": "Prove CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) provide complete FE7/FE6 class data, standing/moving map sprites, 4-faction battle animations, 80x72 class cards, Tent->Wagon promotion, 7-bit save compatibility, and 7-locale text without altering the 3,414-message FE8U catalog, and prove Restoration of Grado CH-08/CH-11 wagon NPCs use CLASS_TRANSPORTER_WAGON cleanly.",
       "prerequisites": "Clean repository checkout with Python 3, host C compiler (cc/gcc), arm-none-eabi toolchain, and optional headless libmGBA.",
-      "actions": "Run scripts/assets/tests/test_transporter_classes.py, make generated-data-check, test_classes_roundtrip.py, test_manifest.py, test_grado_escort_and_subsidy.py, wiki generate_wiki.py --validate, and verify live animated combat for CLASS_TENT (0xC9) and CLASS_TRANSPORTER_WAGON (0xCA) in headless libmGBA.",
-      "expected_result": "CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) round-trip cleanly through 7-bit GameSavePackedUnit.jid, resolve 7-locale Supply text (0x0308/0x06D5), bind SMS 104/107, moving sprites 120/118, class cards 173/174, gPromoJidLut Tent->Wagon, and battle animations 0xC9/0xCA (4-faction palettes, C01 blocking), execute full live animated combat in libmGBA, and spawn CH-08 convoy and CH-11 grain wagons as CLASS_TRANSPORTER_WAGON while keeping CH-11 wagons rescuable (Con=10) and CH-09 Doctors as civilians.",
-      "negative_control": "0x80 truncates to 0x00 in 7-bit GameSavePackedUnit.jid; passing ITYPE_SWORD to AnimConf_101/AnimConf_102 returns -1; stock Wagon (baseCon=25) is unrescuable while low-Aid allies (Aid<10) cannot rescue CH-11 Grain Wagons.",
-      "interactions": "Core class, unit_icon, banim, and portrait_registry tables plus Restoration of Grado CH-08/CH-11 events and characters.json; dependencies: none; conflicts: none; no compile-time flag or base text catalog mutation.",
+      "actions": "Run scripts/assets/tests/test_transporter_classes.py, make generated-data-check, test_classes_roundtrip.py, test_manifest.py, test_issue34_35_resolvers.py, test_grado_escort_and_subsidy.py, test_grado_narrative_bindings.py, wiki generate_wiki.py --validate, and tools/gba-playtest/run_transporter_runtime_checks.py against a built banim-package-runtime ROM.",
+      "expected_result": "CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) round-trip cleanly through 7-bit GameSavePackedUnit.jid, resolve 7-locale Supply text (0x0308/0x06D5), bind SMS 104/107, moving sprites 120/118, class cards 173/174 (admitted by EXPANSION_PORTRAIT_FULL_ID_MAX=0x00AE), gPromoJidLut Tent->Wagon, and battle animations 0xC9/0xCA (4-faction palettes, per-mode C01/dodge bytecode sequences), execute live animated combat through standing, hit, HP depletion, and completion via run_transporter_runtime_checks.py in libmGBA, and spawn CH-08 convoy and CH-11 grain wagons as CLASS_TRANSPORTER_WAGON while keeping CH-11 wagons rescuable (Con=10) and CH-09 Doctors as civilians.",
+      "negative_control": "0x80 truncates to 0x00 in 7-bit GameSavePackedUnit.jid; passing ITEM_SWORD_IRON or ITEM_VULNERARY to production GetBattleAnimationId() returns -1; portrait ID 0xAF (175) fails ExpansionPortrait_ValidateRegistry(); stock Wagon (baseCon=25) is unrescuable while low-Aid allies (Aid<10) cannot rescue CH-11 Grain Wagons.",
+      "interactions": "Core class, unit_icon, banim, expansion_portraits, and portrait_registry tables plus Restoration of Grado CH-08/CH-11 events and characters.json; dependencies: none; conflicts: none; no compile-time flag or base text catalog mutation.",
       "save_compatibility": "Preserves existing 7-bit GameSavePackedUnit.jid layout with zero save-format or epoch migration.",
       "cleanup": "Temporary compile and scratch directories are removed automatically on test exit.",
-      "limitations": "Automated host C, binary asset, ARM assembly, Grado escort/native suites, and headless libmGBA combat verification cover every deterministic criterion.",
+      "limitations": "CI-automated host C production-function tests, decoded PNG/palette asset checks, ARM per-mode bytecode verification, and Grado escort/narrative suites plus the standalone target-ROM libmGBA runner (tools/gba-playtest/run_transporter_runtime_checks.py) verify standing, hit, and completion behavior; dodge-miss animation frames are verified structurally by the ARM per-mode bytecode check.",
       "automation": [
         {
           "command": "python3 -m unittest scripts/assets/tests/test_transporter_classes.py -v",
@@ -9105,6 +9105,10 @@
         {
           "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py"
+        },
+        {
+          "command": "python3 tools/gba-playtest/run_transporter_runtime_checks.py --rom build/banim-package-runtime/debug/aapcs/fireemblem8.gba --elf build/banim-package-runtime/debug/aapcs/fireemblem8.elf",
+          "evidence": "tools/gba-playtest/run_transporter_runtime_checks.py"
         }
       ]
     }
