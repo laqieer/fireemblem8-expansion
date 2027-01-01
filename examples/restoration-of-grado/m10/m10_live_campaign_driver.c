@@ -2272,6 +2272,7 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         int mov = (pclass ? (int)(int8_t)rd8(core, pclass + 0x12u) : 5) + (int)(int8_t)rd8(core, e + 0x1Du);
         if (mov < 0) mov = 0;
         if (mov > 10) mov = 10;
+        bool no_move_attack = (rd8(core, e + 0x42u) == 3u);
         bool is_stat = (rd8(core, e + 0x44u) == 3u);
 
         int max_r_all = 1;
@@ -2379,7 +2380,7 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
                         if (md >= smin && md <= smax) {
                             dm->sub_hit[idx][s][ry][rx] = 1;
                             dm->hit[idx][ry][rx] = 1;
-                            if (!is_stat) {
+                            if (!no_move_attack) {
                                 dm->sub_hit_strict[idx][s][ry][rx] = 1;
                                 dm->hit_strict[idx][ry][rx] = 1;
                             }

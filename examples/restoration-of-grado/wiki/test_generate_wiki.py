@@ -1672,6 +1672,34 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                         findings.append(f"{page_name}: {drifted!r} -> {canonical}")
         self.assertEqual(findings, [], f"drifted terminology found in generated wiki pages: {findings}")
 
+    def test_tc_grado_enemy_ai_range_001_trilingual_wiki_ai_labels(self) -> None:
+        """TC-GRADO-ENEMY-AI-RANGE-001 (#724): Wiki fmt_ai and rendered walkthroughs distinguish
+        Range Guard {AI_A_00, AI_B_03} from Stationary {AI_A_03, AI_B_03} across zh-Hans/en/ja."""
+        expected = {
+            "zh-Hans": ("主动进攻", "范围迎击", "原地待机（不移动）"),
+            "en": ("Aggressive", "Attack in Range", "Stationary (No Move)"),
+            "ja": ("積極攻撃", "範囲内迎撃", "その場待機（移動しない）"),
+        }
+        for locale, (agg, rng, stat) in expected.items():
+            self.assertEqual(generate_wiki.fmt_ai(["AI_A_00", "AI_B_00", "0", "0"], locale), agg)
+            self.assertEqual(generate_wiki.fmt_ai(["AI_A_00", "AI_B_03", "0", "0"], locale), rng)
+            self.assertEqual(generate_wiki.fmt_ai(["AI_A_03", "AI_B_03", "0", "0"], locale), stat)
+            self.assertNotEqual(
+                generate_wiki.fmt_ai(["AI_A_03", "AI_B_03", "0", "0"], locale),
+                rng,
+                f"Negative control: AI_A_03/AI_B_03 must not be mislabeled as {rng!r} in {locale}",
+            )
+            slug = {"zh-Hans": "ZH", "en": "EN", "ja": "JA"}[locale]
+            ch00_md = self.pages[f"Restoration-of-Grado-{slug}-Ch00.md"]
+            ch04_md = self.pages[f"Restoration-of-Grado-{slug}-Ch04.md"]
+            ch14_md = self.pages[f"Restoration-of-Grado-{slug}-Ch14.md"]
+            self.assertIn(rng, ch00_md)
+            self.assertIn(stat, ch00_md)
+            self.assertIn(stat, ch04_md)
+            self.assertNotIn(rng, ch04_md)
+            self.assertIn(rng, ch14_md)
+            self.assertIn(stat, ch14_md)
+
 
 if __name__ == "__main__":
     unittest.main()

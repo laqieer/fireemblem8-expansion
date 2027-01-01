@@ -53,7 +53,7 @@ static const struct UnitDefinition sGradoCh14Civilians[] = {
 
 static const struct UnitDefinition sGradoCh14Enemies[] = {
     { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_CAVALIER, .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 19, .yPosition = 1, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SWORDMASTER, .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 19, .yPosition = 3, .items = { ITEM_SWORD_KILLER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SWORDMASTER, .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 19, .yPosition = 3, .items = { ITEM_SWORD_KILLER }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_BOSS_CH14_VOSK,      .classIndex = CLASS_PALADIN,  .allegiance = FACTION_ID_RED, .level = 8,  .xPosition = 22, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_SWORD_STEEL }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };

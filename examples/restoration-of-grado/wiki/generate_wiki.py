@@ -234,11 +234,13 @@ def fmt_ai(ai: list[str], locale: str) -> str:
     if not ai:
         return "—"
     a0 = ai[0]
+    a1 = ai[1] if len(ai) > 1 else ""
     if a0 in ("AI_A_00", "0"):
+        if a1 == "AI_B_03":
+            return {"zh-Hans": "范围迎击", "en": "Attack in Range", "ja": "範囲内迎撃"}[locale]
         return {"zh-Hans": "主动进攻", "en": "Aggressive", "ja": "積極攻撃"}[locale]
     if a0 == "AI_A_03":
-        return {"zh-Hans": "范围迎击/待机", "en": "Guard / Range", "ja": "範囲迎撃・待機"}[locale]
-    a1 = ai[1] if len(ai) > 1 else ""
+        return {"zh-Hans": "原地待机（不移动）", "en": "Stationary (No Move)", "ja": "その場待機（移動しない）"}[locale]
     if a1 == "GRADO_AI_B_ESCORT_DEST":
         return {"zh-Hans": "避险前进/抵达目标", "en": "Escort / Advance", "ja": "安全移動・目的地へ"}[locale]
     if a0 == "AI_A_06":

@@ -307,7 +307,8 @@
       "required_cases": [
         "TC-GRADO-M9-001",
         "TC-GRADO-BALANCE-001",
-        "TC-GRADO-ROSTER-BALANCE-001"
+        "TC-GRADO-ROSTER-BALANCE-001",
+        "TC-GRADO-ENEMY-AI-RANGE-001"
       ]
     },
     {
@@ -9323,6 +9324,43 @@
         {
           "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v",
           "evidence": "tools/gba-playtest/tests/test_grado_visuals_native.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-ENEMY-AI-RANGE-001",
+      "title": "Separate range-guard enemy AI from stationary no-move guards",
+      "feature_id": "grado-m9-economy-difficulty",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/724"
+      ],
+      "document": "docs/test-cases/optional-gameplay.md",
+      "anchor": "tc-grado-enemy-ai-range-001-separate-range-guard-enemy-ai-from-stationary-no-move-guards",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove Restoration of Grado open-field range-guard enemies use true FE8 range-guard AI {AI_A_00, AI_B_03} (move up to mov+weapon range to attack; hold tile otherwise) while all bosses, gate/door/altar/depot/ballista/Shadowshot/wavering/NPC-protection guards preserve stationary {AI_A_03, AI_B_03}, with synchronized Wiki labels and M9/M10 danger/AI checks.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and optional libmGBA.",
+      "actions": "Run test_grado_escort_and_subsidy (compiled real cp_script.c/cp_data.c/cp_decide.c/bmidoten.c + 22-chapter audit), m9 verify_m9_slice.py check-native, and wiki test_generate_wiki + generate_wiki.py --validate.",
+      "expected_result": "Compiled real FE8 AI proves {AI_A_00, AI_B_03} holds out-of-range (unlike {AI_A_00, AI_B_00}) and moves to attack targets entering mov+range, all 11 verified field range-guards use {AI_A_00, AI_B_03}, all 60 bosses/gate/door/dais/ballista/Shadowshot/NPC guards stay {AI_A_03, AI_B_03}, trilingual Wiki distinguishes Range Guard from Stationary (No Move), and M9 clears 20/20 mandatory chapters with 0 violations.",
+      "negative_control": "Pre-fix {AI_A_03, AI_B_03} sets AI_FLAG_STAY in gAiScript_ActionStanding and refuses to move for dist-4 targets in mov+range, attacking only at standing range without moving; fmt_ai never labels {AI_A_03, AI_B_03} as Range Guard; FE8_PROJECT=default and reference remain untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; stacked on #707 map coordinates; conflicts: none; zero EWRAM/IWRAM/archival delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary compile and wiki directories are removed automatically on test exit.",
+      "limitations": "Automates compiled FE8 AI script execution, 22-chapter AI role preservation, M9 legal-turn clearability, and trilingual Wiki labeling.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
+        },
+        {
+          "command": "python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     }

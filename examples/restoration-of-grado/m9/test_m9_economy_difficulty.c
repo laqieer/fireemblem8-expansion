@@ -6531,7 +6531,8 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], pass == 1);
                     if (sc >= 0 && ch == GRADO_CHAPTER_CHFINAL)
                     {
-                        sc += ITEM_USES(sTestConvoyItems[ci]) * 4;
+                        int uCnt = ITEM_USES(sTestConvoyItems[ci]);
+                        sc += (uCnt > 20 ? 20 : uCnt) * 4;
                         if (u->pClassData->number == CLASS_WYVERN_LORD
                             && GetItemType(sTestConvoyItems[ci]) == ITYPE_LANCE)
                             sc += 60;
@@ -6693,7 +6694,7 @@ static int LegalEstimateEnemyThreatAt(
 
         if (foe == killedFoe || !LegalIsUnitOnMap(foe) || LegalIsStatusIncapacitated(foe))
             continue;
-        foeMov = (foe->ai2 == AI_B_03) ? 0 : UNIT_MOV(foe);
+        foeMov = (foe->ai1 == AI_A_03) ? 0 : UNIT_MOV(foe);
         d = LegalManhattan(foe->xPos, foe->yPos, tx, ty);
 
         for (foeSlot = 0; foeSlot < UNIT_ITEM_COUNT; foeSlot++)
@@ -8912,7 +8913,7 @@ after_self_medicine:
             u->yPos = (s8)bestY;
             if (!LegalExecuteCombat(u, bestSlot, bestFoe, bestDist, rep))
                 return 0;
-            if (bestUsedHeal && bestBh.valid)
+            if (bestUsedHeal && bestBh.valid && LegalIsUnitOnMap(u))
             {
                 int hBit = (int)(bestBh.healer->index - (FACTION_BLUE + 1));
                 if (ioReservedHealerMask != NULL && hBit >= 0 && hBit < 62)
@@ -9233,6 +9234,26 @@ after_self_medicine:
             }
         }
 
+        /* If a wounded combat unit has no safe attack or medicine, seek a safe terrain-recovery tile (Fort/Gate/Throne). */
+        if (!hasTarget && !isAmelia && !isCautiousSupport && hasWeapon && bestScore == -999999
+            && u->curHP * 100 < GetUnitMaxHp(u) * 65)
+        {
+            int rx, ry;
+            for (ry = 0; ry < gBmMapSize.y; ry++)
+            {
+                for (rx = 0; rx < gBmMapSize.x; rx++)
+                {
+                    if (GetTerrainHealAmount(gBmMapTerrain[ry][rx]) > 0
+                        && LegalCanStopOn(u, rx, ry)
+                        && LegalEstimateEnemyThreatAt(u, rx, ry, NULL) == 0)
+                    {
+                        targetMask[ry][rx] = 1;
+                        hasTarget = 1;
+                    }
+                }
+            }
+        }
+
         if (!hasTarget && !protectLeader && bestScore == -999999)
         {
             int j;
@@ -9344,14 +9365,30 @@ after_self_medicine:
                     /* On CH-16 before Turn 4 Quake, keep Amelia around the east/center side of the fault */
                     if (ch == GRADO_CHAPTER_CH16 && isAmelia && turn < 4 && x < 13)
                         continue;
-                    if (ch == GRADO_CHAPTER_CHFINAL
-                        && (CountFactionAlive(FACTION_RED) == 1
-                            || (CountFactionAlive(FACTION_RED) == 2 && turn >= 6))
-                        && !isAmelia && !isCautiousSupport
-                        && u->curHP > threat + 6 && threat > 0)
-                        sc = 5000 - gDist[y][x] * 400 - threat;
-                    else
-                        sc = -gDist[y][x] * 20 - threat * 18;
+                    {
+                        int canCounterBait = 0;
+                        if (ch == GRADO_CHAPTER_CHFINAL
+                            && (CountFactionAlive(FACTION_RED) == 1
+                                || (CountFactionAlive(FACTION_RED) == 2 && turn >= 6))
+                            && !isAmelia && !isCautiousSupport
+                            && u->curHP > threat + 6 && threat > 0)
+                        {
+                            int eqSlot = GetUnitEquippedWeaponSlot(u);
+                            struct Unit * dr = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
+                            if (eqSlot >= 0 && dr != NULL && LegalIsUnitOnMap(dr))
+                            {
+                                int bd = LegalManhattan(x, y, dr->xPos, dr->yPos);
+                                if (bd >= GetItemMinRange(u->items[eqSlot]) && bd <= GetItemMaxRange(u->items[eqSlot]))
+                                    canCounterBait = 1;
+                            }
+                            else
+                                canCounterBait = 1;
+                        }
+                        if (canCounterBait)
+                            sc = 5000 - gDist[y][x] * 400 - threat;
+                        else
+                            sc = -gDist[y][x] * 20 - threat * 18;
+                    }
                     if (yieldSafeTileToLeader && x == oldX && y == oldY)
                         sc -= 500;
                     if (!isAmelia && !(UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID))
@@ -9828,8 +9865,9 @@ static int LegalActEnemyUnit(
 {
     int moveDist[32][32];
     int oldX = foe->xPos, oldY = foe->yPos;
-    int stationary = (foe->ai2 == AI_B_03) ? 1 : 0;
-    int maxMov = stationary ? 0 : UNIT_MOV(foe);
+    int cannotMoveToAttack = (foe->ai1 == AI_A_03) ? 1 : 0;
+    int cannotAdvance = (foe->ai2 == AI_B_03) ? 1 : 0;
+    int maxMov = cannotMoveToAttack ? 0 : UNIT_MOV(foe);
     int x, y, s, staffRes, hasUsableWeapon = 0, hasBallista = 0;
 
     if ((foe->state & US_UNSELECTABLE) != 0)
@@ -10143,9 +10181,9 @@ static int LegalActEnemyUnit(
         }
     }
 
-    /* 2. Stationary guard holds tile; pursuing enemy advances legally toward nearest reachable
-     *    non-allied unit (FACTION_BLUE or FACTION_GREEN via real AreUnitsAllied)! */
-    if (!stationary)
+    /* 2. Stationary or range-guard enemy (AI_B_03) holds tile when no target is in range;
+     *    pursuing enemy advances legally toward nearest reachable non-allied unit! */
+    if (!cannotAdvance)
     {
         u8 hostileMask[32][32];
         int gDist[32][32];
@@ -10391,7 +10429,21 @@ static int LegalSimRunChapter(
                 isPeg    = ((UNIT_CATTRIBUTES(u) & CA_PEGASUS) != 0) ? 1 : 0;
 
                 if (pass == 0 && !isCarry)
-                    continue;
+                {
+                    int preHeal = 0;
+                    if (ch == GRADO_CHAPTER_CHFINAL && isHealer)
+                    {
+                        struct Unit * du = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+                        struct Unit * co = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+                        if ((du != NULL && LegalIsUnitOnMap(du) && du->curHP < GetUnitMaxHp(du)
+                                && LegalManhattan(u->xPos, u->yPos, du->xPos, du->yPos) <= UNIT_MOV(u) + 1)
+                            || (co != NULL && LegalIsUnitOnMap(co) && co->curHP < GetUnitMaxHp(co)
+                                && LegalManhattan(u->xPos, u->yPos, co->xPos, co->yPos) <= UNIT_MOV(u) + 1))
+                            preHeal = 1;
+                    }
+                    if (!preHeal)
+                        continue;
+                }
                 if (pass == 1 && !isVanguard)
                     continue;
                 if (pass == 2 && !isAm)
@@ -11644,6 +11696,7 @@ static void RunLegalTurnClearabilitySuite(void)
                 foeU->lck = 0;
                 foeU->curHP = 20; foeU->maxHP = 60;
                 foeU->pow = 0; /* 15 Mt + 1 WTA - 12 Def = 4 counter/EP dmg */
+                foeU->ai1 = AI_A_03;
                 foeU->ai2 = AI_B_03;
 
                 extraFoe->pCharacterData = &gCharacterData[GRADO_CHAR_PHANTOM_RIEV];
@@ -11653,6 +11706,7 @@ static void RunLegalTurnClearabilitySuite(void)
                 extraFoe->maxHP = 40; extraFoe->curHP = 40;
                 extraFoe->pow = 30; /* Elfire (10 Mt, 0 Crit) + 30 Mag = exact 40 Mag EP threat! */
                 extraFoe->skl = 10; extraFoe->spd = 10;
+                extraFoe->ai1 = AI_A_03;
                 extraFoe->ai2 = AI_B_03;
                 extraFoe->ranks[ITYPE_ANIMA] = WPN_EXP_A;
                 extraFoe->items[0] = MakeNewItem(ITEM_ANIMA_ELFIRE);
@@ -11808,6 +11862,7 @@ static void RunLegalTurnClearabilitySuite(void)
                     compFoe->xPos = 6; compFoe->yPos = 7;
                     compFoe->maxHP = 40; compFoe->curHP = 5; /* wounded + 0 Def -> huge 21*2=42 dmg ORKO score! */
                     compFoe->pow = 0; compFoe->skl = 5; compFoe->spd = 0; compFoe->def = 0; compFoe->res = 0;
+                    compFoe->ai1 = AI_A_03;
                     compFoe->ai2 = AI_B_03;
                     gBmMapUnit[7][6] = compFoe->index;
 
@@ -11947,6 +12002,7 @@ static void RunLegalTurnClearabilitySuite(void)
                         extraFoe->maxHP = 40; extraFoe->curHP = 40;
                         extraFoe->pow = 10; /* Elfire (10 Mt) + 10 Mag - 10 Res = 10 EP dmg! */
                         extraFoe->skl = 10; extraFoe->spd = 10;
+                        extraFoe->ai1 = AI_A_03;
                         extraFoe->ai2 = AI_B_03;
                         extraFoe->ranks[ITYPE_ANIMA] = WPN_EXP_A;
                         extraFoe->items[0] = MakeNewItem(ITEM_ANIMA_ELFIRE);
@@ -12067,6 +12123,76 @@ static void RunLegalTurnClearabilitySuite(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotVal) != GRADO_STATE_VALUE_VALID || depotVal == 0);
         EXPECT(LegalDispatchAreaEventAt(ch09Grp, 11, 2) == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotVal) == GRADO_STATE_VALUE_VALID && depotVal == 1);
+    }
+
+    /* Range-guard { AI_A_00, AI_B_03 } vs Stationary { AI_A_03, AI_B_03 } (#724):
+     *   - { AI_A_00, AI_B_03 } projects mov + weapon range threat and moves to attack when target is in reach,
+     *     while holding its tile when target is out of reach.
+     *   - { AI_A_03, AI_B_03 } projects 0 movement threat and never leaves its tile even when target is in mov + range. */
+    {
+        struct Unit * am;
+        struct Unit * rg;
+        struct LegalSimChapterReport rgRep;
+        int gx, gy;
+        ResetWorld(GRADO_CHAPTER_CH09, 0, 1);
+        gBmMapSize.x = 16;
+        gBmMapSize.y = 12;
+        for (gy = 0; gy < 12; gy++)
+            for (gx = 0; gx < 16; gx++) {
+                gBmMapTerrain[gy][gx] = TERRAIN_PLAINS;
+                gBmMapUnit[gy][gx] = 0;
+            }
+        memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+        memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
+        memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
+        am = GetUnit(FACTION_BLUE + 1);
+        rg = GetUnit(FACTION_RED + 1);
+        am->pCharacterData = &gCharacterData[GRADO_CHAR_AMELIA];
+        am->pClassData = &gClassData[CLASS_RECRUIT];
+        am->index = FACTION_BLUE + 1;
+        am->maxHP = 40; am->curHP = 40; am->pow = 5; am->skl = 5; am->spd = 5; am->def = 2; am->res = 0; am->lck = 0;
+        am->xPos = 2; am->yPos = 8;
+        am->items[0] = MakeNewItem(ITEM_LANCE_IRON);
+        am->ranks[ITYPE_LANCE] = WPN_EXP_C;
+        rg->pCharacterData = &gCharacterData[GRADO_CHAR_CH01_BRIGAND];
+        rg->pClassData = &gClassData[CLASS_FIGHTER];
+        rg->index = FACTION_RED + 1;
+        rg->maxHP = 30; rg->curHP = 30; rg->pow = 10; rg->skl = 10; rg->spd = 5; rg->def = 5; rg->res = 0; rg->lck = 0;
+        rg->xPos = 10; rg->yPos = 8;
+        rg->items[0] = MakeNewItem(ITEM_AXE_IRON);
+        rg->ranks[ITYPE_AXE] = WPN_EXP_C;
+        rg->ai1 = AI_A_00;
+        rg->ai2 = AI_B_03;
+        gBmMapUnit[8][2] = (u8)am->index;
+        gBmMapUnit[8][10] = (u8)rg->index;
+        /* 1. Out of mov+range (dist 8 > mov 5 + 1): threat == 0 and range-guard holds (10,8). */
+        EXPECT(LegalEstimateEnemyThreatAt(am, 2, 8, NULL) == 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
+        /* 2. Target enters mov+range (6,8 -> dist 4 <= mov 5 + 1, not adjacent): range-guard moves & attacks! */
+        gBmMapUnit[8][2] = 0;
+        am->xPos = 6; am->yPos = 8;
+        gBmMapUnit[8][6] = (u8)am->index;
+        rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) > 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(abs(rg->xPos - am->xPos) + abs(rg->yPos - am->yPos) == 1
+               && !(rg->xPos == 10 && rg->yPos == 8)
+               && rgRep.enemyPhaseCombats == 1);
+        /* 3. Negative control { AI_A_03, AI_B_03 }: stationary guard never moves for dist-4 target! */
+        gBmMapUnit[rg->yPos][rg->xPos] = 0;
+        rg->xPos = 10; rg->yPos = 8;
+        gBmMapUnit[8][10] = (u8)rg->index;
+        rg->ai1 = AI_A_03;
+        rg->ai2 = AI_B_03;
+        rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        am->curHP = 40;
+        EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) == 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
     }
 
     sUseControlledRn = 1;
