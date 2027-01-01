@@ -87,9 +87,6 @@ $(MAPDIR)/ObjectType4.4bpp: %.4bpp: %.png
 $(MAPDIR)/ObjectType5.4bpp: %.4bpp: %.png
 	$(GBAGFX) $< $@ -num_tiles 632
 
-$(MAPDIR)/grado/ObjectType5.4bpp: %.4bpp: %.png
-	$(GBAGFX) $< $@ -num_tiles 636
-
 $(MAPDIR)/ObjectType6.4bpp: %.4bpp: %.png
 	$(GBAGFX) $< $@ -num_tiles 1024
 
@@ -103,6 +100,9 @@ $(MAPDIR)/ObjectType9.4bpp: %.4bpp: %.png
 	$(GBAGFX) $< $@ -num_tiles 1024
 
 $(MAPDIR)/ObjectType10.4bpp: %.4bpp: %.png
+	$(GBAGFX) $< $@ -num_tiles 768
+
+$(MAPDIR)/grado/ObjectType10.4bpp: %.4bpp: %.png
 	$(GBAGFX) $< $@ -num_tiles 768
 
 $(MAPDIR)/TowerOfValniObjectType.4bpp: %.4bpp: %.png

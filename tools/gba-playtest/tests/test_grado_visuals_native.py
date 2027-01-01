@@ -207,7 +207,7 @@ class GradoVisualNativeTests(unittest.TestCase):
             configuration = work / "configuration.o"
             self.run_command([
                 tools["MODERN_CC"], *driver_flags, "-mcpu=arm7tdmi",
-                "-I" + str(ROOT), "-c", ROOT / "graphics/map/TileConfiguration5.S",
+                "-I" + str(ROOT), "-c", ROOT / "graphics/map/TileConfiguration10.S",
                 "-o", configuration,
             ], cwd=ROOT)
             config_binary = work / "configuration.bin"
@@ -263,10 +263,10 @@ ASSERT(SIZEOF(.iwram) < 0x7800, "module IWRAM overlaps stack")
 ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
 """, encoding="ascii")
             expected_values = [
-                [1704, 1996, 2492, 2876, 1808],
-                [2604, 2904, 3280, 2492, 3280],
+                [1024, 1668, 136, 48, 536],
+                [444, 2060, 2064, 136, 2060],
             ]
-            expected_terrain = [[0x1A, 0x17, 0x1F, 0x1D, 0x2D], [0x1A, 2, 0x17, 0x1F, 0x17]]
+            expected_terrain = [[0x1A, 0x17, 0x1F, 0x1D, 0x2D], [0x3F, 0x17, 0x17, 0x1F, 0x17]]
             observed = {}
             owner_objects = {}
             cases = (
@@ -374,8 +374,8 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                         ((0, 0), (2, 4), (4, 3), (14, 5), (12, 1)),
                         ((0, 0), (7, 10), (4, 9), (14, 1), (7, 4)),
                     )[render_chapter // 2]
-                    graphics = (ROOT / "graphics/map/ObjectType5.4bpp").read_bytes()
-                    palette = (ROOT / "graphics/map/MapPalette7.gbapal").read_bytes()
+                    graphics = (ROOT / "graphics/map/ObjectType10.4bpp").read_bytes()
+                    palette = (ROOT / "graphics/map/MapPalette18.gbapal").read_bytes()
                     for (x, y), metatile in zip(coordinates, expected_values[render_chapter // 2]):
                         if y >= 10:
                             continue
@@ -456,9 +456,9 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                         self.assertLess(movement_records[(2, 0, 0)][10 * 16 + 7], 120)
                 records = [values[2:20], values[20:38]]
                 for index, record in enumerate(records):
-                    self.assertEqual(record[:8], [index * 2, 1, 16, 12, 60, 61, 62, 4 + index * 7])
+                    self.assertEqual(record[:8], [index * 2, 1, 16, 12, 121, 122, 123, 4 + index * 7])
                 if unscaled:
-                    self.assertEqual(records[0][8:13], [426, 499, 623, 719, 452])
+                    self.assertEqual(records[0][8:13], [256, 417, 34, 12, 134])
                     self.assertNotEqual(records[0][13:18], expected_terrain[0])
                     self.assertEqual(records[1][8:13], expected_values[1])
                     self.assertEqual(records[1][13:18], expected_terrain[1])
@@ -497,7 +497,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 )
             self.assertEqual(
                 native_movement[str((2, 0, 0))][10 * 16 + 7],
-                14,
+                6,
                 "M1 opened CH02 corridors: deployment (7,10) must remain reachable from (7,4)",
             )
             print(json.dumps({"actual_native_records": observed}, sort_keys=True))

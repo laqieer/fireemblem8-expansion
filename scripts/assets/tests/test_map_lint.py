@@ -196,19 +196,21 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertEqual(rep.final_error_count, 0, f"Residual: {rep.final_findings}")
             self.assertTrue(all(ed.terrain_preserved for ed in rep.applied_fixes))
 
-            # 2. TMX round-trip: inject grass-tuft road shadow 762 (gid 3049) and unbacked floor shadow 824 (gid 3297) on CH02.tmx
+            # 2. TMX round-trip on Grado Keep TC10 CH02.tmx: inject invalid TERRAIN_NONE (mt 0 -> gid 1)
+            #    and verify autofix repairs it cleanly to valid TC10 tmx-safe-v1 output, plus check TC5 shadow rule directly.
             bad_tmx = Path(tmp) / "CH02_bad.tmx"
             fixed_tmx = Path(tmp) / "CH02_fixed.tmx"
             tmx_txt = (ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx").read_text(encoding="utf-8")
-            tmx_txt = tmx_txt.replace("2657,", "3049,", 1).replace("3285,", "3297,", 1)
+            tmx_txt = tmx_txt.replace("2061,", "1,", 1)
             bad_tmx.write_text(tmx_txt, encoding="utf-8")
-            rep_tmx = map_lint.lint_map(self.grado_ctx, bad_tmx, mode="autofix", tileset=5, output_path=fixed_tmx)
-            self.assertGreaterEqual(rep_tmx.initial_error_count, 2)
-            self.assertTrue(any(f.rule_id == "directional-shadow-backing" and f.metatile == 824 for f in rep_tmx.initial_findings))
+            rep_tmx = map_lint.lint_map(self.grado_ctx, bad_tmx, mode="autofix", tileset=10, output_path=fixed_tmx)
+            self.assertGreaterEqual(rep_tmx.initial_error_count, 1)
             self.assertEqual(rep_tmx.final_error_count, 0, f"Residual TMX: {rep_tmx.final_findings}")
-            # Validate output TMX conforms strictly to tmx-safe-v1 parser
             tw, th, tids = tmx_adapter.parse_tmx(fixed_tmx)
             self.assertEqual((tw, th, len(tids)), (16, 12, 192))
+            # Also retain TC5 directional-shadow regression coverage on a minimal TC5 grid:
+            f_tc5, _, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "tc5_sh.mar", 5, [[821, 821], [821, 824]], apply_fixes=False)
+            self.assertTrue(any(f.rule_id == "directional-shadow-backing" and f.metatile == 824 for f in f_tc5))
 
     def test_tc6_non_mutation_autofix_override_bounds_and_fail_closed_cli(self) -> None:
         # 1. TC6 oasis shoreline cut: verify check mode & autofix=false never mutate grid, while autofix records companion FixEdit
@@ -539,11 +541,11 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertTrue(self.ctx.suggest_candidates(3, throne_grid, 1, 0, "TERRAIN_FLOOR_REGULAR", limit=16))
 
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
-        # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
+        # Inject TERRAIN_WALL_DAMAGED (mt 263 in TC10) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
         w0, h0 = 16, 12
         g0 = _read_mar_grid(src00, w0, h0)
-        damaged_mt = next(i for i, tr in enumerate(self.ctx.terrains[5]) if tr == "TERRAIN_WALL_DAMAGED")
+        damaged_mt = next(i for i, tr in enumerate(self.ctx.terrains[10]) if tr == "TERRAIN_WALL_DAMAGED")
         g0[0][2] = damaged_mt
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -562,7 +564,7 @@ class MapQualityLintTests(unittest.TestCase):
             cp_warn_ok = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
                     "--rules", str(warn_rules_path), "--check", "--json",
                 ],
                 cwd=ROOT,
@@ -578,7 +580,7 @@ class MapQualityLintTests(unittest.TestCase):
             cp_warn_fail = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
                     "--rules", str(warn_rules_path), "--check", "--fail-on-warning",
                 ],
                 cwd=ROOT,

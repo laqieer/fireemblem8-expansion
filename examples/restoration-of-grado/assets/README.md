@@ -13,8 +13,10 @@ The binary MAR and its JSON live under `graphics/map/layout/grado`, the
 existing permitted source-asset root; the project manifest binds them there.
 The tracked-artifact guard remains unchanged and is not waived by a manifest.
 
-The real Fort family `3c003d3e` selects native asset slots 60/61/62:
-`ObjectType5`, `MapPalette7`, `TileConfiguration5`. One creator metatile
+The canonical Grado Keep indoor tileset selects native asset slots 121/122/123:
+`ObjectType10`, `MapPalette18`, `TileConfiguration10` (with project-scoped
+`graphics/map/grado/{ObjectType10.png,TileConfiguration10.S}` extending unused
+metatile `1020` as `TERRAIN_ARMORY` for CH02 `(1, 10)`). One creator metatile
 occupies four u16 configuration entries. Consequently safe TMX uses
 `4 * creator_tile + 1`, MAR uses `32 * creator_tile`, and the existing
 `mar_to_map.py` produces `4 * creator_tile`. The native terrain reader shifts
@@ -58,7 +60,7 @@ this source-only case. Use ordinary generated output under
    road/door/dais positions.
 3. Generate default then Grado again in that same owned output directory
    without cleaning. The actual default CH02 map is 15x15 with initial native
-   value 520; selected Grado is 16x12 with initial native value 2604.
+   value 520; selected Grado is 16x12 with initial native value 444.
    No stale selected geometry may leak into the default or next selection.
 
 **Controls:** absent source input fails explicitly. Omitting the creator
@@ -117,18 +119,18 @@ removed. A parsed Make execution-contract test preserves that binding.
 The owned fixture supplies only native chapter/table inputs. Original
 `GetChapterMapPointer`, `UnpackChapterMap`, `InitBaseTilesBmMap`,
 `GetTrueTerrainAt` and BIOS copy/decode execute against the actual generated
-maps and assembled Fort configuration. Both maps must bind their declared
+maps and assembled Grado Keep (`TileConfiguration10`) configuration. Both maps must bind their declared
 table slots, decode 16x12 and report the worked native values and real
 wall/floor/throne/pillar/stair/road/door terrain. The CH00 `(12,1)` sample is
 `TERRAIN_STAIRS`, not the adjacent northern door. Unexpected SRAM/extra-map/
 audio paths trap with an explicit failing phase, never success stubs.
 
 The unscaled-data control reaches the same consumers and completion but
-reports 426/499/623/719/452 and terrain 1/0/0/1/0 for CH00, not the correct
-configuration/terrain; CH02 remains correct. The test captures actual ROM/
+reports 256/417/34/12/134 (dividing the TC10 native indices by 4) rather than
+the correct configuration/terrain; CH02 remains correct. The test captures actual ROM/
 EWRAM/IWRAM sizes and retains module resource limits. Repeat both positive
 and unscaled inputs as owned type0 and actual gbagfx-produced GBA LZ77
-carriers for maps and Fort configuration. The original decode/BIOS consumers
+carriers for maps and Grado Keep configuration. The original decode/BIOS consumers
 must produce the same native records from both formats.
 
 The source-owner subcase also compiles the original
@@ -137,7 +139,7 @@ preprocessor and real `INCBIN_U8` sources, including only that owner's
 canonical generated dependency fragment. The fixture's existing `-R`
 preprocessor remap selects the owned CH00 carrier and declares it as an
 input; CH02 uses the manifest's existing generated path. Native readers
-consume the original `PrologueMap`, `Ch2Map` and `TileConfiguration5`
+consume the original `PrologueMap`, `Ch2Map` and `TileConfiguration10`
 symbols directly. The source-owner and movement objects explicitly use the
 default project/profile and debug AAPCS, even if a different project profile,
 configuration or ABI is inherited. The same correct/unscaled semantics must
@@ -149,8 +151,8 @@ supported project: chapter/table inputs and the remap entrypoint remain
 owned by the isolated module. The manifest alone still does not select
 CH00 or change its native tileset settings.
 
-The display subcase uses the original `ObjectType5` graphics and
-`MapPalette7` palette, native decompression, `RenderBmMapOnBg2`, background
+The display subcase uses the original `ObjectType10` graphics and
+`MapPalette18` palette, native decompression, `RenderBmMapOnBg2`, background
 and LCD flushes, and real GBA video. Its explicit visible-fog/chapter inputs
 remain fixture-owned. At frame 30, libmGBA captures the actual 240x160
 framebuffer plus 20 visible-pixel probes for CH00 and 16 for CH02.

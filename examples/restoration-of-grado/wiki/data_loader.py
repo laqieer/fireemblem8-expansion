@@ -89,6 +89,7 @@ TILE_CONFIG_ID_TO_NUM: dict[int, int] = {
     62: 5,
     68: 6,
     97: 8,
+    123: 10,
 }
 
 CHAPTER_DIMS: dict[str, tuple[int, int]] = {

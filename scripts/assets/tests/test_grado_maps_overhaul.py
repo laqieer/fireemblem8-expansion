@@ -30,32 +30,33 @@ TILE_CONFIG_ID_TO_NUM = {
     62: 5,
     68: 6,
     97: 8,
+    123: 10,
 }
 
 # Expected authentic FE8 tileset tuples (obj1Id, obj2Id, paletteId, tileConfigId, objAnimId)
 EXPECTED_TILESETS = {
-    "CH00":    (60, 0,  61, 62,  0),
-    "CH01":    ( 1, 0,   2,  3,  5),
-    "CH02":    (60, 0,  61, 62,  0),
-    "CH03":    ( 1, 0,  56,  3,  5),
-    "CH04":    ( 1, 0,  76,  3,  5),
-    "CH05":    (24, 0,  25, 26, 28),
-    "CH05X":   (24, 0,  87, 26, 28),
-    "CH06":    (14, 0,  15, 16, 18),
-    "CH07":    (46, 0,  47, 48,  0),
-    "CH08":    (66, 0,  67, 68,  5),
-    "CH09":    (14, 0,  15, 16, 18),
-    "CH10":    (24, 0,  72, 26, 28),
-    "CH11":    ( 1, 0,  76,  3,  5),
-    "CH12":    (24, 0,  87, 26, 28),
-    "CH13":    ( 1, 0,  56,  3,  5),
-    "CH14":    (14, 0,  15, 16, 18),
-    "CH15":    (14, 0, 114, 16, 18),
-    "CH16":    ( 1, 0,  91,  3,  5),
-    "CH17":    (24, 0, 185, 26, 28),
-    "CH18":    (24, 0,  72, 26, 28),
-    "CH18X":   (24, 0,  25, 26, 28),
-    "CHFINAL": (95, 0,  96, 97,  0),
+    "CH00":    (121, 0, 122, 123,  0),
+    "CH01":    (  1, 0,   2,   3,  5),
+    "CH02":    (121, 0, 122, 123,  0),
+    "CH03":    (  1, 0,  56,   3,  5),
+    "CH04":    (  1, 0,  76,   3,  5),
+    "CH05":    (121, 0, 122, 123,  0),
+    "CH05X":   (121, 0, 230, 123,  0),
+    "CH06":    ( 14, 0,  15,  16, 18),
+    "CH07":    ( 46, 0,  47,  48,  0),
+    "CH08":    ( 66, 0,  67,  68,  5),
+    "CH09":    ( 14, 0,  15,  16, 18),
+    "CH10":    (121, 0, 122, 123,  0),
+    "CH11":    (  1, 0,  76,   3,  5),
+    "CH12":    (121, 0, 230, 123,  0),
+    "CH13":    (  1, 0,  56,   3,  5),
+    "CH14":    ( 14, 0,  15,  16, 18),
+    "CH15":    ( 14, 0, 114,  16, 18),
+    "CH16":    (  1, 0,  91,   3,  5),
+    "CH17":    (121, 0, 230, 123,  0),
+    "CH18":    (121, 0, 122, 123,  0),
+    "CH18X":   (121, 0, 230, 123,  0),
+    "CHFINAL": ( 95, 0,  96,  97,  0),
 }
 
 CHAPTER_DIMS = {
@@ -223,8 +224,6 @@ def build_vanilla_fe8_directional_edges(
                     _ingest_grid(tc_num, g2)
 
     for extra_tc, extra_sym in (
-        (3, "Ch14EphraimMap"),
-        (3, "GradoPrisonMap"),
         *[(8, f"LagdouRuins{i}Map") for i in range(1, 11)],
     ):
         mar_p = ROOT / f"graphics/map/layout/{extra_sym}.mar"
@@ -464,10 +463,91 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         for ch_key, expected in EXPECTED_TILESETS.items():
             with self.subTest(chapter=ch_key):
                 self.assertEqual(self.tilesets[ch_key], expected)
-        # Verify indoor castle chapters switched off outdoor Plains (obj1Id=1, tileConfigId=3)
-        for indoor_ch in ("CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
-            self.assertEqual(self.tilesets[indoor_ch][0], 24, f"{indoor_ch} must use Castle Interior obj1Id=24")
-            self.assertEqual(self.tilesets[indoor_ch][3], 26, f"{indoor_ch} must use Castle Interior tileConfigId=26")
+        # Verify all 9 Grado Capital/Keep/Sanctum/Crypt indoor chapters use canonical Grado Keep TC10 (#722)
+        for indoor_ch in ("CH00", "CH02", "CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
+            self.assertEqual(self.tilesets[indoor_ch][0], 121, f"{indoor_ch} must use Grado Keep ObjectType10 (121)")
+            self.assertEqual(self.tilesets[indoor_ch][3], 123, f"{indoor_ch} must use Grado Keep TileConfiguration10 (123)")
+            self.assertIn(self.tilesets[indoor_ch][2], (122, 230), f"{indoor_ch} must use MapPalette18 (122) or AnotherShrinePalette (230)")
+
+    def test_tc_grado_map_lore_001_nation_palace_tilesets_and_canonical_grado_keep_alignment(self) -> None:
+        """TC-GRADO-MAP-LORE-001 (#722): enforce nation-consistent Grado Keep / Dark Shrine tilesets
+        across all 9 Grado indoor chapters, recurring Assembly Hall consistency (CH02 == CH18),
+        rejection of foreign kingdom palace tilesets, and vanilla TC10 negative control."""
+        grado_keep_halls = ("CH00", "CH02", "CH05", "CH10", "CH18")
+        grado_dark_shrines = ("CH05X", "CH12", "CH17", "CH18X")
+        forbidden_foreign_palaces = {
+            (60, 61, 62): "Jehanna Hall",
+            (24, 72, 26): "Castle Renais",
+            (24, 87, 26): "Rausten Court",
+            (24, 25, 26): "Renvall",
+            (24, 185, 26): "Lagdou Ruins F8",
+        }
+
+        def _audit_map_lore_001(
+            tilesets: dict[str, tuple[int, int, int, int]],
+            tc10_terrains: list[str],
+            ch02_grid: list[list[int]],
+        ) -> list[str]:
+            errs: list[str] = []
+            for ch_key in grado_keep_halls:
+                tup = tilesets[ch_key]
+                triple = (tup[0], tup[2], tup[3])
+                if triple in forbidden_foreign_palaces:
+                    errs.append(f"{ch_key} uses foreign palace tileset {forbidden_foreign_palaces[triple]} {triple}")
+                if triple != (121, 122, 123):
+                    errs.append(f"{ch_key} must use Grado Keep (121, 122, 123), got {triple}")
+            for ch_key in grado_dark_shrines:
+                tup = tilesets[ch_key]
+                triple = (tup[0], tup[2], tup[3])
+                if triple in forbidden_foreign_palaces:
+                    errs.append(f"{ch_key} uses foreign palace tileset {forbidden_foreign_palaces[triple]} {triple}")
+                if triple != (121, 230, 123):
+                    errs.append(f"{ch_key} must use Grado Dark Shrine (121, 230, 123), got {triple}")
+            if tilesets["CH02"] != tilesets["CH18"]:
+                errs.append(f"CH02 {tilesets['CH02']} != CH18 {tilesets['CH18']} (Grado Imperial Assembly Hall mismatch)")
+            if tc10_terrains[1020] != "TERRAIN_ARMORY":
+                errs.append(f"TC10 metatile 1020 must be TERRAIN_ARMORY, got {tc10_terrains[1020]}")
+            if ch02_grid[10][1] != 1020:
+                errs.append(f"CH02 (1,10) expected metatile 1020, got {ch02_grid[10][1]}")
+            return errs
+
+        ch02 = load_map_metatiles("CH02")
+        self.assertEqual(_audit_map_lore_001(self.tilesets, self.tile_configs[10], ch02), [])
+
+        # Project-scoped Armory extension at metatile 1020 lives strictly in graphics/map/grado/TileConfiguration10.S;
+        # vanilla graphics/map/TileConfiguration10.S keeps metatile 1020 as TERRAIN_NONE (negative control).
+        vanilla_tc10 = [
+            tok.strip()
+            for m in re.finditer(r"\.byte\s+([^\n]+)", (ROOT / "graphics/map/TileConfiguration10.S").read_text(encoding="utf-8"))
+            for tok in m.group(1).split(",")
+            if tok.strip()
+        ]
+        self.assertEqual(vanilla_tc10[1020], "TERRAIN_NONE")
+        self.assertTrue(
+            any("TERRAIN_ARMORY" in e for e in _audit_map_lore_001(self.tilesets, vanilla_tc10, ch02)),
+            "Vanilla TileConfiguration10.S (metatile 1020 == TERRAIN_NONE) must fail closed",
+        )
+
+        # Negative controls: pre-#722 foreign-nation indoor assignments and CH02/CH18 divergence must fail closed
+        for bad_ch, bad_tup, label in (
+            ("CH00", (60, 0, 61, 62), "Jehanna Hall"),
+            ("CH02", (60, 0, 61, 62), "Jehanna Hall"),
+            ("CH05", (24, 0, 25, 26), "Renvall"),
+            ("CH05X", (24, 0, 87, 26), "Rausten Court"),
+            ("CH12", (24, 0, 72, 26), "Castle Renais"),
+            ("CH17", (24, 0, 185, 26), "Lagdou Ruins F8"),
+        ):
+            bad_ts = dict(self.tilesets)
+            bad_ts[bad_ch] = bad_tup
+            errs = _audit_map_lore_001(bad_ts, self.tile_configs[10], ch02)
+            self.assertTrue(
+                any(bad_ch in e and label in e for e in errs),
+                f"Expected foreign-palace rejection for {bad_ch} -> {label}, got {errs}",
+            )
+
+        bad_div = dict(self.tilesets)
+        bad_div["CH18"] = (121, 0, 230, 123)
+        self.assertTrue(any("CH02" in e and "CH18" in e for e in _audit_map_lore_001(bad_div, self.tile_configs[10], ch02)))
 
     def test_all_22_maps_and_map_changes_resolve_valid_terrains_without_broken_tc1_tiles(self) -> None:
         map_changes = parse_map_change_tiles()
@@ -540,14 +620,14 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             )
 
     def test_reported_chapter_map_and_event_overhauls(self) -> None:
-        # CH-00: zero dead-end cracked walls
-        tc5 = self.tile_configs[5]
+        # CH-00: zero dead-end cracked walls on Grado Keep TC10
+        tc10 = self.tile_configs[10]
         ch00 = load_map_metatiles("CH00")
         damaged_ch00 = [
             (x, y)
             for y, row in enumerate(ch00)
             for x, mt in enumerate(row)
-            if tc5[mt] == "TERRAIN_WALL_DAMAGED"
+            if tc10[mt] == "TERRAIN_WALL_DAMAGED"
         ]
         self.assertEqual(damaged_ch00, [], f"CH-00 must have zero dead-end cracked walls, found {damaged_ch00}")
 
@@ -558,8 +638,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
 
         # CH-02: (14,5) is a real full chest with clean floor beside it and registered MapChange at (14,5)
         ch02 = load_map_metatiles("CH02")
-        self.assertEqual(tc5[ch02[5][14]], "TERRAIN_CHEST_FULL")
-        self.assertEqual(tc5[ch02[5][15]], "TERRAIN_FLOOR_REGULAR")
+        self.assertEqual(tc10[ch02[5][14]], "TERRAIN_CHEST_FULL")
+        self.assertEqual(tc10[ch02[5][15]], "TERRAIN_FLOOR_REGULAR")
         ch02_changes = parse_map_change_tiles().get("CH02", [])
         self.assertTrue(
             any(ox == 14 and oy == 5 and xs == 1 and ys == 1 for ox, oy, xs, ys, _, _ in ch02_changes),
@@ -580,13 +660,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 f"CH-04 {locale} opening notice must guide players to the West escape edge",
             )
 
-        # CH-05 Lyon's Library: Castle Interior TC3 with indoor throne, steward stairwell, and 3 reachable vaults
-        tc3 = self.tile_configs[3]
+        # CH-05 Lyon's Library: Grado Keep TC10 with indoor throne, steward stairwell, and 3 reachable vaults
         ch05 = load_map_metatiles("CH05")
-        self.assertEqual(tc3[ch05[5][15]], "TERRAIN_THRONE")
-        self.assertEqual(tc3[ch05[2][3]], "TERRAIN_STAIRS")
+        self.assertEqual(tc10[ch05[5][15]], "TERRAIN_THRONE")
+        self.assertEqual(tc10[ch05[2][3]], "TERRAIN_STAIRS")
         for cx, cy in ((8, 2), (13, 1), (13, 10)):
-            self.assertEqual(tc3[ch05[cy][cx]], "TERRAIN_CHEST_FULL")
+            self.assertEqual(tc10[ch05[cy][cx]], "TERRAIN_CHEST_FULL")
         # BFS reachability from deploy (2,6) to all 3 vaults, steward (3,2), and throne (15,5)
         w, h = CHAPTER_DIMS["CH05"]
         seen = {(2, 6)}
@@ -596,7 +675,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 nx, ny = x + dx, y + dy
                 if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen:
-                    if tc3[ch05[ny][nx]] not in IMPASSABLE_FOOT_TERRAINS:
+                    if tc10[ch05[ny][nx]] not in IMPASSABLE_FOOT_TERRAINS:
                         seen.add((nx, ny))
                         q.append((nx, ny))
         for target in ((8, 2), (13, 1), (13, 10), (3, 2), (15, 5)):
@@ -751,11 +830,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             distinct_mts = {mt for row in grid for mt in row}
             if len(distinct_mts) < 15:
                 errs.append(f"{ch_key} has only {len(distinct_mts)} distinct metatiles (< 15)")
-            if tc_num == 3:
+            if tc_num == 10:
                 for y, row in enumerate(grid):
                     for x, mt in enumerate(row):
-                        if mt == 128:
-                            errs.append(f"{ch_key} ({x},{y}) uses outdoor remnant metatile 128 in indoor TC3")
+                        if terrains[mt] == "TERRAIN_NONE":
+                            errs.append(f"{ch_key} ({x},{y}) uses invalid TERRAIN_NONE metatile {mt} in indoor TC10")
 
             landmark_cells: set[tuple[int, int]] = set()
             oasis_covered: set[tuple[int, int]] = set()
@@ -899,10 +978,14 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         ]
         self.assertTrue(_audit_landmark_grid("CH01", 1, load_map_metatiles("CH01"), truncated_ch01_mcs))
 
-        # 4. Indoor TC3 remnant metatile 128 must fail closed
-        bad_ch17 = [r[:] for r in load_map_metatiles("CH17")]
-        bad_ch17[3][10] = 128
-        self.assertTrue(_audit_landmark_grid("CH17", 3, bad_ch17, map_changes.get("CH17", [])))
+        # 4. Indoor TC10 invalid TERRAIN_NONE metatile 0 on CH17 (valid TC10 baseline) must fail closed
+        valid_ch17 = load_map_metatiles("CH17")
+        self.assertEqual(_audit_landmark_grid("CH17", 10, valid_ch17, map_changes.get("CH17", [])), [])
+        bad_ch17 = [r[:] for r in valid_ch17]
+        bad_ch17[3][10] = 0
+        self.assertTrue(
+            any("TERRAIN_NONE" in e for e in _audit_landmark_grid("CH17", 10, bad_ch17, map_changes.get("CH17", [])))
+        )
 
         # 5. Terrain-preserving broken directional transitions (same terrain, walkability, and >=15 diversity):
         # 5a. Swapping left riverbank (12,6) with right riverbank (13,6) on CH11 (both TERRAIN_RIVER)
@@ -928,13 +1011,14 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             any("broken" in e for e in _audit_landmark_grid("CH01", 1, bad_ch01_mtn, map_changes["CH01"]))
         )
 
-        # 5c. Swapping incompatible indoor wall variants (7,1) and (8,1) on CH05 (both TERRAIN_WALL_REGULAR)
+        # 5c. Swapping incompatible indoor TC10 wall variants on CH05 (both structural wall/brace)
         bad_ch05_wall = [r[:] for r in load_map_metatiles("CH05")]
-        self.assertEqual(self.tile_configs[3][bad_ch05_wall[1][7]], "TERRAIN_WALL_REGULAR")
-        self.assertEqual(self.tile_configs[3][bad_ch05_wall[1][8]], "TERRAIN_WALL_REGULAR")
-        bad_ch05_wall[1][7], bad_ch05_wall[1][8] = bad_ch05_wall[1][8], bad_ch05_wall[1][7]
+        tc10 = self.tile_configs[10]
+        bad_ch05_wall[0][2], bad_ch05_wall[11][2] = 180, 256
+        self.assertEqual(tc10[bad_ch05_wall[0][2]], "TERRAIN_WALL_REGULAR")
+        self.assertEqual(tc10[bad_ch05_wall[11][2]], "TERRAIN_WALL_REGULAR")
         self.assertTrue(
-            any("broken" in e for e in _audit_landmark_grid("CH05", 3, bad_ch05_wall, map_changes["CH05"]))
+            any("broken" in e for e in _audit_landmark_grid("CH05", 10, bad_ch05_wall, map_changes["CH05"]))
         )
 
     def test_tc_grado_maps_002_ground_infantry_reachability_and_zero_trapped_spawns(self) -> None:
@@ -1168,39 +1252,18 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175,
             593, 624, 742, 743, 745, 774, 777,
         })
-        tc3_rug_metatiles = frozenset({
-            434, 435, 436, 437, 438, 439, 440, 441,
-            467, 468, 469, 470, 471, 504, 535, 536, 538, 540, 541,
-            561, 590, 593, 594, 595, 596,
-            622, 623, 625, 626, 627, 628,
-            654, 655, 656, 657, 658, 659, 660,
-            686, 687, 688, 689, 690, 691, 692,
-            845, 865, 871, 872, 925, 926, 927, 942, 947,
-            976, 977, 978, 979, 980, 981,
-        })
-        expected_tc3_carpets: dict[str, tuple[int, int, int]] = {
-            "CH05":  (14, 5, 6),
-            "CH05X": (10, 2, 3),
-            "CH10":  (9,  2, 4),
-            "CH12":  (11, 2, 4),
-            "CH18":  (12, 2, 15),
-            "CH18X": (11, 2, 12),
-        }
         expected_colosseum_3x3 = ((911, 877, 912), (678, 615, 680), (710, 647, 712))
         raw_tc4 = (ROOT / "graphics/map/TileConfiguration4.S").read_text(encoding="utf-8")
         tc4_mts = [
             tuple(int(t.strip(), 0) for t in m.split(","))
             for m in re.findall(r"\bmetatile\s+([^\n]+)", raw_tc4)
         ]
-        shadow_casters = frozenset({
+        tc10_shadow_casters = frozenset({
             "TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR",
             "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_GATE_CASTLE",
             "TERRAIN_TILE_2C", "TERRAIN_TILE_2E", "TERRAIN_FENCE_REGULAR", "TERRAIN_FENCE_32",
-            "TERRAIN_DARK",
+            "TERRAIN_DARK", "TERRAIN_STAIRS", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY",
         })
-        tc5_shadow_casters = shadow_casters | {"TERRAIN_STAIRS"}
-        tc3_top_shadow_floors = frozenset({722, 723, 854, 786, 787, 824, 823})
-        tc3_left_shadow_floors = frozenset({720, 723, 784, 787, 820, 823})
 
         def _audit_maps_003(grids: dict[str, list[list[int]]]) -> list[str]:
             errs: list[str] = []
@@ -1212,18 +1275,16 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         if tc_cur[mt] == "TERRAIN_WALL_DAMAGED":
                             errs.append(f"{ch_all} ({x},{y}) uses TERRAIN_WALL_DAMAGED {mt} without obstacle HP/MapChange")
 
-            # 1. CH02.tmx & CH00 (TC5): no unbacked directional shadow floor tiles
-            tc5 = self.tile_configs[5]
-            for ch_tc5 in ("CH00", "CH02"):
-                g5 = grids[ch_tc5]
-                for y, row in enumerate(g5):
+            # 1. All 9 TC10 indoor maps: no unbacked directional shadow floor tiles (416=left shadow, 418=top shadow)
+            tc10 = self.tile_configs[10]
+            for ch_tc10 in ("CH00", "CH02", "CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
+                g10 = grids[ch_tc10]
+                for y, row in enumerate(g10):
                     for x, mt in enumerate(row):
-                        if mt in (720, 820, 723, 823) and not (x > 0 and tc5[g5[y][x - 1]] in tc5_shadow_casters):
-                            errs.append(f"{ch_tc5} ({x},{y}) unbacked left-shadow floor tile {mt}")
-                        if mt in (722, 824, 825, 723, 823) and not (
-                            y > 0 and (tc5[g5[y - 1][x]] in tc5_shadow_casters or g5[y - 1][x] == 160)
-                        ):
-                            errs.append(f"{ch_tc5} ({x},{y}) unbacked top-shadow floor tile {mt}")
+                        if mt == 416 and not (x > 0 and tc10[g10[y][x - 1]] in tc10_shadow_casters):
+                            errs.append(f"{ch_tc10} ({x},{y}) unbacked left-shadow floor tile 416")
+                        if mt == 418 and not (y > 0 and tc10[g10[y - 1][x]] in tc10_shadow_casters):
+                            errs.append(f"{ch_tc10} ({x},{y}) unbacked top-shadow floor tile 418")
 
             # 2. TC1 outdoor maps + CH07 (TC4): zero crater/dirt blemish metatiles & subpalette-2 green continuity on CH07
             tc1 = self.tile_configs[1]
@@ -1238,46 +1299,28 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     if tc4[mt] == "TERRAIN_PLAINS" and not all(((c >> 12) & 0xF) == 2 for c in tc4_mts[mt]):
                         errs.append(f"CH07 ({x},{y}) uses non-meadow subpalette plains metatile {mt}")
 
-            # 3. TC3 indoor castle maps: zero TERRAIN_HOUSE, indoor STAIRS/PILLAR visit tiles, single-layer carpets,
-            #    and zero orphaned 547 brace pedestals or unbacked directional floor shadows
-            tc3 = self.tile_configs[3]
-            for ch_tc3 in ("CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
-                g = grids[ch_tc3]
+            # 3. TC10 Grado Keep / Dark Shrine indoor maps: zero TERRAIN_HOUSE / TERRAIN_NONE, indoor STAIRS/PILLAR/THRONE
+            #    visit & seize landmarks intact (#722)
+            tc10 = self.tile_configs[10]
+            for ch_tc10 in ("CH00", "CH02", "CH05", "CH05X", "CH10", "CH12", "CH17", "CH18", "CH18X"):
+                g = grids[ch_tc10]
                 for y, row in enumerate(g):
                     for x, mt in enumerate(row):
-                        if tc3[mt] == "TERRAIN_HOUSE":
-                            errs.append(f"{ch_tc3} ({x},{y}) uses outdoor TERRAIN_HOUSE {mt} in indoor TC3")
-                        if mt == 547 and not (y > 0 and tc3[g[y - 1][x]] in {"TERRAIN_BRACE", "TERRAIN_WALL_REGULAR"}):
-                            errs.append(f"{ch_tc3} ({x},{y}) orphaned 547 brace pedestal without north brace/wall")
-                        if mt in tc3_top_shadow_floors and not (y > 0 and tc3[g[y - 1][x]] in shadow_casters):
-                            errs.append(f"{ch_tc3} ({x},{y}) unbacked top-shadow floor tile {mt}")
-                        if mt in tc3_left_shadow_floors and not (x > 0 and tc3[g[y][x - 1]] in shadow_casters):
-                            errs.append(f"{ch_tc3} ({x},{y}) unbacked left-shadow floor tile {mt}")
-                allowed_rug_cells: set[tuple[int, int]] = set()
-                if ch_tc3 in expected_tc3_carpets:
-                    ox, oy_top, oy_bot = expected_tc3_carpets[ch_tc3]
-                    if tuple(g[oy_top][ox : ox + 3]) != (656, 624, 686):
-                        errs.append(f"{ch_tc3} incomplete top throne rug row {g[oy_top][ox:ox+3]}")
-                    for ry in range(oy_top + 1, oy_bot):
-                        if tuple(g[ry][ox : ox + 3]) != (596, 625, 628):
-                            errs.append(f"{ch_tc3} broken carpet runner row y={ry}: {g[ry][ox:ox+3]}")
-                    if tuple(g[oy_bot][ox : ox + 3]) != (688, 627, 689):
-                        errs.append(f"{ch_tc3} missing bottom gold-bordered rug row {g[oy_bot][ox:ox+3]}")
-                    for ry in range(oy_top, oy_bot + 1):
-                        for dx in range(3):
-                            allowed_rug_cells.add((ox + dx, ry))
-                for y, row in enumerate(g):
-                    for x, mt in enumerate(row):
-                        if mt in tc3_rug_metatiles and (x, y) not in allowed_rug_cells:
-                            errs.append(f"{ch_tc3} ({x},{y}) stray nested carpet metatile {mt}")
+                        if tc10[mt] == "TERRAIN_HOUSE":
+                            errs.append(f"{ch_tc10} ({x},{y}) uses outdoor TERRAIN_HOUSE {mt} in indoor TC10")
+                        if tc10[mt] == "TERRAIN_NONE":
+                            errs.append(f"{ch_tc10} ({x},{y}) uses invalid TERRAIN_NONE {mt} in indoor TC10")
 
             for ch_st, sx, sy in (("CH05", 3, 2), ("CH05X", 7, 8), ("CH18", 22, 14)):
-                if tc3[grids[ch_st][sy][sx]] != "TERRAIN_STAIRS":
-                    errs.append(f"{ch_st} ({sx},{sy}) expected TERRAIN_STAIRS, got {tc3[grids[ch_st][sy][sx]]}")
-            if tc3[grids["CH17"][2][13]] != "TERRAIN_PILLAR":
-                errs.append(f"CH17 (13,2) Prayer Stele expected TERRAIN_PILLAR, got {tc3[grids['CH17'][2][13]]}")
-            if tc3[grids["CH10"][13][10]] != "TERRAIN_PILLAR":
-                errs.append(f"CH10 (10,13) expected TERRAIN_PILLAR instead of floating half-throne, got {tc3[grids['CH10'][13][10]]}")
+                if tc10[grids[ch_st][sy][sx]] != "TERRAIN_STAIRS":
+                    errs.append(f"{ch_st} ({sx},{sy}) expected TERRAIN_STAIRS, got {tc10[grids[ch_st][sy][sx]]}")
+            if tc10[grids["CH17"][2][13]] != "TERRAIN_PILLAR":
+                errs.append(f"CH17 (13,2) Prayer Stele expected TERRAIN_PILLAR, got {tc10[grids['CH17'][2][13]]}")
+            if tc10[grids["CH10"][13][10]] != "TERRAIN_PILLAR":
+                errs.append(f"CH10 (10,13) expected TERRAIN_PILLAR instead of floating half-throne, got {tc10[grids['CH10'][13][10]]}")
+            for ch_th, tx, ty in (("CH00", 4, 3), ("CH02", 14, 1), ("CH05", 15, 5), ("CH05X", 11, 2), ("CH10", 10, 2), ("CH12", 12, 2), ("CH18", 13, 2), ("CH18X", 12, 2)):
+                if tc10[grids[ch_th][ty][tx]] != "TERRAIN_THRONE":
+                    errs.append(f"{ch_th} ({tx},{ty}) expected TERRAIN_THRONE, got {tc10[grids[ch_th][ty][tx]]}")
 
             # 4. TC2 town maps: enclosed indoor throne/pillar/chest halls (CH06, CH14, CH15) with zero indoor-floor-to-outdoor leaks + 3x3 Colosseum (CH09)
             tc2 = self.tile_configs[2]
@@ -1334,30 +1377,33 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertEqual(m3_cp.returncode, 0, f"M3 native harness failed:\n{m3_cp.stdout}\n{m3_cp.stderr}")
 
         # Negative controls:
-        # 1. Reintroducing a TC1 crater blemish (196) on CH04 must fail
+        # 1. Reintroducing a TC1 crater blemish (196) on CH04 or unbacked TC10 shadow on CH02 must fail
         bad_crater = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_crater["CH04"][8][5] = 196
         self.assertTrue(any("CH04 (5,8)" in e for e in _audit_maps_003(bad_crater)))
+        bad_tc10_shadow = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_tc10_shadow["CH02"][5][7] = 416
+        self.assertTrue(any("unbacked left-shadow" in e for e in _audit_maps_003(bad_tc10_shadow)))
 
-        # 2. Reintroducing outdoor TERRAIN_HOUSE (97) on CH05 (3,2) must fail
-        bad_house = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_house["CH05"][2][3] = 97
-        self.assertTrue(any("TERRAIN_HOUSE" in e for e in _audit_maps_003(bad_house)))
+        # 2. Reintroducing invalid TERRAIN_NONE (0) on CH05 (3,2) or breaking CH18 Throne must fail
+        bad_none = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_none["CH05"][2][3] = 0
+        self.assertTrue(any("TERRAIN_NONE" in e for e in _audit_maps_003(bad_none)))
 
-        # 3. Breaking CH05's bottom gold-bordered rug row or adding a stray carpet tile on CH18 must fail
-        bad_rug = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_rug["CH05"][6][14] = 721
-        self.assertTrue(any("CH05 missing bottom" in e for e in _audit_maps_003(bad_rug)))
-        bad_stray_rug = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_stray_rug["CH18"][5][3] = 625
-        self.assertTrue(any("CH18 (3,5) stray" in e for e in _audit_maps_003(bad_stray_rug)))
+        # 3. Replacing CH05's Throne (15,5) or CH18's Throne (13,2) with floor must fail
+        bad_throne = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_throne["CH05"][5][15] = 515
+        self.assertTrue(any("CH05 (15,5) expected TERRAIN_THRONE" in e for e in _audit_maps_003(bad_throne)))
+        bad_ch18_th = {k: [r[:] for r in g] for k, g in real_grids.items()}
+        bad_ch18_th["CH18"][2][13] = 515
+        self.assertTrue(any("CH18 (13,2) expected TERRAIN_THRONE" in e for e in _audit_maps_003(bad_ch18_th)))
 
         # 4. Clipping CH09's 3x3 Colosseum must fail
         bad_arena = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_arena["CH09"][14][19] = 516
         self.assertTrue(any("Colosseum" in e for e in _audit_maps_003(bad_arena)))
 
-        # 5. Reintroducing TERRAIN_WALL_DAMAGED (754), outdoor floor leak, orphaned 547 pedestal, or CH07 tan dirt must fail
+        # 5. Reintroducing TERRAIN_WALL_DAMAGED (754), outdoor floor leak, or CH07 tan dirt must fail
         bad_wall_dmg = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_wall_dmg["CH14"][3][14] = 754
         self.assertTrue(any("TERRAIN_WALL_DAMAGED" in e for e in _audit_maps_003(bad_wall_dmg)))
@@ -1365,10 +1411,6 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         bad_floor_leak = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_floor_leak["CH15"][6][18] = 589
         self.assertTrue(any("leaks into outdoor" in e for e in _audit_maps_003(bad_floor_leak)))
-
-        bad_pedestal = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_pedestal["CH05X"][9][6] = 547
-        self.assertTrue(any("orphaned 547" in e for e in _audit_maps_003(bad_pedestal)))
 
         bad_ch07_dirt = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_ch07_dirt["CH07"][5][8] = 355
@@ -1857,11 +1899,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             if tuple(grids["CH04"][ry][0] for ry in (3, 4, 5)) != (760, 790, 792):
                 errs.append(f"CH04 (0,3..5) expected road curb (760,790,792), got {[grids['CH04'][ry][0] for ry in (3,4,5)]}")
 
-            # CH02 castle road shadows free of all TC5 grass-fringed metatiles (and bottom wall row 10..15,11 uses clean 756)
-            for y, row in enumerate(grids["CH02"]):
-                for x, mt in enumerate(row):
-                    if mt in tc5_grass_road_mts or (y == 11 and x >= 10 and mt != 756):
-                        errs.append(f"CH02 ({x},{y}) grass-tuft road shadow {mt} under stone wall")
+            # CH02 (TC10 Grado Keep): bottom approach row 10..15,11 must be clean TC10 stone floor (no TERRAIN_NONE or TC5 grass-road)
+            tcs10 = self.tile_configs[10]
+            for x in range(10, 16):
+                mt = grids["CH02"][11][x]
+                if tcs10[mt] != "TERRAIN_FLOOR_REGULAR":
+                    errs.append(f"CH02 ({x},11) expected TC10 TERRAIN_FLOOR_REGULAR, got {mt} ({tcs10[mt]})")
 
             # CH08 (TC6) per-8px subtile half-edge green-to-sand & oasis-shoreline continuity
             tc6_natural = frozenset({
@@ -1894,8 +1937,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             if _tc6_half_cut(s1[0], n2[0]) or _tc6_half_cut(s1[1], n2[1]):
                                 errs.append(f"CH08 ({x},{y})->({x},{y+1}) green-to-sand cut {m1}->{m2}")
 
-            if grids["CH17"][3][13] != 815:
-                errs.append(f"CH17 (13,3) expected pillar base shadow 815, got {grids['CH17'][3][13]}")
+            if tcs10[grids["CH17"][3][13]] != "TERRAIN_FLOOR_REGULAR":
+                errs.append(f"CH17 (13,3) expected TC10 floor south of Prayer Stele, got {grids['CH17'][3][13]}")
 
             return errs
 
@@ -1947,12 +1990,10 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("CH11 (7,0)" in e for e in ch11_errs))
         self.assertTrue(any("CH11 (8,0) unclosed light-grass clearing" in e for e in ch11_errs))
 
-        # 6. Reintroducing grass-tuft road shadows 665/762 on CH02
+        # 6. Injecting non-floor metatile on CH02 south approach (12, 11) must fail
         bad_ch02 = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_ch02["CH02"][10][9] = 762
-        bad_ch02["CH02"][11][12] = 665
+        bad_ch02["CH02"][11][12] = 256
         ch02_errs = _audit_maps_004(bad_ch02)
-        self.assertTrue(any("CH02 (9,10)" in e for e in ch02_errs))
         self.assertTrue(any("CH02 (12,11)" in e for e in ch02_errs))
 
         # 7. High-ID TC1 plains seams (>= 192): foothill seam 742->745 on CH11/CH16 and disallowed 593/624
@@ -1969,20 +2010,20 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("CH11 (0,0) disallowed" in e for e in hi_errs))
         self.assertTrue(any("CH11 (1,0) disallowed" in e for e in hi_errs))
 
-        # 8. Non-plains seams across outdoor and indoor tilesets (TC1 forest, TC5 floor, TC3 wall/floor, TC8 floor)
+        # 8. Non-plains seams across outdoor and indoor tilesets (TC1 forest, TC10 Grado Keep wall/floor, TC8 floor)
         bad_non_plains = {k: [r[:] for r in g] for k, g in real_grids.items()}
         bad_non_plains["CH03"][5][14] = 816   # chopped right half of 2x2 forest canopy next to meadow
-        bad_non_plains["CH00"][6][12] = 821   # missing pillar-arch east shadow next to 814 on TC5 floor
-        bad_non_plains["CH05X"][1][9] = 985   # duplicate left throne-crown wall 985 on TC3
-        bad_non_plains["CH02"][4][15] = 426
-        bad_non_plains["CH02"][5][15] = 822   # capless wall top 426 directly above unshadowed TC5 floor 822
+        bad_non_plains["CH00"][6][12] = 449   # mismatched dark-stone corner tile next to open light floor on TC10
+        bad_non_plains["CH05X"][1][9] = 417   # floor tile injected into TC10 wall row
+        bad_non_plains["CH02"][4][15] = 256
+        bad_non_plains["CH02"][5][15] = 417   # raw TC10 wall top 256 directly above dark floor 417
         bad_non_plains["CHFINAL"][10][1] = 884
         bad_non_plains["CHFINAL"][11][1] = 946  # truncated 2-tile floor stain on TC8
         np_errs = _audit_maps_004(bad_non_plains)
         self.assertTrue(any("CH03 (14,5)->(15,5) subtile seam 816" in e for e in np_errs))
-        self.assertTrue(any("CH00 (11,6)->(12,6) subtile seam 814" in e for e in np_errs))
-        self.assertTrue(any("CH05X (9,1)->(10,1) subtile seam 985" in e for e in np_errs))
-        self.assertTrue(any("CH02 (15,4)->(15,5) subtile seam 426" in e for e in np_errs))
+        self.assertTrue(any("CH00 " in e and "subtile seam" in e for e in np_errs))
+        self.assertTrue(any("CH05X " in e and "subtile seam" in e for e in np_errs))
+        self.assertTrue(any("CH02 (15,4)->(15,5) subtile seam 256" in e for e in np_errs))
         self.assertTrue(any("CHFINAL (1,10)->(1,11) subtile seam 884" in e for e in np_errs))
 
         # 9. CH08 (TC6) desert grass-to-sand cuts, anti-phase half-cuts, ruins cuts, & oasis shoreline
