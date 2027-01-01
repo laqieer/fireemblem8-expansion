@@ -2328,46 +2328,79 @@ def _validate_terminology_consistency(
 # Prevent regressions into leaked screenplay speaker prefixes inside GBA speech bubbles,
 # mixed 1st/3rd-person POV inside third-person ending chronicle cards, anachronistic
 # modern/software jargon, and Japanese protagonist first-person pronoun drift.
-_TALK_SPEAKER_PREFIX_PATTERNS: Mapping[str, re.Pattern[str]] = {
-    "zh-Hans": re.compile(r"(?:^|\])(?:[\u4e00-\u9fff·]{2,6})："),
-    "en": re.compile(r"(?:^|\])[A-Z][a-zA-Z' -]{1,16}: "),
-    "ja": re.compile(r"(?:^|\])[\u30a0-\u30ff\u4e00-\u9fff]{2,8}："),
+_KNOWN_GRADO_SPEAKER_NAMES: Mapping[str, frozenset[str]] = {
+    "zh-Hans": frozenset((
+        "阿米莉娅", "杜塞尔", "娜塔莎", "克诺鲁", "科玛古",
+        "弗朗茨", "瓦内萨", "梅米", "科曼", "阿斯雷", "杰斯特",
+        "特缇斯", "玛莉卡", "塞勒夫", "尤恩", "多兹拉", "塔娜", "拉切尔",
+        "奥多", "佩兰", "蕾娃", "莱因", "薇拉", "法尔克", "哈里克", "艾尔娜",
+        "英格丽", "罗德里希", "伦德", "巴德里克", "卡恩", "埃尔文",
+        "沃斯克", "霍尔克", "魏斯", "德尔文", "克拉尔", "奥兰", "哈根",
+        "奥尼尔", "格伦", "利昂", "彼加尔德", "帝国之梦", "王子之影",
+    )),
+    "en": frozenset((
+        "Amelia", "Duessel", "Natasha", "Knoll", "Cormag",
+        "Franz", "Vanessa", "Neimi", "Colm", "Artur", "Gerik",
+        "Tethys", "Marisa", "Saleh", "Ewan", "Dozla", "Tana", "L'Arachel",
+        "Odo", "Perrin", "Reva", "Rein", "Vera", "Falk", "Halric", "Elna",
+        "Ingrid", "Roderich", "Lund", "Baldric", "Kahn", "Elwin",
+        "Vosk", "Holk", "Weiss", "Delvin", "Krahl", "Oran", "Hagen",
+        "O'Neill", "Glen", "Lyon", "Vigarde", "Dream", "Shadow",
+    )),
+    "ja": frozenset((
+        "アメリア", "デュッセル", "ナターシャ", "ノール", "クーガー",
+        "フランツ", "ヴァネッサ", "ネイミー", "コーマ", "アスレイ", "ジスト",
+        "テティス", "マリカ", "サレフ", "ユアン", "ドズラ", "ターナ", "ラーチェル",
+        "オド", "ペラン", "レーヴァ", "ライン", "ヴェラ", "ファルク", "ハルリク", "エルナ",
+        "イングリット", "ローデリヒ", "ルンド", "バルド", "カーン", "エルウィン",
+        "ヴォスク", "ホルク", "ヴァイス", "デルビン", "クラール", "オラン", "ハーゲン",
+        "オニール", "グレン", "リオン", "ヴィガルド", "帝国の夢", "王子の影",
+    )),
 }
 _ANACHRONISTIC_JARGON: Mapping[str, tuple[str, ...]] = {
     "zh-Hans": ("读数", "这一版", "控制厅", "正反馈", "照护网"),
     "en": ("this version of", "network of care", "within a system"),
     "ja": ("測定値",),
 }
+_JA_WASHI_PRONOUN_RE = re.compile(
+    r"(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|。|！|？|$)"
+)
+_JA_WATASHI_KANA_PRONOUN_RE = re.compile(
+    r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$)"
+)
+_JA_WATASHI_KANJI_PRONOUN_RE = re.compile(
+    r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$)"
+)
 _ENDING_FIRST_PERSON_PATTERNS: Mapping[str, re.Pattern[str]] = {
-    "zh-Hans": re.compile(r"(?<![自你他她它无無])我"),
+    "zh-Hans": re.compile(r"(?<![自无無忘敌敵大小物])我"),
     "en": re.compile(
         r"\b(?:I|I'm|I've|I'll|I'd|me|Me|my|My|mine|Mine|myself|Myself|"
         r"we|We|we're|We're|we've|We've|we'll|We'll|we'd|We'd|"
         r"us|Us|our|Our|ours|Ours|ourselves|Ourselves)\b"
     ),
     "ja": re.compile(
-        r"(?:わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|、|。|！|？|$)|"
-        r"わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|こそ|なら|、|。|！|？|$)|"
+        r"(?:(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|。|！|？|$)|"
+        r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$)|"
         r"あたし|俺|(?<![下公忠])僕|"
-        r"(?<![公无無])私(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|な|こ|よ|か|ま))"
+        r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$))"
     ),
 }
 _JA_PROTAGONIST_PRONOUNS: Mapping[str, tuple[str, tuple[tuple[str, re.Pattern[str]], ...]]] = {
     "FID_Amelia": (
         "あたし",
         (
-            ("わたし", re.compile(r"わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|こそ|なら|、|。|！|？|$)")),
-            ("私", re.compile(r"(?<![公无無])私(?![鍵私兵情欲怨心物事])")),
+            ("わたし", _JA_WATASHI_KANA_PRONOUN_RE),
+            ("私", _JA_WATASHI_KANJI_PRONOUN_RE),
             ("俺", re.compile(r"俺")),
             ("僕", re.compile(r"(?<![下公忠])僕")),
-            ("わし", re.compile(r"わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|、|。|！|？|$)")),
+            ("わし", _JA_WASHI_PRONOUN_RE),
         ),
     ),
     "FID_Duessel": (
         "わし",
         (
-            ("私", re.compile(r"(?<![公无無])私(?![鍵私兵情欲怨心物事])")),
-            ("わたし", re.compile(r"わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|こそ|なら|、|。|！|？|$)")),
+            ("私", _JA_WATASHI_KANJI_PRONOUN_RE),
+            ("わたし", _JA_WATASHI_KANA_PRONOUN_RE),
             ("あたし", re.compile(r"あたし")),
             ("俺", re.compile(r"俺")),
             ("僕", re.compile(r"(?<![下公忠])僕")),
@@ -2378,20 +2411,38 @@ _JA_PROTAGONIST_PRONOUNS: Mapping[str, tuple[str, tuple[tuple[str, re.Pattern[st
         (
             ("俺", re.compile(r"俺")),
             ("僕", re.compile(r"(?<![下公忠])僕")),
-            ("わし", re.compile(r"わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|、|。|！|？|$)")),
+            ("わし", _JA_WASHI_PRONOUN_RE),
             ("あたし", re.compile(r"あたし")),
         ),
     ),
     "FID_Knoll": (
         "私",
         (
-            ("わし", re.compile(r"わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|、|。|！|？|$)")),
+            ("わし", _JA_WASHI_PRONOUN_RE),
             ("俺", re.compile(r"俺")),
             ("僕", re.compile(r"(?<![下公忠])僕")),
             ("あたし", re.compile(r"あたし")),
         ),
     ),
 }
+
+
+def _build_speaker_prefix_patterns(
+    catalogs: Mapping[str, Mapping[str, str]],
+) -> dict[str, re.Pattern[str]]:
+    """Build exact known-speaker prefix regexes from UI-NAME-* entries + canonical Grado cast."""
+    patterns: dict[str, re.Pattern[str]] = {}
+    for locale in SUPPORTED_LOCALES:
+        names = set(_KNOWN_GRADO_SPEAKER_NAMES[locale])
+        for seg_id, payload in catalogs.get(locale, {}).items():
+            if seg_id.startswith("UI-NAME-"):
+                clean = _strip_terminal_x(payload).strip()
+                if len(clean) >= 2:
+                    names.add(clean)
+        escaped = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+        colon = r": " if locale == "en" else r"(?:：|: )"
+        patterns[locale] = re.compile(rf"(?:^|\])(?:{escaped}){colon}")
+    return patterns
 
 
 def _normalize_visible_text(payload: str, *, locale: str) -> str:
@@ -2413,6 +2464,7 @@ def _validate_narrative_hygiene(
     catalogs: Mapping[str, Mapping[str, str]],
 ) -> None:
     """Reject screenplay speaker leaks, broken ending POV, anachronisms, and JA pronoun drift."""
+    speaker_prefix_patterns = _build_speaker_prefix_patterns(catalogs)
     for seg_id, seg in segments_by_id.items():
         renderer = seg.get("renderer")
         for locale in SUPPORTED_LOCALES:
@@ -2421,7 +2473,7 @@ def _validate_narrative_hygiene(
                 continue
 
             if renderer == "talk_dialogue_240":
-                spk_match = _TALK_SPEAKER_PREFIX_PATTERNS[locale].search(payload)
+                spk_match = speaker_prefix_patterns[locale].search(payload)
                 if spk_match:
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: leaked screenplay speaker prefix {spk_match.group(0)!r} "

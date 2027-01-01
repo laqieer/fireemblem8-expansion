@@ -542,7 +542,7 @@
     "SCN-CH17-CHEST-RELIC": "Inside the relic strongbox you find[NL]a Master Seal and 3,000 gold.[A][X]",
     "SCN-CH17-RODERICH-WITHDRAW": "[OpenMidLeft][LoadFace][FID_GradoRoderich]Tgh... I will not perish[NL]in a dusty crypt! Meet[A][NL2]me at the Assembly Hall![A][X]",
     "SCN-CH17-CORMAG-GLEN": "[OpenMidRight][LoadFace][FID_Cormag]Forgive me, Glen...[NL]My lance flies for the[A][NL2]living now. Rest easy.[A][X]",
-    "SCN-CH17-DUESSEL-STAND": "[OpenMidLeft][LoadFace][FID_Duessel]The Six Generals died with the old war.[NL]Grado belongs to the people of tomorrow![A][X]",
+    "SCN-CH17-DUESSEL-STAND": "[OpenMidLeft][LoadFace][FID_Duessel]The Six Generals' era ended with the war.[NL]Grado belongs to the people of tomorrow![A][X]",
     "SCN-CH17-END-01": "The five phantoms fade to dust, while[NL]Roderich marches on the Assembly Hall.[A][X]",
     "SCN-CH18-OPEN-01-NARRATION": "Oathsworn breach the Assembly Hall![NL]Shield the delegates and stop the coup![A][X]",
     "SCN-CH18-OPEN-01-TALK": "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]After today, my regency ends, Amelia.[NL]The new charter--and Grado's fate--[A][NL2]belong to your generation now.[A][OpenMidRight]Then they won't take one step closer![NL]We'll hold this hall until the vote![A][X]",

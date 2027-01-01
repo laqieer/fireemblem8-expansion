@@ -2164,9 +2164,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     r"^\[OpenMidLeft\]\[LoadFace\]\[[^\]]+\]\[OpenMidRight\]\[LoadFace\]\[[^\]]+\]\[OpenMidLeft\]",
                     f"{loc}:{seg_id} must activate left portrait before left speaker's line",
                 )
+        speaker_prefix_patterns = self.adapter._build_speaker_prefix_patterns(catalogs)
         for seg_id, seg in segs_by_id.items():
             if seg["renderer"] == "talk_dialogue_240":
-                for loc, pat in self.adapter._TALK_SPEAKER_PREFIX_PATTERNS.items():
+                for loc, pat in speaker_prefix_patterns.items():
                     self.assertIsNone(
                         pat.search(catalogs[loc][seg_id]),
                         f"{loc}:{seg_id} contains leaked screenplay speaker prefix",
@@ -2247,6 +2248,13 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "unquoted first-person POV",
                 ),
                 (
+                    "ja_ending_first_person_sentence_final_kanji",
+                    "ja",
+                    "END-SOLO-AMELIA",
+                    "グラドを守ったのは私。[X]",
+                    "unquoted first-person POV",
+                ),
+                (
                     "zh_anachronism",
                     "zh-Hans",
                     "SCN-ENDING-CENTRAL-INTRO",
@@ -2319,18 +2327,41 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
 
-            # Positive controls proving non-pronoun Japanese words & multi-line quotes do NOT false-positive.
-            ok_ja_dir = _copy_text_dir(work / "ja_non_pronoun_positive")
-            ja_path = ok_ja_dir / "catalog.ja.json"
-            ja_doc = json.loads(ja_path.read_text(encoding="utf-8"))
-            ja_doc["strings"]["END-SOLO-AMELIA"] = "彼女にふさわしい道を静かに歩み続けた。[X]"
-            ja_doc["strings"]["SCN-CH18-OPEN-01-TALK"] = (
-                "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia]"
-                "[OpenMidLeft]貴族の私兵を解体し、[NL]手紙をわたしたぞ。[A]"
-                "[OpenMidRight]「私には[NL]無理だ」なんて言わせない！[A][NL2]約束をかわしたんだから！[A][X]"
-            )
-            ja_path.write_text(json.dumps(ja_doc, ensure_ascii=False), encoding="utf-8")
-            self.adapter.validate_grado_bindings(ok_ja_dir, repo_root=ROOT)
+            # Positive controls proving non-speaker colons, Chinese/Japanese compounds,
+            # verb-stem わたし, and multi-line quotes do NOT false-positive.
+            ok_pos_dir = _copy_text_dir(work / "hygiene_positive_controls")
+            for loc, updates in (
+                (
+                    "en",
+                    {
+                        "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]Remember: hold[NL]the gate![A][X]",
+                    },
+                ),
+                (
+                    "zh-Hans",
+                    {
+                        "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]记住：守住大门！[A][X]",
+                        "END-SOLO-DUESSEL": "战后，杜塞尔忘我地奔走救灾，[NL]也不再纠缠昔日敌我之分。[X]",
+                    },
+                ),
+                (
+                    "ja",
+                    {
+                        "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]注意：門を守れ！[A][X]",
+                        "END-SOLO-AMELIA": "彼女にふさわしい道を選び、手紙を[NL]わたし、静かに帰郷した。[X]",
+                        "SCN-CH18-OPEN-01-TALK": (
+                            "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia]"
+                            "[OpenMidLeft]貴族の私兵と私有地を改め、[NL]私財と私信をわたしたぞ。[A]"
+                            "[OpenMidRight]私有地も私財も民へ返して、[NL]「私には[NL]無理だ」とはもう言わせない！[A][X]"
+                        ),
+                    },
+                ),
+            ):
+                p_path = ok_pos_dir / f"catalog.{loc}.json"
+                p_doc = json.loads(p_path.read_text(encoding="utf-8"))
+                p_doc["strings"].update(updates)
+                p_path.write_text(json.dumps(p_doc, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_pos_dir, repo_root=ROOT)
 
     def test_generic_enemy_slots_do_not_leak_vanilla_binks_or_pablo_descriptions(self):
         chars = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]

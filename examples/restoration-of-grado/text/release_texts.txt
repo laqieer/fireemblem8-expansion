@@ -1614,7 +1614,7 @@ Inside the relic strongbox you find[NL]a Master Seal and 3,000 gold.[A][X]
 [OpenMidRight][LoadFace][FID_Cormag]Forgive me, Glen...[NL]My lance flies for the[A][NL2]living now. Rest easy.[A][X]
 
 ## GRADO_MSG_SCN_CH17_DUESSEL_STAND
-[OpenMidLeft][LoadFace][FID_Duessel]The Six Generals died with the old war.[NL]Grado belongs to the people of tomorrow![A][X]
+[OpenMidLeft][LoadFace][FID_Duessel]The Six Generals' era ended with the war.[NL]Grado belongs to the people of tomorrow![A][X]
 
 ## GRADO_MSG_SCN_CH17_END_01
 The five phantoms fade to dust, while[NL]Roderich marches on the Assembly Hall.[A][X]
