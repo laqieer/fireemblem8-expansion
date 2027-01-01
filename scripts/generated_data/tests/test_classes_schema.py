@@ -320,7 +320,7 @@ class ClassesSchemaRangeTests(unittest.TestCase):
         _, diagnostics = _validate("bad_portrait_id.json")
         self.assertFalse(diagnostics.ok)
         messages = [str(e) for e in diagnostics.errors]
-        self.assertTrue(any("defaultPortraitId 999 out of range [0, 2]" in m for m in messages), messages)
+        self.assertTrue(any("defaultPortraitId 999 out of range [0, 3]" in m for m in messages), messages)
 
     def test_bad_promotion_gain_range_detected(self):
         _, diagnostics = _validate("bad_promotion_gain_range.json")

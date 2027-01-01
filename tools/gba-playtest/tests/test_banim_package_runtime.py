@@ -316,6 +316,72 @@ class BanimPackageRuntimeLifecycleTests(unittest.TestCase):
                         run_with_capture(valid_default, mutated_scripted)
                     self.assertIn(field, str(raised.exception))
 
+    def test_resolve_banim_defs_path_prefers_explicit_then_elf_dir_then_build_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            elf = root / "build" / "banim-package-runtime" / "debug" / "aapcs" / "fireemblem8.elf"
+            elf.parent.mkdir(parents=True, exist_ok=True)
+            elf.write_bytes(b"\x7fELF")
+
+            # 1. Default project layout: build-root/generated/assets/<slug>/banim/banim_runtime_test_defs.h
+            build_root_scoped = (
+                root
+                / "build"
+                / "banim-package-runtime"
+                / "generated"
+                / "assets"
+                / "manifest-slug-custom0-cap0xCD"
+                / "banim"
+                / "banim_runtime_test_defs.h"
+            )
+            build_root_scoped.parent.mkdir(parents=True, exist_ok=True)
+            build_root_scoped.write_text("#define BANIM_PACKAGE_LORM_SP1_PROOF_INDEX 203\n", encoding="utf-8")
+
+            with mock.patch.object(runtime_runner, "REPO_ROOT", root):
+                self.assertEqual(runtime_runner.resolve_banim_defs_path(elf), build_root_scoped)
+                self.assertEqual(
+                    runtime_runner.generated_define(
+                        runtime_runner.resolve_banim_defs_path(elf),
+                        "BANIM_PACKAGE_LORM_SP1_PROOF_INDEX",
+                    ),
+                    203,
+                )
+
+                # 2. Multiple retained profiles under build-root fail closed without --banim-defs,
+                #    while explicit --banim-defs selects the exact profile unambiguously.
+                second_profile = (
+                    root
+                    / "build"
+                    / "banim-package-runtime"
+                    / "generated"
+                    / "assets"
+                    / "manifest-slug-custom1-cap0xCE"
+                    / "banim"
+                    / "banim_runtime_test_defs.h"
+                )
+                second_profile.parent.mkdir(parents=True, exist_ok=True)
+                second_profile.write_text("#define BANIM_PACKAGE_LORM_SP1_PROOF_INDEX 204\n", encoding="utf-8")
+                with self.assertRaises(RuntimeError):
+                    runtime_runner.resolve_banim_defs_path(elf)
+                self.assertEqual(
+                    runtime_runner.resolve_banim_defs_path(elf, explicit=second_profile),
+                    second_profile,
+                )
+
+                # 3. Selected project layout (assets.mk:30): ELF-directory generated/assets takes precedence
+                #    over build-root generated/assets.
+                elf_dir_scoped = (
+                    elf.parent
+                    / "generated"
+                    / "assets"
+                    / "grado-manifest-custom0-cap0xCD"
+                    / "banim"
+                    / "banim_runtime_test_defs.h"
+                )
+                elf_dir_scoped.parent.mkdir(parents=True, exist_ok=True)
+                elf_dir_scoped.write_text("#define BANIM_PACKAGE_LORM_SP1_PROOF_INDEX 205\n", encoding="utf-8")
+                self.assertEqual(runtime_runner.resolve_banim_defs_path(elf), elf_dir_scoped)
+
 
 if __name__ == "__main__":
     unittest.main()

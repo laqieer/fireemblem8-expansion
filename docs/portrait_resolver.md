@@ -16,7 +16,7 @@ minimug ID wins. Use `EXPANSION_PORTRAIT_MATCH_ANY` and
 `EXPANSION_PORTRAIT_CHAPTER_ANY` for wildcards, and required/forbidden flag
 masks for deterministic flag rules. `ExpansionPortrait_ValidateRegistry`
 rejects zero character/class selectors, overlapping flag masks, reserved bytes,
-and IDs outside the current full-portrait (`1..0xAC`) or generic minimug
+and IDs outside the current full-portrait (`1..0xAE`) or generic minimug
 (`0x7F00..0x7F07`) ranges.
 
 An empty or invalid registry falls back to the legacy character portrait,

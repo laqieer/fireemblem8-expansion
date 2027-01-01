@@ -475,3 +475,7 @@
     .extern banim_ska_ar1_sheet_discarded
     .extern banim_sks_sp1_sheet_1_discarded
 
+    @ ported FE7 transporter sheet
+
+    .extern banim_yuso_no1_sheet_0
+

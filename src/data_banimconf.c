@@ -1823,4 +1823,20 @@ CONST_DATA struct BattleAnimDef AnimConf_100[] = {
     { 0 }
 };
 
+CONST_DATA struct BattleAnimDef AnimConf_101[] = {
+    {
+        .wtype = 0x0100 | ITYPE_ITEM,
+        .index = 0x00CA,
+    },
+    { 0 }
+};
+
+CONST_DATA struct BattleAnimDef AnimConf_102[] = {
+    {
+        .wtype = 0x0100 | ITYPE_ITEM,
+        .index = 0x00CB,
+    },
+    { 0 }
+};
+
 #include "banim_defs.inc"

@@ -480,3 +480,7 @@ extern unsigned short portrait_Mystery_1_palette[];
 extern unsigned char portrait_Mystery_1_mouth[];
 extern unsigned char portrait_Mystery_1_chibi[];
 extern unsigned char portrait_Mystery_1_tileset[];
+extern unsigned short portrait_Tent_palette[];
+extern unsigned char portrait_Tent_card[];
+extern unsigned short portrait_Wagon_palette[];
+extern unsigned char portrait_Wagon_card[];

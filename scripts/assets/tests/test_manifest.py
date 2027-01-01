@@ -524,7 +524,7 @@ def assert_eirika_existing_component_alias(test_case, out_dir):
         "portrait_Eirika_mouth, 0, 2, 6, 3, 4, FACE_BLINK_NORMAL}, // 1",
         rendered,
     )
-    test_case.assertEqual(manifest.portrait_registration_ids(), tuple(range(1, 173)))
+    test_case.assertEqual(manifest.portrait_registration_ids(), tuple(range(1, 175)))
 
 
 class AssetManifestTests(unittest.TestCase):
@@ -598,10 +598,10 @@ class AssetManifestTests(unittest.TestCase):
     def test_portrait_registry_is_complete_without_package_overrides(self):
         records = manifest.load_and_validate(self.write_manifest([valid_record()]))
         rendered = manifest.render_portrait_data(records)
-        self.assertEqual(rendered.count("// "), 172)
+        self.assertEqual(rendered.count("// "), 174)
         self.assertEqual(
             manifest.portrait_registration_ids(self.write_manifest([valid_record()])),
-            tuple(range(1, 173)),
+            tuple(range(1, 175)),
         )
 
     def test_generated_fragment_uses_existing_chapter_table_object(self):

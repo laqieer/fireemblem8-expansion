@@ -2236,6 +2236,32 @@
       "xEyes": 3,
       "yEyes": 3,
       "blinkKind": "FACE_BLINK_NORMAL"
+    },
+    {
+      "id": 173,
+      "img": "0",
+      "imgChibi": "0",
+      "pal": "portrait_Tent_palette",
+      "imgMouth": "0",
+      "imgCard": "portrait_Tent_card",
+      "xMouth": 0,
+      "yMouth": 0,
+      "xEyes": 0,
+      "yEyes": 0,
+      "blinkKind": "FACE_BLINK_NORMAL"
+    },
+    {
+      "id": 174,
+      "img": "0",
+      "imgChibi": "0",
+      "pal": "portrait_Wagon_palette",
+      "imgMouth": "0",
+      "imgCard": "portrait_Wagon_card",
+      "xMouth": 0,
+      "yMouth": 0,
+      "xEyes": 0,
+      "yEyes": 0,
+      "blinkKind": "FACE_BLINK_NORMAL"
     }
   ]
 }

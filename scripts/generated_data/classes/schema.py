@@ -653,7 +653,7 @@ def validate(records, diagnostics, dependency_records=None, classes_header=CLASS
                             "{}.smsId".format(ref), field_name="smsId")
         )
         diagnostics.extend(
-            validate_range(record.default_portrait_id, 0, portrait_count - 1,
+            validate_range(record.default_portrait_id, 0, portrait_count,
                             record.default_portrait_id_loc or record.loc,
                             "{}.defaultPortraitId".format(ref), field_name="defaultPortraitId")
         )
