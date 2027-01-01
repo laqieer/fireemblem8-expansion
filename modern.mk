@@ -3822,6 +3822,7 @@ endif
 .PHONY: expansion-modern-banim-package-runtime-check
 MODERN_BANIM_PACKAGE_RUNTIME_ROOT := $(call fe8_project_aux_root,banim-package-runtime,build/banim-package-runtime)
 MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT),debug,aapcs)
+MODERN_BANIM_PACKAGE_RUNTIME_DEFS = $(if $(filter-out default,$(FE8_PROJECT)),$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR),$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT))/generated/assets/$(ASSET_PROFILE_KEY)/banim/banim_runtime_test_defs.h
 expansion-modern-banim-package-runtime-check:
 	+$(modern_recursive_make) expansion-modern-rom MODERN_CONFIG=debug MODERN_ABI=aapcs
 	+$(modern_recursive_make) expansion-modern-rom MODERN_CONFIG=debug MODERN_ABI=aapcs \
@@ -3829,7 +3830,8 @@ expansion-modern-banim-package-runtime-check:
 	"$(PYTHON)" tools/gba-playtest/run_banim_package_runtime_check.py \
 		--rom "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.gba" \
 		--elf "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.elf" \
-		--out-dir "$(call fe8_project_aux_output_dir,$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT),debug,aapcs)"
+		--out-dir "$(call fe8_project_aux_output_dir,$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT),debug,aapcs)" \
+		--banim-defs "$(MODERN_BANIM_PACKAGE_RUNTIME_DEFS)"
 	"$(PYTHON)" tools/gba-playtest/run_transporter_runtime_checks.py \
 		--rom "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.gba" \
 		--elf "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.elf" \
@@ -5506,7 +5508,9 @@ ifeq ($(MODERN_CONFIG),debug)
 		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
 		"$(PYTHON)" -m unittest discover \
 		-s tools/gba-playtest/tests -p 'test_grado_*_native.py' -v
+ifeq ($(filter-out default,$(FE8_PROJECT)),)
 	+$(modern_recursive_make) expansion-modern-banim-package-runtime-check MODERN_CONFIG=debug MODERN_ABI=aapcs
+endif
 endif
 	"$(PYTHON)" scripts/shiftcheck/scan_build_addrs.py \
 		--makefile Makefile \

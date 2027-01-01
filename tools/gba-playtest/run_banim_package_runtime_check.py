@@ -66,15 +66,17 @@ def resolve_banim_defs_path(elf: Path, explicit: Path | None = None) -> Path:
     if explicit is not None:
         return explicit
     resolved_elf = elf.resolve()
+    candidate_roots: list[Path] = [resolved_elf.parent / "generated" / "assets"]
     if len(resolved_elf.parents) >= 3:
-        scoped_root = resolved_elf.parents[2] / "generated" / "assets"
+        candidate_roots.append(resolved_elf.parents[2] / "generated" / "assets")
+    for scoped_root in candidate_roots:
         if scoped_root.is_dir():
             matches = sorted(scoped_root.glob("*/banim/banim_runtime_test_defs.h"))
             if len(matches) == 1:
                 return matches[0]
             if len(matches) > 1:
                 raise RuntimeError(
-                    f"ambiguous banim_runtime_test_defs.h under {scoped_root}: {matches}"
+                    f"ambiguous banim_runtime_test_defs.h under {scoped_root}: {matches}; pass --banim-defs"
                 )
     return REPO_ROOT / "build" / "generated" / "assets" / "banim" / "banim_runtime_test_defs.h"
 
