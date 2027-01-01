@@ -62,13 +62,18 @@ def grado_page_name(locale: str, suffix: str = "") -> str:
     return f"{base}-{suffix}" if suffix else base
 
 
+def grado_story_slug(ch_slug: str) -> str:
+    return f"{ch_slug}-Story"
+
+
 def all_grado_wiki_slugs() -> frozenset[str]:
-    """Return all 105 deterministic Restoration of Grado Wiki page slugs."""
+    """Return all 171 deterministic Restoration of Grado Wiki page slugs."""
     slugs: set[str] = set()
     for locale in GRADO_LOCALES:
         slugs.add(grado_page_name(locale))
         for ch_slug in GRADO_CHAPTER_SLUGS:
             slugs.add(grado_page_name(locale, ch_slug))
+            slugs.add(grado_page_name(locale, grado_story_slug(ch_slug)))
         for data_slug, _ui_key in GRADO_DATA_PAGES:
             slugs.add(grado_page_name(locale, data_slug))
     return frozenset(slugs)

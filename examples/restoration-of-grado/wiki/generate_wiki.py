@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic trilingual GitHub Wiki generator & validator for Restoration of Grado.
 
-Generates 112 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs,
+Generates 178 GitHub Wiki Markdown pages, 22 annotated Live Game Map PNGs,
 26 playable character portrait PNGs, and 8 animated 96x80 full-face GIFs
 (eye blink + 3-frame talking mouth) for the 8 new original Grado characters,
 modeled after fireemblem.net/fe/fe8/index.htm:
@@ -10,15 +10,17 @@ modeled after fireemblem.net/fe/fe8/index.htm:
     `Projects-Built-on-FE8-Expansion-ZH.md`, and `_Sidebar.md`) from the
     repository's single source of truth (`docs/i18n/wiki_portal.json` +
     `docs/i18n/manifest.json` via `scripts/docs_i18n.py`).
-  - Emits 35 player-facing pages in each of the 3 game-supported languages:
+  - Emits 57 player-facing pages in each of the 3 game-supported languages:
       * Simplified Chinese (zh-Hans -> *-ZH*)
       * English (en -> *-EN*)
       * Japanese (ja -> *-JA*)
     covering the Portal Index, all 22 Chapter Walkthroughs (with annotated Live
     Game Maps, decoded Tactical Terrain Maps, rosters, per-phase reinforcement
-    tables, area events, rewards, shops, choices, and strategies), and 12
-    Detailed Game Data, Differences & Story/Play Guides (with 80x72 character
-    portraits on Character Recruitment & Profiles).
+    tables, area events, rewards, shops, choices, and strategies), 22 separate
+    Chapter Story & Dialogue Script pages (generated verbatim from source
+    bindings and trilingual catalogs), and 12 Detailed Game Data, Differences &
+    Story/Play Guides (with 80x72 character portraits on Character Recruitment
+    & Profiles).
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ import data_loader  # noqa: E402
 import i18n  # noqa: E402
 import render_maps  # noqa: E402
 import render_portraits  # noqa: E402
+import story_script  # noqa: E402
 import wiki_slugs  # noqa: E402
 from scripts import docs_i18n  # noqa: E402
 
@@ -419,16 +422,17 @@ def render_portal(
         lines.extend([
             f"### {act_title}",
             "",
-            f"| {u['tbl_chapter']} | {u['tbl_title']} | {u['tbl_objective']} | {u['tbl_map']} | {u['tbl_deploy']} | {u['tbl_recruits']} |",
-            "| --- | --- | --- | --- | ---: | --- |",
+            f"| {u['tbl_chapter']} | {u['tbl_title']} | {u['tbl_story_page']} | {u['tbl_objective']} | {u['tbl_map']} | {u['tbl_deploy']} | {u['tbl_recruits']} |",
+            "| --- | --- | --- | --- | --- | ---: | --- |",
         ])
         for ck in ch_keys:
             ch = g.chapters_by_key[ck]
             p = page_name(locale, ch.slug)
+            sp = page_name(locale, wiki_slugs.grado_story_slug(ch.slug))
             gaiden_badge = f" `{u['gaiden_tag']}`" if "X" in ck else ""
             rec_str = ", ".join(recruits_by_ch.get(ck, [])) or "—"
             lines.append(
-                f"| **{ck}**{gaiden_badge} | [{esc_md(ch.titles[locale])}]({p}) | {esc_md(ch.objectives[locale])} | `{ch.width}×{ch.height}` | {ch.deploy_limit} | {esc_md(rec_str)} |"
+                f"| **{ck}**{gaiden_badge} | [{esc_md(ch.titles[locale])}]({p}) | [{u['link_story_script']}]({sp}) | {esc_md(ch.objectives[locale])} | `{ch.width}×{ch.height}` | {ch.deploy_limit} | {esc_md(rec_str)} |"
             )
         lines.append("")
 
@@ -456,11 +460,13 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
     guide = chapters_i18n.CHAPTER_GUIDES[ch.key]
     map_idx = render_maps.assign_chapter_map_indices(g, ch)
 
+    story_page = page_name(locale, wiki_slugs.grado_story_slug(ch.slug))
     nav_parts = []
     if idx > 0:
         prev_ch = g.chapters[idx - 1]
         nav_parts.append(f"⬅️ [{u['prev_ch']}: {esc_md(prev_ch.titles[locale])}]({page_name(locale, prev_ch.slug)})")
     nav_parts.append(f"🏠 [{u['back_to_portal']}]({page_name(locale)})")
+    nav_parts.append(f"📖 [{u['link_story_script']}]({story_page})")
     if idx + 1 < len(g.chapters):
         next_ch = g.chapters[idx + 1]
         nav_parts.append(f"[{u['next_ch']}: {esc_md(next_ch.titles[locale])}]({page_name(locale, next_ch.slug)}) ➡️")
@@ -540,6 +546,8 @@ def render_chapter(g: data_loader.GradoGameData, ch: data_loader.ChapterData, id
         f"## {u['tbl_story_notes']}",
         "",
         guide["story"][locale],
+        "",
+        f"📖 {u['story_nav_from_walkthrough']} **[{esc_md(ch.titles[locale])} — {u['story_page_suffix']}]({story_page})**",
         "",
         f"## {u['tbl_walkthrough']}",
         "",
@@ -1524,13 +1532,22 @@ def render_play_guide(locale: str) -> str:
 
 
 def build_all_pages(g: data_loader.GradoGameData, repo_root: Path = REPO_ROOT) -> dict[str, str]:
-    """Generate the complete 112-file trilingual GitHub Wiki dictionary (`filename.md -> content`)."""
+    """Generate the complete 178-file trilingual GitHub Wiki dictionary (`filename.md -> content`)."""
     home_slugs = get_home_slugs(repo_root)
     pages: dict[str, str] = render_framework_pages(repo_root)
     for locale in LOCALES:
         pages[f"{page_name(locale)}.md"] = render_portal(g, locale, home_slugs=home_slugs)
         for idx, ch in enumerate(g.chapters):
             pages[f"{page_name(locale, ch.slug)}.md"] = render_chapter(g, ch, idx, locale)
+            story_suf = wiki_slugs.grado_story_slug(ch.slug)
+            pages[f"{page_name(locale, story_suf)}.md"] = story_script.render_chapter_story(
+                g,
+                ch,
+                idx,
+                locale,
+                lang_switcher_fn=lang_switcher,
+                esc_md_fn=esc_md,
+            )
         pages[f"{page_name(locale, 'Differences')}.md"] = render_differences(g, locale)
         pages[f"{page_name(locale, 'Characters-Recruitment')}.md"] = render_characters_recruitment(g, locale)
         pages[f"{page_name(locale, 'Characters-Stats')}.md"] = render_characters_stats(g, locale)
@@ -1593,7 +1610,7 @@ def validate_pages(
     resolved_projects = docs_i18n.get_wiki_projects_pages(str(repo_root))
     declared_project_slugs = docs_i18n.get_wiki_declared_project_slugs(str(repo_root))
     projects_slug_set = set(resolved_projects.values())
-    expected_per_locale = 1 + len(g.chapters) + len(DATA_PAGES)
+    expected_per_locale = 1 + 2 * len(g.chapters) + len(DATA_PAGES)
     expected_total = 7 + len(LOCALES) * expected_per_locale
     if len(pages) != expected_total:
         errors.append(f"Expected {expected_total} wiki pages, got {len(pages)}")
@@ -1684,7 +1701,12 @@ def validate_pages(
                 if f"]({other_slug})" not in content:
                     errors.append(f"{fn}: missing {group_label} switcher link to {other_slug}")
 
-    for suffix in [""] + [ch.slug for ch in g.chapters] + [dp[0] for dp in DATA_PAGES]:
+    for suffix in (
+        [""]
+        + [ch.slug for ch in g.chapters]
+        + [wiki_slugs.grado_story_slug(ch.slug) for ch in g.chapters]
+        + [dp[0] for dp in DATA_PAGES]
+    ):
         for loc in LOCALES:
             fn = f"{page_name(loc, suffix)}.md"
             if fn not in pages:
@@ -1699,6 +1721,8 @@ def validate_pages(
                     errors.append(f"{fn}: missing language switcher link to {other_slug}")
 
     # 4. Data parity checks across all 3 locales (guard lookups so missing pages report diagnostics, never KeyError)
+    for loc, spk in story_script.unmapped_speakers(g):
+        errors.append(f"Unmapped story speaker {spk} for locale {loc}")
     for loc in LOCALES:
         # All 26 playable characters present on Recruitment, Stats, Growths, Supports
         # (and every playable character portrait embedded on Characters-Recruitment)
@@ -1733,13 +1757,16 @@ def validate_pages(
             for pair in g.support_policy["pairs"]:
                 if pair["support_id"] not in sup_body:
                     errors.append(f"{sup_fn}: missing support {pair['support_id']}")
-        # All 22 chapter titles linked from portal
+        # All 22 chapter titles & standalone story pages linked from portal
         portal_fn = f"{page_name(loc)}.md"
         portal_body = pages.get(portal_fn)
         if portal_body is not None:
             for ch in g.chapters:
                 if f"]({page_name(locale=loc, suffix=ch.slug)})" not in portal_body:
                     errors.append(f"{portal_fn}: missing portal link to {ch.slug}")
+                story_slug = wiki_slugs.grado_story_slug(ch.slug)
+                if f"]({page_name(locale=loc, suffix=story_slug)})" not in portal_body:
+                    errors.append(f"{portal_fn}: missing portal link to {story_slug}")
         # Verify all 7 shops listed on Shops-Chests
         shops_fn = f"{page_name(loc, 'Shops-Chests')}.md"
         shops_body = pages.get(shops_fn)
@@ -1750,21 +1777,88 @@ def validate_pages(
                         errors.append(f"{shops_fn}: missing shop {ch.key} ({sh.x}, {sh.y})")
 
         # Verify every chapter page embeds Live Game Map BEFORE Tactical Terrain Map,
-        # includes Area Events table when areas exist, and renders Reinforcement tables when waves exist
+        # includes Area Events table when areas exist, renders Reinforcement tables when waves exist,
+        # and reciprocally links its standalone chapter Story & Dialogue page with 100% segment coverage.
         u_loc = i18n.UI[loc]
         for ch in g.chapters:
             ch_fn = f"{page_name(loc, ch.slug)}.md"
             ch_body = pages.get(ch_fn)
-            if ch_body is None:
-                continue
-            live_pos = ch_body.find(f"images/maps/{ch.key}.png")
-            tact_pos = ch_body.find(f"## {u_loc['tbl_tactical_map']}")
-            if live_pos < 0 or tact_pos < 0 or live_pos >= tact_pos:
-                errors.append(f"{ch_fn}: Live Game Map image must appear before Tactical Terrain Map")
-            if ch.area_events and f"### {u_loc['tbl_area_events']}" not in ch_body:
-                errors.append(f"{ch_fn}: missing Area Events table")
-            if ch.reinforcement_waves and f"### {u_loc['tbl_reinf_tables']}" not in ch_body:
-                errors.append(f"{ch_fn}: missing detailed Reinforcement unit tables")
+            story_suf = wiki_slugs.grado_story_slug(ch.slug)
+            story_slug = page_name(loc, story_suf)
+            story_fn = f"{story_slug}.md"
+            story_body = pages.get(story_fn)
+            if ch_body is not None:
+                live_pos = ch_body.find(f"images/maps/{ch.key}.png")
+                tact_pos = ch_body.find(f"## {u_loc['tbl_tactical_map']}")
+                if live_pos < 0 or tact_pos < 0 or live_pos >= tact_pos:
+                    errors.append(f"{ch_fn}: Live Game Map image must appear before Tactical Terrain Map")
+                if ch.area_events and f"### {u_loc['tbl_area_events']}" not in ch_body:
+                    errors.append(f"{ch_fn}: missing Area Events table")
+                if ch.reinforcement_waves and f"### {u_loc['tbl_reinf_tables']}" not in ch_body:
+                    errors.append(f"{ch_fn}: missing detailed Reinforcement unit tables")
+                if f"]({story_slug})" not in ch_body:
+                    errors.append(f"{ch_fn}: missing link to standalone story page {story_slug}")
+            if story_body is not None:
+                ch_slug = page_name(loc, ch.slug)
+                if f"]({ch_slug})" not in story_body:
+                    errors.append(f"{story_fn}: missing link back to walkthrough page {ch_slug}")
+                raw_tag_m = story_script.RAW_CONTROL_TAG_RE.search(story_body)
+                if raw_tag_m is not None:
+                    errors.append(f"{story_fn}: leaked raw FE8 control tag {raw_tag_m.group(0)}")
+                bindings_speakers = g.resolver.bindings.get("speakers", {})
+                colon = story_script.STORY_LABELS[loc]["colon"]
+                seg_blocks: dict[str, str] = {}
+                cur_sid: str | None = None
+                cur_buf: list[str] = []
+
+                def _close_seg_block() -> None:
+                    nonlocal cur_sid, cur_buf
+                    if cur_sid is not None:
+                        if cur_sid in seg_blocks:
+                            errors.append(f"{story_fn}: duplicate source segment {cur_sid}")
+                        else:
+                            seg_blocks[cur_sid] = "\n".join(cur_buf)
+                        cur_sid = None
+                        cur_buf = []
+
+                for sline in story_body.splitlines():
+                    if sline.startswith(("## ", "### ", "#### ", "---")):
+                        _close_seg_block()
+                        hm_sid = re.search(r"`([^`]+)`", sline)
+                        if hm_sid and sline.startswith(("### ", "#### ")):
+                            cur_sid = hm_sid.group(1)
+                            cur_buf = []
+                    elif cur_sid is not None:
+                        cur_buf.append(sline)
+                _close_seg_block()
+                for seg in story_script.chapter_story_segments(g, ch.key):
+                    sid = seg["segment_id"]
+                    if sid not in seg_blocks:
+                        errors.append(f"{story_fn}: missing source segment {sid}")
+                        continue
+                    block_text = seg_blocks[sid]
+                    expected_turns = story_script.parse_fe8_script(
+                        raw=g.resolver.raw_segment(sid, loc),
+                        locale=loc,
+                        bindings_speakers=bindings_speakers,
+                        seg_speakers=list(seg.get("speakers") or []),
+                        resolve_name=lambda spk_id, _loc=loc: story_script.resolve_speaker_name(g, spk_id, _loc),
+                    )
+                    for turn in expected_turns:
+                        if turn.speaker_name:
+                            expected_first = f"**{turn.speaker_name}{colon}** {turn.paragraphs[0]}"
+                            if expected_first not in block_text:
+                                errors.append(f"{story_fn}: missing or misattributed dialogue in {sid}")
+                                break
+                            for extra_para in turn.paragraphs[1:]:
+                                if extra_para not in block_text:
+                                    errors.append(f"{story_fn}: missing dialogue text in {sid}")
+                                    break
+                        else:
+                            for para in turn.paragraphs:
+                                if f"> {para}" not in block_text:
+                                    errors.append(f"{story_fn}: missing narration text in {sid}")
+                                    break
 
         choices_fn = f"{page_name(loc, 'Choices-Endings')}.md"
         choices_body = pages.get(choices_fn)
@@ -1878,7 +1972,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{portrait_count} portrait PNGs, and {full_gif_count} animated full-face GIFs to {args.out_dir}"
         )
     else:
-        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + len(g.chapters) + len(DATA_PAGES)} pages + Home/Projects trilingual + _Sidebar)")
+        print(f"OK: validated {len(pages)} wiki pages in memory (3 languages x {1 + 2 * len(g.chapters) + len(DATA_PAGES)} pages + Home/Projects trilingual + _Sidebar)")
     return 0
 
 

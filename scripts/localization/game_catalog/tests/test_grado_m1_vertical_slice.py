@@ -359,10 +359,10 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
         self.assertIn("Odo", opts)
         self.assertIn("Perrin", opts)
         self.assertEqual(opts["Odo"]["item"], "ITEM_LANCE_HEAVYSPEAR")
-        self.assertEqual(opts["Odo"]["damage_per_hit"], 18)
+        self.assertEqual(opts["Odo"]["damage_per_hit"], 19)
         self.assertEqual(opts["Odo"]["hits_to_defeat"], 2)
         self.assertEqual(opts["Perrin"]["item"], "ITEM_LANCE_HEAVYSPEAR")
-        self.assertEqual(opts["Perrin"]["damage_per_hit"], 17)
+        self.assertEqual(opts["Perrin"]["damage_per_hit"], 18)
         self.assertEqual(opts["Perrin"]["hits_to_defeat"], 2)
 
         # Negative control: stripping Heavy Spear leaves only Iron/Steel weapons, which cannot

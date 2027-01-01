@@ -220,7 +220,7 @@ complete current-feature catalog coverage.
 All registered `en`, `ja`, and `zh-Hans` document sets pass reciprocal
 language-switcher, heading-hierarchy, fenced-code, inline technical-token,
 table-geometry, canonical internal/external link, locale-preferred internal
-link, issue/case reference, and locale script-hygiene checks. All 112
+link, issue/case reference, and locale script-hygiene checks. All 178
 generated Wiki pages (including single-source `Home.md`, `Home-JA.md`,
 `Home-ZH.md`, `Projects-Built-on-FE8-Expansion.md`,
 `Projects-Built-on-FE8-Expansion-JA.md`,

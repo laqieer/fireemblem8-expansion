@@ -74,26 +74,26 @@
       "sortOrder": 7,
       "baseLevel": 4,
       "base": {
-        "hp": 5,
-        "pow": 3,
-        "skl": 3,
-        "spd": 3,
-        "def": 2,
-        "res": 1,
+        "hp": 9,
+        "pow": 4,
+        "skl": 4,
+        "spd": 4,
+        "def": 3,
+        "res": 3,
         "con": 2,
-        "lck": 4
+        "lck": 5
       },
       "baseRanks": {
-        "ITYPE_LANCE": "WPN_EXP_D"
+        "ITYPE_LANCE": "WPN_EXP_C"
       },
       "growth": {
-        "hp": 80,
-        "pow": 45,
-        "skl": 35,
+        "hp": 90,
+        "pow": 50,
+        "skl": 40,
         "spd": 25,
-        "def": 35,
-        "res": 15,
-        "lck": 25
+        "def": 55,
+        "res": 20,
+        "lck": 30
       },
       "visitGroup": 4,
       "supportData": "SupportData_Gilliam"
@@ -138,28 +138,28 @@
       "portrait": 63,
       "affinity": "UNIT_AFFIN_LIGHT",
       "sortOrder": 8,
-      "baseLevel": 6,
+      "baseLevel": 8,
       "base": {
-        "hp": 6,
-        "pow": 5,
-        "skl": 4,
-        "spd": 7,
-        "def": 4,
-        "res": 4,
-        "con": 1,
-        "lck": 8
+        "hp": 8,
+        "pow": 9,
+        "skl": 7,
+        "spd": 9,
+        "def": 5,
+        "res": 7,
+        "con": 2,
+        "lck": 10
       },
       "baseRanks": {
-        "ITYPE_STAFF": "WPN_EXP_C"
+        "ITYPE_STAFF": "WPN_EXP_B"
       },
       "growth": {
-        "hp": 55,
-        "pow": 45,
-        "skl": 45,
-        "spd": 45,
-        "def": 20,
-        "res": 55,
-        "lck": 50
+        "hp": 60,
+        "pow": 50,
+        "skl": 50,
+        "spd": 50,
+        "def": 25,
+        "res": 50,
+        "lck": 45
       },
       "visitGroup": 4,
       "attributes": [
@@ -214,25 +214,26 @@
       "sortOrder": 10,
       "baseLevel": 2,
       "base": {
-        "hp": 3,
-        "pow": 3,
-        "skl": 3,
-        "spd": 2,
-        "res": 1,
+        "hp": 4,
+        "pow": 4,
+        "skl": 5,
+        "spd": 4,
+        "def": 2,
+        "res": 2,
         "con": 2,
-        "lck": 4
+        "lck": 5
       },
       "baseRanks": {
         "ITYPE_BOW": "WPN_EXP_D"
       },
       "growth": {
         "hp": 70,
-        "pow": 50,
-        "skl": 55,
+        "pow": 55,
+        "skl": 60,
         "spd": 50,
-        "def": 20,
-        "res": 15,
-        "lck": 30
+        "def": 25,
+        "res": 20,
+        "lck": 35
       },
       "visitGroup": 5,
       "attributes": [
@@ -314,27 +315,28 @@
       "portrait": 61,
       "affinity": "UNIT_AFFIN_ANIMA",
       "sortOrder": 13,
-      "baseLevel": 5,
+      "baseLevel": 8,
       "base": {
-        "hp": 6,
-        "pow": 4,
-        "skl": 2,
-        "spd": 2,
-        "def": 1,
+        "hp": 14,
+        "pow": 9,
+        "skl": 7,
+        "spd": 6,
+        "def": 6,
+        "res": 2,
         "con": 3,
-        "lck": 2
+        "lck": 6
       },
       "baseRanks": {
-        "ITYPE_AXE": "WPN_EXP_D"
+        "ITYPE_AXE": "WPN_EXP_C"
       },
       "growth": {
-        "hp": 85,
-        "pow": 55,
-        "skl": 35,
-        "spd": 35,
-        "def": 25,
+        "hp": 90,
+        "pow": 60,
+        "skl": 45,
+        "spd": 45,
+        "def": 35,
         "res": 15,
-        "lck": 25
+        "lck": 30
       },
       "visitGroup": 1,
       "supportData": "SupportData_Garcia"
@@ -349,25 +351,25 @@
       "sortOrder": 20,
       "baseLevel": 3,
       "base": {
-        "hp": 3,
-        "pow": 2,
-        "skl": 2,
-        "spd": 1,
-        "def": 1,
-        "res": 1,
+        "hp": 5,
+        "pow": 4,
+        "skl": 6,
+        "spd": 3,
+        "def": 3,
+        "res": 2,
         "con": 1,
-        "lck": 3
+        "lck": 6
       },
       "baseRanks": {
         "ITYPE_SWORD": "WPN_EXP_D"
       },
       "growth": {
-        "hp": 60,
-        "pow": 35,
-        "skl": 45,
+        "hp": 65,
+        "pow": 45,
+        "skl": 60,
         "spd": 65,
-        "def": 20,
-        "res": 15,
+        "def": 25,
+        "res": 20,
         "lck": 45
       },
       "attributes": [
@@ -521,27 +523,27 @@
       "sortOrder": 5,
       "baseLevel": 3,
       "base": {
-        "hp": 2,
-        "pow": 2,
-        "skl": 2,
-        "spd": 2,
+        "hp": 3,
+        "pow": 3,
+        "skl": 5,
+        "spd": 4,
         "def": 1,
-        "res": 1,
+        "res": 2,
         "con": 1,
-        "lck": 3
+        "lck": 5
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_E",
+        "ITYPE_SWORD": "WPN_EXP_D",
         "ITYPE_LANCE": "WPN_EXP_D"
       },
       "growth": {
-        "hp": 75,
-        "pow": 45,
-        "skl": 45,
-        "spd": 45,
+        "hp": 80,
+        "pow": 50,
+        "skl": 50,
+        "spd": 50,
         "def": 30,
         "res": 20,
-        "lck": 30
+        "lck": 35
       },
       "visitGroup": 3,
       "supportData": "SupportData_Forde"
@@ -556,26 +558,26 @@
       "sortOrder": 4,
       "baseLevel": 7,
       "base": {
-        "hp": 8,
+        "hp": 10,
         "pow": 6,
-        "skl": 4,
-        "spd": 3,
-        "def": 5,
-        "res": 1,
+        "skl": 6,
+        "spd": 4,
+        "def": 7,
+        "res": 3,
         "con": 2,
-        "lck": 3
+        "lck": 5
       },
       "baseRanks": {
         "ITYPE_LANCE": "WPN_EXP_C"
       },
       "growth": {
-        "hp": 80,
+        "hp": 85,
         "pow": 50,
-        "skl": 40,
+        "skl": 45,
         "spd": 40,
-        "def": 40,
-        "res": 15,
-        "lck": 25
+        "def": 45,
+        "res": 20,
+        "lck": 30
       },
       "visitGroup": 3,
       "supportData": "SupportData_Kyle"
@@ -1074,26 +1076,26 @@
       "sortOrder": 35,
       "baseLevel": 3,
       "base": {
-        "hp": 2,
-        "pow": 2,
-        "skl": 1,
-        "spd": 3,
-        "def": 1,
-        "res": 1,
+        "hp": 4,
+        "pow": 7,
+        "skl": 4,
+        "spd": 7,
+        "def": 2,
+        "res": 3,
         "con": 3,
-        "lck": 3
+        "lck": 6
       },
       "baseRanks": {
-        "ITYPE_ANIMA": "WPN_EXP_D"
+        "ITYPE_ANIMA": "WPN_EXP_C"
       },
       "growth": {
         "hp": 55,
-        "pow": 50,
-        "skl": 45,
-        "spd": 45,
+        "pow": 65,
+        "skl": 50,
+        "spd": 55,
         "def": 20,
         "res": 45,
-        "lck": 35
+        "lck": 40
       },
       "attributes": [
         "CA_FEMALE"
