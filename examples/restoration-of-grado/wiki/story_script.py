@@ -1677,8 +1677,10 @@ def _classify_segment(
         knoll_idx = ctx.ending_order.get("GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE", 0)
         return ("ending", (1, knoll_idx))
     if "-END-" in sid:
-        if "WITHDRAW_NARRATION" in sid or sid.endswith(".PART1"):
-            return ("ending", (0, 0 if "WITHDRAW_NARRATION" in sid else 1))
+        if sid.endswith(".PART1"):
+            return ("ending", (0, 0))
+        if "WITHDRAW_NARRATION" in sid:
+            return ("ending", (0, 1))
         if sid.endswith(".CLOSE") or sid.endswith(".PART10"):
             return ("ending", (2, 5))
         return ("ending", (2, 2))

@@ -1572,13 +1572,25 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         errs = generate_wiki.validate_pages(mut_drop_seg, self.game)
         self.assertTrue(any("missing source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
 
-        # Negative control: deleting actual dialogue body while keeping the `segment_id` heading fails validation!
+        # Negative controls: deleting dialogue body, duplicating a segment, or swapping a speaker fails validation!
         mut_del_dialogue = dict(self.pages)
         mut_del_dialogue["Restoration-of-Grado-EN-Ch00-Story.md"] = mut_del_dialogue[
             "Restoration-of-Grado-EN-Ch00-Story.md"
         ].replace("Not a breath of wind. Yet the corner of the flag stirs, as though a hand had brushed against it.", "")
         errs = generate_wiki.validate_pages(mut_del_dialogue, self.game)
-        self.assertTrue(any("missing dialogue text in SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
+        self.assertTrue(any("missing narration text in SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
+
+        mut_dup_seg = dict(self.pages)
+        mut_dup_seg["Restoration-of-Grado-EN-Ch00-Story.md"] += "\n### `SCN-CH00-OMEN-FLAG` · Scene\n\n> dup\n"
+        errs = generate_wiki.validate_pages(mut_dup_seg, self.game)
+        self.assertTrue(any("duplicate source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
+
+        mut_wrong_spk = dict(self.pages)
+        mut_wrong_spk["Restoration-of-Grado-EN-Ch00-Story.md"] = mut_wrong_spk[
+            "Restoration-of-Grado-EN-Ch00-Story.md"
+        ].replace("**Duessel:** ...Six months.", "**Amelia:** ...Six months.")
+        errs = generate_wiki.validate_pages(mut_wrong_spk, self.game)
+        self.assertTrue(any("missing or misattributed dialogue in SCN-CH00-OPEN-01" in e for e in errs), errs)
 
         for bad_tok in ("[LoadFace][FID_Amelia]oops[NL][X]", "[ToggleSmile]", "[SendToBack]", "[FastPrint]", "[0x80]"):
             mut_raw_tag = dict(self.pages)

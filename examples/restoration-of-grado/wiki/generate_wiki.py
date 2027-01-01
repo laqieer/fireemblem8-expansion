@@ -1806,23 +1806,31 @@ def validate_pages(
                 if raw_tag_m is not None:
                     errors.append(f"{story_fn}: leaked raw FE8 control tag {raw_tag_m.group(0)}")
                 bindings_speakers = g.resolver.bindings.get("speakers", {})
+                colon = story_script.STORY_LABELS[loc]["colon"]
                 seg_blocks: dict[str, str] = {}
                 cur_sid: str | None = None
                 cur_buf: list[str] = []
+
+                def _close_seg_block() -> None:
+                    nonlocal cur_sid, cur_buf
+                    if cur_sid is not None:
+                        if cur_sid in seg_blocks:
+                            errors.append(f"{story_fn}: duplicate source segment {cur_sid}")
+                        else:
+                            seg_blocks[cur_sid] = "\n".join(cur_buf)
+                        cur_sid = None
+                        cur_buf = []
+
                 for sline in story_body.splitlines():
                     if sline.startswith(("## ", "### ", "#### ", "---")):
-                        if cur_sid is not None:
-                            seg_blocks[cur_sid] = "\n".join(cur_buf)
-                            cur_sid = None
-                            cur_buf = []
+                        _close_seg_block()
                         hm_sid = re.search(r"`([^`]+)`", sline)
                         if hm_sid and sline.startswith(("### ", "#### ")):
                             cur_sid = hm_sid.group(1)
                             cur_buf = []
                     elif cur_sid is not None:
                         cur_buf.append(sline)
-                if cur_sid is not None:
-                    seg_blocks[cur_sid] = "\n".join(cur_buf)
+                _close_seg_block()
                 for seg in story_script.chapter_story_segments(g, ch.key):
                     sid = seg["segment_id"]
                     if sid not in seg_blocks:
@@ -1837,10 +1845,20 @@ def validate_pages(
                         resolve_name=lambda spk_id, _loc=loc: story_script.resolve_speaker_name(g, spk_id, _loc),
                     )
                     for turn in expected_turns:
-                        for para in turn.paragraphs:
-                            if para not in block_text:
-                                errors.append(f"{story_fn}: missing dialogue text in {sid}")
+                        if turn.speaker_name:
+                            expected_first = f"**{turn.speaker_name}{colon}** {turn.paragraphs[0]}"
+                            if expected_first not in block_text:
+                                errors.append(f"{story_fn}: missing or misattributed dialogue in {sid}")
                                 break
+                            for extra_para in turn.paragraphs[1:]:
+                                if extra_para not in block_text:
+                                    errors.append(f"{story_fn}: missing dialogue text in {sid}")
+                                    break
+                        else:
+                            for para in turn.paragraphs:
+                                if f"> {para}" not in block_text:
+                                    errors.append(f"{story_fn}: missing narration text in {sid}")
+                                    break
 
         choices_fn = f"{page_name(loc, 'Choices-Endings')}.md"
         choices_body = pages.get(choices_fn)
