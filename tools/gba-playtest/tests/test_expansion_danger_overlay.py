@@ -109,7 +109,9 @@ def _write_message_header(directory):
         "#define EXP_MSG_AUTOPLAY_CHARGE_LABEL 80u\n"
         "#define EXP_MSG_AUTOPLAY_CHARGE_HELP 81u\n"
         "#define EXP_MSG_DANGER_OVERLAY_LABEL 144u\n"
-        "#define EXP_MSG_DANGER_OVERLAY_HELP 145u\n",
+        "#define EXP_MSG_DANGER_OVERLAY_HELP 145u\n"
+        "#define EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_LABEL 176u\n"
+        "#define EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_HELP 177u\n",
         encoding="utf-8",
     )
 

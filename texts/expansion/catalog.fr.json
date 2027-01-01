@@ -175,6 +175,9 @@
     "debug.help.save_state": "Voir l'état SRAM ;\ncharger sur l'écran titre.",
     "debug.help.music": "Gauche/Droite : piste.\nA : écouter / B : restaurer.",
     "debug.action.unit_stat_editor": "Editeur stats",
-    "debug.action.face_viewer": "Portraits"
+    "debug.action.face_viewer": "Portraits",
+    "debug.action.clear_chapter": "Finir chap.",
+    "debug.map_menu.clear_chapter_label": "Finir",
+    "debug.map_menu.clear_chapter_help": "Déclenche la victoire\net lance la fin du chap."
   }
 }

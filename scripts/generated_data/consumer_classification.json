@@ -2241,6 +2241,10 @@
       "category": "external-interface",
       "reason": null
     },
+    "include/expansion_debugtools.h|function-signature|chapter|DebugTools_PrepareChapterVictory": {
+      "category": "external-interface",
+      "reason": null
+    },
     "include/expansion_debugtools.h|function-signature|chapter|DebugTools_RegisterChapter4PrepAction": {
       "category": "external-interface",
       "reason": null
@@ -2262,6 +2266,10 @@
       "reason": "typed read-only debugtools diagnostics snapshot field; it reports the active engine chapter index and does not own or generate chapter IDs"
     },
     "include/expansion_debugtools.h|struct-field|chapter|DebugToolsProbe.chapterIndexSample": {
+      "category": "runtime-struct",
+      "reason": null
+    },
+    "include/expansion_debugtools.h|struct-field|chapter|DebugToolsWinChapterProbe.lastChapterIndex": {
       "category": "runtime-struct",
       "reason": null
     },

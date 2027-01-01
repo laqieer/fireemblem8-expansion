@@ -8,17 +8,19 @@
 #include "debug_save_fixture_internal.h"
 #endif
 
-#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE
-#include "expansion_locale.h"
-#endif
-#if FE8_EXPANSION_BLUE_PHASE_DELEGATE
-#include "expansion_blue_phase_delegate.h"
-#endif
-
 #include "hardware.h"
 #include "fontgrp.h"
 #include "uimenu.h"
 #include "bmmenu.h"
+#if FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS
+#include "expansion_locale.h"
+#endif
+#if FE8_EXPANSION_DEBUG_MAP_WIN_MENU
+#include "expansion_debugtools.h"
+#endif
+#if FE8_EXPANSION_BLUE_PHASE_DELEGATE
+#include "expansion_blue_phase_delegate.h"
+#endif
 #include "playerphase.h"
 #include "uichapterstatus.h"
 #include "uiselecttarget.h"
@@ -220,7 +222,7 @@ u8 MapMenu_DangerZone_UnusedEffect(void) {
 #define EXPANSION_RECORD_DANGER_OVERLAY_PREF() ((void)0)
 #endif
 
-#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE
+#if FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS
 #if defined(FE8_MAP_MENU_GEOMETRY_RUNTIME_TEST)
 void ExpansionMapMenu_PrepareGeometryRuntimeTest(void)
 {
@@ -365,6 +367,65 @@ u8 ExpansionBluePhaseDelegate_MenuSelect(
 
     result = ExpansionBluePhaseDelegate_Start();
     if (result != EXPANSION_BLUE_PHASE_DELEGATE_OK)
+        return MENU_ACT_SND6B;
+
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+#endif
+
+#if FE8_EXPANSION_DEBUG_MAP_WIN_MENU
+static int MapMenu_CountOtherVisibleRows(void)
+{
+    /* Always-visible vanilla rows in gMapMenuItems: Unit, Status (bound to
+     * MenuAlwaysEnabled in src/menu_def.c), Options, Suspend, End. */
+    int visible = 5;
+
+#if FE8_EXPANSION_DANGER_OVERLAY_MENU
+    visible++;
+#endif
+#if FE8_EXPANSION_BLUE_PHASE_DELEGATE
+    if (ExpansionBluePhaseDelegate_MenuAvailability(NULL, 0) != MENU_NOTSHOWN)
+        visible++;
+#endif
+    if (MapMenu_IsGuideCommandAvailable(NULL, 0) != MENU_NOTSHOWN)
+        visible++;
+    if (MapMenu_IsRecordsCommandAvailable(NULL, 0) != MENU_NOTSHOWN)
+        visible++;
+    if (MapMenu_IsRetreatCommandAvailable(NULL, 0) != MENU_NOTSHOWN)
+        visible++;
+
+    return visible;
+}
+
+u8 MapMenu_IsDebugWinChapterAvailable(
+    const struct MenuItemDef* def,
+    int number)
+{
+    (void)def;
+    (void)number;
+
+    if (!DebugTools_CanTriggerChapterVictory())
+        return MENU_NOTSHOWN;
+
+    /* GBA screen height is 20 tiles (max 9 menu rows: 2 + 2*9 = 20). Yield
+     * when the map menu already has 9 other visible rows (e.g. a Skirmish or
+     * Dungeon with Danger + Charge + Guide); the Debug Hub action #13 remains
+     * available via SELECT+R on those maps. */
+    if (MapMenu_CountOtherVisibleRows() >= 9)
+        return MENU_NOTSHOWN;
+
+    return MENU_ENABLED;
+}
+
+u8 MapMenu_DebugWinChapterCommand(
+    struct MenuProc* menu,
+    struct MenuItemProc* menuItem)
+{
+    (void)menu;
+    (void)menuItem;
+
+    if (!DebugTools_TriggerChapterVictoryFromOrigin(
+            DEBUGTOOLS_WIN_ORIGIN_MAP_MENU))
         return MENU_ACT_SND6B;
 
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;

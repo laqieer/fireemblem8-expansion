@@ -871,6 +871,21 @@
         "ja": "顔グラ表示",
         "key": "debug.action.face_viewer",
         "zh-Hans": "头像查看"
+      },
+      {
+        "ja": "章クリア",
+        "key": "debug.action.clear_chapter",
+        "zh-Hans": "直接过关"
+      },
+      {
+        "ja": "クリア",
+        "key": "debug.map_menu.clear_chapter_label",
+        "zh-Hans": "过关"
+      },
+      {
+        "ja": "勝利条件を達成し\nクリアイベントへ進む",
+        "key": "debug.map_menu.clear_chapter_help",
+        "zh-Hans": "直接达成胜利条件\n并进入胜利事件。"
       }
     ],
     "reason": "Expansion registry keys have no original FE8J/FE8CN indexed source."

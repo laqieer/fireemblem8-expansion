@@ -165,7 +165,9 @@ class BluePhaseDelegateMenuTests(unittest.TestCase):
             "#define EXP_MSG_AUTOPLAY_CHARGE_LABEL 80u\n"
             "#define EXP_MSG_AUTOPLAY_CHARGE_HELP 81u\n"
             "#define EXP_MSG_DANGER_OVERLAY_LABEL 144u\n"
-            "#define EXP_MSG_DANGER_OVERLAY_HELP 145u\n",
+            "#define EXP_MSG_DANGER_OVERLAY_HELP 145u\n"
+            "#define EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_LABEL 176u\n"
+            "#define EXP_MSG_DEBUG_MAP_MENU_CLEAR_CHAPTER_HELP 177u\n",
             encoding="utf-8",
         )
         return path
@@ -177,44 +179,50 @@ class BluePhaseDelegateMenuTests(unittest.TestCase):
         build.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=build) as temporary:
             self.generated_header(temporary)
-            completed, disabled = compile_object(
-                temporary,
-                MENU_DEF_SOURCE,
-                "menu-disabled.o",
-                defines=["MODERN=1", MODERN],
-                include_dirs=[temporary],
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            completed, enabled = compile_object(
-                temporary,
-                MENU_DEF_SOURCE,
-                "menu-enabled.o",
-                defines=["MODERN=1", MODERN, FLAG],
-                include_dirs=[temporary],
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            completed, composed = compile_object(
-                temporary,
-                MENU_DEF_SOURCE,
-                "menu-composed.o",
-                defines=[
-                    "MODERN=1",
-                    MODERN,
-                    FLAG,
-                    "FE8_EXPANSION_DANGER_OVERLAY_MENU=1",
-                ],
-                include_dirs=[temporary],
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            disabled_size = symbol_size(disabled, "gMapMenuItems")
-            enabled_size = symbol_size(enabled, "gMapMenuItems")
-            composed_size = symbol_size(composed, "gMapMenuItems")
-        item_size = enabled_size - disabled_size
-        self.assertGreater(item_size, 0)
-        self.assertEqual(composed_size, disabled_size + 2 * item_size)
-        self.assertEqual(disabled_size // item_size - 1, 8)
-        self.assertEqual(composed_size // item_size - 1, 10)
-        self.assertLessEqual(composed_size // item_size - 1, 11)
+            for config_name, extra_defs, base_entries in (
+                ("release", ["NDEBUG"], 8),
+                ("debug", [], 9),
+            ):
+                with self.subTest(config=config_name):
+                    completed, disabled = compile_object(
+                        temporary,
+                        MENU_DEF_SOURCE,
+                        f"menu-disabled-{config_name}.o",
+                        defines=["MODERN=1", MODERN, *extra_defs],
+                        include_dirs=[temporary],
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    completed, enabled = compile_object(
+                        temporary,
+                        MENU_DEF_SOURCE,
+                        f"menu-enabled-{config_name}.o",
+                        defines=["MODERN=1", MODERN, FLAG, *extra_defs],
+                        include_dirs=[temporary],
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    completed, composed = compile_object(
+                        temporary,
+                        MENU_DEF_SOURCE,
+                        f"menu-composed-{config_name}.o",
+                        defines=[
+                            "MODERN=1",
+                            MODERN,
+                            FLAG,
+                            "FE8_EXPANSION_DANGER_OVERLAY_MENU=1",
+                            *extra_defs,
+                        ],
+                        include_dirs=[temporary],
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    disabled_size = symbol_size(disabled, "gMapMenuItems")
+                    enabled_size = symbol_size(enabled, "gMapMenuItems")
+                    composed_size = symbol_size(composed, "gMapMenuItems")
+                    item_size = enabled_size - disabled_size
+                    self.assertGreater(item_size, 0)
+                    self.assertEqual(composed_size, disabled_size + 2 * item_size)
+                    self.assertEqual(disabled_size // item_size - 1, base_entries)
+                    self.assertEqual(composed_size // item_size - 1, base_entries + 2)
+                    self.assertLessEqual(composed_size // item_size - 1, 11)
 
     def test_enabled_menu_and_help_sources_compile(self):
         if CC is None:

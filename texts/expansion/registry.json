@@ -1522,6 +1522,36 @@
       "max_width": 24,
       "max_decoded_bytes": 40,
       "pseudo_policy": "compact"
+    },
+    {
+      "id": 175,
+      "key": "debug.action.clear_chapter",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 24,
+      "max_decoded_bytes": 40,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 176,
+      "key": "debug.map_menu.clear_chapter_label",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 177,
+      "key": "debug.map_menu.clear_chapter_help",
+      "status": "active",
+      "emission": "debug_only",
+      "surface": "debug_overlay",
+      "max_width": 64,
+      "max_decoded_bytes": 96,
+      "pseudo_policy": "compact"
     }
   ]
 }

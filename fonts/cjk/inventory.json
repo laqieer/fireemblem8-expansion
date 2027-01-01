@@ -2,36 +2,36 @@
   "font_asset_scope": "non-ASCII visible Unicode scalars",
   "inputs": {
     "texts/expansion/catalog.de.json": {
-      "byte_count": 8142,
-      "sha256": "953f447fc05a81425a6fec3c59a291fa1c5a85cc1fd14e2302996969e4f463b9"
+      "byte_count": 8338,
+      "sha256": "ca82a44279aeec83990548194075a6c05070caea052a5717a780f93e125469f8"
     },
     "texts/expansion/catalog.en.json": {
-      "byte_count": 7982,
-      "sha256": "a601872dce9c7a63e4c61ee993631cb3101bd28b1d252887b4b6d74b2cdb753c"
+      "byte_count": 8175,
+      "sha256": "7a62194fa0a6c843cf79d0537579926a83ad03b35f7cc1b6f5a74b604222a64b"
     },
     "texts/expansion/catalog.es.json": {
-      "byte_count": 8142,
-      "sha256": "7fd23d0d27c0ee9d7b2c2db01191c467257f0a71973dbe1b3b5fde2e0bbab1cc"
+      "byte_count": 8332,
+      "sha256": "1c985fa8754637d9f57ba84eed21ec22133b5c714b6c282844723a83f1400c46"
     },
     "texts/expansion/catalog.fr.json": {
-      "byte_count": 8156,
-      "sha256": "61910d80d6855d598707c916097126b31500a095477485d2b75cad7775c487d3"
+      "byte_count": 8349,
+      "sha256": "a884d588457e88d201d03c5d08e3d97377a8704ca216ad948ffefa1092d61c3b"
     },
     "texts/expansion/catalog.it.json": {
-      "byte_count": 8100,
-      "sha256": "07fabd99fcbc75bf0484263a125f6c7347a58ada9e3861dd0b1c6c52364db6fd"
+      "byte_count": 8288,
+      "sha256": "ceea367995021db0da88ed34e53c62457a16dc6ddfab0b39735b4c2a71c0a32a"
     },
     "texts/expansion/catalog.ja.json": {
-      "byte_count": 8441,
-      "sha256": "c23094a4e6b8d0451790c9708c25c4c35aabbf5dfc2c4c2b285d92b712c243b8"
+      "byte_count": 8647,
+      "sha256": "8202aab7b1a9f5fe2fb372dd65cea67a12c4f2aa5838333fba0d66056078f582"
     },
     "texts/expansion/catalog.zh-Hans.json": {
-      "byte_count": 8287,
-      "sha256": "51426159ed865996cb78c09eae180973f4fbb58b00563501b6a8ec0c98930cd5"
+      "byte_count": 8484,
+      "sha256": "04ecffa1e7c5e3159494449356c1f72bf012d16bbcb1ff6eaf7003936dce61d7"
     },
     "texts/expansion/registry.json": {
-      "byte_count": 37125,
-      "sha256": "ec3b268960bf6f7e5cd90e5ab442c384e956217d4578a68f6ab1832b31ee8c6f"
+      "byte_count": 37896,
+      "sha256": "5214c2ec2a14a911af02603a1fae9a118bb07ab01c7cf9239a582561d29a32f7"
     },
     "texts/locales/authored/catalog.ja.json": {
       "byte_count": 53055,
@@ -76,7 +76,7 @@
       "contributions": {
         "system": {
           "non_ascii_scalar_count": 1181,
-          "record_count": 2480
+          "record_count": 2483
         },
         "talk": {
           "non_ascii_scalar_count": 1742,
@@ -84,7 +84,7 @@
         }
       },
       "expansion": {
-        "active_key_count": 174,
+        "active_key_count": 177,
         "catalogs": [
           "texts/expansion/catalog.de.json",
           "texts/expansion/catalog.en.json",
@@ -103,12 +103,12 @@
       "runtime_usage": {
         "classifications": {
           "both": 492,
-          "system": 1813,
+          "system": 1816,
           "talk": 1285
         },
-        "expansion_key_count": 174,
+        "expansion_key_count": 177,
         "game_target_count": 3414,
-        "record_count": 3590,
+        "record_count": 3593,
         "unclassified_count": 0
       },
       "source_non_ascii_scalar_count": 1786,
@@ -137,7 +137,7 @@
       "contributions": {
         "system": {
           "non_ascii_scalar_count": 1480,
-          "record_count": 2480
+          "record_count": 2483
         },
         "talk": {
           "non_ascii_scalar_count": 2399,
@@ -145,7 +145,7 @@
         }
       },
       "expansion": {
-        "active_key_count": 174,
+        "active_key_count": 177,
         "catalogs": [
           "texts/expansion/catalog.de.json",
           "texts/expansion/catalog.en.json",
@@ -164,12 +164,12 @@
       "runtime_usage": {
         "classifications": {
           "both": 492,
-          "system": 1813,
+          "system": 1816,
           "talk": 1285
         },
-        "expansion_key_count": 174,
+        "expansion_key_count": 177,
         "game_target_count": 3414,
-        "record_count": 3590,
+        "record_count": 3593,
         "unclassified_count": 0
       },
       "source_non_ascii_scalar_count": 2442,
@@ -233,8 +233,8 @@
       "sha256": "a58c41c11d3c387f9884b0c8539ba729bfdcc26bf6a0540bf3f38e74d6f991d6"
     },
     "fonts/cjk/runtime_usage.json": {
-      "byte_count": 19431,
-      "sha256": "592d63965c94990829b4aff931ee13dd83b42843d80ce70fa72f4e2a33c93ada"
+      "byte_count": 19463,
+      "sha256": "081d4fca0727a231b42c04a6183f85f146e98671c2b36b8118ecd04a58e96a6f"
     }
   },
   "schema_version": 1,

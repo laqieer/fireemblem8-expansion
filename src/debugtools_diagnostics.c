@@ -473,6 +473,7 @@ static void DebugToolsDisplayOwner_OnEnd(ProcPtr proc)
 
     shouldRestartSideWindows = owner->restartSideWindows
         && !DebugTools_IsTargetLaunchPending()
+        && !DebugTools_IsChapterVictoryPending()
         && (owner->endMode == DEBUGTOOLS_END_NORMAL
             || (owner->endMode == DEBUGTOOLS_END_FORCED
                 && DebugToolsDiagnostics_ContextAvailable(context)));
