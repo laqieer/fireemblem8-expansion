@@ -214,6 +214,15 @@
           "clean_fallback_by_terrain": {
             "TERRAIN_FLOOR_REGULAR": 821
           }
+        },
+        "10": {
+          "west_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_STAIRS", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY"],
+          "west_shadow_mts": [416],
+          "north_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_STAIRS", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY"],
+          "north_shadow_mts": [418],
+          "clean_fallback_by_terrain": {
+            "TERRAIN_FLOOR_REGULAR": 417
+          }
         }
       }
     },

@@ -599,8 +599,8 @@ class MapQualityLintTests(unittest.TestCase):
             cp_err = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
-                    "--rules", str(err_rules_path), "--check",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
+                    "--rules", str(err_rules_path), "--check", "--json",
                 ],
                 cwd=ROOT,
                 capture_output=True,
@@ -608,6 +608,58 @@ class MapQualityLintTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(cp_err.returncode, 1)
+            res_err = json.loads(cp_err.stdout)
+            self.assertEqual(res_err["summary"]["final_errors"], 1)
+            self.assertEqual(res_err["summary"]["final_warnings"], 0)
+            self.assertTrue(
+                any(f["rule_id"] == "no-unscripted-damaged-walls" for f in res_err["reports"][0]["initial_findings"])
+            )
+
+            # TC10 directional-shadow-backing: clean CH00 passes; unbacked 416 (west shadow) & 418 (north shadow)
+            # on open floor fail production map_lint --check and autofix cleanly to floor 417.
+            bad_shadow = Path(tmp) / "ch00_unbacked_shadow.mar"
+            g_sh = _read_mar_grid(src00, w0, h0)
+            g_sh[5][3] = 416  # open floor to the west at (2,5)
+            g_sh[6][4] = 418  # open floor to the north at (4,5)
+            _write_mar_grid(bad_shadow, g_sh)
+            cp_sh = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_shadow), "--width", str(w0), "--height", str(h0), "--tileset", "10",
+                    "--check", "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_sh.returncode, 1)
+            sh_findings = json.loads(cp_sh.stdout)["reports"][0]["initial_findings"]
+            self.assertTrue(
+                any(f["rule_id"] == "directional-shadow-backing" and f["x"] == 3 and f["y"] == 5 for f in sh_findings),
+                f"Expected unbacked west shadow 416 finding at (3,5), got {sh_findings}",
+            )
+            self.assertTrue(
+                any(f["rule_id"] == "directional-shadow-backing" and f["x"] == 4 and f["y"] == 6 for f in sh_findings),
+                f"Expected unbacked north shadow 418 finding at (4,6), got {sh_findings}",
+            )
+            fixed_shadow = Path(tmp) / "ch00_fixed_shadow.mar"
+            cp_sh_fix = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_shadow), "--width", str(w0), "--height", str(h0), "--tileset", "10",
+                    "--autofix", "--output", str(fixed_shadow), "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_sh_fix.returncode, 0, cp_sh_fix.stdout + cp_sh_fix.stderr)
+            self.assertEqual(json.loads(cp_sh_fix.stdout)["summary"]["final_errors"], 0)
+            repaired_words = struct.unpack(f"<{w0 * h0}H", fixed_shadow.read_bytes())
+            self.assertEqual(repaired_words[5 * w0 + 3] >> 5, 417)
+            self.assertEqual(repaired_words[6 * w0 + 4] >> 5, 417)
 
             # Malformed ruleset fails closed with exit code 2
             bad_rules_path = Path(tmp) / "bad_rules.json"
@@ -615,7 +667,7 @@ class MapQualityLintTests(unittest.TestCase):
             cp_bad = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
                     "--rules", str(bad_rules_path), "--check",
                 ],
                 cwd=ROOT,

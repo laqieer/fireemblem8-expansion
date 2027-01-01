@@ -146,9 +146,18 @@ class GradoCh02EventsHostTests(unittest.TestCase):
         for tile_idx in range(768):
             if 0x174 <= tile_idx <= 0x177:
                 armory_tile = _extract_8x8_tile(grado_px, gw, tile_idx)
+                # _read_indexed_or_gray_png returns grayscale >> 4 (0..15), where gbagfx encodes
+                # transparent/blank palette index 0 as white (15). Verify each Armory subtile has
+                # non-blank artwork spanning multiple palette indices.
+                nibbles = set(armory_tile)
                 self.assertTrue(
-                    any(px != 0 for px in armory_tile),
-                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must be non-blank",
+                    any(n != 15 for n in nibbles),
+                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must not be blank white (index 0)",
+                )
+                self.assertGreaterEqual(
+                    len(nibbles),
+                    4,
+                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must contain shaded pixel art, got nibbles {sorted(nibbles)}",
                 )
                 continue
             self.assertEqual(
