@@ -17,6 +17,9 @@
 #include "helpbox.h"
 #include "text_utf8.h"
 #include "constants/songs.h"
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+#include "expansion_story_autoplay.h"
+#endif
 
 EWRAM_DATA u32 unuesed_Helpbox_0 = 0;
 EWRAM_DATA struct HelpBoxSt gHelpBoxSt = { 0 };
@@ -1128,12 +1131,22 @@ void BoxDialogue_OnInit(struct ProcBoxDialogue* proc) {
 void BoxDialogue_OnIdle(struct ProcBoxDialogue* proc) {
 
     if (GetDialogueBoxConfig() & 0x82) {
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+        ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
+        ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+#endif
         return;
     }
 
     if (gKeyStatusPtr->newKeys & (B_BUTTON | START_BUTTON)) {
         Proc_Goto(proc, 2);
+        return;
     }
+
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+#endif
 
     return;
 }

@@ -86,6 +86,11 @@ ifneq ($(or $(strip $(EXPANSION_MUZAIPIXEL_FALLBACK)),0),0)
 $(error EXPANSION_MUZAIPIXEL_FALLBACK=$(EXPANSION_MUZAIPIXEL_FALLBACK) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_MUZAIPIXEL_FALLBACK=0)
 endif
 endif
+ifneq ($(filter command line environment environment override,$(origin EXPANSION_STORY_AUTOPLAY))$(FE8_AUTOTOOLS_STORY_AUTOPLAY_EXPLICIT),)
+ifneq ($(or $(strip $(EXPANSION_STORY_AUTOPLAY)),0),0)
+$(error EXPANSION_STORY_AUTOPLAY=$(EXPANSION_STORY_AUTOPLAY) is unsupported by the archival lane; use the modern AAPCS build or set EXPANSION_STORY_AUTOPLAY=0)
+endif
+endif
 endif
 
 # A command-line FE8_ITEM_ID_CAP already reaches recipe subprocesses; a value

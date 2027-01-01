@@ -175,6 +175,8 @@
     "debug.help.save_state": "Vedi stato SRAM;\ncarica test nel Titolo.",
     "debug.help.music": "Sin/Des: scegli brano.\nA: ascolta / B: ripristina.",
     "debug.action.unit_stat_editor": "Editor stat.",
-    "debug.action.face_viewer": "Ritratti"
+    "debug.action.face_viewer": "Ritratti",
+    "story_autoplay.settings_label": "Testo auto",
+    "story_autoplay.settings_help": "Avanza dialoghi in auto (L)"
   }
 }

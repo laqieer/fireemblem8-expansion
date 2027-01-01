@@ -171,7 +171,7 @@
     },
     "inventory": {
       "path": "fonts/cjk/inventory.json",
-      "sha256": "a3ec4d6c2b54985b2f2977b0562c5f80154d48aa0ead1509662c9e11b491a878"
+      "sha256": "030eddf7a44379f6c01d14311ceac69ab76c73e44eef5d4e748195555c75f6aa"
     }
   },
   "spacing_scalars": [

@@ -1522,6 +1522,24 @@
       "max_width": 24,
       "max_decoded_bytes": 40,
       "pseudo_policy": "compact"
+    },
+    {
+      "id": 175,
+      "key": "story_autoplay.settings_label",
+      "status": "active",
+      "surface": "framework_generic",
+      "max_width": 16,
+      "max_decoded_bytes": 24,
+      "pseudo_policy": "compact"
+    },
+    {
+      "id": 176,
+      "key": "story_autoplay.settings_help",
+      "status": "active",
+      "surface": "framework_generic",
+      "max_width": 36,
+      "max_decoded_bytes": 64,
+      "pseudo_policy": "compact"
     }
   ]
 }

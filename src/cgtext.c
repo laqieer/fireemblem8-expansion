@@ -16,6 +16,9 @@
 #include "localized_game_text.h"
 #include "text_utf8.h"
 #include "constants/songs.h"
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+#include "expansion_story_autoplay.h"
+#endif
 
 EWRAM_DATA struct CgTextSt gCgTextSt = { 0 };
 
@@ -499,11 +502,19 @@ void CgText_0(struct CgTextMainProc * proc)
 {
     if (!(gKeyStatusPtr->newKeys & (B_BUTTON | START_BUTTON)))
     {
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+        ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
+        ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+#endif
         return;
     }
 
     if (GetCgTextFlags() & CG_TEXT_FLAG_6)
     {
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+        ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
+        ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+#endif
         return;
     }
 

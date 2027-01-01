@@ -175,6 +175,8 @@
     "debug.help.save_state": "SRAM-Status prüfen;\nFixtures am Titel laden.",
     "debug.help.music": "Links/Rechts: Titel wählen.\nA: abspielen / B: zurück.",
     "debug.action.unit_stat_editor": "Werte-Editor",
-    "debug.action.face_viewer": "Porträts"
+    "debug.action.face_viewer": "Porträts",
+    "story_autoplay.settings_label": "Auto-Text",
+    "story_autoplay.settings_help": "Dialoge automatisch weiter (L)"
   }
 }

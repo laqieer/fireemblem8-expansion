@@ -175,6 +175,8 @@
     "debug.help.save_state": "Voir l'état SRAM ;\ncharger sur l'écran titre.",
     "debug.help.music": "Gauche/Droite : piste.\nA : écouter / B : restaurer.",
     "debug.action.unit_stat_editor": "Editeur stats",
-    "debug.action.face_viewer": "Portraits"
+    "debug.action.face_viewer": "Portraits",
+    "story_autoplay.settings_label": "Auto-texte",
+    "story_autoplay.settings_help": "Avance auto des dialogues (L)"
   }
 }

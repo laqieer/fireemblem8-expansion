@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 5550,
-      "framebuffer_hash": "fnv1a64-rgb24:9995888dd9db25cb",
+      "framebuffer_hash": "fnv1a64-rgb24:066eaa663eaf154e",
       "name": "cursor-on-three-language-row",
       "probes": [
         {
@@ -33,18 +33,18 @@
       ],
       "regions": [
         {
-          "hash": "fnv1a64-region:c6a3e45929fb9ee0",
+          "hash": "fnv1a64-region:52d307c6834dc2bb",
           "height": 16,
           "name": "language-globe-icon",
           "width": 16,
           "x": 16,
-          "y": 120
+          "y": 104
         }
       ]
     },
     {
       "frame": 5800,
-      "framebuffer_hash": "fnv1a64-rgb24:c09b54be7f4497ac",
+      "framebuffer_hash": "fnv1a64-rgb24:de40ce854e70b4b5",
       "name": "japanese-inline-selected",
       "probes": [
         {
@@ -85,18 +85,18 @@
       ],
       "regions": [
         {
-          "hash": "fnv1a64-region:f2f1700ad46cc8cb",
+          "hash": "fnv1a64-region:c1d7c9e4c56179cc",
           "height": 16,
           "name": "language-globe-icon",
           "width": 16,
           "x": 16,
-          "y": 120
+          "y": 104
         }
       ]
     },
     {
       "frame": 6200,
-      "framebuffer_hash": "fnv1a64-rgb24:f72f30067ef23674",
+      "framebuffer_hash": "fnv1a64-rgb24:d9ff69291174a74c",
       "name": "simplified-chinese-inline-selected",
       "probes": [
         {
@@ -142,12 +142,12 @@
       ],
       "regions": [
         {
-          "hash": "fnv1a64-region:7ec5a6117001fcc8",
+          "hash": "fnv1a64-region:dee72c45e5979231",
           "height": 16,
           "name": "language-globe-icon",
           "width": 16,
           "x": 16,
-          "y": 120
+          "y": 104
         }
       ]
     }

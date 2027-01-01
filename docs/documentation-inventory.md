@@ -144,6 +144,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/audio.md | laqieer | current | Default-off HQ MP2K PCM mixer configuration, resource, and runtime contract (issue #83)
 - docs/flashcart.md | laqieer | current | Flashcart-safety gates for autosave suppression, ROM header masking, and EZ-FLASH OMEGA builds (issue #558)
 - docs/unit_stat_debug_menu.md | laqieer | current | Feature-gated map unit stat balance debug menu for Blue/Red/Green/4P units in RAM (issue #578)
+- docs/story_autoplay.md | laqieer | current | Default-enabled Story Auto-Play Config option and live in-dialogue L toggle (issue #710)
 - docs/ui_presentation_registry.md | laqieer | current | Typed UI presentation manifests and bounded presentation-resource registry
 - docs/test-cases/README.md | laqieer | current | Indexed tester-facing case catalog, schema, and staged coverage lifecycle
 - docs/test-cases/template.md | laqieer | template | Reusable tester-facing case procedure template
@@ -158,6 +159,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/test-cases/flashcart.md | laqieer | current | Indexed flashcart-safety and EZ-FLASH OMEGA tester procedures (issue #558)
 - docs/test-cases/unit-stat-debug-menu.md | laqieer | current | Indexed map unit stat debug menu tester procedure TC-UNITSTAT-001 (issue #578)
 - docs/test-cases/muzaipixel-fallback.md | laqieer | current | Indexed MuzaiPixel CJK missing-glyph fallback tester procedure TC-FONTS-MUZAIPIXEL-001 (issue #655)
+- docs/test-cases/story-autoplay.md | laqieer | current | Indexed Story Auto-Play Config and dialogue toggle tester procedure TC-UI-STORY-AUTOPLAY-001 (issue #710)
 - docs/test-cases/patch-release.md | laqieer | current | Indexed BPS artifact validation/application and fail-closed input procedures (issue #49)
 - docs/test-cases/autoplay.md | laqieer | current | Controller smoke, bounded termination, Charge delegation, and accelerated-fidelity procedures (issues #85/#86/#87/#88)
 - docs/test-cases/asset-authoring.md | laqieer | current | Indexed source-asset adapter procedure, controls, runtime evidence, and cleanup (issue #62)

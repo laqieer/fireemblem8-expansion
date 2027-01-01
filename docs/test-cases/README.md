@@ -79,6 +79,8 @@ The feature-gated map unit stat debug menu procedure is
 [`TC-UNITSTAT-001`](unit-stat-debug-menu.md#tc-unitstat-001-tweak-blue-red-green-and-4p-unit-stats-in-ram-on-the-live-map).
 The default-enabled MuzaiPixel CJK missing-glyph fallback procedure is
 [`TC-FONTS-MUZAIPIXEL-001`](muzaipixel-fallback.md#tc-fonts-muzaipixel-001-resolve-fehrr-missing-cjk-glyphs-from-muzaipixel-by-default-and-preserve-febuildergba-fallback-when-disabled).
+The default-enabled Story Auto-Play Config and dialogue toggle procedure is
+[`TC-UI-STORY-AUTOPLAY-001`](story-autoplay.md#tc-ui-story-autoplay-001-configure-and-live-toggle-story-auto-play-across-story-dialogue-while-preserving-default-off-pause).
 Community asset-adapter procedures are in
 [`asset-authoring.md`](asset-authoring.md), rule-driven map quality lint and
 auto-repair procedures are in [`map-lint.md`](map-lint.md), and repository delivery-policy

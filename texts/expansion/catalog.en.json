@@ -175,6 +175,8 @@
     "debug.help.save_state": "Inspect SRAM compat state;\nload fixtures on Title Screen.",
     "debug.help.music": "Left/Right: choose track.\nA: preview / B: restore BGM.",
     "debug.action.unit_stat_editor": "Unit Stat Editor",
-    "debug.action.face_viewer": "Face Viewer"
+    "debug.action.face_viewer": "Face Viewer",
+    "story_autoplay.settings_label": "Auto-Play",
+    "story_autoplay.settings_help": "Auto-advance dialogue (L)"
   }
 }
