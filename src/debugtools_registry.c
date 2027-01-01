@@ -22,7 +22,9 @@
  * title/map/prep-reachable *builtin* action ids
  * (1..DEBUGTOOLS_BUILTIN_ID_MAX, see
  * src/debugtools_launcher.c/src/debugtools_actions.c/
- * src/debugtools_tools.c/src/debugtools_music.c) -- purely additive to how those specific
+ * src/debugtools_tools.c/src/debugtools_save_fixture.c/
+ * src/debugtools_music.c/src/debugtools_face_viewer.c/
+ * src/debugtools_win.c) -- purely additive to how those specific
  * rows are *drawn*; struct DebugToolsAction/DebugToolsResult/
  * DebugTools_RegisterAction's ABI and every registered action's own
  * `id`/`label`/`onSelected` fields are completely untouched. Any
@@ -337,9 +339,9 @@ CONST_DATA struct MenuDef gDebugToolsHubMenuDef = {
 };
 
 #ifdef MODERN
-/* Parallel-indexed by builtin action id (1-10); id 0 is never a real
+/* Parallel-indexed by builtin action id (1-13); id 0 is never a real
  * action (see DEBUGTOOLS_ERR_ID_INVALID), so slot 0 is an unused
- * placeholder. Every entry here is one of the ten builtin ids -- a
+ * placeholder. Every entry here is one of the thirteen builtin ids -- a
  * contributor/third-party registration always uses some other id and
  * therefore is never looked up in this table (see
  * DebugToolsHub_ResolveBuiltinLabelMsgId below). */

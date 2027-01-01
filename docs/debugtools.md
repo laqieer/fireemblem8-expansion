@@ -483,8 +483,8 @@ Fits the existing `MenuProc`/`MenuItemDef` engine (`include/uimenu.h`,
   `DEBUGTOOLS_HUB_PAGE_ACTION_MAX` (7) actions plus Back/Exit (8 live rows ->
   18 tiles, rows `2..19`), guaranteeing zero header overlap and zero vertical
   overflow while leaving 3 of the 11 live slots as a safety margin. Built-ins
-  1-7 occupy page one and built-ins 8-10 (plus contributors when present)
-  occupy pages two and three; pressing `R` (next) or `L` (previous) cycles
+  1-7 occupy page one, built-ins 8-13 occupy page two, and contributors (when
+  present) occupy pages three and four; pressing `R` (next) or `L` (previous) cycles
   across action pages and compact 6-row State/Engine diagnostics pages.
   `ProcessMenuSelectInput()` intentionally ignores `onRPress`'s return
   value, and `Menu_OnIdle()` continues using the current `MenuProc` after
@@ -501,7 +501,7 @@ Fits the existing `MenuProc`/`MenuItemDef` engine (`include/uimenu.h`,
   every time the hub opens. Built-in actions, Back/Confirm rows,
   transfer progress, and status diagnostics resolve stable expansion message
   IDs for `en`/`ja`/`zh-Hans`; CJK diagnostics use the UTF-8-aware system text
-  renderer. IDs 1-12 are reserved built-in identities and can only enter
+  renderer. IDs 1-13 are reserved built-in identities and can only enter
   through the private built-in registration path, so localized label lookup
   cannot be selected by a contributor-controlled ID. Contributor IDs are
   explicitly limited to 14-65535 and keep the original raw-string
@@ -1997,7 +1997,7 @@ part of the shipped feature.
 ## Safety boundaries / extension rules
 
 - Contributors add debug actions **exclusively** through
-  `DebugTools_RegisterAction()` using IDs 13-65535; IDs 1-12 are reserved
+  `DebugTools_RegisterAction()` using IDs 14-65535; IDs 1-13 are reserved
   built-ins and return `DEBUGTOOLS_ERR_ID_RESERVED`. Never edit
   `gDebugToolsHubMenuDef` or
   `sHubMenuItemDefs` directly, and never add a second title-screen (or any

@@ -129,8 +129,8 @@
 #endif
 
 /* --- Registration capacity -------------------------------------------------
- * Built-ins and contributors use separate bounded EWRAM arrays. IDs 1-10
- * occupy the ten built-in slots; contributors retain the originally
+ * Built-ins and contributors use separate bounded EWRAM arrays. IDs 1-13
+ * occupy the thirteen built-in slots; contributors retain the originally
  * documented nine successful registrations in their own slots.
  *
  * MENU_ITEM_MAX is 11 (include/uimenu.h) and StartMenuCore (src/uimenu.c)

@@ -1357,8 +1357,8 @@ compatibility-epoch, or release-ROM impact.
   9-row Map Menu cap yield, Hub Action #13 registration, and release omission.
 - `make expansion-modern-debugtools-win-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
   — live headless libmGBA target-ROM proof of Map Menu `Clear` (with `R` Help
-  Box), Title Screen disabled control, and Hub Action #13 clearing Chapter 2
-  through its real `EventScr_Ch2_EndingScene`.
+  Box), Title Screen and Prep Screen (`AtMenu` + View-Map) disabled controls,
+  and Hub Action #13 clearing Chapter 2 through its real `EventScr_Ch2_EndingScene`.
 - `make expansion-modern-debugtools-win-check MODERN_CONFIG=release MODERN_ABI=aapcs`
   — compiled-out release negative control.
 

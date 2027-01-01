@@ -273,7 +273,7 @@ make MODERN_CONFIG=release
 本接口适配现有的 `MenuProc`/`MenuItemDef` 引擎（`include/uimenu.h`、`src/uimenu.c`），而非将其替换：
 
 - `MENU_ITEM_MAX` 为 11，且 `StartMenuCore` 向 `MenuProc::menuItems` 追加条目时**不做边界检查** — 写入第 12 个活动条目将破坏相邻的 `MenuProc` 字段。在 20 图块高（`160px`）的 GBA 屏幕上，每个调试工具菜单窗口都从 `rect.y = 2` 开始，紧接位于第 `0..1` 行的专用不透明 2 图块状态横幅之下（`header_bottom_tile = 1 <
-  item0_top_tile = 3`），因此每个中心页面最多只渲染 `DEBUGTOOLS_HUB_PAGE_ACTION_MAX`（7）个动作加 Back/Exit（共 8 个活动行 -> 18 图块，占第 `2..19` 行），在确保零标题重叠与零纵向溢出的同时，在 11 个活动槽中保留 3 个安全余量。内置 1–7 占据第 1 页，内置 8–10（以及存在时的贡献者动作）占据第 2、3 页；按 `R`（下一页）或 `L`（上一页）可在动作页与紧凑的 6 行 State/Engine 诊断页之间循环。`ProcessMenuSelectInput()` 刻意忽略 `onRPress` 的返回值，且 `Menu_OnIdle()` 在该回调之后仍会继续使用当前 `MenuProc`。因此调试中心在 `onRPress`/`onIdle` 中仅记录目标页、调度其切换 Proc 并冻结输入；待当前分发调用返回后，切换 Proc 的前导 yield 抵达安全点，随后结束旧菜单、清空所拥有的 `18x20` `BG0`/`BG1` 区域并启动下一页。绝不会在 `onRPress` 中同步调用 `EndMenu()`。
+  item0_top_tile = 3`），因此每个中心页面最多只渲染 `DEBUGTOOLS_HUB_PAGE_ACTION_MAX`（7）个动作加 Back/Exit（共 8 个活动行 -> 18 图块，占第 `2..19` 行），在确保零标题重叠与零纵向溢出的同时，在 11 个活动槽中保留 3 个安全余量。内置 1–7 占据第 1 页，内置 8–13 占据第 2 页，贡献者动作（存在时）占据第 3、4 页；按 `R`（下一页）或 `L`（上一页）可在动作页与紧凑的 6 行 State/Engine 诊断页之间循环。`ProcessMenuSelectInput()` 刻意忽略 `onRPress` 的返回值，且 `Menu_OnIdle()` 在该回调之后仍会继续使用当前 `MenuProc`。因此调试中心在 `onRPress`/`onIdle` 中仅记录目标页、调度其切换 Proc 并冻结输入；待当前分发调用返回后，切换 Proc 的前导 yield 抵达安全点，随后结束旧菜单、清空所拥有的 `18x20` `BG0`/`BG1` 区域并启动下一页。绝不会在 `onRPress` 中同步调用 `EndMenu()`。
 - 贡献者仅通过 `DebugTools_RegisterAction()` 注册 — 绝不直接编辑引擎所有的 `const MenuItemDef` 表。每次打开调试中心时，都会根据当前注册表页面重建位于 RAM 中的 `MenuItemDef` 适配器（`sHubMenuItemDefs`，大小为 `DEBUGTOOLS_HUB_MENU_SLOTS = 11`）。内置动作、Back/Confirm 行、传输进度与状态诊断通过稳定扩展消息 ID 解析 `en`/`ja`/`zh-Hans` 文本；CJK 诊断则使用支持 UTF-8 的系统文本渲染器。ID 1–13 为保留内置身份，只能通过私有内置注册路径进入，从而杜绝贡献者可控 ID 选中本地化标签查表路径。贡献者 ID 被显式限定在 14–65535，并保留原有的原始字符串 ABI 与渲染路径。
 - 每次重建前都会将数组完全清零，因此首个未使用槽位（及其后全部槽位）均表现为全零的 `MenuItemsEnd` — 这正是终止 `StartMenuCore` 扫描循环的哨兵。保留的 Back 条目始终紧跟在该页最后一个可见动作之后，终止符位于 Back 的下一槽位。
 - 存储由两块固定大小的 EWRAM 数组构成：13 个不可变身份内置槽（`DEBUGTOOLS_BUILTIN_ACTION_MAX`）与 9 个公共贡献者槽（`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`）。`DEBUGTOOLS_ACTION_MAX` 为二者合计的自省容量（22）。新增的贡献者/页面状态链接在既有 EWRAM 布局末尾，因此公共探针与后续运行时状态保持既有地址不变。全程无堆分配。
@@ -709,7 +709,7 @@ PLAY_FLAG_PREPSCREEN`（`include/types.h`），仅当其真实置位时才递增
 
 ## 安全边界与扩展规则
 
-- 贡献者**只能**使用 ID 13–65535 并通过 `DebugTools_RegisterAction()` 添加调试动作；ID 1–12 为保留内置动作，传入会返回 `DEBUGTOOLS_ERR_ID_RESERVED`。严禁直接编辑 `gDebugToolsHubMenuDef` 或 `sHubMenuItemDefs`，严禁新增第二处标题画面（或其他任意位置的）快捷键调用点 — 本切片的单一入口路径是硬性约束，而非起步约定。
+- 贡献者**只能**使用 ID 14–65535 并通过 `DebugTools_RegisterAction()` 添加调试动作；ID 1–13 为保留内置动作，传入会返回 `DEBUGTOOLS_ERR_ID_RESERVED`。严禁直接编辑 `gDebugToolsHubMenuDef` 或 `sHubMenuItemDefs`，严禁新增第二处标题画面（或其他任意位置的）快捷键调用点 — 本切片的单一入口路径是硬性约束，而非起步约定。
 - `src/bmdebug.c`、`src/uidebug.c` 与 `src/menu_def.c` 中的休眠调试菜单与 `DebugTools` 保持隔离（无任何已编译的 `DebugTools` 符号定义或引用，已由主机端 `DebugToolsOneEntryPathTests.test_dormant_tools_untouched` 校验）且保持不可达。受支持的单位/运输队/标记/RNG 工具均为带类型、有界、仅限 debug 的动作；不存在存档/金钱/原始内存编辑器。
 - 本功能绝不拆毁或重建任何游戏玩法 Proc（不对 `gProcScr_GameControl` 执行 `Proc_EndEach`/`Proc_Start`，不重定向 `gProc_BMapMain`）。唯一新增的 Proc 是上述有界单 yield 菜单切换助手。中心仅负责武装/消费挂起请求标志，而 `Title_IDLE` 的 `Proc_Break` 与 `GameControl_PostIntro` 的 `Proc_Goto` 均作用于已存在并继续运行常规生命周期的既有 Proc。
 - 一次性启动期抑制窗口（`src/bm.c`、`src/playerphase.c`、`src/soundwrapper.c`）仅门控恰好落入确定性第 2 章启动开场过渡期内的每阶段自动中断存档与曲目解锁持久化写入；每次启动仅武装一次，并保证通过三条有界路径之一清除：抵达首个稳定玩家回合、中途放弃返回标题画面（`DebugTools_NotifyTitleScreenStarting()`），或超过正常启动时长的安全超时 — 因此任何中断/失败的启动都绝不会把抑制状态（或其观察者 Proc）遗留到后续真实用户会话中。重新武装具有幂等性：每次在启动严格 1 个新观察者前总会清理所有残留观察者与标志。在抑制窗口之外以及对于所有常规用户触发的中断存档或曲目解锁，本切片绝不执行持久化 SRAM 写入、不使用墙钟/时间相关状态，也不引入非确定性 RNG。
