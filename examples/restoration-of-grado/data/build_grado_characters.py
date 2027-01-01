@@ -156,11 +156,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     odo["affinity"] = "UNIT_AFFIN_ICE"
     odo["baseLevel"] = 4
     odo["base"] = _personal_base(
-        {"hp": 22, "pow": 8, "skl": 5, "spd": 3, "lck": 4, "def": 11, "res": 1, "con": 15},
+        {"hp": 26, "pow": 9, "skl": 6, "spd": 4, "lck": 5, "def": 12, "res": 3, "con": 15},
         cls_bases["CLASS_ARMOR_KNIGHT"],
     )
-    odo["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_D"}
-    odo["growth"] = {"hp": 80, "pow": 45, "skl": 35, "spd": 25, "def": 35, "res": 15, "lck": 25}
+    odo["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
+    odo["growth"] = {"hp": 90, "pow": 50, "skl": 40, "spd": 25, "def": 55, "res": 20, "lck": 30}
 
     perrin = by_id["CHARACTER_FORDE"]
     perrin["nameTextId"] = msg_ids["UI-NAME-CHAR-PERRIN"]
@@ -170,11 +170,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     perrin["affinity"] = "UNIT_AFFIN_ANIMA"
     perrin["baseLevel"] = 3
     perrin["base"] = _personal_base(
-        {"hp": 22, "pow": 7, "skl": 4, "spd": 7, "lck": 3, "def": 7, "res": 1, "con": 10},
+        {"hp": 23, "pow": 8, "skl": 7, "spd": 9, "lck": 5, "def": 7, "res": 2, "con": 10},
         cls_bases["CLASS_CAVALIER"],
     )
-    perrin["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_E", "ITYPE_LANCE": "WPN_EXP_D"}
-    perrin["growth"] = {"hp": 75, "pow": 45, "skl": 45, "spd": 45, "def": 30, "res": 20, "lck": 30}
+    perrin["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_D", "ITYPE_LANCE": "WPN_EXP_D"}
+    perrin["growth"] = {"hp": 80, "pow": 50, "skl": 50, "spd": 50, "def": 30, "res": 20, "lck": 35}
 
     reva = by_id["CHARACTER_ROSS"]
     reva["nameTextId"] = msg_ids["UI-NAME-CHAR-REVA"]
@@ -184,11 +184,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     reva["affinity"] = "UNIT_AFFIN_WIND"
     reva["baseLevel"] = 2
     reva["base"] = _personal_base(
-        {"hp": 20, "pow": 6, "skl": 6, "spd": 6, "lck": 4, "def": 3, "res": 1, "con": 7},
+        {"hp": 21, "pow": 7, "skl": 8, "spd": 8, "lck": 5, "def": 5, "res": 2, "con": 7},
         cls_bases["CLASS_ARCHER_F"],
     )
     reva["baseRanks"] = {"ITYPE_BOW": "WPN_EXP_D"}
-    reva["growth"] = {"hp": 70, "pow": 50, "skl": 55, "spd": 50, "def": 20, "res": 15, "lck": 30}
+    reva["growth"] = {"hp": 70, "pow": 55, "skl": 60, "spd": 50, "def": 25, "res": 20, "lck": 35}
     reva["attributes"] = ["CA_FEMALE"]
 
     rein = by_id["CHARACTER_INNES"]
@@ -199,11 +199,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     rein["affinity"] = "UNIT_AFFIN_WIND"
     rein["baseLevel"] = 3
     rein["base"] = _personal_base(
-        {"hp": 19, "pow": 5, "skl": 3, "spd": 10, "lck": 3, "def": 3, "res": 1, "con": 7},
+        {"hp": 21, "pow": 7, "skl": 7, "spd": 12, "lck": 6, "def": 5, "res": 2, "con": 7},
         cls_bases["CLASS_THIEF"],
     )
     rein["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_D"}
-    rein["growth"] = {"hp": 60, "pow": 35, "skl": 45, "spd": 65, "def": 20, "res": 15, "lck": 45}
+    rein["growth"] = {"hp": 65, "pow": 45, "skl": 60, "spd": 65, "def": 25, "res": 20, "lck": 45}
     rein["attributes"] = ["CA_STEAL", "CA_THIEF"]
 
     # 3. CH00/CH02 Bosses, Event Antagonist, NPCs, and CH00 Banner-Guard Raiders.
@@ -338,11 +338,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     vera["affinity"] = "UNIT_AFFIN_LIGHT"
     vera["baseLevel"] = 3
     vera["base"] = _personal_base(
-        {"hp": 18, "pow": 3, "skl": 4, "spd": 5, "lck": 3, "def": 3, "res": 5, "con": 6},
+        {"hp": 20, "pow": 8, "skl": 7, "spd": 9, "lck": 6, "def": 4, "res": 7, "con": 6},
         cls_bases["CLASS_MAGE_F"],
     )
-    vera["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_D"}
-    vera["growth"] = {"hp": 55, "pow": 50, "skl": 45, "spd": 45, "def": 20, "res": 45, "lck": 35}
+    vera["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_C"}
+    vera["growth"] = {"hp": 55, "pow": 65, "skl": 50, "spd": 55, "def": 20, "res": 45, "lck": 40}
     vera["attributes"] = ["CA_FEMALE"]
 
     corbin = by_id["CHARACTER_NOVALA"]
@@ -392,11 +392,11 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     falk["affinity"] = "UNIT_AFFIN_WIND"
     falk["baseLevel"] = 7
     falk["base"] = _personal_base(
-        {"hp": 28, "pow": 13, "skl": 7, "spd": 8, "lck": 3, "def": 13, "res": 1, "con": 12},
+        {"hp": 30, "pow": 13, "skl": 9, "spd": 9, "lck": 5, "def": 15, "res": 3, "con": 12},
         cls_bases["CLASS_WYVERN_RIDER"],
     )
     falk["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
-    falk["growth"] = {"hp": 80, "pow": 50, "skl": 40, "spd": 40, "def": 40, "res": 15, "lck": 25}
+    falk["growth"] = {"hp": 85, "pow": 50, "skl": 45, "spd": 40, "def": 45, "res": 20, "lck": 30}
 
     oran = by_id["CHARACTER_AIAS"]
     oran["nameTextId"] = msg_ids["UI-NAME-NPC-CH07-ORAN"]
@@ -429,13 +429,13 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     halric["defaultClass"] = "CLASS_FIGHTER"
     halric["portrait"] = 61
     halric["affinity"] = "UNIT_AFFIN_ANIMA"
-    halric["baseLevel"] = 5
+    halric["baseLevel"] = 8
     halric["base"] = _personal_base(
-        {"hp": 26, "pow": 9, "skl": 4, "spd": 6, "lck": 2, "def": 3, "res": 0, "con": 14},
+        {"hp": 34, "pow": 14, "skl": 9, "spd": 10, "lck": 6, "def": 8, "res": 2, "con": 14},
         cls_bases["CLASS_FIGHTER"],
     )
-    halric["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_D"}
-    halric["growth"] = {"hp": 85, "pow": 55, "skl": 35, "spd": 35, "def": 25, "res": 15, "lck": 25}
+    halric["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_C"}
+    halric["growth"] = {"hp": 90, "pow": 60, "skl": 45, "spd": 45, "def": 35, "res": 15, "lck": 30}
 
     krahl = by_id["CHARACTER_GHEB"]
     krahl["nameTextId"] = msg_ids["UI-NAME-CHAR-KRAHL"]
@@ -457,13 +457,13 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     elna["defaultClass"] = "CLASS_CLERIC"
     elna["portrait"] = 63
     elna["affinity"] = "UNIT_AFFIN_LIGHT"
-    elna["baseLevel"] = 6
+    elna["baseLevel"] = 8
     elna["base"] = _personal_base(
-        {"hp": 22, "pow": 6, "skl": 6, "spd": 9, "lck": 8, "def": 4, "res": 10, "con": 5},
+        {"hp": 24, "pow": 10, "skl": 9, "spd": 11, "lck": 10, "def": 5, "res": 13, "con": 6},
         cls_bases["CLASS_CLERIC"],
     )
-    elna["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_C"}
-    elna["growth"] = {"hp": 55, "pow": 45, "skl": 45, "spd": 45, "def": 20, "res": 55, "lck": 50}
+    elna["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B"}
+    elna["growth"] = {"hp": 60, "pow": 50, "skl": 50, "spd": 50, "def": 25, "res": 50, "lck": 45}
     elna["attributes"] = ["CA_FEMALE"]
     elna.pop("supportData", None)
 

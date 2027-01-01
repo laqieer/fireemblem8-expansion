@@ -67,7 +67,7 @@ static const struct UnitDefinition sGradoCh07FalkNpc[] = {
         .level = 7,
         .xPosition = 10,
         .yPosition = 8,
-        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+        .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     { 0 },

@@ -295,13 +295,15 @@
       "title": "Restoration of Grado M9 economy, 8 progress anchors, three-difficulty monotonicity, no-grind progression, shop gating, and promotion qualification",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/337",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/568"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/568",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/706"
       ],
       "reference": "examples/restoration-of-grado/m9/README.md",
       "status": "current",
       "required_cases": [
         "TC-GRADO-M9-001",
-        "TC-GRADO-BALANCE-001"
+        "TC-GRADO-BALANCE-001",
+        "TC-GRADO-ROSTER-BALANCE-001"
       ]
     },
     {
@@ -7812,6 +7814,43 @@
         {
           "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m9/verify_m9_slice.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-ROSTER-BALANCE-001",
+      "title": "Restoration of Grado 8 original characters stat, growth, rank, and role redesign",
+      "feature_id": "grado-m9-economy-difficulty",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/706"
+      ],
+      "document": "docs/test-cases/optional-gameplay.md",
+      "anchor": "tc-grado-roster-balance-001-restoration-of-grado-8-original-characters-stat-growth-rank-and-role-redesign",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Verify redesigned base stats, weapon ranks, growth rates (310%-330%), join levels/loadouts, compiled src/bmbattle.c join-chapter combat viability (Vera CH-05 Fire/Thunder, Halric CH-08 Iron/Steel Axe, Odo CH-02 Drus & Perrin Rescue relay, Rein CH-04 civilian Rescue), distinct battlefield roles, and synchronized trilingual Wiki Expected Average Stats for all 8 original playable Grado characters.",
+      "prerequisites": "Repository root with Python 3, host C compiler, and modern arm-none-eabi toolchain.",
+      "actions": "Run python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v, Grado m1/m2/m3/m4/m9 roster and native checks, and examples/restoration-of-grado/wiki/test_generate_wiki.py plus generate_wiki.py --validate.",
+      "expected_result": "All 8 original Grado characters (Reva, Odo, Perrin, Rein, Vera, Falk, Halric, Elna) match redesigned bases, ranks (Odo Lance C, Perrin Sword/Lance D, Vera Anima C, Halric Axe C, Elna Staff B), growths (310%-330%), join levels (Halric Lv 8, Elna Lv 8), and join items across build_grado_characters.py, characters.json, ch*_events.c, compiled gCharacterData[], and trilingual Wiki Expected Average Stats; Vera doubles CH-05 Arsonist Archers with Fire (>=11 dmg/hit) and Thunder (>=14 dmg/hit, 0 AS penalty); Halric deals >=16 dmg at >=75% Hit without being doubled in CH-08; Odo + Perrin preserve the CH-02 Heavy Spear + Rescue relay (Perrin Aid 15 >= Odo Con 15); Rein preserves Aid 6 >= 5 for CH-04 civilians; Falk leads Cormag in Def base and growth.",
+      "negative_control": "Default vanilla FE8 src/data/characters.json remains untouched (Syrene stays CLASS_FALCON_KNIGHT with 12 Str; Garcia stays Lv 4 with 8 Str); pre-redesign Vera (3 Mag, 4 Skl, 5 Spd, Fire) fails to double CH-05 Arsonists and deals <=8 single-hit damage in compiled src/bmbattle.c.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256, zero EWRAM/IWRAM delta, zero new text segments or CJK glyphs, and zero changes to FE8_PROJECT=default or archival fireemblem8.gba.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout or migration change.",
+      "cleanup": "Disposable build artifacts stay under gitignored build/.",
+      "limitations": "Automated host C combat checks, roster checks, and trilingual Wiki validation cover all numeric contracts; subjective playtest feel remains supplementary human playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_balance_supports -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_balance_supports.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
+        },
+        {
+          "command": "python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     },
