@@ -148,7 +148,7 @@ def _generate_msg_header(td: Path) -> Path:
 
 
 def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dict[str, object]:
-    """Perform path-sensitive CFG verification of BG/CG lifecycle on real 32-bit FE8 EventScr."""
+    """Perform interprocedural, path-sensitive CFG verification of BG/CG lifecycle on 32-bit FE8 EventScr."""
     ev_end = env["EV_CMD_END"]
     ev_label = env["EV_CMD_LABEL"]
     ev_goto = env["EV_CMD_GOTO"]
@@ -171,15 +171,16 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
     scripts_with_bg_cg: set[str] = set()
 
     arr_re = re.compile(r"\b(EventScr_\w+)\s*\[\s*\]\s*=\s*\{(.*?)\};", re.S)
+    scripts: dict[str, list[tuple[int, int, int, int, str]]] = {}
+    label_maps: dict[str, dict[int, int]] = {}
+    called_local: set[str] = set()
+
     for m in arr_re.finditer(pp_text):
         sym = m.group(1)
         raw_items = [tok.strip() for tok in m.group(2).split(",") if tok.strip()]
         words = [_eval_event_word(tok, env) for tok in raw_items]
-
-        # Decode linear instruction list and label map
-        insns: list[tuple[int, int, int, int, str]] = []  # (pc_word, cmd, sub, arg0, next_raw)
-        word_to_idx: dict[int, int] = {}
-        label_to_idx: dict[int, int] = {}
+        insns: list[tuple[int, int, int, int, str]] = []
+        lmap: dict[int, int] = {}
         pc = 0
         while pc < len(words):
             w = words[pc]
@@ -193,18 +194,49 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
             stride = (len_half // 2) if len_half >= 2 else 1
             next_raw = raw_items[pc + 1] if pc + 1 < len(raw_items) else ""
             idx = len(insns)
-            word_to_idx[pc] = idx
             insns.append((pc, cmd, sub, arg0, next_raw))
             if cmd == ev_label:
-                label_to_idx[arg0] = idx
+                lmap[arg0] = idx
             pc += stride
+        if insns:
+            scripts[sym] = insns
+            label_maps[sym] = lmap
 
-        if not insns:
-            continue
+    for sym, insns in scripts.items():
+        for _pc, cmd, _sub, _arg0, next_raw in insns:
+            if cmd == ev_call:
+                cm = re.search(r"\b(EventScr_\w+)\b", next_raw)
+                if cm and cm.group(1) in scripts:
+                    called_local.add(cm.group(1))
 
-        # Worklist CFG traversal over (insn_idx, bg_active, active_text_type)
+    # Identify root entry scripts: referenced outside EventScr definitions (ChapterEventGroup /
+    # EventListScr / exported symbols) or never called as a local helper.
+    outside_text = arr_re.sub(" ", pp_text)
+    referenced_outside = set(re.findall(r"\b(EventScr_\w+)\b", outside_text))
+    roots = [sym for sym in scripts if (sym in referenced_outside or sym not in called_local)]
+
+    summary_cache: dict[tuple[str, bool, int, bool], frozenset[tuple[bool, int]]] = {}
+
+    def _analyze(
+        sym: str,
+        entry_bg: bool,
+        entry_tt: int,
+        *,
+        is_root: bool,
+        call_stack: frozenset[str],
+    ) -> frozenset[tuple[bool, int]]:
+        cache_key = (sym, entry_bg, entry_tt, is_root)
+        if cache_key in summary_cache:
+            return summary_cache[cache_key]
+        if sym in call_stack:
+            return frozenset({(entry_bg, entry_tt)})
+
+        insns = scripts[sym]
+        lmap = label_maps[sym]
         visited: set[tuple[int, bool, int]] = set()
-        queue: deque[tuple[int, bool, int]] = deque([(0, False, 0)])
+        exits: set[tuple[bool, int]] = set()
+        queue: deque[tuple[int, bool, int]] = deque([(0, entry_bg, entry_tt)])
+
         while queue:
             idx, bg_active, text_type = queue.popleft()
             if idx < 0 or idx >= len(insns):
@@ -217,8 +249,9 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
             _pc, cmd, sub, arg0, next_raw = insns[idx]
 
             if cmd == ev_end:
-                if bg_active:
+                if is_root and bg_active:
                     violations.append(f"{filename}:{sym}: reached ENDA/ENDB with active BG/CG not cleared by CLEAN")
+                exits.add((bg_active, text_type))
                 continue
 
             if cmd == ev_settext:
@@ -251,7 +284,8 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
                 continue
 
             if cmd == ev_clean:
-                queue.append((idx + 1, False, 0))
+                # Event22_ClearScreen / Event24_EnableMapDisp clears active BG without resetting activeTextType.
+                queue.append((idx + 1, False, text_type))
                 continue
 
             if cmd == ev_cursor and bg_active:
@@ -262,18 +296,38 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
                 violations.append(f"{filename}:{sym}: GIVEITEM executed while BG/CG is active without CLEAN")
             elif cmd == ev_changech and bg_active:
                 violations.append(f"{filename}:{sym}: chapter transition (MNC2/MNC4) executed while BG/CG is active without CLEAN")
-            elif cmd == ev_call and re.search(r"\bEventScr_CommonPrep\b", next_raw) and bg_active:
-                violations.append(f"{filename}:{sym}: CALL(EventScr_CommonPrep) executed while BG/CG is active without CLEAN")
+            elif cmd == ev_call:
+                if re.search(r"\bEventScr_CommonPrep\b", next_raw) and bg_active:
+                    violations.append(f"{filename}:{sym}: CALL(EventScr_CommonPrep) executed while BG/CG is active without CLEAN")
+                cm = re.search(r"\b(EventScr_\w+)\b", next_raw)
+                if cm and cm.group(1) in scripts:
+                    callee_exits = _analyze(
+                        cm.group(1),
+                        bg_active,
+                        text_type,
+                        is_root=False,
+                        call_stack=call_stack | {sym},
+                    )
+                    for eb, ett in callee_exits:
+                        queue.append((idx + 1, eb, ett))
+                    continue
 
             if cmd == ev_goto:
-                if arg0 in label_to_idx:
-                    queue.append((label_to_idx[arg0], bg_active, text_type))
+                if arg0 in lmap:
+                    queue.append((lmap[arg0], bg_active, text_type))
             elif cmd == ev_branch:
                 queue.append((idx + 1, bg_active, text_type))
-                if arg0 in label_to_idx:
-                    queue.append((label_to_idx[arg0], bg_active, text_type))
+                if arg0 in lmap:
+                    queue.append((lmap[arg0], bg_active, text_type))
             else:
                 queue.append((idx + 1, bg_active, text_type))
+
+        res = frozenset(exits) if exits else frozenset({(entry_bg, entry_tt)})
+        summary_cache[cache_key] = res
+        return res
+
+    for root_sym in roots:
+        _analyze(root_sym, False, 0, is_root=True, call_stack=frozenset())
 
     return {
         "violations": violations,
@@ -396,6 +450,40 @@ class GradoStoryBgCgTests(unittest.TestCase):
             self.assertEqual(ok["violations"], [])
             self.assertIn(enum_env["GRADO_BG_LYON_LIBRARY"], ok["bgs_used"])
 
+            # CLEAN preserves activeTextType (Event22_ClearScreen does not reset it):
+            # REMOVEPORTRAITS, BACG, CLEAN, BACG, CLEAN, ENDA is valid on real FE8.
+            clean_preserves = _audit_snippet(
+                "CleanPreservesTextType",
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) CLEAN BACG(BG_PLAIN_2) CLEAN ENDA",
+            )
+            self.assertEqual(clean_preserves["violations"], [])
+            self.assertEqual(
+                clean_preserves["bgs_used"],
+                {enum_env["BG_PLAIN_1"], enum_env["BG_PLAIN_2"]},
+            )
+
+            # Interprocedural CALL propagation negative control: caller opens BG then calls a
+            # helper that executes CUMO_CHAR before caller runs CLEAN MUST fail closed.
+            interproc_c = td / "InterprocCursorOverBg.c"
+            interproc_c.write_text(
+                '#include "global.h"\n#include "EAstdlib.h"\n'
+                '#include "constants/backgrounds.h"\n#include "constants/characters.h"\n'
+                "static CONST_DATA EventScr EventScr_HelperCursor[] = {\n"
+                "    CUMO_CHAR(CHARACTER_AMELIA)\n    ENDA\n};\n"
+                "CONST_DATA EventScr EventScr_CallerWithBg[] = {\n"
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) FADU(16)\n"
+                "    CALL(EventScr_HelperCursor)\n"
+                "    FADI(16) CLEAN ENDA\n};\n",
+                encoding="utf-8",
+            )
+            bad_interproc = _audit_bg_cg_cfg(
+                _pp(interproc_c), filename="InterprocCursorOverBg.c", env=enum_env
+            )
+            self.assertTrue(
+                any("EventScr_HelperCursor" in v and "map cursor opcode" in v for v in bad_interproc["violations"]),
+                f"interprocedural CALL failed to catch cursor inside helper: {bad_interproc}",
+            )
+
             bad_no_mode = _audit_snippet(
                 "MissingMode",
                 "    TEXTSTART BACG(BG_PLAIN_1) FADU(16) FADI(16) CLEAN ENDA",
@@ -490,6 +578,39 @@ class GradoStoryBgCgTests(unittest.TestCase):
         exp_pal_word0 = int.from_bytes(expected_pal[2:4], "little")  # color 1 of bank 0 -> BG pal 8 color 1
         exp_pal_word5 = int.from_bytes(expected_pal[5 * 32 + 2 : 5 * 32 + 4], "little")  # bank 5 color 1 -> BG pal 13
 
+        # Independently derive exact libmGBA RGB888 bit-replicated expected pixel values from
+        # graphics/cg/grado_funeral_omen.png + .gbapal across unobstructed top-row (y=2..6) and
+        # mid-right banner/stairs coordinates where dialogue bubble & portrait do not overlap.
+        with Image.open(ROOT / "graphics/cg/grado_funeral_omen.png") as cg_im:
+            cg_idx = np.asarray(cg_im, dtype=np.uint8)
+        pal_bgr555 = [
+            int.from_bytes(expected_pal[i * 2 : i * 2 + 2], "little")
+            for i in range(6 * 16)
+        ]
+
+        def _expected_cg_hex_rgb(px: int, py: int) -> str:
+            bgr = pal_bgr555[int(cg_idx[py, px])]
+            r5, g5, b5 = bgr & 0x1F, (bgr >> 5) & 0x1F, (bgr >> 10) & 0x1F
+            r8 = (r5 << 3) | (r5 >> 2)
+            g8 = (g5 << 3) | (g5 >> 2)
+            b8 = (b5 << 3) | (b5 >> 2)
+            return f"0x{r8:02x}{g8:02x}{b8:02x}"
+
+        cg_sample_coords = (
+            (8, 2), (48, 2), (96, 2), (144, 2), (192, 2), (232, 2),
+            (16, 5), (120, 5), (220, 5),
+            (108, 136), (120, 144), (132, 152),
+        )
+        cg_pixel_probes = [
+            {"x": x, "y": y, "expected": _expected_cg_hex_rgb(x, y)}
+            for x, y in cg_sample_coords
+        ]
+        # Every sampled CG pixel must be non-black so an all-black/faded screen can never pass.
+        self.assertTrue(
+            all(p["expected"] != "0x000000" for p in cg_pixel_probes),
+            f"CG pixel samples must be non-black: {cg_pixel_probes}",
+        )
+
         frames = [
             {"start": 90, "end": 95, "keys": ["A"]},
             {"start": 155, "end": 160, "keys": ["START"]},
@@ -516,11 +637,14 @@ class GradoStoryBgCgTests(unittest.TestCase):
                 "probes": [
                     {"address": "gPlaySt+0x0E", "size": 1},
                     {"address": "gSoundSt+0x04", "size": 2},
+                    {"address": "0x03003080", "size": 2},  # gLCDControlBuffer.dispcnt (BG3 bit 0x0800)
+                    {"address": "0x030030C6", "size": 2},  # gLCDControlBuffer.bldy (0 = un-faded)
                     {"address": "0x06008000", "size": 4},  # BG3 VRAM tile 0
                     {"address": "0x0600A000", "size": 4},  # BG3 VRAM offset +0x2000
                     {"address": "0x05000102", "size": 2},  # BG palette 8 color 1
                     {"address": "0x050001A2", "size": 2},  # BG palette 13 color 1
                 ],
+                "pixel_probes": cg_pixel_probes,
             },
             {
                 "name": "ch00_after_clean_map_active",
@@ -555,10 +679,46 @@ class GradoStoryBgCgTests(unittest.TestCase):
         cg_probes = {p["address"].lower(): int(p["value"], 0) for p in cg_cp["probes"]}
         self.assertEqual(cg_probes["gplayst+0x0e"], 0)
         self.assertEqual(cg_probes["gsoundst+0x04"], 0x29)  # SONG_SORROW
+        self.assertEqual(cg_probes["0x03003080"] & 0x0800, 0x0800, "DISPCNT must enable BG3 for visible CG rendering")
+        self.assertEqual(cg_probes["0x030030c6"], 0, "CG checkpoint must be un-faded (blendY == 0)")
         self.assertEqual(cg_probes["0x06008000"], exp_tile_word0, "BG3 VRAM tile 0 mismatch vs grado_funeral_omen")
         self.assertEqual(cg_probes["0x0600a000"], exp_tile_word_mid, "BG3 VRAM +0x2000 mismatch vs grado_funeral_omen")
         self.assertEqual(cg_probes["0x05000102"], exp_pal_word0, "BG palette 8 mismatch vs grado_funeral_omen")
         self.assertEqual(cg_probes["0x050001a2"], exp_pal_word5, "BG palette 13 mismatch vs grado_funeral_omen")
+
+        def _verify_visible_cg_pixels(captured_probes: list[dict[str, object]], expected_probes: list[dict[str, object]]) -> list[str]:
+            by_coord = {(int(act["x"]), int(act["y"])): str(act["value"]).lower() for act in captured_probes}
+            mismatches: list[str] = []
+            for exp in expected_probes:
+                coord = (int(exp["x"]), int(exp["y"]))
+                got = by_coord.get(coord)
+                if got != str(exp["expected"]).lower():
+                    mismatches.append(f"{coord}: got {got}, expected {exp['expected']}")
+            return mismatches
+
+        captured_px = cg_cp.get("pixel_probes", [])
+        self.assertEqual(len(captured_px), len(cg_pixel_probes))
+        self.assertEqual(
+            _verify_visible_cg_pixels(captured_px, cg_pixel_probes),
+            [],
+            f"live libmGBA rendered CG pixels did not match grado_funeral_omen: {captured_px}",
+        )
+        # Blank/black and faded-dark negative controls must fail the pixel-visibility oracle.
+        blank_pixels = [{"x": p["x"], "y": p["y"], "value": "0x000000"} for p in cg_pixel_probes]
+        self.assertEqual(len(_verify_visible_cg_pixels(blank_pixels, cg_pixel_probes)), len(cg_pixel_probes))
+        faded_pixels = [
+            {
+                "x": p["x"],
+                "y": p["y"],
+                "value": "0x{:02x}{:02x}{:02x}".format(
+                    int(p["expected"][2:4], 16) // 2,
+                    int(p["expected"][4:6], 16) // 2,
+                    int(p["expected"][6:8], 16) // 2,
+                ),
+            }
+            for p in cg_pixel_probes
+        ]
+        self.assertEqual(len(_verify_visible_cg_pixels(faded_pixels, cg_pixel_probes)), len(cg_pixel_probes))
         self.assertTrue(cg_cp.get("framebuffer_hash"), "CG checkpoint framebuffer hash missing")
 
         map_cp = by_cp["ch00_after_clean_map_active"]
