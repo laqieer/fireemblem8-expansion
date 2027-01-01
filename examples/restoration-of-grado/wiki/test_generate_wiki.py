@@ -20,6 +20,8 @@ import data_loader  # noqa: E402
 import generate_wiki  # noqa: E402
 import render_maps  # noqa: E402
 import render_portraits  # noqa: E402
+import story_script  # noqa: E402
+import wiki_slugs  # noqa: E402
 
 
 class TestGradoTrilingualWiki(unittest.TestCase):
@@ -29,8 +31,8 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         cls.pages = generate_wiki.build_all_pages(cls.game)
 
     def test_exact_page_count_and_validation_clean(self) -> None:
-        # Home* (3) + Projects* (3) + _Sidebar + 3 locales * (1 portal + 22 chapters + 12 data/guide pages) = 112
-        self.assertEqual(len(self.pages), 112)
+        # Home* (3) + Projects* (3) + _Sidebar + 3 locales * (1 portal + 22 walkthroughs + 22 story pages + 12 data/guide pages) = 178
+        self.assertEqual(len(self.pages), 178)
         errors = generate_wiki.validate_pages(self.pages, self.game)
         self.assertEqual(errors, [])
 
@@ -202,7 +204,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             portal_path.write_text(json.dumps(portal, indent=2) + "\n", encoding="utf-8")
 
             custom_pages = generate_wiki.build_all_pages(self.game, repo_root=fake_root)
-            self.assertEqual(len(custom_pages), 112)
+            self.assertEqual(len(custom_pages), 178)
             self.assertIn("Portal-EN.md", custom_pages)
             self.assertIn("Portal-JA.md", custom_pages)
             self.assertIn("Portal-ZH.md", custom_pages)
@@ -263,7 +265,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             rc = generate_wiki.main(["--repo-root", str(REPO_ROOT), "--out-dir", str(out_dir), "--validate"])
             self.assertEqual(rc, 0)
             written = sorted(p.name for p in out_dir.glob("*.md"))
-            self.assertEqual(len(written), 112)
+            self.assertEqual(len(written), 178)
             self.assertIn("Home.md", written)
             self.assertIn("Home-JA.md", written)
             self.assertIn("Home-ZH.md", written)
@@ -275,7 +277,9 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 self.assertIn(f"Restoration-of-Grado-{slug}.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-Differences.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-Ch00.md", written)
+                self.assertIn(f"Restoration-of-Grado-{slug}-Ch00-Story.md", written)
                 self.assertIn(f"Restoration-of-Grado-{slug}-ChFinal.md", written)
+                self.assertIn(f"Restoration-of-Grado-{slug}-ChFinal-Story.md", written)
             # Verify all 22 rendered Live Game Map PNGs exist and have exact expected pixel dimensions
             map_pngs = sorted((out_dir / "images/maps").glob("*.png"))
             self.assertEqual(len(map_pngs), 22)
@@ -1111,8 +1115,192 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             prenderer.render_full_portrait_frames(self.game.playable_by_slug["AMELIA"].portrait_id)
 
+    def test_per_chapter_story_pages_coverage_parsing_ordering_and_negative_controls(self) -> None:
+        """TC-GRADO-WIKI-STORY-001: separate trilingual per-chapter story/dialogue pages generated from source (#713)."""
+        import copy
+
+        # 1. All 66 standalone story pages exist in wiki_slugs and build_all_pages, strictly separate from walkthroughs
+        all_slugs = wiki_slugs.all_grado_wiki_slugs()
+        self.assertEqual(len(all_slugs), 171)
+        self.assertEqual(story_script.unmapped_speakers(self.game), [])
+
+        story_files = [fn for fn in self.pages if fn.endswith("-Story.md")]
+        self.assertEqual(len(story_files), 66)
+
+        for loc, loc_slug in (("zh-Hans", "ZH"), ("en", "EN"), ("ja", "JA")):
+            portal_md = self.pages[f"Restoration-of-Grado-{loc_slug}.md"]
+            for idx, ch in enumerate(self.game.chapters):
+                walk_slug = f"Restoration-of-Grado-{loc_slug}-{ch.slug}"
+                story_slug = f"Restoration-of-Grado-{loc_slug}-{ch.slug}-Story"
+                self.assertIn(story_slug, all_slugs)
+                walk_md = self.pages[f"{walk_slug}.md"]
+                story_md = self.pages[f"{story_slug}.md"]
+
+                # Portal and walkthrough reciprocally link to the separate story page; walkthrough stays clean
+                self.assertIn(f"]({story_slug})", portal_md)
+                self.assertIn(f"]({story_slug})", walk_md)
+                self.assertIn(f"]({walk_slug})", story_md)
+                self.assertNotIn("`SCN-CH00-OPEN-01`", walk_md)
+
+                # Previous/Next story navigation
+                if idx > 0:
+                    prev_story = f"Restoration-of-Grado-{loc_slug}-{self.game.chapters[idx - 1].slug}-Story"
+                    self.assertIn(f"]({prev_story})", story_md)
+                if idx + 1 < len(self.game.chapters):
+                    next_story = f"Restoration-of-Grado-{loc_slug}-{self.game.chapters[idx + 1].slug}-Story"
+                    self.assertIn(f"]({next_story})", story_md)
+
+                # 100% lossless, duplicate-free coverage of chapter segments with zero raw control-tag leakage
+                self.assertIsNone(story_script.RAW_CONTROL_TAG_RE.search(story_md))
+                segs = story_script.chapter_story_segments(self.game, ch.key)
+                self.assertGreater(len(segs), 0, f"{ch.key} should have story segments")
+                for seg in segs:
+                    sid = seg["segment_id"]
+                    self.assertEqual(
+                        story_md.count(f"`{sid}`"),
+                        1,
+                        f"{story_slug}.md must render `{sid}` exactly once",
+                    )
+
+                # CommonMark right-flanking bold check: no trailing space before closing ** on speaker lines
+                for ln in story_md.splitlines():
+                    if ln.startswith("**"):
+                        self.assertNotRegex(ln, r"^\*\*[^*]+\s+\*\*", f"Broken CommonMark bold on {story_slug}: {ln}")
+
+            # Chronological ordering on Ch00-Story and ChFinal-Story
+            ch00_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch00-Story.md"]
+            ch00_seq = (
+                "`SCN-WM-PROLOGUE-OP`",
+                "`SCN-CH00-OPEN-01.INTRO_NARRATION`",
+                "`SCN-CH00-OPEN-01`",
+                "`SCN-CH00-REINFORCE-WARN`",
+                "`SCN-CH00-REINFORCE-WARN.NARRATION`",
+                "`SCN-CH00-BOSS-AGGRO`",
+                "`SCN-CH00-BATTLE-RAIDER.AMELIA`",
+                "`SCN-CH00-END-01.PART1`",
+                "`SCN-WM-CH00.PART1`",
+            )
+            ch00_positions = [ch00_story.index(tok) for tok in ch00_seq]
+            self.assertEqual(ch00_positions, sorted(ch00_positions), f"Ch00 story order wrong in {loc_slug}")
+
+            chf_story = self.pages[f"Restoration-of-Grado-{loc_slug}-ChFinal-Story.md"]
+            chf_seq = (
+                "`SCN-CHFINAL-OPEN-01-NARRATION`",
+                "`SCN-CHFINAL-WAVE-WITNESS`",
+                "`SCN-CHFINAL-BATTLE-DREAM-AMELIA`",
+                "`SCN-CHFINAL-END-CENTRAL`",
+                "`SCN-ENDING-CENTRAL-OPEN`",
+                "`SCN-ENDING-AUTONOMY-OPEN`",
+                "`SCN-ENDING-FOREIGN-OPEN`",
+                "`SCN-ENDING-RECKONING-OPEN`",
+                "`SCN-ENDING-RODERICH-KILLED`",
+                "`END-SOLO-AMELIA`",
+                "`END-PAIR-SUP-001`",
+            )
+            chf_positions = [chf_story.index(tok) for tok in chf_seq]
+            self.assertEqual(chf_positions, sorted(chf_positions), f"ChFinal story order wrong in {loc_slug}")
+
+            # CH-13..CH-FINAL inline speaker prefix deduplication (no **Knoll:** Knoll: ...)
+            knoll_name = self.game.playable_by_slug["KNOLL"].names[loc]
+            self.assertNotIn(f"**{knoll_name}:** {knoll_name}:", chf_story)
+            self.assertNotIn(f"**{knoll_name}：** {knoll_name}：", chf_story)
+
+            # CH-11 Renais Courier speaker resolves to localized name (not raw NPC-RENAIS-COURIER)
+            ch11_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch11-Story.md"]
+            self.assertNotIn("NPC-RENAIS-COURIER", ch11_story)
+            self.assertIn(story_script.GENERIC_SPEAKER_NAMES["NPC-RENAIS-COURIER"][loc], ch11_story)
+
+        # 2. Direct parser unit checks: slot switching, Move, ClearFace, BreakTalk, pause tags, FID disambiguation
+        speakers = self.game.resolver.bindings["speakers"]
+        resolve_en = lambda spk: story_script.resolve_speaker_name(self.game, spk, "en")
+        raw_slot_test = (
+            "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Knoll]"
+            "Knoll: First line[NL]continued.[....][A][OpenMidLeft]Amelia: Reply here.[A]"
+            "[MoveFarLeft]Moved line.[A][ClearFace][BreakTalk]Narration after clear.[A][X]"
+        )
+        turns = story_script.parse_fe8_script(raw_slot_test, "en", speakers, ["CHAR-AMELIA", "CHAR-KNOLL"], resolve_en)
+        self.assertEqual([(t.speaker_id, t.paragraphs) for t in turns], [
+            ("CHAR-KNOLL", ("First line continued.",)),
+            ("CHAR-AMELIA", ("Reply here.",)),
+            ("CHAR-AMELIA", ("Moved line.",)),
+            (None, ("Narration after clear.",)),
+        ])
+
+        # FID_VillagerMan2 disambiguates between NPC-MERCHANT and NPC-CITIZEN via segment speakers
+        raw_man2 = "[OpenMidRight][LoadFace][FID_VillagerMan2]Shop stock ready.[A][X]"
+        t_merch = story_script.parse_fe8_script(raw_man2, "en", speakers, ["NPC-MERCHANT"], resolve_en)
+        t_cit = story_script.parse_fe8_script(raw_man2, "en", speakers, ["NPC-CITIZEN"], resolve_en)
+        self.assertEqual(t_merch[0].speaker_id, "NPC-MERCHANT")
+        self.assertEqual(t_cit[0].speaker_id, "NPC-CITIZEN")
+
+        # 3. Dynamic source sync: mutating catalog text propagates directly into rendered story pages
+        mut_game = copy.deepcopy(self.game)
+        ch00 = mut_game.chapters_by_key["CH00"]
+        for loc, sentinel in (
+            ("zh-Hans", "动态源码同步校验文本"),
+            ("en", "Dynamic source sync sentinel line"),
+            ("ja", "動的ソース同期テスト台詞"),
+        ):
+            mut_game.resolver.grado_catalogs[loc]["SCN-CH00-OMEN-FLAG"] = f"{sentinel}[A][X]"
+            rendered = story_script.render_chapter_story(
+                mut_game,
+                ch00,
+                0,
+                loc,
+                lang_switcher_fn=generate_wiki.lang_switcher,
+                esc_md_fn=generate_wiki.esc_md,
+            )
+            self.assertIn(sentinel, rendered)
+
+        # 4. Negative controls: missing story page, omitted segment, raw control tag, broken link, EN CJK leak, unmapped speaker
+        mut_del = dict(self.pages)
+        del mut_del["Restoration-of-Grado-JA-Ch05-Story.md"]
+        errs = generate_wiki.validate_pages(mut_del, self.game)
+        self.assertTrue(any("Ch05-Story" in e for e in errs), errs)
+
+        mut_drop_seg = dict(self.pages)
+        mut_drop_seg["Restoration-of-Grado-EN-Ch00-Story.md"] = mut_drop_seg[
+            "Restoration-of-Grado-EN-Ch00-Story.md"
+        ].replace("`SCN-CH00-OMEN-FLAG`", "`SCN-CH00-REMOVED`")
+        errs = generate_wiki.validate_pages(mut_drop_seg, self.game)
+        self.assertTrue(any("missing source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
+
+        mut_raw_tag = dict(self.pages)
+        mut_raw_tag["Restoration-of-Grado-EN-Ch01-Story.md"] += "\n[LoadFace][FID_Amelia]oops[NL][X]\n"
+        errs = generate_wiki.validate_pages(mut_raw_tag, self.game)
+        self.assertTrue(any("leaked raw FE8 control tag" in e for e in errs), errs)
+
+        mut_no_backlink = dict(self.pages)
+        mut_no_backlink["Restoration-of-Grado-EN-Ch01-Story.md"] = mut_no_backlink[
+            "Restoration-of-Grado-EN-Ch01-Story.md"
+        ].replace("](Restoration-of-Grado-EN-Ch01)", "](Restoration-of-Grado-EN)")
+        errs = generate_wiki.validate_pages(mut_no_backlink, self.game)
+        self.assertTrue(any("missing link back to walkthrough page Restoration-of-Grado-EN-Ch01" in e for e in errs), errs)
+
+        mut_no_fwdlink = dict(self.pages)
+        mut_no_fwdlink["Restoration-of-Grado-EN-Ch01.md"] = mut_no_fwdlink[
+            "Restoration-of-Grado-EN-Ch01.md"
+        ].replace("](Restoration-of-Grado-EN-Ch01-Story)", "](Restoration-of-Grado-EN)")
+        errs = generate_wiki.validate_pages(mut_no_fwdlink, self.game)
+        self.assertTrue(any("missing link to standalone story page Restoration-of-Grado-EN-Ch01-Story" in e for e in errs), errs)
+
+        mut_en_cjk = dict(self.pages)
+        mut_en_cjk["Restoration-of-Grado-EN-Ch00-Story.md"] += "\n剧情泄漏测试\n"
+        errs = generate_wiki.validate_pages(mut_en_cjk, self.game)
+        self.assertTrue(any("unexpected CJK text" in e for e in errs), errs)
+
+        mut_unmapped_game = copy.deepcopy(self.game)
+        mut_unmapped_game.resolver.bindings["speakers"]["NPC-UNMAPPED-TEST"] = {
+            "fid_token": None,
+            "portrait_id": None,
+            "portrait_status": "test",
+            "slot": None,
+        }
+        errs = generate_wiki.validate_pages(self.pages, mut_unmapped_game)
+        self.assertTrue(any("Unmapped story speaker NPC-UNMAPPED-TEST" in e for e in errs), errs)
+
     def test_all_generated_wiki_pages_free_of_drifted_terminology(self) -> None:
-        """TC-GRADO-TEXT-CONSISTENCY-001: all 112 generated wiki pages stay aligned with adapter.py terminology (#623)."""
+        """TC-GRADO-TEXT-CONSISTENCY-001: all 178 generated wiki pages stay aligned with adapter.py terminology (#623)."""
         adapter_spec = importlib.util.spec_from_file_location(
             "grado_text_adapter_wiki",
             REPO_ROOT / "examples/restoration-of-grado/text/adapter.py",

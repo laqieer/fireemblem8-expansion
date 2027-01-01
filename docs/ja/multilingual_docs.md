@@ -22,7 +22,7 @@
   `Projects-Built-on-FE8-Expansion-ZH.md`、`_Sidebar.md`）
   の単一ソースです。`scripts/docs_i18n.py` と
   `examples/restoration-of-grado/wiki/generate_wiki.py` の双方がこの同じ仕様から
-  ページを生成し、全 112 ページの生成 Wiki がリポジトリの実ドキュメントと
+  ページを生成し、全 178 ページの生成 Wiki がリポジトリの実ドキュメントと
   常に一致することを保証します。
 - **ハッシュ台帳なし:** 同期検証はコミット済み SHA-256 台帳ではなく、
   現在の作業ツリーと Git 差分から直接計算されます。
