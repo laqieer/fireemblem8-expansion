@@ -175,6 +175,11 @@
     "debug.help.save_state": "SRAM-Status prüfen;\nFixtures am Titel laden.",
     "debug.help.music": "Links/Rechts: Titel wählen.\nA: abspielen / B: zurück.",
     "debug.action.unit_stat_editor": "Werte-Editor",
-    "debug.action.face_viewer": "Porträts"
+    "debug.action.face_viewer": "Porträts",
+    "debug.action.clear_chapter": "Kapitelsieg",
+    "debug.map_menu.clear_chapter_label": "Sieg",
+    "debug.map_menu.clear_chapter_help": "Löst den Kapitelsieg aus\nund startet die Endszene.",
+    "story_autoplay.settings_label": "Auto-Text",
+    "story_autoplay.settings_help": "Dialoge automatisch weiter (L)"
   }
 }

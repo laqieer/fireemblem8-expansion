@@ -32,10 +32,10 @@
   "regions_headroom": {
     "ewram": {
       "capacity_bytes": 262144,
-      "free_bytes": 1852,
-      "occupied_bytes": 260292,
+      "free_bytes": 1788,
+      "occupied_bytes": 260356,
       "overflow": false,
-      "physical_free_bytes": 1852
+      "physical_free_bytes": 1788
     },
     "iwram": {
       "capacity_bytes": 32768,
@@ -71,43 +71,43 @@
     "missing": [],
     "symbols": {
       "gExpansionLocaleMsgCount": 2,
-      "gExpansionLocaleMsgIds": 348,
+      "gExpansionLocaleMsgIds": 358,
       "gExpansionLocaleTombstoneCount": 2
     },
-    "total_bytes": 352
+    "total_bytes": 362
   },
   "rom_catalog_strings": {
     "missing": [],
     "symbols": {
-      "gExpansionCatalog_de": 696,
-      "gExpansionCatalog_en": 696,
-      "gExpansionCatalog_es": 696,
-      "gExpansionCatalog_fr": 696,
-      "gExpansionCatalog_it": 696,
-      "gExpansionCatalog_ja": 696,
-      "gExpansionCatalog_qps_ploc": 696,
-      "gExpansionCatalog_zh_Hans": 696
+      "gExpansionCatalog_de": 716,
+      "gExpansionCatalog_en": 716,
+      "gExpansionCatalog_es": 716,
+      "gExpansionCatalog_fr": 716,
+      "gExpansionCatalog_it": 716,
+      "gExpansionCatalog_ja": 716,
+      "gExpansionCatalog_qps_ploc": 716,
+      "gExpansionCatalog_zh_Hans": 716
     },
-    "total_bytes": 5568,
+    "total_bytes": 5728,
     "unexpected": []
   },
   "schema_version": 1,
   "source_catalog_budget": {
-    "active_message_count": 174,
-    "catalog_index_bytes": 6012,
+    "active_message_count": 179,
+    "catalog_index_bytes": 6182,
     "catalog_string_bytes": {
-      "de": 2253,
-      "en": 2093,
-      "es": 2253,
-      "fr": 2267,
-      "it": 2211,
-      "ja": 2552,
-      "qps-ploc": 2782,
-      "total": 18804,
-      "zh-Hans": 2393
+      "de": 2363,
+      "en": 2195,
+      "es": 2354,
+      "fr": 2374,
+      "it": 2311,
+      "ja": 2685,
+      "qps-ploc": 2884,
+      "total": 19680,
+      "zh-Hans": 2514
     },
     "emission_profile": "debug",
-    "glyphs_used_count": 536,
+    "glyphs_used_count": 555,
     "locales_generated": [
       "en",
       "ja",
@@ -120,14 +120,14 @@
     ],
     "omitted_active_message_count": 0,
     "pseudo_policy_counts": {
-      "compact": 68,
+      "compact": 73,
       "preserve": 6,
       "transform": 100
     },
     "scratch_budget_bytes": 96,
     "scratch_headroom_bytes": 28,
     "scratch_slot_bytes_used_max": 68,
-    "stable_active_message_count": 174,
+    "stable_active_message_count": 179,
     "tombstone_count": 1
   }
 }

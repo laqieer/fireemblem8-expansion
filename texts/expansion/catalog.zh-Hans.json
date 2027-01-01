@@ -175,6 +175,11 @@
     "debug.help.save_state": "查看当前存档兼容状态\n标题画面可加载测试存档",
     "debug.help.music": "左右键切换背景音乐\nA键试听，B键恢复原曲",
     "debug.action.unit_stat_editor": "能力编辑器",
-    "debug.action.face_viewer": "头像查看"
+    "debug.action.face_viewer": "头像查看",
+    "debug.action.clear_chapter": "直接过关",
+    "debug.map_menu.clear_chapter_label": "过关",
+    "debug.map_menu.clear_chapter_help": "直接达成胜利条件\n并进入胜利事件。",
+    "story_autoplay.settings_label": "自动推进",
+    "story_autoplay.settings_help": "自动推进剧情对话 (L键切换)"
   }
 }

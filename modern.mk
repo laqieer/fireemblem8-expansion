@@ -21,6 +21,7 @@ MODERN_GOALS := \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -74,6 +75,9 @@ MODERN_GOALS := \
 	expansion-modern-unit-stat-debug-menu-enabled-rom \
 	expansion-modern-unit-stat-debug-menu-disabled-rom \
 	expansion-modern-unit-stat-debug-menu-check \
+	expansion-modern-story-autoplay-enabled-rom \
+	expansion-modern-story-autoplay-disabled-rom \
+	expansion-modern-story-autoplay-check \
 	expansion-modern-udf-check \
 	expansion-modern-bgm-registry-check \
 	expansion-modern-autoplay-check \
@@ -378,7 +382,8 @@ MODERN_COHORT_SOURCES ?= \
 	src/debugtools_diagnostics.c \
 	src/debugtools_tools.c \
 	src/debugtools_music.c \
-	src/debugtools_face.c
+	src/debugtools_face.c \
+	src/debugtools_win.c
 
 # Handwritten assembly that must not be decompiled (see CONTRIBUTING.md).
 # libagbsyscall.s is a self-contained set of BIOS SWI trampolines; arm.s and
@@ -914,6 +919,7 @@ MODERN_ALL_SOURCE_GOALS := \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -1799,6 +1805,7 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -1818,6 +1825,9 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-unit-stat-debug-menu-enabled-rom \
 	expansion-modern-unit-stat-debug-menu-disabled-rom \
 	expansion-modern-unit-stat-debug-menu-check \
+	expansion-modern-story-autoplay-enabled-rom \
+	expansion-modern-story-autoplay-disabled-rom \
+	expansion-modern-story-autoplay-check \
 	expansion-modern-udf-check \
 	expansion-modern-blue-phase-delegate-profile-rom \
 	expansion-modern-blue-phase-delegate-check \
@@ -2000,6 +2010,7 @@ ifneq (,$(MODERN_EXPANSION_CONFIG_AVAILABLE))
 		--ezflash-omega "$(EXPANSION_EZFLASH_OMEGA)" \
 		--unit-stat-debug-menu "$(EXPANSION_UNIT_STAT_DEBUG_MENU)" \
 		--muzaipixel-fallback "$(EXPANSION_MUZAIPIXEL_FALLBACK)" \
+		--story-autoplay "$(EXPANSION_STORY_AUTOPLAY)" \
 		--explicit-rom-title "$(MODERN_EXPLICIT_ROM_TITLE_FLAG)" \
 		--explicit-rom-game-code "$(MODERN_EXPLICIT_ROM_GAME_CODE_FLAG)" \
 		--explicit-disable-autosave "$(MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG)" \
@@ -2057,6 +2068,7 @@ $(if $(MODERN_EXPANSION_CONFIG_RESOLVED),,\
 	--ezflash-omega "$(EXPANSION_EZFLASH_OMEGA)" \
 	--unit-stat-debug-menu "$(EXPANSION_UNIT_STAT_DEBUG_MENU)" \
 	--muzaipixel-fallback "$(EXPANSION_MUZAIPIXEL_FALLBACK)" \
+	--story-autoplay "$(EXPANSION_STORY_AUTOPLAY)" \
 	--explicit-rom-title "$(MODERN_EXPLICIT_ROM_TITLE_FLAG)" \
 	--explicit-rom-game-code "$(MODERN_EXPLICIT_ROM_GAME_CODE_FLAG)" \
 	--explicit-disable-autosave "$(MODERN_EXPLICIT_DISABLE_AUTOSAVE_FLAG)" \
@@ -2107,6 +2119,7 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
   MODERN_EXPANSION_EZFLASH_OMEGA = $(call modern_config_value,MODERN_EXPANSION_EZFLASH_OMEGA)
   MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU = $(call modern_config_value,MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU)
   MODERN_EXPANSION_MUZAIPIXEL_FALLBACK = $(call modern_config_value,MODERN_EXPANSION_MUZAIPIXEL_FALLBACK)
+  MODERN_EXPANSION_STORY_AUTOPLAY = $(call modern_config_value,MODERN_EXPANSION_STORY_AUTOPLAY)
   MODERN_EXPANSION_ROM_TITLE_MASKED = $(call modern_config_value,MODERN_EXPANSION_ROM_TITLE_MASKED)
   MODERN_EXPANSION_ROM_GAME_CODE_MASKED = $(call modern_config_value,MODERN_EXPANSION_ROM_GAME_CODE_MASKED)
   MODERN_EXPANSION_ROM_TITLE = $(if $(filter 1,$(MODERN_EXPANSION_ROM_TITLE_MASKED)),FE8EXPANSION,$(EXPANSION_ROM_TITLE))
@@ -2156,6 +2169,7 @@ modern_config_value = $(strip $(call modern_resolve_config)$(patsubst $(1)=%,%,$
 	-DFE8_EXPANSION_EZFLASH_OMEGA=$(MODERN_EXPANSION_EZFLASH_OMEGA) \
 	-DFE8_EXPANSION_UNIT_STAT_DEBUG_MENU=$(MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU) \
 	-DFE8_EXPANSION_MUZAIPIXEL_FALLBACK=$(MODERN_EXPANSION_MUZAIPIXEL_FALLBACK) \
+	-DFE8_EXPANSION_STORY_AUTOPLAY=$(MODERN_EXPANSION_STORY_AUTOPLAY) \
 	-DFE8_EXPANSION_BGM_CONTINUATION_POLICY=$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY_ID)
   MODERN_CFLAGS = $(MODERN_EXPANSION_BASE_CFLAGS) $(MODERN_EXPANSION_CPPFLAGS)
 
@@ -2234,6 +2248,7 @@ MODERN_PATCH_RELEASE_FLAGS := \
 	EXPANSION_AOE_REFERENCE=1 \
 	EXPANSION_LOCALIZED_TEXT_AUTO_WRAP=1 \
 	EXPANSION_MUZAIPIXEL_FALLBACK=1 \
+	EXPANSION_STORY_AUTOPLAY=1 \
 	EXPANSION_CASUAL_MODE=1 \
 	EXPANSION_BGM_CONTINUATION_POLICY=preserve \
 	FE8_ITEM_ID_CAP=0xCE
@@ -2471,6 +2486,7 @@ ifneq (,$(MODERN_EXPANSION_DEFINES_ACTIVE))
 		printf '%s\n' 'ezflash_omega=$(MODERN_EXPANSION_EZFLASH_OMEGA)'; \
 		printf '%s\n' 'unit_stat_debug_menu=$(MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU)'; \
 		printf '%s\n' 'muzaipixel_fallback=$(MODERN_EXPANSION_MUZAIPIXEL_FALLBACK)'; \
+		printf '%s\n' 'story_autoplay=$(MODERN_EXPANSION_STORY_AUTOPLAY)'; \
 		printf '%s\n' 'internal_test_defines=$(MODERN_INTERNAL_TEST_DEFINES)'; \
 		printf '%s\n' 'bgm_continuation_policy=$(MODERN_EXPANSION_BGM_CONTINUATION_POLICY)'; \
 		printf '%s\n' 'modern_build=1'; \
@@ -3345,6 +3361,22 @@ expansion-modern-debugtools-face-check: expansion-modern-boot-preflight expansio
 		--expected-portrait-count "$(MODERN_DEBUGTOOLS_FACE_EXPECTED_PORTRAIT_COUNT)" \
 		--out-dir "$(MODERN_OUTPUT_DIR)/debugtools-face-check"
 	@printf 'Modern ROM debugtools-face-check passed: %s (config=%s abi=%s)\n' \
+		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
+
+# Issue #714: proves one-click debug chapter victory from both the Map Menu
+# ("Clear") and Debug Tools Hub Built-in Action #13 ("Clear Chapter") sets
+# EVFLAG_WIN, runs the chapter's real endingSceneEvents through CallEndEvent(),
+# transitions cleanly out of the battle map, stays disabled on Title/Prep
+# screens, and is physically omitted from release builds.
+expansion-modern-debugtools-win-check: expansion-modern-boot-preflight expansion-modern-rom
+	@mkdir -p "$(MODERN_OUTPUT_DIR)/debugtools-win-check"
+	"$(PYTHON)" tools/gba-playtest/run_debugtools_win_checks.py \
+		--rom "$(MODERN_ROM)" \
+		--elf "$(MODERN_ELF)" \
+		--nm "$(MODERN_NM)" \
+		--config "$(MODERN_CONFIG)" \
+		--out-dir "$(MODERN_OUTPUT_DIR)/debugtools-win-check"
+	@printf 'Modern ROM debugtools-win-check passed: %s (config=%s abi=%s)\n' \
 		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
 
 # Issues #11/#125: proves all five shipped bounded tools (Unit Inspect/Edit,
@@ -4277,6 +4309,76 @@ expansion-modern-unit-stat-debug-menu-check: expansion-modern-boot-preflight \
 		--disabled-metadata "$(MODERN_UNIT_STAT_DEBUG_MENU_DISABLED_META)" \
 		--config "$(MODERN_CONFIG)" \
 		--out-dir "$(MODERN_UNIT_STAT_DEBUG_MENU_RUNTIME_DIR)"
+
+# Issue #710 Story Auto-Play gate (EXPANSION_STORY_AUTOPLAY=1 vs 0).
+# Modern builds default to 1 (reusing the primary ROM as enabled positive
+# control unless overridden), while 0 compiles the row, hotkey, and timer out
+# cleanly in an isolated negative-control build root.
+MODERN_STORY_AUTOPLAY_ENABLED_ROOT := $(call fe8_project_aux_root,story-autoplay-enabled,build/expansion-modern-story-autoplay-enabled)
+MODERN_STORY_AUTOPLAY_ENABLED_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_STORY_AUTOPLAY_ENABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_STORY_AUTOPLAY_ENABLED_ROOT)/generated-data)
+MODERN_STORY_AUTOPLAY_ENABLED_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_STORY_AUTOPLAY_ENABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+MODERN_STORY_AUTOPLAY_DISABLED_ROOT := $(call fe8_project_aux_root,story-autoplay-disabled,build/expansion-modern-story-autoplay-disabled)
+MODERN_STORY_AUTOPLAY_DISABLED_GENERATED_DIR := $(if $(filter-out default,$(FE8_PROJECT)),$(call fe8_project_output_dir,$(MODERN_STORY_AUTOPLAY_DISABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))/generated/data,$(MODERN_STORY_AUTOPLAY_DISABLED_ROOT)/generated-data)
+MODERN_STORY_AUTOPLAY_DISABLED_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_STORY_AUTOPLAY_DISABLED_ROOT),$(MODERN_CONFIG),$(MODERN_ABI))
+ifeq ($(EXPANSION_STORY_AUTOPLAY):$(strip $(MODERN_INTERNAL_TEST_DEFINES)),1:)
+MODERN_STORY_AUTOPLAY_ENABLED_PREREQ := expansion-modern-rom
+MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_ROM := $(MODERN_ROM)
+MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_ELF := $(MODERN_ELF)
+MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_META := $(MODERN_GENERATED_DIR)/expansion_build_metadata.json
+else
+MODERN_STORY_AUTOPLAY_ENABLED_PREREQ := expansion-modern-story-autoplay-enabled-rom
+MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_ROM := $(MODERN_STORY_AUTOPLAY_ENABLED_OUTPUT_DIR)/fireemblem8.gba
+MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_ELF := $(MODERN_STORY_AUTOPLAY_ENABLED_OUTPUT_DIR)/fireemblem8.elf
+MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_META := $(MODERN_STORY_AUTOPLAY_ENABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
+endif
+ifeq ($(EXPANSION_STORY_AUTOPLAY):$(strip $(MODERN_INTERNAL_TEST_DEFINES)),0:)
+MODERN_STORY_AUTOPLAY_DISABLED_PREREQ := expansion-modern-rom
+MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_ROM := $(MODERN_ROM)
+MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_ELF := $(MODERN_ELF)
+MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_META := $(MODERN_GENERATED_DIR)/expansion_build_metadata.json
+else
+MODERN_STORY_AUTOPLAY_DISABLED_PREREQ := expansion-modern-story-autoplay-disabled-rom
+MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_ROM := $(MODERN_STORY_AUTOPLAY_DISABLED_OUTPUT_DIR)/fireemblem8.gba
+MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_ELF := $(MODERN_STORY_AUTOPLAY_DISABLED_OUTPUT_DIR)/fireemblem8.elf
+MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_META := $(MODERN_STORY_AUTOPLAY_DISABLED_OUTPUT_DIR)/generated/expansion_build_metadata.json
+endif
+MODERN_STORY_AUTOPLAY_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/story-autoplay-runtime
+MODERN_STORY_AUTOPLAY_RUNTIME_SCRIPT := tools/gba-playtest/run_story_autoplay_checks.py
+
+CLEAN_DIRS += $(MODERN_STORY_AUTOPLAY_ENABLED_ROOT)
+CLEAN_DIRS += $(MODERN_STORY_AUTOPLAY_DISABLED_ROOT)
+
+expansion-modern-story-autoplay-enabled-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_STORY_AUTOPLAY_ENABLED_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_STORY_AUTOPLAY_ENABLED_GENERATED_DIR)) \
+		EXPANSION_STORY_AUTOPLAY=1 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-story-autoplay-disabled-rom: | $(MODERN_LINKER_CHECK_ROM_WARMUP)
+	+$(modern_recursive_make) expansion-modern-rom \
+		MODERN_CONFIG=$(MODERN_CONFIG) MODERN_ABI=$(MODERN_ABI) \
+		MODERN_BUILD_ROOT=$(MODERN_STORY_AUTOPLAY_DISABLED_ROOT) \
+		$(if $(filter-out default,$(FE8_PROJECT)),,GENERATED_DATA_OUT_DIR=$(MODERN_STORY_AUTOPLAY_DISABLED_GENERATED_DIR)) \
+		EXPANSION_STORY_AUTOPLAY=0 \
+		MODERN_INTERNAL_TEST_DEFINES=
+
+expansion-modern-story-autoplay-check: expansion-modern-boot-preflight \
+		$(MODERN_STORY_AUTOPLAY_ENABLED_PREREQ) \
+		$(MODERN_STORY_AUTOPLAY_DISABLED_PREREQ)
+	@mkdir -p "$(MODERN_STORY_AUTOPLAY_RUNTIME_DIR)/tmp"
+	TMPDIR="$(abspath $(MODERN_STORY_AUTOPLAY_RUNTIME_DIR)/tmp)" \
+		MODERN_NM="$(MODERN_NM)" MODERN_TOOLCHAIN_ROOT="$(MODERN_TOOLCHAIN_ROOT)" \
+		"$(PYTHON)" "$(MODERN_STORY_AUTOPLAY_RUNTIME_SCRIPT)" \
+		--enabled-rom "$(MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_ROM)" \
+		--enabled-elf "$(MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_ELF)" \
+		--enabled-metadata "$(MODERN_STORY_AUTOPLAY_ACTIVE_ENABLED_META)" \
+		--disabled-rom "$(MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_ROM)" \
+		--disabled-elf "$(MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_ELF)" \
+		--disabled-metadata "$(MODERN_STORY_AUTOPLAY_ACTIVE_DISABLED_META)" \
+		--config "$(MODERN_CONFIG)" \
+		--out-dir "$(MODERN_STORY_AUTOPLAY_RUNTIME_DIR)"
 
 MODERN_UDF_RUNTIME_DIR := $(MODERN_OUTPUT_DIR)/udf-runtime
 MODERN_UDF_CHECK_SCRIPT := tools/gba-playtest/run_udf_checks.py
@@ -5443,6 +5545,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-debugtools-map-check \
 		expansion-modern-debugtools-music-check \
 		expansion-modern-debugtools-face-check \
+		expansion-modern-debugtools-win-check \
 		expansion-modern-debugtools-tools-check \
 		expansion-modern-debug-save-fixture-check \
 		expansion-modern-debugtools-phase-control-check \
@@ -5455,6 +5558,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-hq-mixer-check \
 		expansion-modern-flashcart-check \
 		expansion-modern-unit-stat-debug-menu-check \
+		expansion-modern-story-autoplay-check \
 		expansion-modern-udf-check \
 		expansion-modern-savefmt-check \
 		expansion-modern-shifted-check \
@@ -5516,6 +5620,7 @@ endif
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \

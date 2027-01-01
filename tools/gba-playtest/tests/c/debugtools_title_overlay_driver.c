@@ -253,6 +253,7 @@ void DebugTools_CleanupFaceViewer(void) {}
 void DebugToolsDiagnostics_OnSessionRestored(void) {}
 int DebugTools_IsHubActive(void) { return 1; }
 int DebugTools_IsTargetLaunchPending(void) { return 0; }
+int DebugTools_IsChapterVictoryPending(void) { return 0; }
 int DebugTools_GetRegisteredCount(void) { return 10; }
 int DebugTools_GetLogCount(void) { return 0; }
 u32 DebugTools_GetAssertFailureCount(void) { return 0; }

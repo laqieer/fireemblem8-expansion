@@ -272,13 +272,6 @@
       ]
     },
     {
-      "start": 1650,
-      "end": 1656,
-      "keys": [
-        "L"
-      ]
-    },
-    {
       "start": 1700,
       "end": 1706,
       "keys": [
@@ -2089,7 +2082,7 @@
         {
           "address": "gDebugToolsProbe+0x04",
           "size": 4,
-          "expected": "0x0000000c"
+          "expected": "0x0000000d"
         },
         {
           "address": "gDebugToolsMusicProbe+0x10",
