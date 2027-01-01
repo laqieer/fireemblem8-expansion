@@ -3,15 +3,19 @@
 
 Verifies on a built modern banim-package-runtime ROM that spawning an unarmed
 CLASS_TENT (0x79) or CLASS_TRANSPORTER_WAGON (0x77) in Chapter 4's scripted
-battle selects banim_data[0xC9] / banim_data[0xCA] via GetBattleAnimationId(),
-renders and executes the full animated battle (standing -> hit -> HP depletion),
-and finishes cleanly without hanging or crashing.
+battle actually enters, executes, and exits the full-screen battle animation
+engine (not map-combat fallback):
 
-Usage:
-    make expansion-modern-banim-package-runtime-check
-    python3 tools/gba-playtest/run_transporter_runtime_checks.py \
-        --rom build/banim-package-runtime/debug/aapcs/fireemblem8.gba \
-        --elf build/banim-package-runtime/debug/aapcs/fireemblem8.elf
+  1. ENTRY    : gBanimIdx[0] == 0xC9/0xCA, live AIS gAnims[0] != 0,
+                gEkrBattleEndFlag == 0, and full-screen HP gauge gEkrGaugeHp[0] == 15.
+  2. DEPLETED : while still inside the battle animation (gAnims[0] != 0,
+                gEkrBattleEndFlag == 0), gEkrGaugeHp[0] drains to 0 (proving
+                hit + C01 HP depletion ran).
+  3. EXIT     : gEkrBattleEndFlag == 1 (EkrBattle exited cleanly),
+                gBanimIdx_bak[0] == 0xC9/0xCA, and target unit cleanly cleared.
+  4. NEGATIVE : when run against a non-forced ROM where START@3250 falls back
+                to map combat, neither ENTRY (gAnims[0] != 0 & gEkrGaugeHp[0] == 15)
+                nor gEkrBattleEndFlag == 1 is ever reached.
 """
 
 from __future__ import annotations
@@ -39,25 +43,87 @@ def _resolve_symbols(elf: Path) -> dict[str, int]:
     return syms
 
 
-def verify_transporter_runtime(rom: Path, elf: Path) -> None:
+def _patch_ch4_unit(rom: Path, target_off: int, class_id: int, out_path: Path) -> None:
+    rom_bytes = bytearray(rom.read_bytes())
+    if rom_bytes[target_off + 1] != 0x5F:
+        raise RuntimeError(
+            f"{rom}: unexpected UnitDef_Ch4Enemy_0[0].classIndex 0x{rom_bytes[target_off + 1]:02X} (expected 0x5F)"
+        )
+    rom_bytes[target_off + 1] = class_id
+    rom_bytes[target_off + 12 : target_off + 16] = b"\x00\x00\x00\x00"
+    out_path.write_bytes(rom_bytes)
+
+
+def _run_condition(
+    tmp: Path,
+    rom: Path,
+    frames: list[dict],
+    name: str,
+    max_frames: int,
+    conditions: list[dict],
+    probes: list[dict],
+) -> tuple[bool, dict]:
+    reason = gba_playtest.TERMINAL_CONDITION_REASONS[0]
+    sc = {
+        "schema_version": gba_playtest.RUN_UNTIL_SCENARIO_SCHEMA_VERSION,
+        "name": name,
+        "frames": frames,
+        "run_until": {
+            "max_frames": max_frames,
+            "terminal_conditions": [{"reason": reason, "all": conditions}],
+            "checkpoint": {
+                "name": name,
+                "framebuffer": False,
+                "probes": probes,
+            },
+        },
+    }
+    sc_path = tmp / f"{name}.json"
+    sc_path.write_text(json.dumps(sc), encoding="utf-8")
+    res = gba_playtest.capture(rom, gba_playtest.load_scenario(sc_path))
+    cp = res["checkpoints"][0]
+    matched = res.get("terminal", {}).get("reason") == reason or cp["frame"] < (max_frames - 1)
+    return matched, cp
+
+
+def verify_transporter_runtime(
+    rom: Path,
+    elf: Path,
+    map_combat_rom: Path | None = None,
+    map_combat_elf: Path | None = None,
+) -> None:
     syms = _resolve_symbols(elf)
-    for req in ("gUnitArrayRed", "gBanimIdx", "gBanimIdx_bak", "UnitDef_Ch4Enemy_0"):
+    for req in (
+        "gUnitArrayRed",
+        "gBanimIdx",
+        "gBanimIdx_bak",
+        "gAnims",
+        "gEkrGaugeHp",
+        "gEkrBattleEndFlag",
+        "UnitDef_Ch4Enemy_0",
+    ):
         if req not in syms:
             raise RuntimeError(f"missing required ELF symbol {req}")
 
     gUnitArrayRed = syms["gUnitArrayRed"]
     gBanimIdx = syms["gBanimIdx"]
     gBanimIdx_bak = syms["gBanimIdx_bak"]
+    gAnims = syms["gAnims"]
+    gEkrGaugeHp = syms["gEkrGaugeHp"]
+    gEkrBattleEndFlag = syms["gEkrBattleEndFlag"]
     target_off = syms["UnitDef_Ch4Enemy_0"] - 0x08000000
 
-    rom_bytes = bytearray(rom.read_bytes())
-    if rom_bytes[target_off + 1] != 0x5F:
-        raise RuntimeError(
-            f"unexpected UnitDef_Ch4Enemy_0[0].classIndex 0x{rom_bytes[target_off + 1]:02X} (expected CLASS_MOGALL 0x5F)"
-        )
-
     base = json.loads((REPO_ROOT / "tools/gba-playtest/scenarios/combat.json").read_text(encoding="utf-8"))
-    reason = gba_playtest.TERMINAL_CONDITION_REASONS[0]
+    frames = base["frames"]
+    common_probes = [
+        {"address": f"0x{gBanimIdx:08x}", "size": 2},
+        {"address": f"0x{gBanimIdx_bak:08x}", "size": 2},
+        {"address": f"0x{gAnims:08x}", "size": 4},
+        {"address": f"0x{gEkrGaugeHp:08x}", "size": 2},
+        {"address": f"0x{gEkrBattleEndFlag:08x}", "size": 4},
+        {"address": f"0x{gUnitArrayRed:08x}", "size": 4},
+        {"address": f"0x{gUnitArrayRed + 0x13:08x}", "size": 1},
+    ]
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
@@ -65,106 +131,114 @@ def verify_transporter_runtime(rom: Path, elf: Path) -> None:
             ("CLASS_TENT", 0x79, 0xC9),
             ("CLASS_TRANSPORTER_WAGON", 0x77, 0xCA),
         ):
-            patched = bytearray(rom_bytes)
-            patched[target_off + 1] = class_id
-            patched[target_off + 12 : target_off + 16] = b"\x00\x00\x00\x00"
             patched_rom = tmp / f"transporter_{label.lower()}.gba"
-            patched_rom.write_bytes(patched)
+            _patch_ch4_unit(rom, target_off, class_id, patched_rom)
 
-            sc_select = {
-                "schema_version": gba_playtest.RUN_UNTIL_SCENARIO_SCHEMA_VERSION,
-                "name": f"transporter-{label.lower()}-select",
-                "frames": base["frames"],
-                "run_until": {
-                    "max_frames": 4000,
-                    "terminal_conditions": [
-                        {
-                            "reason": reason,
-                            "all": [
-                                {
-                                    "address": f"0x{gBanimIdx:08x}",
-                                    "size": 2,
-                                    "operator": "eq",
-                                    "value": f"0x{expected_banim:04x}",
-                                },
-                            ],
-                        }
-                    ],
-                    "checkpoint": {
-                        "name": "banim-selected",
-                        "framebuffer": False,
-                        "probes": [
-                            {"address": f"0x{gBanimIdx:08x}", "size": 2},
-                            {"address": f"0x{gBanimIdx + 2:08x}", "size": 2},
-                            {"address": f"0x{gUnitArrayRed + 0x13:08x}", "size": 1},
-                        ],
-                    },
-                },
-            }
-            p_sel = tmp / f"sc_select_{label.lower()}.json"
-            p_sel.write_text(json.dumps(sc_select), encoding="utf-8")
-            res_sel = gba_playtest.capture(patched_rom, gba_playtest.load_scenario(p_sel))
-            cp_sel = res_sel["checkpoints"][0]
-
-            sc_done = {
-                "schema_version": gba_playtest.RUN_UNTIL_SCENARIO_SCHEMA_VERSION,
-                "name": f"transporter-{label.lower()}-complete",
-                "frames": base["frames"],
-                "run_until": {
-                    "max_frames": 4200,
-                    "terminal_conditions": [
-                        {
-                            "reason": reason,
-                            "all": [
-                                {
-                                    "address": f"0x{gBanimIdx_bak:08x}",
-                                    "size": 2,
-                                    "operator": "eq",
-                                    "value": f"0x{expected_banim:04x}",
-                                },
-                                {
-                                    "address": f"0x{gUnitArrayRed:08x}",
-                                    "size": 4,
-                                    "operator": "eq",
-                                    "value": "0x00000000",
-                                },
-                                {
-                                    "address": f"0x{gUnitArrayRed + 0x13:08x}",
-                                    "size": 1,
-                                    "operator": "eq",
-                                    "value": "0x00",
-                                },
-                            ],
-                        }
-                    ],
-                    "checkpoint": {
-                        "name": "banim-complete",
-                        "framebuffer": False,
-                        "probes": [
-                            {"address": f"0x{gBanimIdx_bak:08x}", "size": 2},
-                            {"address": f"0x{gUnitArrayRed:08x}", "size": 4},
-                            {"address": f"0x{gUnitArrayRed + 0x13:08x}", "size": 1},
-                        ],
-                    },
-                },
-            }
-            p_done = tmp / f"sc_done_{label.lower()}.json"
-            p_done.write_text(json.dumps(sc_done), encoding="utf-8")
-            res_done = gba_playtest.capture(patched_rom, gba_playtest.load_scenario(p_done))
-            cp_done = res_done["checkpoints"][0]
-
-            if not (3200 < cp_sel["frame"] < 3999):
-                raise RuntimeError(
-                    f"{label}: expected banim 0x{expected_banim:04X} not selected (stopped at frame {cp_sel['frame']})"
-                )
-            if not (cp_sel["frame"] < cp_done["frame"] < 4199):
-                raise RuntimeError(
-                    f"{label}: animated battle did not complete cleanly (select={cp_sel['frame']}, done={cp_done['frame']})"
-                )
-            print(
-                f"PASS {label} (0x{class_id:02X}): selected banim 0x{expected_banim:02X} at frame {cp_sel['frame']}, "
-                f"completed full animated battle cleanly at frame {cp_done['frame']}"
+            # 1. ENTRY: real full-screen animation started (gBanimIdx, live gAnims[0] != 0, full-screen HP gauge == 15)
+            ok_entry, cp_entry = _run_condition(
+                tmp,
+                patched_rom,
+                frames,
+                f"entry-{label.lower()}",
+                4000,
+                [
+                    {"address": f"0x{gBanimIdx:08x}", "size": 2, "operator": "eq", "value": f"0x{expected_banim:04x}"},
+                    {"address": f"0x{gAnims:08x}", "size": 4, "operator": "ne", "value": "0x00000000"},
+                    {"address": f"0x{gEkrGaugeHp:08x}", "size": 2, "operator": "eq", "value": "0x000f"},
+                    {"address": f"0x{gEkrBattleEndFlag:08x}", "size": 4, "operator": "eq", "value": "0x00000000"},
+                ],
+                common_probes,
             )
+            if not ok_entry or not (3200 < cp_entry["frame"] < 3999):
+                raise RuntimeError(
+                    f"{label}: full-screen battle animation ENTRY failed (frame={cp_entry['frame']}, probes={cp_entry['probes']})"
+                )
+
+            # 2. DEPLETED: while still inside full-screen animation (gAnims[0] != 0, endFlag == 0), HP gauge drains to 0
+            ok_dep, cp_dep = _run_condition(
+                tmp,
+                patched_rom,
+                frames,
+                f"depleted-{label.lower()}",
+                4100,
+                [
+                    {"address": f"0x{gBanimIdx:08x}", "size": 2, "operator": "eq", "value": f"0x{expected_banim:04x}"},
+                    {"address": f"0x{gAnims:08x}", "size": 4, "operator": "ne", "value": "0x00000000"},
+                    {"address": f"0x{gEkrGaugeHp:08x}", "size": 2, "operator": "eq", "value": "0x0000"},
+                    {"address": f"0x{gEkrBattleEndFlag:08x}", "size": 4, "operator": "eq", "value": "0x00000000"},
+                ],
+                common_probes,
+            )
+            if not ok_dep or not (cp_entry["frame"] < cp_dep["frame"] < 4099):
+                raise RuntimeError(
+                    f"{label}: full-screen animation HP depletion failed (entry={cp_entry['frame']}, dep={cp_dep['frame']}, probes={cp_dep['probes']})"
+                )
+
+            # 3. EXIT: EkrBattle signaled clean completion (gEkrBattleEndFlag == 1) and unit cleared
+            ok_exit, cp_exit = _run_condition(
+                tmp,
+                patched_rom,
+                frames,
+                f"exit-{label.lower()}",
+                4200,
+                [
+                    {"address": f"0x{gBanimIdx_bak:08x}", "size": 2, "operator": "eq", "value": f"0x{expected_banim:04x}"},
+                    {"address": f"0x{gEkrBattleEndFlag:08x}", "size": 4, "operator": "eq", "value": "0x00000001"},
+                    {"address": f"0x{gUnitArrayRed:08x}", "size": 4, "operator": "eq", "value": "0x00000000"},
+                    {"address": f"0x{gUnitArrayRed + 0x13:08x}", "size": 1, "operator": "eq", "value": "0x00"},
+                ],
+                common_probes,
+            )
+            if not ok_exit or not (cp_dep["frame"] < cp_exit["frame"] < 4199):
+                raise RuntimeError(
+                    f"{label}: battle animation EXIT failed (dep={cp_dep['frame']}, exit={cp_exit['frame']}, probes={cp_exit['probes']})"
+                )
+
+            print(
+                f"PASS {label} (0x{class_id:02X}): ENTRY frame={cp_entry['frame']} (banim=0x{expected_banim:02X}, gAnims[0]!=0, gaugeHP=15, endFlag=0) "
+                f"-> DEPLETED frame={cp_dep['frame']} (gAnims[0]!=0, gaugeHP=0, endFlag=0) -> EXIT frame={cp_exit['frame']} (endFlag=1)"
+            )
+
+        # 4. NEGATIVE CONTROL: map-combat fallback (non-forced ROM where START@3250 skips animations) MUST NOT trigger ENTRY!
+        if map_combat_rom is not None and map_combat_elf is not None:
+            mc_syms = _resolve_symbols(map_combat_elf)
+            mc_off = mc_syms["UnitDef_Ch4Enemy_0"] - 0x08000000
+            mc_banim = mc_syms["gBanimIdx"]
+            mc_anims = mc_syms["gAnims"]
+            mc_gauge = mc_syms["gEkrGaugeHp"]
+            mc_red = mc_syms["gUnitArrayRed"]
+            mc_probes = [
+                {"address": f"0x{mc_banim:08x}", "size": 2},
+                {"address": f"0x{mc_anims:08x}", "size": 4},
+                {"address": f"0x{mc_gauge:08x}", "size": 2},
+                {"address": f"0x{mc_red:08x}", "size": 4},
+            ]
+            for label, class_id, expected_banim in (
+                ("CLASS_TENT", 0x79, 0xC9),
+                ("CLASS_TRANSPORTER_WAGON", 0x77, 0xCA),
+            ):
+                mc_patched = tmp / f"mapcombat_{label.lower()}.gba"
+                _patch_ch4_unit(map_combat_rom, mc_off, class_id, mc_patched)
+                ok_neg, cp_neg = _run_condition(
+                    tmp,
+                    mc_patched,
+                    frames,
+                    f"neg-mapcombat-{label.lower()}",
+                    3500,
+                    [
+                        {"address": f"0x{mc_banim:08x}", "size": 2, "operator": "eq", "value": f"0x{expected_banim:04x}"},
+                        {"address": f"0x{mc_anims:08x}", "size": 4, "operator": "ne", "value": "0x00000000"},
+                        {"address": f"0x{mc_gauge:08x}", "size": 2, "operator": "eq", "value": "0x000f"},
+                    ],
+                    mc_probes,
+                )
+                if ok_neg:
+                    raise RuntimeError(
+                        f"Negative control failed: map-combat {label} falsely satisfied animated ENTRY at frame {cp_neg['frame']}"
+                    )
+                print(
+                    f"PASS NEGATIVE CONTROL {label} (map-combat fallback): animated ENTRY never triggered through frame {cp_neg['frame']}"
+                )
 
 
 def main() -> int:
@@ -179,8 +253,20 @@ def main() -> int:
         type=Path,
         default=REPO_ROOT / "build/banim-package-runtime/debug/aapcs/fireemblem8.elf",
     )
+    parser.add_argument(
+        "--map-combat-rom",
+        type=Path,
+        default=None,
+        help="Optional non-forced ROM to verify map-combat fallback fails the animated ENTRY gate",
+    )
+    parser.add_argument(
+        "--map-combat-elf",
+        type=Path,
+        default=None,
+        help="ELF matching --map-combat-rom",
+    )
     args = parser.parse_args()
-    verify_transporter_runtime(args.rom, args.elf)
+    verify_transporter_runtime(args.rom, args.elf, args.map_combat_rom, args.map_combat_elf)
     return 0
 
 

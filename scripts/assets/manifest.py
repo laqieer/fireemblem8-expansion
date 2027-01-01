@@ -1658,10 +1658,36 @@ class FormattedPortraitPackageKind:
                     "formatted-portrait-package ownership.{} must be {!r}".format(key, expected),
                     record.ownership_locs[key], "{}.ownership.{}".format(record.id, key),
                 ))
+        try:
+            record.ownership["registrySource"] = _repo_path(
+                record.ownership["registrySource"],
+                record.ownership_locs["registrySource"],
+                "{}.ownership.registrySource".format(record.id),
+            )
+        except GeneratedDataError as exc:
+            diagnostics.add(exc)
+            registry_entries = None
+        else:
+            try:
+                registry_entries = _read_portrait_registry(record.ownership["registrySource"])
+            except (OSError, ValueError) as exc:
+                diagnostics.add(GeneratedDataError(
+                    "invalid portrait registry: {}".format(exc),
+                    record.ownership_locs["registrySource"],
+                    "{}.ownership.registrySource".format(record.id),
+                ))
+                registry_entries = None
         portrait_id = record.ownership["portraitId"]
-        if not _is_int(portrait_id) or not 1 <= portrait_id <= 0xAC:
+        max_portrait_id = max(registry_entries) if registry_entries else 0xAE
+        if (
+            not _is_int(portrait_id)
+            or not 1 <= portrait_id <= max_portrait_id
+            or (registry_entries is not None and portrait_id not in registry_entries)
+        ):
             diagnostics.add(GeneratedDataError(
-                "ownership.portraitId must be an existing full portrait ID in 1..172",
+                "ownership.portraitId must be an existing full portrait ID in 1..{}".format(
+                    max_portrait_id
+                ),
                 record.ownership_locs["portraitId"], "{}.ownership.portraitId".format(record.id),
             ))
         if not isinstance(record.ownership["symbol"], str) or not self._c_symbol_re.fullmatch(
@@ -1671,14 +1697,6 @@ class FormattedPortraitPackageKind:
                 "ownership.symbol must be a C identifier",
                 record.ownership_locs["symbol"], "{}.ownership.symbol".format(record.id),
             ))
-        try:
-            record.ownership["registrySource"] = _repo_path(
-                record.ownership["registrySource"],
-                record.ownership_locs["registrySource"],
-                "{}.ownership.registrySource".format(record.id),
-            )
-        except GeneratedDataError as exc:
-            diagnostics.add(exc)
         adapter_version = record.options.get("adapterVersion", 1)
         expected_main_bytes = self._main_bytes_by_version.get(adapter_version, 2880)
         expected_resources = {

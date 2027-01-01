@@ -3823,12 +3823,18 @@ endif
 MODERN_BANIM_PACKAGE_RUNTIME_ROOT := $(call fe8_project_aux_root,banim-package-runtime,build/banim-package-runtime)
 MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR := $(call fe8_project_output_dir,$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT),debug,aapcs)
 expansion-modern-banim-package-runtime-check:
+	+$(modern_recursive_make) expansion-modern-rom MODERN_CONFIG=debug MODERN_ABI=aapcs
 	+$(modern_recursive_make) expansion-modern-rom MODERN_CONFIG=debug MODERN_ABI=aapcs \
 		MODERN_BUILD_ROOT="$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT)" FE8_BANIM_PACKAGE_RUNTIME_TEST=1
 	"$(PYTHON)" tools/gba-playtest/run_banim_package_runtime_check.py \
 		--rom "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.gba" \
 		--elf "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.elf" \
 		--out-dir "$(call fe8_project_aux_output_dir,$(MODERN_BANIM_PACKAGE_RUNTIME_ROOT),debug,aapcs)"
+	"$(PYTHON)" tools/gba-playtest/run_transporter_runtime_checks.py \
+		--rom "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.gba" \
+		--elf "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.elf" \
+		--map-combat-rom "$(call fe8_project_output_dir,$(MODERN_BUILD_ROOT),debug,aapcs)/fireemblem8.gba" \
+		--map-combat-elf "$(call fe8_project_output_dir,$(MODERN_BUILD_ROOT),debug,aapcs)/fireemblem8.elf"
 
 # Issue #6 starter-foundation runtime gate. The positive scenarios need a ROM
 # built with the starter features ON, so this gate builds ONE dedicated

@@ -53,7 +53,8 @@ deterministic GBA LZ77 streams; `existing-components` is only a migration
 choice that names the existing component symbols exactly.
 
 `assets/portrait_registry.json` is the typed canonical source for the
-contiguous 172-entry legacy FaceData table. `src/portrait_data.c` contains no
+contiguous FaceData table (172 legacy entries plus the ported Transporter Tent
+and Wagon class-card slots, IDs 1..174). `src/portrait_data.c` contains no
 hand-maintained initializers; it includes the generated table. Character and
 class generated-data validation reads this live manifest registration rather
 than parsing a stale C table. The `EIRIKA_FORMATTED_PORTRAIT` package proves

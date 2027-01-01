@@ -2484,7 +2484,7 @@ separate post-build / manual check.
 1. Run `python3 -m unittest scripts/assets/tests/test_transporter_classes.py -v`.
 2. Run `make generated-data-check` and `python3 -m unittest scripts/generated_data/tests/test_classes_roundtrip.py scripts/assets/tests/test_manifest.py scripts/modernize/tests/test_issue34_35_resolvers.py -v`.
 3. Run `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v` and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
-4. Build `make expansion-modern-banim-package-runtime-check` and run the deterministic target-ROM `libmGBA` verification `python3 tools/gba-playtest/run_transporter_runtime_checks.py --rom build/banim-package-runtime/debug/aapcs/fireemblem8.gba --elf build/banim-package-runtime/debug/aapcs/fireemblem8.elf`.
+4. Run `make expansion-modern-banim-package-runtime-check` (which executes `tools/gba-playtest/run_transporter_runtime_checks.py` in headless `libmGBA` for `CLASS_TENT` `0xC9`, `CLASS_TRANSPORTER_WAGON` `0xCA`, and the map-combat negative control).
 
 ### Expected result
 
@@ -2528,19 +2528,21 @@ Dependencies: `none`. Conflicts: `none`. Zero save-format/epoch changes
 - `make generated-data-check` — `src/data/classes.json`, `src/data_classes.c`.
 - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v` —
   `scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py`.
-- `python3 tools/gba-playtest/run_transporter_runtime_checks.py --rom build/banim-package-runtime/debug/aapcs/fireemblem8.gba --elf build/banim-package-runtime/debug/aapcs/fireemblem8.elf` —
+- `make expansion-modern-banim-package-runtime-check` —
   `tools/gba-playtest/run_transporter_runtime_checks.py`.
 
 ### Cleanup and limitations
 
 Temporary compile and scratch directories are removed automatically on test
-exit. Automated host C production-function tests, decoded PNG/palette asset
+exit. CI-automated host C production-function tests, decoded PNG/palette asset
 checks, ARM per-mode bytecode verification, Grado escort/narrative suites, and
-the standalone deterministic headless `libmGBA` target-ROM runner
-(`run_transporter_runtime_checks.py`, invoked on demand against a built
-`banim-package-runtime` ROM) cover standing, hit, and completion behavior;
-dodge-miss animation frames remain validated structurally by the ARM per-mode
-bytecode sequence check.
+the CI-wired headless `libmGBA` target-ROM gate
+(`make expansion-modern-banim-package-runtime-check` ->
+`run_transporter_runtime_checks.py`) verify full-screen animation entry
+(`gAnims[0] != 0`, `gEkrGaugeHp[0] == 15`), in-battle HP depletion
+(`gEkrGaugeHp[0] == 0`), clean exit (`gEkrBattleEndFlag == 1`), and a map-combat
+negative control; dodge-miss animation frames remain verified structurally by
+the ARM per-mode bytecode check.
 
 
 
