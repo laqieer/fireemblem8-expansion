@@ -1476,3 +1476,14 @@ banim/banim_fifd_mg1_2_oam_l.bin.lz
 banim/banim_fifd_mg1_2_oam_r.bin.lz
 banim/banim_fifd_mg1_2_motion.o|.data.script>lz
 banim/banim_fifd_mg1_2_modes.bin
+graphics/banim/banim_yuso_no1_sheet_0.4bpp.lz
+graphics/banim/banim_yuso_no1_tent.agbpal.lz
+banim/banim_yuso_no1_tent_oam_l.bin.lz
+banim/banim_yuso_no1_tent_oam_r.bin.lz
+banim/banim_yuso_no1_tent_motion.o|.data.script>lz
+banim/banim_yuso_no1_tent_modes.bin
+graphics/banim/banim_yuso_no1_wagon.agbpal.lz
+banim/banim_yuso_no1_wagon_oam_l.bin.lz
+banim/banim_yuso_no1_wagon_oam_r.bin.lz
+banim/banim_yuso_no1_wagon_motion.o|.data.script>lz
+banim/banim_yuso_no1_wagon_modes.bin

@@ -754,6 +754,8 @@ extern CONST_DATA struct BattleAnimDef AnimConf_97[];
 extern CONST_DATA struct BattleAnimDef AnimConf_98[];
 extern CONST_DATA struct BattleAnimDef AnimConf_99[];
 extern CONST_DATA struct BattleAnimDef AnimConf_100[];
+extern CONST_DATA struct BattleAnimDef AnimConf_101[];
+extern CONST_DATA struct BattleAnimDef AnimConf_102[];
 extern struct BattleAnimDef * gUnitSpecificBanimConfigs[];
 
 void SetBanimLinkArenaFlag(int unk);

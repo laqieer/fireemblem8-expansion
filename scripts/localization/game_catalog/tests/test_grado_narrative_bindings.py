@@ -1568,9 +1568,10 @@ class GradoNarrativeHostTests(unittest.TestCase):
         forbidden_vanilla_desc_ids = frozenset((0x02AB, 0x02AD, 0x02AE, 0x02AF, 0x02B0))
         forbidden_desc_tokens = ("Carcino", "カルチノ", "卡尔奇诺", "Binks", "ビンクス", "西克斯", "Pablo", "パブロ", "巴勃罗", "Bazba", "バズバ", "帕滋帕")
         repaired_npc_classes = {
+            0x97: "CLASS_TRANSPORTER_WAGON",
             0x98: "CLASS_CIVILIAN_M1",
             0x9A: "CLASS_CIVILIAN_M1",
-            0x9C: "CLASS_CIVILIAN_M1",
+            0x9C: "CLASS_TRANSPORTER_WAGON",
             0xA0: "CLASS_CIVILIAN_M1",
             0xA7: "CLASS_CIVILIAN_M1",
             0xA9: "CLASS_CIVILIAN_M1",

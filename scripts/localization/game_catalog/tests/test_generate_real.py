@@ -133,10 +133,10 @@ class RealGenerateTests(unittest.TestCase):
                         "box_dialogue_192": 614,
                         "cg_dialogue_160": 15,
                         "ending_layout": 100,
-                        "fixed_width_label": 331,
+                        "fixed_width_label": 332,
                         "subtitle_help_scroll": 22,
                         "system_default_240": 1615,
-                        "talk_dialogue_240": 1462,
+                        "talk_dialogue_240": 1463,
                     },
                 )
 

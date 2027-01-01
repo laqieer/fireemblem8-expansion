@@ -80,13 +80,13 @@ _VILLAGE_MAR_COORDS: tuple[tuple[int, str, int, int], ...] = (
     (4,  "CH04", 9,  5),
     (5,  "CH05", 3,  2),
     (7,  "CH06", 5,  2),
-    (7,  "CH06", 13, 10),
-    (9,  "CH08", 8,  10),
+    (7,  "CH06", 16, 14),
+    (9,  "CH08", 10,  12),
     (10, "CH09", 2,  3),
     (14, "CH13", 2,  2),
-    (15, "CH14", 2,  10),
-    (18, "CH17", 10, 2),
-    (19, "CH18", 16, 10),
+    (15, "CH14", 2,  15),
+    (18, "CH17", 13, 2),
+    (19, "CH18", 22, 14),
 )
 
 RELEASE_QUALIFICATION_STATUS = "alpha-only-not-distributable"
@@ -2479,8 +2479,8 @@ def check_m10_emulator(
             repo_root, 9,
             party_gold=14500,
             suspend_spec={
-                "turn": 2, "cx": 3, "cy": 11,
-                "blue": [_pack_suspend_unit(0x12, 0x35, 12, 3, 11, 36, 36, 16, 16, 16, 14, 12, 14, slance, vuln)],
+                "turn": 2, "cx": 5, "cy": 13,
+                "blue": [_pack_suspend_unit(0x12, 0x35, 12, 5, 13, 36, 36, 16, 16, 16, 14, 12, 14, slance, vuln)],
                 "red": [_pack_suspend_unit(0x96, 0x05, 10, 14, 2, 30, 30, 12, 10, 10, 10, 4, 0, ilance, ai1=3, ai2=3)],
             },
         ))
@@ -2511,9 +2511,9 @@ def check_m10_emulator(
             party_gold=30800,
             chap_flags=(8,),  # GRADO_FLAG_CH15_SHOP_OPEN=1
             suspend_spec={
-                "turn": 2, "cx": 14, "cy": 2,
+                "turn": 2, "cx": 20, "cy": 2,
                 "blue": [
-                    _pack_suspend_unit(0x12, 0x35, 16, 14, 2, 42, 42, 18, 18, 18, 16, 12, 15, chest_key, slance),
+                    _pack_suspend_unit(0x12, 0x35, 16, 20, 2, 42, 42, 18, 18, 18, 16, 12, 15, chest_key, slance),
                     _pack_suspend_unit(0x1D, 0x35, 16, 4,  2, 48, 48, 20, 18, 16, 20, 14, 12, slance, vuln),
                 ],
                 "red": [_pack_suspend_unit(0x52, 0x3F, 7, 15, 8, 44, 44, 18, 14, 12, 14, 6, 0, slance, ai1=3, ai2=3)],
@@ -2594,22 +2594,22 @@ def check_m10_emulator(
 
         def _chfinal_live_boss_kill_frames() -> list[dict[str, Any]]:
             ff = _prep_to_idle_turn1()
-            s1, t_m = _press_seq1(2500, ["A", "RIGHT", "UP", "UP", "UP", "UP", "UP", "UP", "UP", "A"], step=18)
+            s1, t_m = _press_seq1(2500, ["A", "UP", "UP", "UP", "UP", "UP", "UP", "UP", "UP", "A"], step=18)
             ff.extend(s1)
-            ff.extend([_tap1(t_m + 120, "UP"), _tap1(t_m + 170, "A")])  # Wait at (10,5)
-            ff.extend(_end_turn_at(t_m + 260, "UP"))
-            s2, t_m2 = _press_seq1(4850, ["A", "UP", "UP", "A"], step=24)  # (10,5) -> (10,3)
+            ff.extend([_tap1(t_m + 140, "UP"), _tap1(t_m + 190, "A")])  # Wait at (13,9)
+            ff.extend(_end_turn_at(t_m + 280, "UP"))
+            s2, t_m2 = _press_seq1(4850, ["A", "LEFT", "UP", "UP", "UP", "UP", "UP", "UP", "UP", "A"], step=18)  # (13,9) -> (12,2)
             ff.extend(s2)
             ff.extend([
-                _tap1(t_m2 + 100, "A"), _tap1(t_m2 + 160, "A"), _tap1(t_m2 + 220, "A"),
-                _tap(t_m2 + 320, "START", 6), _tap(t_m2 + 400, "START", 6),
+                _tap1(t_m2 + 160, "A"), _tap1(t_m2 + 220, "A"), _tap1(t_m2 + 280, "A"),
+                _tap(t_m2 + 380, "START", 6), _tap(t_m2 + 460, "START", 6),
             ])
-            ff.extend(_end_turn_at(6050, "LEFT"))
-            # Turn 3 at (10,3): finish BOSS-DREAM -> AFEV(EVFLAG_WIN, ..., EVFLAG_DEFEAT_BOSS) -> MNC4!
-            ff.extend([_tap1(7200, "A"), _tap1(7250, "A"), _tap1(7310, "A"), _tap1(7370, "A"), _tap1(7430, "A")])
-            ff.extend([_tap(x, "START", 6) for x in range(7900, 9100, 150)])
-            ff.extend([_tap(x, "A", 4) for x in range(9150, 10200, 100)])
-            ff.extend([_tap(x, "START", 6) for x in range(10400, 11100, 200)])
+            ff.extend(_end_turn_at(6400, "LEFT"))
+            # Turn 3 at (12,2): finish BOSS-DREAM -> AFEV(EVFLAG_WIN, ..., EVFLAG_DEFEAT_BOSS) -> MNC4!
+            ff.extend([_tap1(7900, "A"), _tap1(7950, "A"), _tap1(8010, "A"), _tap1(8070, "A"), _tap1(8130, "A")])
+            ff.extend([_tap(x, "START", 6) for x in range(8800, 10000, 150)])
+            ff.extend([_tap(x, "A", 4) for x in range(10050, 11100, 100)])
+            ff.extend([_tap(x, "START", 6) for x in range(11300, 12000, 200)])
             return ff
 
         # Chain 2a: CH-18 (idx 19, CENTRAL, CH-18X open, Amelia x Duessel A-rank) -> MNC2(20) -> real SRAM!
@@ -2662,12 +2662,12 @@ def check_m10_emulator(
 
         # Chain 2b: Load UNMODIFIED s_after_ch18.sav -> CH-18X Turn 1..9 -> MNC2(21) -> real SRAM!
         f_ch18x = _prep_to_idle_turn1()
-        for base_t in (2500, 4700, 5350, 6000, 6650, 7300, 7950, 8600):
+        for base_t in (2500, 4800, 6600, 8400, 10200, 11400, 12600, 13800):
             f_ch18x.extend(_end_turn_at(base_t, "UP"))
-        f_ch18x.extend([_tap(x, "START", 6) for x in range(9100, 10000, 160)])
-        f_ch18x.extend([_tap(x, "A", 4) for x in range(10080, 10800, 120)])
+        f_ch18x.extend([_tap(x, "START", 6) for x in range(14500, 15500, 160)])
+        f_ch18x.extend([_tap(x, "A", 4) for x in range(15580, 16300, 120)])
         cp_c18x = _run_scen(td, "m10-ch18x-to-chfinal-carried-sram", f_ch18x, [
-            {"name": "after_ch18x", "frame": 11000, "framebuffer": False, "probes": [
+            {"name": "after_ch18x", "frame": 16500, "framebuffer": False, "probes": [
                 {"address": "gPlaySt+0x08", "size": 4},
                 {"address": "gPlaySt+0x0E", "size": 1},
             ]},
@@ -2689,10 +2689,10 @@ def check_m10_emulator(
         # Chain 2c: Load UNMODIFIED s_after_ch18x.sav -> CH-FINAL live BOSS-DREAM defeat -> MNC4 -> CE (paired!)
         f_chfin = _chfinal_live_boss_kill_frames()
         cp_fin_cen = _run_scen(td, "m10-chfinal-central-carried-sram", f_chfin, [
-            {"name": "post_mnc4", "frame": 9700, "framebuffer": False, "probes": proc_probes},
-            {"name": "ce_1", "frame": 11300, "framebuffer": False, "probes": proc_probes},
-            {"name": "ce_2", "frame": 11600, "framebuffer": False, "probes": proc_probes},
-            {"name": "ce_3", "frame": 11900, "framebuffer": False, "probes": proc_probes},
+            {"name": "post_mnc4", "frame": 10600, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_1", "frame": 12200, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_2", "frame": 12500, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_3", "frame": 12800, "framebuffer": False, "probes": proc_probes},
         ], s_after_ch18x)
         pm_cen = cp_fin_cen["post_mnc4"]
         ce_cp, ce_slot = None, None
@@ -2780,10 +2780,10 @@ def check_m10_emulator(
 
         # Load UNMODIFIED s_after_skip.sav -> CH-FINAL live BOSS-DREAM defeat -> MNC4 -> CE (solo fallback!)
         cp_fin_rec = _run_scen(td, "m10-chfinal-reckoning-carried-sram", f_chfin, [
-            {"name": "post_mnc4", "frame": 9700, "framebuffer": False, "probes": proc_probes},
-            {"name": "ce_1", "frame": 11300, "framebuffer": False, "probes": proc_probes},
-            {"name": "ce_2", "frame": 11600, "framebuffer": False, "probes": proc_probes},
-            {"name": "ce_3", "frame": 11900, "framebuffer": False, "probes": proc_probes},
+            {"name": "post_mnc4", "frame": 10600, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_1", "frame": 12200, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_2", "frame": 12500, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_3", "frame": 12800, "framebuffer": False, "probes": proc_probes},
         ], s_after_skip)
         pm_rec = cp_fin_rec["post_mnc4"]
         ce_cp, ce_slot = None, None
@@ -2833,9 +2833,9 @@ def check_m10_emulator(
                 party_gold=42300,
                 perm_flags=(166, 220, 171, 175, 247),
                 suspend_spec={
-                    "turn": 1, "cx": 10, "cy": 3,
-                    "blue": [_pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
-                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+                    "turn": 1, "cx": 14, "cy": 3,
+                    "blue": [_pack_suspend_unit(0x12, 0x08, 20, 14, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
+                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 14, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
                 },
             ))
             f_loc = _emu_resume_frames() + [
@@ -2850,8 +2850,10 @@ def check_m10_emulator(
                 {"start": 2390, "end": 2395, "keys": ["A"]},
                 {"start": 2470, "end": 2475, "keys": ["A"]},
                 {"start": 2550, "end": 2555, "keys": ["A"]},
-            ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(2800, 3400, 150)] \
-              + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(3450, 4100, 100)]
+                {"start": 2630, "end": 2635, "keys": ["A"]},
+                {"start": 2710, "end": 2715, "keys": ["A"]},
+            ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3300, 3900, 150)] \
+              + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(3950, 4600, 100)]
             loc_probes = [
                 {"address": "gPlaySt+0x14", "size": 1},
                 {"address": "sCurrentLocale", "size": 1},
@@ -2860,8 +2862,8 @@ def check_m10_emulator(
                 {"address": "sMsgString+0x04", "size": 4},
             ] + [{"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4} for i in range(16)]
             cp_loc = _run_scen(td, f"m10-chfinal-loc-{loc_name}", f_loc, [
-                {"name": "rendering", "frame": 2680, "framebuffer": False, "probes": loc_probes},
-                {"name": "complete", "frame": 4350, "framebuffer": False, "probes": loc_probes},
+                {"name": "rendering", "frame": 2920, "framebuffer": False, "probes": loc_probes},
+                {"name": "complete", "frame": 4850, "framebuffer": False, "probes": loc_probes},
             ], s_loc)
             er, ec = cp_loc["rendering"], cp_loc["complete"]
             if (

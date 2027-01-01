@@ -1256,14 +1256,14 @@ their **actual C type** bounds (`s8` stats validated against the full
 `[-128, 127]` range, not just the narrower all-non-negative range every
 vanilla value happens to use; `promotionGain`/`sortOrder` against `u8`'s
 `[0, 255]`); `nameTextId`/`descTextId` bounded by the live `MSG_COUNT`;
-`defaultPortraitId` bounded by the live count of numbered entries in
-`src/portrait_data.c`'s `portrait_data[]` (172 entries, 0..171) and
+`defaultPortraitId` bounded by the live count of 1-based entries in
+`src/portrait_data.c`'s `portrait_data[]` (174 entries, 1..174 with 0 = none) and
 `smsId` bounded by the live count of numbered entries in
-`src/unit_icon_wait_data.c`'s `unit_icon_wait_table[]` (107 entries,
-0..106) -- both the strongest deterministic *source-level* bounds
+`src/unit_icon_wait_data.c`'s `unit_icon_wait_table[]` (108 entries,
+0..107) -- both the strongest deterministic *source-level* bounds
 available, and, for `smsId`, provably **stronger** than the runtime
 `GetInfo()` macro's raw 7-bit mask (`(id) & ((1<<7)-1)`, i.e. 0..127):
-indices 107..127 would read past the real table's end, so validating
+indices 108..127 would read past the real table's end, so validating
 against the table's actual length (not the mask width) is the correct
 bound; the exact `movCostTable` triplet capacity (read from
 `include/bmunit.h`, not hardcoded); and every C-symbol-reference field

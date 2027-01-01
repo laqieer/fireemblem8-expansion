@@ -121,7 +121,7 @@ UnitIconMove unit_icon_move_table[] = {
 	{unit_icon_move_Queen_sheet, unit_icon_move_Queen_motion}, // 115
 	{unit_icon_move_Prince_sheet, unit_icon_move_Prince_motion}, // 116
 	{unit_icon_move_Queen_2_sheet, unit_icon_move_Queen_2_motion}, // 117
-	{unit_icon_move_Unk77_sheet, unit_icon_move_Unk77_motion}, // 118
+	{unit_icon_move_Wagon_sheet, unit_icon_move_Wagon_motion}, // 118
 	{unit_icon_move_Fallen_Prince_sheet, unit_icon_move_Fallen_Prince_motion}, // 119
 	{unit_icon_move_Tent_sheet, unit_icon_move_Tent_motion}, // 120
 	{unit_icon_move_Pontifex_sheet, unit_icon_move_Pontifex_motion}, // 121

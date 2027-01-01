@@ -1205,6 +1205,18 @@ extern char banim_fifd_mg1_2_motion_o;
 extern char banim_fifd_mg1_2_oam_r_bin;
 extern char banim_fifd_mg1_2_oam_l_bin;
 extern char banim_fifd_mg1_2_agbpal;
+// battle animation 0xC9
+extern int banim_yuso_no1_tent_modes_bin;
+extern char banim_yuso_no1_tent_motion_o;
+extern char banim_yuso_no1_tent_oam_r_bin;
+extern char banim_yuso_no1_tent_oam_l_bin;
+extern char banim_yuso_no1_tent_agbpal;
+// battle animation 0xCA
+extern int banim_yuso_no1_wagon_modes_bin;
+extern char banim_yuso_no1_wagon_motion_o;
+extern char banim_yuso_no1_wagon_oam_r_bin;
+extern char banim_yuso_no1_wagon_oam_l_bin;
+extern char banim_yuso_no1_wagon_agbpal;
 // character palette
 extern char banim_pal_mer[];
 extern char banim_pal_ame[];

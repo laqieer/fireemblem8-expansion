@@ -111,3 +111,4 @@ const u8 __attribute__((aligned(4))) unit_icon_wait_Fallen_Prince_sheet[] = INCB
 const u8 __attribute__((aligned(4))) unit_icon_wait_Tent_sheet[] = INCBIN_U8("graphics/unit_icon/wait/unit_icon_wait_Tent_sheet.4bpp.lz");
 const u8 __attribute__((aligned(4))) unit_icon_wait_Pontifex_sheet[] = INCBIN_U8("graphics/unit_icon/wait/unit_icon_wait_Pontifex_sheet.4bpp.lz");
 const u8 __attribute__((aligned(4))) unit_icon_wait_Fallen_Peer_sheet[] = INCBIN_U8("graphics/unit_icon/wait/unit_icon_wait_Fallen_Peer_sheet.4bpp.lz");
+const u8 __attribute__((aligned(4))) unit_icon_wait_Wagon_sheet[] = INCBIN_U8("graphics/unit_icon/wait/unit_icon_wait_Wagon_sheet.4bpp.lz");

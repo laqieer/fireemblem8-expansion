@@ -60,11 +60,11 @@ EXPECTED_TILESETS = {
 
 CHAPTER_DIMS = {
     "CH00": (16, 12), "CH01": (17, 12), "CH02": (16, 12), "CH03": (17, 13),
-    "CH04": (18, 13), "CH05": (17, 12), "CH05X": (15, 11), "CH06": (19, 12),
-    "CH07": (17, 13), "CH08": (19, 14), "CH09": (16, 12), "CH10": (17, 12),
-    "CH11": (20, 13), "CH12": (18, 13), "CH13": (18, 13), "CH14": (19, 13),
-    "CH15": (18, 12), "CH16": (20, 14), "CH17": (20, 14), "CH18": (20, 14),
-    "CH18X": (18, 13), "CHFINAL": (20, 15),
+    "CH04": (18, 13), "CH05": (17, 12), "CH05X": (15, 11), "CH06": (24, 16),
+    "CH07": (22, 17), "CH08": (24, 18), "CH09": (22, 16), "CH10": (22, 16),
+    "CH11": (26, 17), "CH12": (24, 17), "CH13": (24, 18), "CH14": (25, 18),
+    "CH15": (24, 16), "CH16": (26, 18), "CH17": (26, 18), "CH18": (26, 18),
+    "CH18X": (24, 17), "CHFINAL": (26, 20),
 }
 
 # Broken TC1 autotiles from the legacy maps: 3 (fence-bar grass), 20 & 21 (diagonal water cliffs)
@@ -905,11 +905,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(_audit_landmark_grid("CH17", 3, bad_ch17, map_changes.get("CH17", [])))
 
         # 5. Terrain-preserving broken directional transitions (same terrain, walkability, and >=15 diversity):
-        # 5a. Swapping left riverbank (9,4) with right riverbank (10,4) on CH11 (both TERRAIN_RIVER)
+        # 5a. Swapping left riverbank (12,6) with right riverbank (13,6) on CH11 (both TERRAIN_RIVER)
         bad_ch11_river = [r[:] for r in load_map_metatiles("CH11")]
-        self.assertEqual(self.tile_configs[1][bad_ch11_river[4][9]], "TERRAIN_RIVER")
-        self.assertEqual(self.tile_configs[1][bad_ch11_river[4][10]], "TERRAIN_RIVER")
-        bad_ch11_river[4][9], bad_ch11_river[4][10] = bad_ch11_river[4][10], bad_ch11_river[4][9]
+        self.assertEqual(self.tile_configs[1][bad_ch11_river[6][12]], "TERRAIN_RIVER")
+        self.assertEqual(self.tile_configs[1][bad_ch11_river[6][13]], "TERRAIN_RIVER")
+        bad_ch11_river[6][12], bad_ch11_river[6][13] = bad_ch11_river[6][13], bad_ch11_river[6][12]
         self.assertTrue(
             any("broken" in e for e in _audit_landmark_grid("CH11", 1, bad_ch11_river, map_changes.get("CH11", [])))
         )
@@ -1119,7 +1119,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         # Negative controls exercising the exact _audit_chapter_walkability function:
         # 1. Mutating a non-first flat struct slot (slot 1 Duessel in sGradoCh17DeploySlots) onto impassable wall (0,0) must fail
         g17 = load_map_metatiles("CH17")
-        b17 = [[self.tile_configs[3][g17[y][x]] for x in range(20)] for y in range(14)]
+        b17 = [[self.tile_configs[3][g17[y][x]] for x in range(26)] for y in range(18)]
         u17 = [
             (
                 nm,
@@ -1181,10 +1181,10 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         expected_tc3_carpets: dict[str, tuple[int, int, int]] = {
             "CH05":  (14, 5, 6),
             "CH05X": (10, 2, 3),
-            "CH10":  (7,  2, 4),
-            "CH12":  (8,  2, 4),
-            "CH18":  (9,  2, 11),
-            "CH18X": (8,  2, 8),
+            "CH10":  (9,  2, 4),
+            "CH12":  (11, 2, 4),
+            "CH18":  (12, 2, 15),
+            "CH18X": (11, 2, 12),
         }
         expected_colosseum_3x3 = ((911, 877, 912), (678, 615, 680), (710, 647, 712))
         raw_tc4 = (ROOT / "graphics/map/TileConfiguration4.S").read_text(encoding="utf-8")
@@ -1271,13 +1271,13 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         if mt in tc3_rug_metatiles and (x, y) not in allowed_rug_cells:
                             errs.append(f"{ch_tc3} ({x},{y}) stray nested carpet metatile {mt}")
 
-            for ch_st, sx, sy in (("CH05", 3, 2), ("CH05X", 7, 8), ("CH18", 16, 10)):
+            for ch_st, sx, sy in (("CH05", 3, 2), ("CH05X", 7, 8), ("CH18", 22, 14)):
                 if tc3[grids[ch_st][sy][sx]] != "TERRAIN_STAIRS":
                     errs.append(f"{ch_st} ({sx},{sy}) expected TERRAIN_STAIRS, got {tc3[grids[ch_st][sy][sx]]}")
-            if tc3[grids["CH17"][2][10]] != "TERRAIN_PILLAR":
-                errs.append(f"CH17 (10,2) Prayer Stele expected TERRAIN_PILLAR, got {tc3[grids['CH17'][2][10]]}")
-            if tc3[grids["CH10"][9][8]] != "TERRAIN_PILLAR":
-                errs.append(f"CH10 (8,9) expected TERRAIN_PILLAR instead of floating half-throne, got {tc3[grids['CH10'][9][8]]}")
+            if tc3[grids["CH17"][2][13]] != "TERRAIN_PILLAR":
+                errs.append(f"CH17 (13,2) Prayer Stele expected TERRAIN_PILLAR, got {tc3[grids['CH17'][2][13]]}")
+            if tc3[grids["CH10"][13][10]] != "TERRAIN_PILLAR":
+                errs.append(f"CH10 (10,13) expected TERRAIN_PILLAR instead of floating half-throne, got {tc3[grids['CH10'][13][10]]}")
 
             # 4. TC2 town maps: enclosed indoor throne/pillar/chest halls (CH06, CH14, CH15) with zero indoor-floor-to-outdoor leaks + 3x3 Colosseum (CH09)
             tc2 = self.tile_configs[2]
@@ -1292,9 +1292,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                                 if 0 <= nx < w2 and 0 <= ny < h2 and tc2[g2[ny][nx]] in {"TERRAIN_PLAINS", "TERRAIN_ROAD"}:
                                     errs.append(f"{ch_tc2_all} ({x},{y}) indoor floor {g2[y][x]} leaks into outdoor {tc2[g2[ny][nx]]} at ({nx},{ny})")
             for ch_tc2, tx, ty, want_t in (
-                ("CH06", 17, 6, "TERRAIN_THRONE"),
-                ("CH14", 16, 2, "TERRAIN_PILLAR"),
-                ("CH15", 15, 5, "TERRAIN_THRONE"),
+                ("CH06", 22, 8, "TERRAIN_THRONE"),
+                ("CH14", 22, 2, "TERRAIN_PILLAR"),
+                ("CH15", 21, 7, "TERRAIN_THRONE"),
             ):
                 g = grids[ch_tc2]
                 if tc2[g[ty][tx]] != want_t:
@@ -1304,18 +1304,18 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 adj_terrs = {tc2[g[ty + dy][tx + dx]] for dx, dy in ((1, 0), (-1, 0), (0, 1)) if 0 <= tx + dx < len(g[0]) and 0 <= ty + dy < len(g)}
                 if adj_terrs & {"TERRAIN_PLAINS", "TERRAIN_ROAD"}:
                     errs.append(f"{ch_tc2} ({tx},{ty}) Seize landmark still touches outdoor terrain {adj_terrs}")
-            for ch_tc2, cx, cy in (("CH14", 15, 2), ("CH15", 14, 2)):
+            for ch_tc2, cx, cy in (("CH14", 21, 2), ("CH15", 20, 2)):
                 g = grids[ch_tc2]
                 adj_terrs = {tc2[g[cy + dy][cx + dx]] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
                 if adj_terrs & {"TERRAIN_PLAINS", "TERRAIN_ROAD"}:
                     errs.append(f"{ch_tc2} ({cx},{cy}) chest still touches outdoor terrain {adj_terrs}")
 
             g09 = grids["CH09"]
-            actual_arena = tuple(tuple(g09[8 + dy][12 + dx] for dx in range(3)) for dy in range(3))
+            actual_arena = tuple(tuple(g09[12 + dy][18 + dx] for dx in range(3)) for dy in range(3))
             if actual_arena != expected_colosseum_3x3:
-                errs.append(f"CH09 (12..14,8..10) Colosseum {actual_arena} != {expected_colosseum_3x3}")
-            if tc2[g09[10][13]] != "TERRAIN_ARENA_REGULAR":
-                errs.append(f"CH09 (13,10) expected TERRAIN_ARENA_REGULAR, got {tc2[g09[10][13]]}")
+                errs.append(f"CH09 (18..20,12..14) Colosseum {actual_arena} != {expected_colosseum_3x3}")
+            if tc2[g09[14][19]] != "TERRAIN_ARENA_REGULAR":
+                errs.append(f"CH09 (19,14) expected TERRAIN_ARENA_REGULAR, got {tc2[g09[14][19]]}")
 
             return errs
 
@@ -1354,7 +1354,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
 
         # 4. Clipping CH09's 3x3 Colosseum must fail
         bad_arena = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_arena["CH09"][10][13] = 516
+        bad_arena["CH09"][14][19] = 516
         self.assertTrue(any("Colosseum" in e for e in _audit_maps_003(bad_arena)))
 
         # 5. Reintroducing TERRAIN_WALL_DAMAGED (754), outdoor floor leak, orphaned 547 pedestal, or CH07 tan dirt must fail
@@ -1363,7 +1363,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("TERRAIN_WALL_DAMAGED" in e for e in _audit_maps_003(bad_wall_dmg)))
 
         bad_floor_leak = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_floor_leak["CH15"][4][12] = 589
+        bad_floor_leak["CH15"][6][18] = 589
         self.assertTrue(any("leaks into outdoor" in e for e in _audit_maps_003(bad_floor_leak)))
 
         bad_pedestal = {k: [r[:] for r in g] for k, g in real_grids.items()}
@@ -1894,8 +1894,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                             if _tc6_half_cut(s1[0], n2[0]) or _tc6_half_cut(s1[1], n2[1]):
                                 errs.append(f"CH08 ({x},{y})->({x},{y+1}) green-to-sand cut {m1}->{m2}")
 
-            if grids["CH17"][3][10] != 815:
-                errs.append(f"CH17 (10,3) expected pillar base shadow 815, got {grids['CH17'][3][10]}")
+            if grids["CH17"][3][13] != 815:
+                errs.append(f"CH17 (13,3) expected pillar base shadow 815, got {grids['CH17'][3][13]}")
 
             return errs
 
@@ -1987,27 +1987,27 @@ class GradoMapsOverhaulTests(unittest.TestCase):
 
         # 9. CH08 (TC6) desert grass-to-sand cuts, anti-phase half-cuts, ruins cuts, & oasis shoreline
         bad_ch08 = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_ch08["CH08"][1][14] = 231
-        bad_ch08["CH08"][1][15] = 433
-        bad_ch08["CH08"][2][15] = 198   # missing NE grass corner at (15,1)
-        bad_ch08["CH08"][8][15] = 813
-        bad_ch08["CH08"][8][16] = 270   # sliced East Oasis bottom shoreline (including 1/16-fringe sand 270)
-        bad_ch08["CH08"][7][0] = 66     # unbordered grass below desert palm (0,6)=192
-        bad_ch08["CH08"][5][12] = 66    # unbordered grass beneath stone ruins (12,4)=781
+        bad_ch08["CH08"][3][16] = 231
+        bad_ch08["CH08"][3][17] = 433
+        bad_ch08["CH08"][4][17] = 198   # missing NE grass corner at (17,3)
+        bad_ch08["CH08"][10][17] = 813
+        bad_ch08["CH08"][10][18] = 270  # sliced East Oasis bottom shoreline (including 1/16-fringe sand 270)
+        bad_ch08["CH08"][9][2] = 66     # unbordered grass below desert palm (2,8)=192
+        bad_ch08["CH08"][7][14] = 66    # unbordered grass beneath stone ruins (14,6)=781
         ch08_errs = _audit_maps_004(bad_ch08)
-        self.assertTrue(any("CH08 (14,1)->(15,1)" in e for e in ch08_errs))
-        self.assertTrue(any("CH08 (15,1)->(15,2)" in e for e in ch08_errs))
-        self.assertTrue(any("CH08 (15,7)->(15,8) green-to-sand cut 692->813" in e for e in ch08_errs))
-        self.assertTrue(any("CH08 (16,7)->(16,8) green-to-sand cut 629->270" in e for e in ch08_errs))
-        self.assertTrue(any("CH08 (0,6)->(0,7) green-to-sand cut 192->66" in e for e in ch08_errs))
-        self.assertTrue(any("CH08 (12,4)->(12,5) green-to-sand cut 781->66" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (16,3)->(17,3)" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (17,3)->(17,4)" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (17,9)->(17,10) green-to-sand cut 692->813" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (18,9)->(18,10) green-to-sand cut 629->270" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (2,8)->(2,9) green-to-sand cut 192->66" in e for e in ch08_errs))
+        self.assertTrue(any("CH08 (14,6)->(14,7) green-to-sand cut 781->66" in e for e in ch08_errs))
 
         bad_ch08_antiphase = {k: [r[:] for r in g] for k, g in real_grids.items()}
-        bad_ch08_antiphase["CH08"][2][15] = 303  # anti-phase W-sand/E-grass beneath (15,1)=232 W-grass/E-sand
-        bad_ch08_antiphase["CH08"][2][16] = 270
-        bad_ch08_antiphase["CH08"][3][15] = 199
+        bad_ch08_antiphase["CH08"][4][17] = 303  # anti-phase W-sand/E-grass beneath (17,3)=232 W-grass/E-sand
+        bad_ch08_antiphase["CH08"][4][18] = 270
+        bad_ch08_antiphase["CH08"][5][17] = 199
         ap_errs = _audit_maps_004(bad_ch08_antiphase)
-        self.assertTrue(any("CH08 (15,1)->(15,2) green-to-sand cut 232->303" in e for e in ap_errs))
+        self.assertTrue(any("CH08 (17,3)->(17,4) green-to-sand cut 232->303" in e for e in ap_errs))
 
     def test_tc_grado_chapter_feasibility_001_all_22_chapters_missions_and_npc_survival(self) -> None:
         """TC-GRADO-CHAPTER-FEASIBILITY-001 (#647): verify zero impossible village races,
@@ -2719,13 +2719,13 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             return [], best_total, best_deliver_only
 
         timed_checks = [
-            ("CH09", "GRADO_CHAR_AMELIA", (8, 2)),
+            ("CH09", "GRADO_CHAR_AMELIA", (11, 2)),
             ("CH09", "GRADO_CHAR_DUESSEL", (2, 3)),
             ("CH10", "GRADO_CHAR_AMELIA", (2, 1)),
-            ("CH10", "GRADO_CHAR_AMELIA", (14, 1)),
-            ("CH18", "GRADO_CHAR_CORMAG", (16, 10)),
-            ("CH18X", "GRADO_CHAR_AMELIA", (9, 2)),
-            ("CH18X", "GRADO_CHAR_AMELIA", (9, 10)),
+            ("CH10", "GRADO_CHAR_AMELIA", (16, 1)),
+            ("CH18", "GRADO_CHAR_CORMAG", (22, 14)),
+            ("CH18X", "GRADO_CHAR_AMELIA", (12, 2)),
+            ("CH18X", "GRADO_CHAR_AMELIA", (12, 14)),
         ]
         for ch_key, char_name, dst_xy in timed_checks:
             u = _find_unit(ch_key, char_name, "FACTION_ID_BLUE")
@@ -2760,12 +2760,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         # Negative control: arriving on the Blue-Phase ending turn (t_req == end_turn > end_turn - 1) fails closed.
         ch09_amelia = _find_unit("CH09", "GRADO_CHAR_AMELIA", "FACTION_ID_BLUE")
         ch09_t = _min_turns(
-            all_ch_data["CH09"][0], str(ch09_amelia["class"]), int(ch09_amelia["x"]), int(ch09_amelia["y"]), 8, 2
+            all_ch_data["CH09"][0], str(ch09_amelia["class"]), int(ch09_amelia["x"]), int(ch09_amelia["y"]), 11, 2
         )
         self.assertIsNotNone(ch09_t)
         self.assertTrue(
             _check_timed_route(
-                "CH09", str(ch09_amelia["class"]), (int(ch09_amelia["x"]), int(ch09_amelia["y"])), (8, 2), int(ch09_t)
+                "CH09", str(ch09_amelia["class"]), (int(ch09_amelia["x"]), int(ch09_amelia["y"])), (11, 2), int(ch09_t)
             )
         )
         # Negative control: CH-15 deadline that fits only the carrying leg (end_turn = deliver_only + 1)
@@ -2825,22 +2825,22 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(any("GRADO_CHAR_CH04_CIV_02" in e for e in e_ch04_merc_a0_b3), e_ch04_merc_a0_b3)
 
         # CH-09, CH-10, CH-11, CH-13, CH-14, CH-16, CH-18, CH-FINAL pre-fix regressions
-        self.assertTrue(_mutate_unit("CH09", "sGradoCh09Enemies", 0, {"x": 4, "y": 3}))
-        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 0, {"x": 2, "y": 6}))
-        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 1, {"x": 14, "y": 6}))
-        self.assertTrue(_mutate_unit("CH11", "sGradoCh11Enemies", 0, {"x": 8, "y": 4}))
+        self.assertTrue(_mutate_unit("CH09", "sGradoCh09Enemies", 0, {"x": 7, "y": 6}))
+        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 0, {"x": 5, "y": 6}))
+        self.assertTrue(_mutate_unit("CH10", "sGradoCh10Enemies", 1, {"x": 15, "y": 6}))
+        self.assertTrue(_mutate_unit("CH11", "sGradoCh11Enemies", 0, {"x": 8, "y": 7}))
         self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 0, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]}))
         self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 0, {"ai": ["AI_A_00", "AI_B_03", "0", "0"]}))
-        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 2, {"x": 12, "y": 4}))
-        self.assertTrue(_mutate_unit("CH14", "sGradoCh14Enemies", 0, {"x": 11, "y": 5}))
-        self.assertTrue(_mutate_unit("CH14", "sGradoCh14HostileExtra", 0, {"x": 14, "y": 7}))
+        self.assertTrue(_mutate_unit("CH13", "sGradoCh13Enemies", 2, {"x": 17, "y": 6}))
+        self.assertTrue(_mutate_unit("CH14", "sGradoCh14Enemies", 0, {"x": 12, "y": 7}))
+        self.assertTrue(_mutate_unit("CH14", "sGradoCh14HostileExtra", 0, {"x": 14, "y": 9}))
         self.assertTrue(_mutate_unit("CH16", "sGradoCh16RetainedDataExtra", 0, {"ai": ["AI_A_00", "AI_B_00", "0", "0"]}))
-        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 0, {"x": 6, "y": 10}))
-        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 1, {"x": 13, "y": 10}))
-        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5}))
-        e_chfinal_gorgon = _mutate_unit("CHFINAL", "sGradoChFinalWitnessWave", 0, {"x": 5, "y": 5, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
+        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 0, {"x": 6, "y": 13}))
+        self.assertTrue(_mutate_unit("CH18", "sGradoCh18Enemies", 1, {"x": 19, "y": 13}))
+        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 11, "y": 12}))
+        e_chfinal_gorgon = _mutate_unit("CHFINAL", "sGradoChFinalWitnessWave", 0, {"x": 11, "y": 11, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
         self.assertTrue(any("[Normal]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_gorgon), e_chfinal_gorgon)
-        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalMartyrWave", 0, {"x": 14, "y": 9}))
+        self.assertTrue(_mutate_unit("CHFINAL", "sGradoChFinalMartyrWave", 0, {"x": 14, "y": 13}))
 
         # Per-stage autolevel variance/rounding lethal-threshold negative control:
         # A level-6 autoleveled Fighter (base Pow 5, growth 55, Iron Axe Mt 8) has floored combined
@@ -2981,7 +2981,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
 
         # Easy shared-array cohort negative controls:
         # Shared enemy arrays (CH-FINAL Draco Zombie & CH-02 Easy Thief under CENTRAL) must fail under [Easy].
-        e_chfinal_easy = _mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 6, "y": 5})
+        e_chfinal_easy = _mutate_unit("CHFINAL", "sGradoChFinalEnemies", 0, {"x": 11, "y": 12})
         self.assertTrue(any("[Easy]" in e and "GRADO_CHAR_CHFINAL_MED_NPC" in e for e in e_chfinal_easy), e_chfinal_easy)
         e_ch02_easy_thief = _mutate_unit("CH02", "sGradoCh02EnemyUnitsEasy", 1, {"x": 10, "y": 6, "ai": ["AI_A_00", "AI_B_00", "0", "0"]})
         self.assertTrue(any("CH02/CENTRAL" in e and "[Easy]" in e and "GRADO_CHAR_CH02_WAVERING_GARRISON" in e for e in e_ch02_easy_thief), e_ch02_easy_thief)
@@ -3000,12 +3000,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             "CH03": (8, 2),   # AREA(0, EventScr_GradoCh03_CaptureBanner, 8, 2, 8, 2)
             "CH04": (0, 4),   # AREA(0, EventScr_GradoCh04_EscapeTile, 0, 3, 0, 5)
             "CH05": (15, 5),  # Seize(15, 5)
-            "CH06": (17, 6),  # Seize(17, 6)
-            "CH08": (13, 4),  # Seize(13, 4)
-            "CH11": (18, 6),  # Seize_(0, EventScr_GradoCh11_TrySeizeDepot, 18, 6)
-            "CH14": (16, 2),  # Seize(16, 2)
-            "CH15": (15, 5),  # Seize(15, 5) + AREA(0, EventScr_GradoCh15_TempleArrival, 14, 4, 16, 6)
-            "CH16": (1, 6),   # AREA(0, EventScr_GradoCh16_WestEscape, 1, 4, 1, 8)
+            "CH06": (22, 8),  # Seize(22, 8)
+            "CH08": (15, 6),  # Seize(15, 6)
+            "CH11": (24, 8),  # Seize_(0, EventScr_GradoCh11_TrySeizeDepot, 24, 8)
+            "CH14": (22, 2),  # Seize(22, 2)
+            "CH15": (21, 7),  # Seize(21, 7) + AREA(0, EventScr_GradoCh15_TempleArrival, 20, 6, 22, 8)
+            "CH16": (1, 8),   # AREA(0, EventScr_GradoCh16_WestEscape, 1, 6, 1, 10)
         }
         self.assertEqual(expected_non_dest | set(expected_dest), set(EXPECTED_TILESETS))
         self.assertEqual(expected_non_dest & set(expected_dest), set())
@@ -3118,9 +3118,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         errs_ch05x = _audit_destpos_text(broken_ch05x)
         self.assertTrue(any("CH05X" in e and "(0x0, 0)" in e for e in errs_ch05x), errs_ch05x)
 
-        # 2. Moving CH15's destPos off the (15, 5) temple/Seize tile to (0, 0) must fail closed.
+        # 2. Moving CH15's destPos off the (21, 7) temple/Seize tile to (0, 0) must fail closed.
         broken_ch15 = chdata_text.replace(
-            ".goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 15, .destPosY = 5,",
+            ".goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 21, .destPosY = 7,",
             ".goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9,",
             1,
         )
@@ -3453,29 +3453,29 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         # Explicit positive invariants on the fixed chapters (#694):
         total_events = sum(len(ev) for _ls, ev in shops.values())
         self.assertEqual(total_events, 8)
-        self.assertEqual(grids["CH08"][11][3], 872)  # TC6 TERRAIN_ARMORY
-        self.assertEqual(shops["CH08"][1], [("Armory", "sGradoCh08ArmoryItems", 3, 11)])
-        self.assertEqual(grids["CH16"][3][16], 900)  # TC1 TERRAIN_ARMORY
-        self.assertEqual(grids["CH16"][3][17], 836)  # TC1 TERRAIN_VENDOR
+        self.assertEqual(grids["CH08"][13][5], 872)  # TC6 TERRAIN_ARMORY
+        self.assertEqual(shops["CH08"][1], [("Armory", "sGradoCh08ArmoryItems", 5, 13)])
+        self.assertEqual(grids["CH16"][3][22], 900)  # TC1 TERRAIN_ARMORY
+        self.assertEqual(grids["CH16"][3][23], 836)  # TC1 TERRAIN_VENDOR
         self.assertEqual(
             shops["CH16"][1],
             [
-                ("Armory", "sGradoCh16ArmoryItems", 16, 3),
-                ("Vendor", "sGradoCh16VendorItems", 17, 3),
+                ("Armory", "sGradoCh16ArmoryItems", 22, 3),
+                ("Vendor", "sGradoCh16VendorItems", 23, 3),
             ],
         )
 
         # Negative controls reproducing every fixed defect class:
         # 1. Pre-fix CH-08 Vendor tile (871) under Armory event.
         bad_g8 = {k: [r[:] for r in v] for k, v in grids.items()}
-        bad_g8["CH08"][11][3] = 871
+        bad_g8["CH08"][13][5] = 871
         e1 = _audit_shops({"CH08": bad_g8["CH08"]}, {"CH08": shops["CH08"]})
-        self.assertTrue(any("CH08 (3,11)" in e and "TERRAIN_VENDOR" in e for e in e1), e1)
+        self.assertTrue(any("CH08 (5,13)" in e and "TERRAIN_VENDOR" in e for e in e1), e1)
 
         # 2. Pre-fix CH-08 Vendor event selling a physical weapon (ITEM_SWORD_STEEL).
         bad_s8 = (
             {"sGradoCh08VendorItems": ["ITEM_SWORD_STEEL", "ITEM_VULNERARY"]},
-            [("Vendor", "sGradoCh08VendorItems", 3, 11)],
+            [("Vendor", "sGradoCh08VendorItems", 5, 13)],
         )
         e2 = _audit_shops({"CH08": bad_g8["CH08"]}, {"CH08": bad_s8})
         self.assertTrue(any("Vendor(sGradoCh08VendorItems) sells ITEM_SWORD_STEEL" in e for e in e2), e2)
@@ -3483,8 +3483,8 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         # 3. Pre-fix Armory selling non-weapon ITYPE_ITEM entries (Vulnerary, Chest Key, Master Seal).
         for ch_key, sx, sy, bad_item in (
             ("CH02", 1, 10, "ITEM_VULNERARY"),
-            ("CH14", 5, 10, "ITEM_CHESTKEY"),
-            ("CH16", 16, 3, "ITEM_MASTERSEAL"),
+            ("CH14", 5, 15, "ITEM_CHESTKEY"),
+            ("CH16", 22, 3, "ITEM_MASTERSEAL"),
         ):
             bad_arm = (
                 {"sBadArmory": ["ITEM_SWORD_STEEL", bad_item]},
@@ -3515,11 +3515,11 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         )
         bad_secret_a = (
             shops["CH08"][0],
-            [("SecretShop", "sGradoCh08ArmoryItems", 3, 11)],
+            [("SecretShop", "sGradoCh08ArmoryItems", 5, 13)],
         )
         e5a = _audit_shops({"CH08": grids["CH08"]}, {"CH08": bad_secret_a})
         self.assertTrue(
-            any("CH08 (3,11): SecretShop(sGradoCh08ArmoryItems) sits on ordinary shop terrain TERRAIN_ARMORY" in e for e in e5a),
+            any("CH08 (5,13): SecretShop(sGradoCh08ArmoryItems) sits on ordinary shop terrain TERRAIN_ARMORY" in e for e in e5a),
             e5a,
         )
 
@@ -3547,6 +3547,63 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             any("CH06: orphaned shop item list sUnusedVendorItems has no shop event" in e for e in e7),
             e7,
         )
+
+    def test_tc_grado_map_expansion_001_mid_to_late_maps_expanded_and_early_vanilla_preserved(self) -> None:
+        """TC-GRADO-MAP-EXPANSION-001 (#707): verify all 15 mid-to-late Grado maps (CH06..CHFINAL)
+        are expanded to 22x16..26x20 (>=352 tiles, CHFINAL 26x20=520) with synced .json/.mar
+        dimensions and 0 map_lint errors/warnings, early chapters CH00..CH05X stay compact, and
+        default vanilla FE8 maps remain untouched."""
+        early_chapters = ("CH00", "CH01", "CH02", "CH03", "CH04", "CH05", "CH05X")
+        expanded_chapters = (
+            "CH06", "CH07", "CH08", "CH09", "CH10", "CH11", "CH12",
+            "CH13", "CH14", "CH15", "CH16", "CH17", "CH18", "CH18X", "CHFINAL",
+        )
+        self.assertEqual(set(early_chapters) | set(expanded_chapters), set(EXPECTED_TILESETS))
+        self.assertEqual(set(early_chapters) & set(expanded_chapters), set())
+
+        def _audit_expansion_dims(dims: dict[str, tuple[int, int]]) -> list[str]:
+            errs: list[str] = []
+            for ch in early_chapters:
+                w, h = dims[ch]
+                if w * h > 234:
+                    errs.append(f"{ch}: early chapter unexpectedly expanded to {w}x{h} ({w * h} tiles)")
+            for ch in expanded_chapters:
+                w, h = dims[ch]
+                if w < 22 or h < 16 or w * h < 352:
+                    errs.append(f"{ch}: mid/late chapter too cramped at {w}x{h} ({w * h} tiles < 352)")
+            fw, fh = dims["CHFINAL"]
+            if (fw, fh) != (26, 20):
+                errs.append(f"CHFINAL: expected 26x20 finale scale, got {fw}x{fh}")
+            return errs
+
+        live_dims: dict[str, tuple[int, int]] = {}
+        for ch_key in EXPECTED_TILESETS:
+            grid = load_map_metatiles(ch_key)
+            h, w = len(grid), len(grid[0])
+            live_dims[ch_key] = (w, h)
+            if ch_key != "CH02":
+                meta = json.loads((MAP_LAYOUT_DIR / f"{ch_key}.json").read_text(encoding="utf-8"))
+                self.assertEqual((int(meta["width"]), int(meta["height"])), (w, h), ch_key)
+                self.assertEqual((MAP_LAYOUT_DIR / f"{ch_key}.mar").stat().st_size, 2 * w * h, ch_key)
+        self.assertEqual(_audit_expansion_dims(live_dims), [])
+
+        # Negative control 1: pre-#707 cramped mid/late dimensions fail closed.
+        cramped_dims = dict(live_dims)
+        cramped_dims["CH09"] = (16, 12)
+        cramped_dims["CHFINAL"] = (20, 15)
+        cramped_errs = _audit_expansion_dims(cramped_dims)
+        self.assertTrue(any("CH09" in e and "16x12" in e for e in cramped_errs), cramped_errs)
+        self.assertTrue(any("CHFINAL" in e and "20x15" in e for e in cramped_errs), cramped_errs)
+
+        # Negative control 2: vanilla FE8 stock maps remain untouched.
+        vanilla_prologue = json.loads((ROOT / "graphics/map/layout/PrologueMap.json").read_text(encoding="utf-8"))
+        self.assertEqual((int(vanilla_prologue["width"]), int(vanilla_prologue["height"])), (15, 10))
+        self.assertEqual((ROOT / "graphics/map/layout/PrologueMap.mar").stat().st_size, 2 * 15 * 10)
+
+        # Run scripts/assets/map_lint.py --grado-all --check --fail-on-warning on all 21 Grado .mar maps.
+        lint_cmd = [sys.executable, "-m", "scripts.assets.map_lint", "--grado-all", "--check", "--fail-on-warning"]
+        cp = subprocess.run(lint_cmd, cwd=ROOT, capture_output=True, text=True, check=False, timeout=120)
+        self.assertEqual(cp.returncode, 0, f"map_lint failed:\n{cp.stdout}\n{cp.stderr}")
 
 
 if __name__ == "__main__":

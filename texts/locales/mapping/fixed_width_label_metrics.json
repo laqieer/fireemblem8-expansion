@@ -728,7 +728,7 @@
         "class_name_64": {
           "alias_count": 0,
           "allocation_pixels": 64,
-          "label_count": 71,
+          "label_count": 72,
           "overflow_count": 0,
           "records": [
             {
@@ -1298,6 +1298,14 @@
               "display_text": "女王",
               "display_width": 16,
               "target_id": "0x0307"
+            },
+            {
+              "alias_applied": false,
+              "canonical_text": "輸送隊",
+              "canonical_width": 26,
+              "display_text": "輸送隊",
+              "display_width": 26,
+              "target_id": "0x0308"
             }
           ]
         },
@@ -3412,7 +3420,7 @@
         "class_name_64": {
           "alias_count": 0,
           "allocation_pixels": 64,
-          "label_count": 71,
+          "label_count": 72,
           "overflow_count": 0,
           "records": [
             {
@@ -3982,6 +3990,14 @@
               "display_text": "女王",
               "display_width": 18,
               "target_id": "0x0307"
+            },
+            {
+              "alias_applied": false,
+              "canonical_text": "运输队",
+              "canonical_width": 27,
+              "display_text": "运输队",
+              "display_width": 27,
+              "target_id": "0x0308"
             }
           ]
         },
@@ -5514,7 +5530,7 @@
       "category": "class",
       "data_source": {
         "path": "src/data_classes.c",
-        "sha256": "193b9908827c24c8c60084ae7a62173941bfce1d7b1c690414df5e281ebdd4ae"
+        "sha256": "64fbde2d10a1fb3a6ad4be020fade1878ea1193a88e04aef4e5b717c2cf41bb3"
       },
       "target_ids": [
         "0x02BF",
@@ -5587,7 +5603,8 @@
         "0x0304",
         "0x0305",
         "0x0306",
-        "0x0307"
+        "0x0307",
+        "0x0308"
       ]
     },
     "item_name_56": {
@@ -5788,7 +5805,7 @@
   },
   "summary": {
     "alias_count": 10,
-    "label_count": 664,
+    "label_count": 666,
     "locale_count": 2,
     "overflow_count": 0,
     "surface_count": 3

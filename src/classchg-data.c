@@ -44,6 +44,7 @@ CONST_DATA u8 gPromoJidLut[][2] = {
     [CLASS_MOGALL]          = {CLASS_ARCH_MOGALL},
     [CLASS_GORGONEGG]       = {CLASS_GORGON},
     [CLASS_GARGOYLE]        = {CLASS_DEATHGOYLE},
+    [CLASS_TENT]            = {CLASS_TRANSPORTER_WAGON},
     [CLASS_JOURNEYMAN_T1]   = {CLASS_HERO,                  CLASS_JOURNEYMAN_T2},
     [CLASS_PUPIL_T1]        = {CLASS_SAGE,                  CLASS_PUPIL_T2},
 };

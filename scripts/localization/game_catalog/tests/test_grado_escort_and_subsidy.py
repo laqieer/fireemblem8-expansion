@@ -655,7 +655,7 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     /* 1. Danger avoidance control: Krahl alive at (11,6) with Steel Axe + Longbow (range 2-3),
      *    Brigand cleared. Wagon 0 at (4,6) MUST advance east to (7,6) and MUST NOT enter
      *    Krahl's Longbow range at (8,6) or (9,6)! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     w0 = &gUnitArrayGreen[0];
     w1 = &gUnitArrayGreen[1];
@@ -663,8 +663,8 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     EXPECT(w1->pCharacterData->number == GRADO_CHAR_CH11_GRAIN_WAGON);
     EXPECT(w0->ai1 == AI_A_06 && w0->ai2 == GRADO_AI_B_ESCORT_DEST);
     EXPECT(w1->ai1 == AI_A_06 && w1->ai2 == GRADO_AI_B_ESCORT_DEST);
-    EXPECT(gGreenAiEscapePoints[GRADO_CHAPTER_CH11][0].x == 18
-        && gGreenAiEscapePoints[GRADO_CHAPTER_CH11][0].y == 6
+    EXPECT(gGreenAiEscapePoints[GRADO_CHAPTER_CH11][0].x == 24
+        && gGreenAiEscapePoints[GRADO_CHAPTER_CH11][0].y == 8
         && gGreenAiEscapePoints[GRADO_CHAPTER_CH11][0].facing == 5);
 
     raider = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
@@ -677,22 +677,22 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     StepGreenUnit(w0);
     /* Must advance east from (4,6) toward bridge (9,6) while strictly avoiding Krahl's
      * Longbow range 2-3 from (11,6): Manhattan distance to (11,6) MUST be > 3 and danger == 0! */
-    EXPECT(w0->xPos >= 7 && gBmMapOther[w0->yPos][w0->xPos] == 0);
-    EXPECT((GradoAi_HostAbs(w0->xPos - 11) + GradoAi_HostAbs(w0->yPos - 6)) > 3);
+    EXPECT(w0->xPos >= 8 && gBmMapOther[w0->yPos][w0->xPos] == 0);
+    EXPECT((GradoAi_HostAbs(w0->xPos - 14) + GradoAi_HostAbs(w0->yPos - 8)) > 3);
     EXPECT(gAiDecision.actionId == AI_ACTION_NONE);
 
     /* Next turn with Krahl STILL alive: Wagon 0 holds outside Krahl's Longbow range! */
     StepGreenUnit(w0);
     EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
-    EXPECT((GradoAi_HostAbs(w0->xPos - 11) + GradoAi_HostAbs(w0->yPos - 6)) > 3);
+    EXPECT((GradoAi_HostAbs(w0->xPos - 14) + GradoAi_HostAbs(w0->yPos - 8)) > 3);
 
-    /* 2. Now kill Krahl -> Wagon 0 immediately crosses bridge (9,6) and enters East Ration Depot (18,6) within 3 turns! */
+    /* 2. Now kill Krahl -> Wagon 0 immediately crosses bridge (12,8) and enters East Ration Depot (24,8) within 5 turns! */
     krahl->state |= US_DEAD;
-    for (turn = 0; turn < 4 && UNIT_IS_VALID(w0); turn++)
+    for (turn = 0; turn < 6 && UNIT_IS_VALID(w0); turn++)
         StepGreenUnit(w0);
-    EXPECT(!UNIT_IS_VALID(w0)); /* escaped cleanly into depot (18,6) */
+    EXPECT(!UNIT_IS_VALID(w0)); /* escaped cleanly into depot (24,8) */
     EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE);
-    EXPECT(gAiDecision.xMove == 18 && gAiDecision.yMove == 6 && gAiDecision.xTarget == 5);
+    EXPECT(gAiDecision.xMove == 24 && gAiDecision.yMove == 8 && gAiDecision.xTarget == 5);
     EXPECT(CheckFlag(EVFLAG_TMP(22)));
     EXPECT(!CheckFlag(EVFLAG_TMP(27))); /* independent EVT_LIST_CMD_E(27) ready to fire UI-NOTICE-CH11-GRAIN-DELIVERED */
     EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
@@ -701,32 +701,32 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
 
     /* Wagon 1 ALSO marches all the way across bridge (9,6) into depot (18,6); even with 0 wagons
      * left on the map, GradoCh11_IsConvoyLost() MUST stay FALSE because grain is already delivered! */
-    for (turn = 0; turn < 5 && UNIT_IS_VALID(w1); turn++)
+    for (turn = 0; turn < 7 && UNIT_IS_VALID(w1); turn++)
         StepGreenUnit(w1);
     EXPECT(!UNIT_IS_VALID(w1));
     EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
     EXPECT(GradoCh11_IsConvoyLost() == FALSE);
 
     /* 3. Amelia-already-on-(18,6) control: Wagon at (14,6) enters depot from adjacent (17,6) without colliding! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    amelia->xPos = 18;
-    amelia->yPos = 6;
+    amelia->xPos = 24;
+    amelia->yPos = 8;
     w0 = &gUnitArrayGreen[0];
-    w0->xPos = 14;
-    w0->yPos = 6;
+    w0->xPos = 20;
+    w0->yPos = 8;
     StepGreenUnit(w0);
     EXPECT(!UNIT_IS_VALID(w0));
-    EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE && gAiDecision.xMove == 17 && gAiDecision.yMove == 6);
+    EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE && gAiDecision.xMove == 23 && gAiDecision.yMove == 8);
     EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
-    EXPECT(amelia->xPos == 18 && amelia->yPos == 6);
+    EXPECT(amelia->xPos == 24 && amelia->yPos == 8);
 
     /* 4. Pre-fix negative control: setting ai2 = AI_B_03 leaves the wagon completely frozen! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
@@ -739,7 +739,7 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     memset(&gAiDecision, 0, sizeof(gAiDecision));
     EXPECT(AiTryExecScriptB() == 1);
     EXPECT(gAiDecision.actionPerformed == 0);
-    EXPECT(w0->xPos == 4 && w0->yPos == 6);
+    EXPECT(w0->xPos == 4 && w0->yPos == 8);
 }
 
 static void TestCh15EnvoyAutonomousEscort(void)
@@ -747,7 +747,7 @@ static void TestCh15EnvoyAutonomousEscort(void)
     struct Unit * envoy;
     int i, turn;
 
-    InitTablesAndMap(GRADO_CHAPTER_CH15, 18, 12, &sCh15Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH15, 24, 16, &sCh15Terrain[0][0]);
     GradoCh15_InitOpeningState();
     envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
     EXPECT(envoy != NULL && envoy->ai1 == AI_A_06 && envoy->ai2 == GRADO_AI_B_ESCORT_DEST);
@@ -760,7 +760,7 @@ static void TestCh15EnvoyAutonomousEscort(void)
             u->state |= US_DEAD;
     }
 
-    for (turn = 0; turn < 6; turn++)
+    for (turn = 0; turn < 9; turn++)
     {
         StepGreenUnit(envoy);
         EXPECT(UNIT_IS_VALID(envoy)); /* MUST NEVER disappear/escape! */
@@ -770,14 +770,14 @@ static void TestCh15EnvoyAutonomousEscort(void)
     }
     EXPECT(GradoCh15_IsEnvoyAtTemple() == TRUE);
     EXPECT(GradoCh15_IsEnvoyAlive() == TRUE);
-    EXPECT(!(envoy->xPos == 15 && envoy->yPos == 5)); /* throne (15,5) stays clear for Amelia! */
+    EXPECT(!(envoy->xPos == 21 && envoy->yPos == 7)); /* throne (21,7) stays clear for Amelia! */
 
-    /* If Envoy is placed directly onto throne (15,5), it steps off onto another temple tile! */
-    envoy->xPos = 15;
-    envoy->yPos = 5;
+    /* If Envoy is placed directly onto throne (21,7), it steps off onto another temple tile! */
+    envoy->xPos = 21;
+    envoy->yPos = 7;
     StepGreenUnit(envoy);
     EXPECT(GradoCh15_IsEnvoyAtTemple() == TRUE);
-    EXPECT(!(envoy->xPos == 15 && envoy->yPos == 5));
+    EXPECT(!(envoy->xPos == 21 && envoy->yPos == 7));
 }
 
 static void TestCh16EvacueesAutonomousEscape(void)
@@ -785,18 +785,20 @@ static void TestCh16EvacueesAutonomousEscape(void)
     int i;
     u16 evac = 0;
 
-    InitTablesAndMap(GRADO_CHAPTER_CH16, 20, 14, &sCh16Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH16, 26, 18, &sCh16Terrain[0][0]);
     GradoCh16_InitOpeningState();
     EXPECT(gGreenAiEscapePoints[GRADO_CHAPTER_CH16][0].x == 1
-        && gGreenAiEscapePoints[GRADO_CHAPTER_CH16][0].y == 4
+        && gGreenAiEscapePoints[GRADO_CHAPTER_CH16][0].y == 6
         && gGreenAiEscapePoints[GRADO_CHAPTER_CH16][0].facing == FACING_LEFT);
 
     for (i = 0; i < 3; i++)
     {
         struct Unit * u = &gUnitArrayGreen[i];
+        int t;
         EXPECT(UNIT_IS_VALID(u) && u->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE);
         EXPECT(u->ai1 == AI_A_06 && u->ai2 == GRADO_AI_B_ESCORT_DEST);
-        StepGreenUnit(u);
+        for (t = 0; t < 3 && UNIT_IS_VALID(u); t++)
+            StepGreenUnit(u);
         EXPECT(!UNIT_IS_VALID(u));
         EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE && gAiDecision.xMove == 1 && gAiDecision.xTarget == FACING_LEFT);
         EXPECT(CheckFlag(EVFLAG_TMP(24)));
@@ -819,39 +821,40 @@ static void TestEscortReviewEdgeCases(void)
 
     /* 1. Damaged (<50% HP) escort NPCs MUST NOT be hijacked by DecideHealOrEscape (NoRecovery=0x04),
      *    and pre-fix ai_config=0 negative control MUST be hijacked to AI_ACTION_NONE on Fort (18,6)! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     w0 = &gUnitArrayGreen[0];
     EXPECT((w0->ai_config & AI_UNIT_CONFIG_HEALTHRESHOLD_MASK) == GRADO_AI_C_NO_RECOVERY);
-    w0->xPos = 14;
-    w0->yPos = 6;
+    w0->xPos = 20;
+    w0->yPos = 8;
     w0->curHP = 5; /* 20% HP (< 50% default enterThreshold) */
     sHealHijackCount = 0;
     StepGreenUnit(w0);
     EXPECT(sHealHijackCount == 0);
     EXPECT(!UNIT_IS_VALID(w0));
-    EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE && gAiDecision.xMove == 18 && gAiDecision.yMove == 6);
+    EXPECT(gAiDecision.actionId == AI_ACTION_ESCAPE && gAiDecision.xMove == 24 && gAiDecision.yMove == 8);
 
-    /* Negative control: pre-fix ai_config = 0 hijacks damaged wagon into AI_ACTION_NONE on Fort (18,6)! */
+    /* Negative control: pre-fix ai_config = 0 hijacks damaged wagon into AI_ACTION_NONE on Fort (24,8)! */
     w0 = &gUnitArrayGreen[1];
-    w0->xPos = 14;
-    w0->yPos = 6;
+    w0->xPos = 20;
+    w0->yPos = 8;
     w0->curHP = 5;
     w0->ai_config = 0;
     sHealHijackCount = 0;
     StepGreenUnit(w0);
     EXPECT(sHealHijackCount == 1);
     EXPECT(UNIT_IS_VALID(w0));
-    EXPECT(gAiDecision.actionId == AI_ACTION_NONE && w0->xPos == 18 && w0->yPos == 6);
+    EXPECT(gAiDecision.actionId == AI_ACTION_NONE && w0->xPos == 24 && w0->yPos == 8);
 
     /* Damaged CH-16 Evacuee (<50% HP) escapes west instead of chasing Weiss's Fort (17,6). */
-    InitTablesAndMap(GRADO_CHAPTER_CH16, 20, 14, &sCh16Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH16, 26, 18, &sCh16Terrain[0][0]);
     GradoCh16_InitOpeningState();
     evac = &gUnitArrayGreen[0];
     EXPECT((evac->ai_config & AI_UNIT_CONFIG_HEALTHRESHOLD_MASK) == GRADO_AI_C_NO_RECOVERY);
+    evac->xPos = 3;
     evac->curHP = 5;
     sHealHijackCount = 0;
     StepGreenUnit(evac);
@@ -862,7 +865,7 @@ static void TestEscortReviewEdgeCases(void)
      *     CH-11 Brigand at (8,4) (production TerrainTable_MovCost_BrigandNormal, river cost 5) can
      *     ford TERRAIN_RIVER at (9,5) directly rather than detouring around the bridge, so (10,5) is
      *     threatened with danger >= 1; Wagon at (9,6) avoids any Brigand-threatened tile! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
@@ -871,15 +874,13 @@ static void TestEscortReviewEdgeCases(void)
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
     EXPECT(foe->pClassData->pMovCostTable[0] == TerrainTable_MovCost_BrigandNormal);
-    foe->xPos = 10;
-    foe->yPos = 5; /* TERRAIN_RIVER at (10,5), adjacent to TERRAIN_RIVER (9,5) */
-    foe->xPos = 11;
-    foe->yPos = 5; /* Plains east of river (10,5)/(9,5): MOV 5 crosses (10,5) river [cost 5] and hits (9,5)/(10,4)/(10,6)! */
+    foe->xPos = 14;
+    foe->yPos = 7; /* Plains east of river (13,7)/(12,7): MOV 5 crosses (13,7) river [cost 5] and hits (12,7)/(13,6)/(13,8)! */
     w0 = &gUnitArrayGreen[0];
     w0->xPos = 4;
-    w0->yPos = 6;
+    w0->yPos = 8;
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[5][10] >= 1 && gBmMapOther[4][10] >= 1 && gBmMapOther[5][9] >= 1);
+    EXPECT(gBmMapOther[7][13] >= 1 && gBmMapOther[6][13] >= 1 && gBmMapOther[7][12] >= 1);
     EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
 
     /* 2B. 1-tile corridor vacatable origin: Wagon on CH-11 bridge (9,6) with non-river-crossing
@@ -887,7 +888,7 @@ static void TestEscortReviewEdgeCases(void)
      *     range 1; (10,6) & (8,6) are Forest cost 2, rivers impassable). Vacating (9,6) lets Fighter cross
      *     (11,6)->(10,6)[2]->(9,6)[3]->(8,6)[5] and hit (7,6)/(8,5)/(8,7); pre-fix blocked at (9,6) and left
      *     all west-bank tiles at danger == 0! Wagon MUST flee off the bridge to a genuinely safe tile! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
@@ -897,15 +898,15 @@ static void TestEscortReviewEdgeCases(void)
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
     foe->pClassData = &sClasses[CLASS_FIGHTER];
     EXPECT(foe->pClassData->pMovCostTable[0] == TerrainTable_MovCost_FighterNormal);
-    foe->xPos = 11;
-    foe->yPos = 6;
+    foe->xPos = 14;
+    foe->yPos = 8;
     w0 = &gUnitArrayGreen[0];
-    w0->xPos = 9;
-    w0->yPos = 6;
+    w0->xPos = 12;
+    w0->yPos = 8;
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[6][8] >= 1 && gBmMapOther[6][7] >= 1 && gBmMapOther[5][8] >= 1 && gBmMapOther[7][8] >= 1);
+    EXPECT(gBmMapOther[8][11] >= 1 && gBmMapOther[8][10] >= 1 && gBmMapOther[7][11] >= 1 && gBmMapOther[9][11] >= 1);
     EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
-    EXPECT(w0->xPos <= 7 && !(w0->xPos == 7 && w0->yPos == 6));
+    EXPECT(w0->xPos <= 10 && !(w0->xPos == 10 && w0->yPos == 8));
 
     /* 2C. Sequential two-wagon vacating corridor regression: Wagon 0 at (9,6) acts FIRST while
      *     un-acted Wagon 1 stands on (8,6) and mobile Fighter stands at (11,6). Because Wagon 1 will
@@ -913,7 +914,7 @@ static void TestEscortReviewEdgeCases(void)
      *     (7,6) is marked dangerous (gBmMapOther[6][7] >= 1), preventing Wagon 0 from stopping at (7,6)! */
     {
         struct Unit * w1;
-        InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+        InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
         GradoCh11_InitOpeningState();
         GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
         GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
@@ -921,36 +922,36 @@ static void TestEscortReviewEdgeCases(void)
         GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
         foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
         foe->pClassData = &sClasses[CLASS_FIGHTER];
-        foe->xPos = 11;
-        foe->yPos = 6;
+        foe->xPos = 14;
+        foe->yPos = 8;
         w0 = &gUnitArrayGreen[0];
         w1 = &gUnitArrayGreen[1];
-        w0->xPos = 9;
-        w0->yPos = 6;
-        w1->xPos = 8;
-        w1->yPos = 6;
+        w0->xPos = 12;
+        w0->yPos = 8;
+        w1->xPos = 11;
+        w1->yPos = 8;
         w0->state &= ~(US_UNSELECTABLE | US_HAS_MOVED_AI);
         w1->state &= ~(US_UNSELECTABLE | US_HAS_MOVED_AI);
 
         StepGreenUnit(w0);
         w0->state |= (US_UNSELECTABLE | US_HAS_MOVED_AI);
-        /* Wagon 1's occupancy at (8,6) was restored after danger flood AND (7,6) was marked dangerous! */
-        EXPECT(gBmMapUnit[6][8] == (u8)w1->index);
-        EXPECT(gBmMapOther[6][8] >= 1 && gBmMapOther[6][7] >= 1);
+        /* Wagon 1's occupancy at (11,8) was restored after danger flood AND (10,8) was marked dangerous! */
+        EXPECT(gBmMapUnit[8][11] == (u8)w1->index);
+        EXPECT(gBmMapOther[8][11] >= 1 && gBmMapOther[8][10] >= 1);
         EXPECT(gBmMapOther[w0->yPos][w0->xPos] == 0);
-        EXPECT(!(w0->xPos == 7 && w0->yPos == 6));
+        EXPECT(!(w0->xPos == 10 && w0->yPos == 8));
 
         /* Now Wagon 1 acts sequentially in the same Green Phase and also retreats to safety! */
         StepGreenUnit(w1);
         w1->state |= (US_UNSELECTABLE | US_HAS_MOVED_AI);
         EXPECT(gBmMapOther[w1->yPos][w1->xPos] == 0);
-        EXPECT(!(w1->xPos == 8 && w1->yPos == 6) && !(w1->xPos == 7 && w1->yPos == 6));
+        EXPECT(!(w1->xPos == 11 && w1->yPos == 8) && !(w1->xPos == 10 && w1->yPos == 8));
     }
 
     /* 3. Signed s8 Unit.index vs u8 occ: mobile red Archer (index=(s8)0x81 == -127, Steel Bow range 2)
      *    surrounded on all 4 orthogonal neighbors by allied red units so its ONLY valid tile is its own!
      *    Its range-2 tiles MUST still be marked dangerous and Wagon MUST avoid them. */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
@@ -991,7 +992,7 @@ static void TestEscortReviewEdgeCases(void)
      *     (MOV 5, Steel Bow range 2) with a mobile unarmed red ally at (3,4) (5 plains tiles west!).
      *     Once the mobile ally moves off (3,4), the Archer can step onto (3,4) and shoot (1,4);
      *     therefore (1,4) MUST have gBmMapOther[4][1] >= 1! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
@@ -1001,7 +1002,7 @@ static void TestEscortReviewEdgeCases(void)
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
     foe->pClassData = &sClasses[CLASS_ARCHER]; /* MOV 5, CommonT1Normal */
     foe->xPos = 8;
-    foe->yPos = 4;
+    foe->yPos = 6;
     foe->items[0] = ITEM_BOW_STEEL; /* range 2 */
     foe->items[1] = 0;
     foe->ai2 = AI_B_00; /* mobile attacker */
@@ -1012,15 +1013,15 @@ static void TestEscortReviewEdgeCases(void)
     blocker->maxHP = 20;
     blocker->curHP = 20;
     blocker->xPos = 3;
-    blocker->yPos = 4; /* Plains, exact distance 5 west of Archer (8,4) */
+    blocker->yPos = 6; /* Plains, exact distance 5 west of Archer (8,6) */
     blocker->items[0] = 0; /* unarmed mobile red ally */
     blocker->ai1 = AI_A_00;
     blocker->ai2 = AI_B_00;
     w0 = &gUnitArrayGreen[0];
     w0->xPos = 1;
-    w0->yPos = 8;
+    w0->yPos = 10;
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[4][1] >= 1); /* (3,4) mobile-ally endpoint included -> (1,4) is in bow range! */
+    EXPECT(gBmMapOther[6][1] >= 1); /* (3,6) mobile-ally endpoint included -> (1,6) is in bow range! */
 
     /* 3C. Recovery-aware immobility (Copilot #5110584082) -- wounded attacker & wounded blocker:
      *     (a) Full-HP Krahl (AI_A_03, AI_B_03, ai_config=0) at (11,6) is immobile so (7,6) has danger==0;
@@ -1028,7 +1029,7 @@ static void TestEscortReviewEdgeCases(void)
      *         wounded Krahl with AI_UNIT_CONFIG_FLAG_STAY or GRADO_AI_C_NO_RECOVERY stays anchored (danger==0)!
      *     (b) Full-HP AI_A_03/AI_B_03 blocker at (3,4) permanently blocks Archer (8,4) so (1,4) has danger==0;
      *         wounded (<50% HP) AI_A_03/AI_B_03 blocker can vacate via DecideHealOrEscape so (1,4) has danger>=1! */
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
@@ -1038,21 +1039,21 @@ static void TestEscortReviewEdgeCases(void)
     foe->maxHP = 40;
     foe->curHP = 40;
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[6][7] == 0); /* Full-HP Krahl stays anchored at (11,6), Longbow max range 3 -> (8,6) */
+    EXPECT(gBmMapOther[8][10] == 0); /* Full-HP Krahl stays anchored at (14,8), Longbow max range 3 -> (11,8) */
 
     w0->xPos = 4;
-    w0->yPos = 6;
+    w0->yPos = 8;
     foe->curHP = 10; /* 25% HP < 50% enterThreshold -> can move via DecideHealOrEscape! */
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[6][7] >= 1); /* Wounded Krahl threatens (7,6) via movement + Longbow! */
+    EXPECT(gBmMapOther[8][10] >= 1); /* Wounded Krahl threatens (10,8) via movement + Longbow! */
 
     w0->xPos = 4;
-    w0->yPos = 6;
+    w0->yPos = 8;
     foe->ai_config = GRADO_AI_C_NO_RECOVERY; /* NoRecovery keeps wounded AI_B_03 Krahl strictly immobile */
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[6][7] == 0);
+    EXPECT(gBmMapOther[8][10] == 0);
 
-    InitTablesAndMap(GRADO_CHAPTER_CH11, 20, 13, &sCh11Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
     GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
@@ -1062,7 +1063,7 @@ static void TestEscortReviewEdgeCases(void)
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
     foe->pClassData = &sClasses[CLASS_ARCHER];
     foe->xPos = 8;
-    foe->yPos = 4;
+    foe->yPos = 6;
     foe->items[0] = ITEM_BOW_STEEL; /* range 2 */
     foe->items[1] = 0;
     foe->ai2 = AI_B_00;
@@ -1073,27 +1074,27 @@ static void TestEscortReviewEdgeCases(void)
     blocker->maxHP = 20;
     blocker->curHP = 20; /* Full HP -> strictly immobile AI_A_03/AI_B_03 blocker! */
     blocker->xPos = 3;
-    blocker->yPos = 4;
+    blocker->yPos = 6;
     blocker->items[0] = 0;
     blocker->ai1 = AI_A_03;
     blocker->ai2 = AI_B_03;
     blocker->ai_config = 0;
     w0 = &gUnitArrayGreen[0];
     w0->xPos = 1;
-    w0->yPos = 8;
+    w0->yPos = 10;
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[4][1] == 0); /* Full-HP immobile blocker at (3,4) excludes (3,4) -> (1,4) safe! */
+    EXPECT(gBmMapOther[6][1] == 0); /* Full-HP immobile blocker at (3,6) excludes (3,6) -> (1,6) safe! */
 
     blocker->curHP = 5; /* 25% HP < 50% -> wounded AI_B_03 blocker can vacate via DecideHealOrEscape! */
     w0->xPos = 1;
-    w0->yPos = 8;
+    w0->yPos = 10;
     StepGreenUnit(w0);
-    EXPECT(gBmMapOther[4][1] >= 1); /* Vacatable wounded blocker endpoint included -> (1,4) dangerous! */
+    EXPECT(gBmMapOther[6][1] >= 1); /* Vacatable wounded blocker endpoint included -> (1,6) dangerous! */
 
     /* 4. CH-15 ARRIVE_STAY threatened-zone retreat: Envoy already inside temple zone at (14,4)
      *    while stationary Boss Holk at (15,5) (Silver Axe 1 + Steel Bow 2) threatens ALL 6 non-throne
      *    tiles of (14..16,4..6). Envoy MUST step out to a safe adjacent tile (danger == 0), NOT stay! */
-    InitTablesAndMap(GRADO_CHAPTER_CH15, 18, 12, &sCh15Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH15, 24, 16, &sCh15Terrain[0][0]);
     GradoCh15_InitOpeningState();
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
@@ -1103,21 +1104,21 @@ static void TestEscortReviewEdgeCases(void)
     }
     envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
     EXPECT((envoy->ai_config & AI_UNIT_CONFIG_HEALTHRESHOLD_MASK) == GRADO_AI_C_NO_RECOVERY);
-    envoy->xPos = 14;
-    envoy->yPos = 4;
+    envoy->xPos = 20;
+    envoy->yPos = 6;
     envoy->curHP = 5; /* also exercises damaged Envoy via AiDecideMain! */
     sHealHijackCount = 0;
     StepGreenUnit(envoy);
     EXPECT(sHealHijackCount == 0);
-    EXPECT(gBmMapOther[4][14] >= 1 && gBmMapOther[5][14] >= 1 && gBmMapOther[6][14] >= 1);
+    EXPECT(gBmMapOther[6][20] >= 1 && gBmMapOther[7][20] >= 1 && gBmMapOther[8][20] >= 1);
     EXPECT(gBmMapOther[envoy->yPos][envoy->xPos] == 0);
-    EXPECT(!(envoy->xPos == 15 && envoy->yPos == 5));
+    EXPECT(!(envoy->xPos == 21 && envoy->yPos == 7));
 
     /* 5. CH-15 throne (15,5) strict exclusion in fallback loop: place stationary Longbow (range 2-3)
      *    Archers at (15,4) and (15,6). Throne (15,5) is at distance 1 from both (danger == 0), while
      *    EVERY reachable tile for Envoy at (14,5) with MOV 1 -- (14,5), (14,4), (14,6), (13,5) -- has
      *    danger >= 1! Pre-fix fallback stepped onto (15,5) because danger == 0; post-fix excludes (15,5)! */
-    InitTablesAndMap(GRADO_CHAPTER_CH15, 18, 12, &sCh15Terrain[0][0]);
+    InitTablesAndMap(GRADO_CHAPTER_CH15, 24, 16, &sCh15Terrain[0][0]);
     GradoCh15_InitOpeningState();
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
@@ -1126,7 +1127,7 @@ static void TestEscortReviewEdgeCases(void)
             u->state |= US_DEAD;
     }
     {
-        const s8 bowPos[2][2] = { { 15, 4 }, { 15, 6 } };
+        const s8 bowPos[2][2] = { { 21, 6 }, { 21, 8 } };
         for (i = 0; i < 2; i++)
         {
             foe = AllocUnitInFaction(FACTION_ID_RED);
@@ -1144,12 +1145,12 @@ static void TestEscortReviewEdgeCases(void)
     }
     envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
     sClasses[CLASS_BISHOP].baseMov = 1; /* reachable: (14,5), (15,5), (14,4), (14,6), (13,5) */
-    envoy->xPos = 14;
-    envoy->yPos = 5;
+    envoy->xPos = 20;
+    envoy->yPos = 7;
     StepGreenUnit(envoy);
-    EXPECT(gBmMapOther[5][15] == 0);
-    EXPECT(gBmMapOther[5][14] >= 1 && gBmMapOther[4][14] >= 1 && gBmMapOther[6][14] >= 1 && gBmMapOther[5][13] >= 1);
-    EXPECT(!(envoy->xPos == 15 && envoy->yPos == 5));
+    EXPECT(gBmMapOther[7][21] == 0);
+    EXPECT(gBmMapOther[7][20] >= 1 && gBmMapOther[6][20] >= 1 && gBmMapOther[8][20] >= 1 && gBmMapOther[7][19] >= 1);
+    EXPECT(!(envoy->xPos == 21 && envoy->yPos == 7));
 }
 
 int main(void)

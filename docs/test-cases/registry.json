@@ -83,7 +83,8 @@
       "map-unit-stat-debug-menu",
       "muzaipixel-missing-glyphs",
       "grado-wiki-chapter-story",
-      "story-autoplay"
+      "story-autoplay",
+      "transporter-tent-wagon-classes"
     ],
     "deferred_issues": []
   },
@@ -143,8 +144,7 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/657",
         "https://github.com/laqieer/fireemblem8-expansion/issues/663",
         "https://github.com/laqieer/fireemblem8-expansion/issues/665",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/701",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/712"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/701"
       ],
       "reference": "examples/restoration-of-grado/text/README.md",
       "status": "current",
@@ -158,8 +158,7 @@
         "TC-GRADO-PORTRAIT-FOCUS-001",
         "TC-TALK-BUBBLE-BOUNDS-001",
         "TC-GRADO-DEFEAT-QUOTES-001",
-        "TC-GRADO-CHAR-DESC-001",
-        "TC-GRADO-TEXT-POLISH-001"
+        "TC-GRADO-CHAR-DESC-001"
       ]
     },
     {
@@ -1312,6 +1311,18 @@
       "status": "current",
       "required_cases": [
         "TC-UI-STORY-AUTOPLAY-001"
+      ]
+    },
+    {
+      "id": "transporter-tent-wagon-classes",
+      "title": "Ported FE7/FE6 Transporter Tent & Wagon classes with full assets and Grado convoy/grain wagon NPCs",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/716"
+      ],
+      "reference": "docs/generated_data.md",
+      "status": "current",
+      "required_cases": [
+        "TC-CLASS-TRANSPORTER-001"
       ]
     }
   ],
@@ -8952,7 +8963,7 @@
       "purpose": "Prove every Restoration of Grado chapter shop's map tile terrain, location-event macro, action menu command, and item weaponTypes satisfy FE8 Armory (physical weapons only) and Vendor (magic tomes, staves, and items only) rules.",
       "prerequisites": "Clean repository checkout with Python 3, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and libmGBA for optional target-ROM runs.",
       "actions": "Run test_grado_maps_overhaul shop-consistency test, M9 check-all, M10 check-native, and wiki generate_wiki.py --validate; optionally inspect all 8 chapter shops on the rebuilt primary ROM.",
-      "expected_result": "All 8 authored shops (4 Armories: CH-02 (1,10), CH-08 (3,11) TC6 872, CH-14 (5,10), CH-16 (16,3) TC1 900; 4 Vendors: CH-06 (2,2), CH-09 (13,3), CH-15 (4,2), CH-16 (17,3) TC1 836) have 1:1 map-tile/event-macro/menu agreement with Armories stocking exclusively ITYPE_SWORD/LANCE/AXE/BOW and Vendors stocking exclusively ITYPE_STAFF/ANIMA/LIGHT/DARK/ITEM; SCN-CH02-SHOP-OPEN.PART1 matches CH-02 Armory stock across en/ja/zh-Hans.",
+      "expected_result": "All 8 authored shops (4 Armories: CH-02 (1,10), CH-08 (5,13) TC6 872, CH-14 (5,15), CH-16 (22,3) TC1 900; 4 Vendors: CH-06 (2,2), CH-09 (19,3), CH-15 (4,2), CH-16 (23,3) TC1 836) have 1:1 map-tile/event-macro/menu agreement with Armories stocking exclusively ITYPE_SWORD/LANCE/AXE/BOW and Vendors stocking exclusively ITYPE_STAFF/ANIMA/LIGHT/DARK/ITEM; SCN-CH02-SHOP-OPEN.PART1 matches CH-02 Armory stock across en/ja/zh-Hans.",
       "negative_control": "Pre-fix master @ c9ca8c010 placed CH-08 (3,11) on TERRAIN_VENDOR (TC6 871) with Vendor(...) selling weapons, and stocked ITYPE_ITEM entries inside CH-02, CH-14, and CH-16 Armories. Automated negative controls inject tile/event mismatches, weapon-in-Vendor, item/tome-in-Armory, and unpaired shop tiles and confirm every case fails closed. FE8_PROJECT=default and reference retain stock FE8 shop lists untouched.",
       "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/layout/grado/{CH08,CH16}.mar; dependencies: none; conflicts: none; negligible .rodata delta and zero RAM/archival delta.",
       "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
@@ -8965,6 +8976,51 @@
         },
         {
           "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-MAP-EXPANSION-001",
+      "title": "Expand mid-to-late Restoration of Grado maps while preserving landmarks, coordinates, and visual polish",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/707"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-map-expansion-001-expand-mid-to-late-restoration-of-grado-maps-while-preserving-landmarks-coordinates-and-visual-polish",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove all 15 mid-to-late Restoration of Grado maps (CH06..CHFINAL) expand to 22x16..26x20 (>=352 tiles, CHFINAL 26x20=520) with zero map_lint errors/warnings, synced events/MapChanges/shops/escort/destPos/Wiki, preserved early compact maps (CH00..CH05X), and full 20/20 M9 legal-turn and 22/22 M10 clearability.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and libmGBA for live ROM scenario runs.",
+      "actions": "Run test_grado_maps_overhaul, map_lint --grado-all --check --fail-on-warning, M3..M6 check-maps, M1..M10 check-native, test_grado_escort_and_subsidy, wiki generate_wiki.py --validate, and primary ROM M3/M5 libmGBA scenarios.",
+      "expected_result": "All 15 mid-to-late maps match exact expanded dimensions across .mar/.json/manifest.json with 0 map_lint findings and 0 subtile/shadow/fringe seams, all early maps stay <=234 tiles, all synchronized coordinates/MapChanges/escort/destPos/shops/Wiki pass, M9 clears 20/20 mandatory chapters legally, M10 clears 22/22 chapters, and live libmGBA boots with updated gBmMapSize.",
+      "negative_control": "Pre-#707 cramped dimensions (CH09 16x12, CHFINAL 20x15) fail closed in test_tc_grado_map_expansion_001; vanilla FE8 stock maps (PrologueMap 15x10) and FE8_PROJECT=default remain untouched.",
+      "interactions": "Project-scoped under graphics/map/layout/grado/ and examples/restoration-of-grado/; dependencies: none; conflicts: none; modest compressed map .rodata delta within 32 MiB ROM budget and zero RAM/archival delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary render and compile scratch directories are removed automatically on test exit.",
+      "limitations": "Automated checks prove dimensions, tile adjacency, reachability, timed budgets, escort AI, 20/20 legal-turn clearability, and live libmGBA loading; subjective tactical pacing feel on larger maps remains supplementary human playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_map_expansion_001_mid_to_late_maps_expanded_and_early_vanilla_preserved -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning",
+          "evidence": "scripts/assets/map_lint.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
         },
         {
@@ -9071,7 +9127,7 @@
       "purpose": "Verify every GRADO_CHAR_* slot across all 22 chapters resolves to non-empty, role-consistent names and help-box descriptions across en, ja, and zh-Hans, eliminating CH-04 fleeing-villager placeholder reuse on CH-09/10/11/13/16/18/FINAL NPCs and vanilla Carcino bandit text leaks (0x02AD) on Grado brigand slots.",
       "prerequisites": "Clean repository checkout with Python 3 and a host C compiler (cc/gcc); optional live ROM verification uses a freshly built primary Restoration of Grado ROM and libmGBA.",
       "actions": "Run adapter.py validate/check-release, test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent, and test_grado_narrative_bindings plus test_grado_m0b_qualification.",
-      "expected_result": "All 102 GRADO_CHAR_* slots resolve to non-empty, consistent trilingual names and descriptions matching build_grado_characters.py; UI-NAME-NPC-CH04-CIVILIAN and UI-DESC-NPC-CH04-CIV appear exclusively on CH-04 villager slots (0xC7, 0xC9, 0xCA, 0xCB); 0x98, 0x9A, 0x9C, 0xA0, 0xA7, 0xA9 (CLASS_CIVILIAN_M1), and 0xAC (CLASS_BISHOP) each bind dedicated chapter-accurate trilingual names/descriptions; all 5 Brigand slots (0x86, 0x88, 0x96, 0x99, 0x9D) bind (0x02DE, UI-DESC-ENEMY-BRIGAND) with zero Carcino/Binks/Pablo/Bazba leaks; every shared descTextId maps to one consistent nameTextId; all 12 new segments fit width caps and committed Grado CJK glyphs.",
+      "expected_result": "All 102 GRADO_CHAR_* slots resolve to non-empty, consistent trilingual names and descriptions matching build_grado_characters.py; UI-NAME-NPC-CH04-CIVILIAN and UI-DESC-NPC-CH04-CIV appear exclusively on CH-04 villager slots (0xC7, 0xC9, 0xCA, 0xCB); 0x98, 0x9A, 0xA0, 0xA7, 0xA9 (CLASS_CIVILIAN_M1), 0x9C (CLASS_TRANSPORTER_WAGON), and 0xAC (CLASS_BISHOP) each bind dedicated chapter-accurate trilingual names/descriptions; all 5 Brigand slots (0x86, 0x88, 0x96, 0x99, 0x9D) bind (0x02DE, UI-DESC-ENEMY-BRIGAND) with zero Carcino/Binks/Pablo/Bazba leaks; every shared descTextId maps to one consistent nameTextId; all 12 new segments fit width caps and committed Grado CJK glyphs.",
       "negative_control": "Pre-fix 0x9A (CH-10 Witness), 0x98 (CH-09 Doctor), and 0x9C (CH-11 Wagon) reused CH-04 villager desc UI-DESC-NPC-CH04-CIV; 0xA0, 0xA7, 0xA9, and 0xAC reused both Villager name and CH-04 desc; and 5 Brigand slots leaked stock 0x02AD (Carcino). Mutating characters.json to reintroduce any of these defects, cross-role description sharing, or swapped descTextId pairs across returning allies (Neimi/Colm), core allies (Amelia/Knoll), authored characters (Odo/Perrin), or generic enemy factions (Soldier/Remnant) fails the regression suite closed.",
       "interactions": "Project-scoped under examples/restoration-of-grado/ (text/, data/, src/grado_narrative_consumers.c); dependencies: none; conflicts: none; zero new CJK glyphs, no compile-time flag, and vanilla FE8_PROJECT=default plus src/data/characters.json are untouched.",
       "save_compatibility": "Preserves Grado save schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero save-format, migration, SRAM, EWRAM, or archival-lane changes.",
@@ -9280,6 +9336,47 @@
         {
           "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v",
           "evidence": "tools/gba-playtest/tests/test_grado_visuals_native.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CLASS-TRANSPORTER-001",
+      "title": "Port FE7/FE6 Transporter Tent and Wagon classes with full assets and Grado convoy/grain wagon NPCs",
+      "feature_id": "transporter-tent-wagon-classes",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/716"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-class-transporter-001-port-fe7fe6-transporter-tent-and-wagon-classes-with-full-assets-and-grado-convoygrain-wagon-npcs",
+      "profiles": [
+        "FE8_PROJECT=default (modern debug & release, all localization profiles, archival make legacy)",
+        "FE8_PROJECT=restoration-of-grado (primary, en-backup, ja-backup, zh-Hans-backup; debug & release)"
+      ],
+      "purpose": "Prove CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) provide complete FE7/FE6 class data, standing/moving map sprites, 4-faction battle animations, 80x72 class cards, Tent->Wagon promotion, 7-bit save compatibility, and 7-locale text without altering the 3,414-message FE8U catalog, and prove Restoration of Grado CH-08/CH-11 wagon NPCs use CLASS_TRANSPORTER_WAGON cleanly.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler (cc/gcc), arm-none-eabi toolchain, and optional headless libmGBA.",
+      "actions": "Run scripts/assets/tests/test_transporter_classes.py, make generated-data-check, test_classes_roundtrip.py, test_manifest.py, test_issue34_35_resolvers.py, test_grado_escort_and_subsidy.py, test_grado_narrative_bindings.py, wiki generate_wiki.py --validate, and make expansion-modern-banim-package-runtime-check.",
+      "expected_result": "CLASS_TENT (0x79) and CLASS_TRANSPORTER_WAGON (0x77) round-trip cleanly through 7-bit GameSavePackedUnit.jid, resolve 7-locale Supply text (0x0308/0x06D5), bind SMS 104/107, moving sprites 120/118, class cards 173/174 (admitted by EXPANSION_PORTRAIT_FULL_ID_MAX=0x00AE), gPromoJidLut Tent->Wagon, and battle animations 0xC9/0xCA (4-faction palettes, per-mode C01/dodge bytecode sequences), execute live full-screen animated combat in libmGBA (ENTRY gAnims[0]!=0 & gEkrGaugeHp[0]==15 & gEkrBattleEndFlag==0 -> DEPLETED gEkrGaugeHp[0]==0 -> EXIT gEkrBattleEndFlag==1) with a map-combat negative control via make expansion-modern-banim-package-runtime-check, and spawn CH-08 convoy and CH-11 grain wagons as CLASS_TRANSPORTER_WAGON while keeping CH-11 wagons rescuable (Con=10) and CH-09 Doctors as civilians.",
+      "negative_control": "0x80 truncates to 0x00 in 7-bit GameSavePackedUnit.jid; restoring unit_icon_move_table[0x76] to unit_icon_move_Unk77_{sheet,motion} fails production GetMuImg/GetMuAnimForJid lookup closed; passing ITEM_SWORD_IRON or ITEM_VULNERARY to production GetBattleAnimationId() returns -1; portrait ID 0xAF (175) fails ExpansionPortrait_ValidateRegistry(); map-combat fallback fails the animated ENTRY gate (gAnims[0]!=0 & gEkrGaugeHp[0]==15 & gEkrBattleEndFlag==0); stock Wagon (baseCon=25) is unrescuable while low-Aid allies (Aid<10) cannot rescue CH-11 Grain Wagons.",
+      "interactions": "Core class, unit_icon, banim, expansion_portraits, and portrait_registry tables plus Restoration of Grado CH-08/CH-11 events and characters.json; dependencies: none; conflicts: none; no compile-time flag or base text catalog mutation.",
+      "save_compatibility": "Preserves existing 7-bit GameSavePackedUnit.jid layout with zero save-format or epoch migration.",
+      "cleanup": "Temporary compile and scratch directories are removed automatically on test exit.",
+      "limitations": "CI-automated host C production-function tests (GetBattleAnimationId, GetUnitAid, CanUnitRescue, GetMuImg, GetMuAnimForJid, AP_* 4-direction movement frame stepping with Unk77 negative control, unit_icon_wait_table, banim_data, portrait_data, and Grado gPromoJidLut), decoded PNG/palette asset checks, ARM per-mode bytecode verification, Grado escort/narrative suites, and the debug-CI libmGBA target-ROM gate (expansion-modern-linker-check -> expansion-modern-banim-package-runtime-check -> run_transporter_runtime_checks.py) verify full-screen animation entry, HP depletion, clean exit, and map-combat negative control; dodge-miss frames are verified structurally by the ARM per-mode bytecode check.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts/assets/tests/test_transporter_classes.py -v",
+          "evidence": "scripts/assets/tests/test_transporter_classes.py"
+        },
+        {
+          "command": "make generated-data-check",
+          "evidence": "src/data/classes.json"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py"
+        },
+        {
+          "command": "make expansion-modern-banim-package-runtime-check",
+          "evidence": "tools/gba-playtest/run_transporter_runtime_checks.py"
         }
       ]
     },

@@ -93,11 +93,11 @@ TILE_CONFIG_ID_TO_NUM: dict[int, int] = {
 
 CHAPTER_DIMS: dict[str, tuple[int, int]] = {
     "CH00": (16, 12), "CH01": (17, 12), "CH02": (16, 12), "CH03": (17, 13),
-    "CH04": (18, 13), "CH05": (17, 12), "CH05X": (15, 11), "CH06": (19, 12),
-    "CH07": (17, 13), "CH08": (19, 14), "CH09": (16, 12), "CH10": (17, 12),
-    "CH11": (20, 13), "CH12": (18, 13), "CH13": (18, 13), "CH14": (19, 13),
-    "CH15": (18, 12), "CH16": (20, 14), "CH17": (20, 14), "CH18": (20, 14),
-    "CH18X": (18, 13), "CHFINAL": (20, 15),
+    "CH04": (18, 13), "CH05": (17, 12), "CH05X": (15, 11), "CH06": (24, 16),
+    "CH07": (22, 17), "CH08": (24, 18), "CH09": (22, 16), "CH10": (22, 16),
+    "CH11": (26, 17), "CH12": (24, 17), "CH13": (24, 18), "CH14": (25, 18),
+    "CH15": (24, 16), "CH16": (26, 18), "CH17": (26, 18), "CH18": (26, 18),
+    "CH18X": (24, 17), "CHFINAL": (26, 20),
 }
 
 WPN_RANK_LETTER: dict[str, str] = {
@@ -705,14 +705,14 @@ AREA_EVENT_LABELS: dict[str, dict[str, str]] = {
         "ja": "裂けた遺跡（踏破で4T・7Tの魔物増援を永久封印）",
     },
     "EventScr_GradoCh15_TempleArrival": {
-        "zh-Hans": "神殿议事区（罗斯顿特使抵达后解锁制压 `(15, 5)`）",
-        "en": "Temple Arrival Zone (escort Rausten Envoy here to unlock Seize at `(15, 5)`)",
-        "ja": "神殿到着エリア（ロストン特使到達で `(15, 5)` 制圧解禁）",
+        "zh-Hans": "神殿议事区（罗斯顿特使抵达后解锁制压 `(21, 7)`）",
+        "en": "Temple Arrival Zone (escort Rausten Envoy here to unlock Seize at `(21, 7)`)",
+        "ja": "神殿到着エリア（ロストン特使到達で `(21, 7)` 制圧解禁）",
     },
     "EventScr_GradoCh16_Armory": {
-        "zh-Hans": "旧武器库区域（`(16, 3)` 武器店售全套银/必杀武器，相邻 `(17, 3)` 道具店售高阶魔法、远疗/复原杖、特效药、宝箱钥匙与统帅之证）",
-        "en": "Imperial Vault Armory Tile (`(16, 3)` Armory stocks Silver/Killer weapons; adjacent `(17, 3)` Vendor stocks high-tier magic, Physic/Restore, Elixir, Chest Key & Master Seal)",
-        "ja": "旧武器庫マス（`(16, 3)` 武器屋は銀・キラー武器一式、隣接 `(17, 3)` 道具屋は上級魔法・リブロー/レスト・特効薬・宝の鍵・マスタープルフを販売）",
+        "zh-Hans": "旧武器库区域（`(22, 3)` 武器店售全套银/必杀武器，相邻 `(23, 3)` 道具店售高阶魔法、远疗/复原杖、特效药、宝箱钥匙与统帅之证）",
+        "en": "Imperial Vault Armory Tile (`(22, 3)` Armory stocks Silver/Killer weapons; adjacent `(23, 3)` Vendor stocks high-tier magic, Physic/Restore, Elixir, Chest Key & Master Seal)",
+        "ja": "旧武器庫マス（`(22, 3)` 武器屋は銀・キラー武器一式、隣接 `(23, 3)` 道具屋は上級魔法・リブロー/レスト・特効薬・宝の鍵・マスタープルフを販売）",
     },
     "EventScr_GradoCh16_WestEscape": {
         "zh-Hans": "西侧裂谷撤离区（难民或救出搬运者可于此撤离；阿米莉娅踏入即刻胜利过关）",
@@ -857,7 +857,7 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
     "CH13": [
         ("sGradoCh13RuinSurge",
          {"zh-Hans": "第 4 / 7 回合敌方阶段 — 遗迹裂隙魔物增援", "en": "Turns 4 & 7 Enemy Phase — Quake-Ruin Monster Surge", "ja": "4・7T 敵軍フェイズ — 遺跡裂け目魔物増援"},
-         {"zh-Hans": "若 `(12, 3)` 遗迹尚未踩踏封印则于 T4、T7 涌出", "en": "Spawns on T4 & T7 unless ruin `(12, 3)` is sealed", "ja": "`(12, 3)` 未封印時に4T・7T出現"}),
+         {"zh-Hans": "若 `(18, 3)` 遗迹尚未踩踏封印则于 T4、T7 涌出", "en": "Spawns on T4 & T7 unless ruin `(18, 3)` is sealed", "ja": "`(18, 3)` 未封印時に4T・7T出現"}),
     ],
     "CH14": [
         ("sGradoCh14HostileExtra",
@@ -867,7 +867,7 @@ REINFORCEMENT_WAVE_SPECS: dict[str, list[tuple[str, dict[str, str], dict[str, st
     "CH16": [
         ("sGradoCh16RetainedDataExtra",
          {"zh-Hans": "开场因果追加敌军（第 15 章选择 `RAUSTEN-DATA = RETAIN`）", "en": "Opening Consequence Extra (Ch.15 `RAUSTEN-DATA = RETAIN`)", "ja": "開幕因果追加敵（第15章研究資料保持時）"},
-         {"zh-Hans": "第 15 章选择古拉德自留研究资料时额外刷于 `(16, 8)`", "en": "Spawns at `(16, 8)` if Dark Stone research was retained in Ch.15", "ja": "第15章で研究資料をグラド保持にした場合 `(16, 8)` に出現"}),
+         {"zh-Hans": "第 15 章选择古拉德自留研究资料时额外刷于 `(22, 10)`", "en": "Spawns at `(22, 10)` if Dark Stone research was retained in Ch.15", "ja": "第15章で研究資料をグラド保持にした場合 `(22, 10)` に出現"}),
     ],
     "CHFINAL": [
         ("sGradoChFinalWitnessWave",

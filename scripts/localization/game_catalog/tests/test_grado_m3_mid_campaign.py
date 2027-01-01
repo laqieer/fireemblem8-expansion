@@ -30,9 +30,9 @@ class GradoM3MidCampaignTests(unittest.TestCase):
         rep = mod.check_maps(ROOT)
         self.assertEqual(rep["CH05"]["width"], 17)
         self.assertEqual(rep["CH05X"]["width"], 15)
-        self.assertEqual(rep["CH06"]["width"], 19)
-        self.assertEqual(rep["CH07"]["width"], 17)
-        self.assertEqual(rep["CH08"]["width"], 19)
+        self.assertEqual(rep["CH06"]["width"], 24)
+        self.assertEqual(rep["CH07"]["width"], 22)
+        self.assertEqual(rep["CH08"]["width"], 24)
         self.assertGreaterEqual(sum(v["spawns_verified"] for v in rep.values()), 45)
 
         # Negative control: moving a CH-05 UnitDefinition onto border wall (0,0) must fail check_maps().
