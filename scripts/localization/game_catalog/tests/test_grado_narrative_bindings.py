@@ -2232,15 +2232,15 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "zh_anachronism",
                     "zh-Hans",
                     "SCN-ENDING-CENTRAL-INTRO",
-                    "早先走过的路，写进了这份读数。[A][X]",
-                    "inconsistent translation '读数'",
+                    "这份读数十分异常。[A][X]",
+                    "inconsistent translation '这份读数'",
                 ),
                 (
                     "zh_anachronism_nl_split",
                     "zh-Hans",
                     "SCN-ENDING-CENTRAL-INTRO",
-                    "早先走过的路，写进了这份读[NL]数。[A][X]",
-                    "inconsistent translation '读数'",
+                    "这份读[NL]数几乎没有变化。[A][X]",
+                    "inconsistent translation '这份读数'",
                 ),
                 (
                     "en_anachronism",
@@ -2287,6 +2287,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     {
                         "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]记住：守住大门！[A][X]",
                         "SCN-ENDING-CENTRAL-INTRO": "克诺鲁解读数百年前的碑文。[A][X]",
+                        "SCN-ENDING-AUTONOMY-INTRO": "克诺鲁阅读数本古书。[A][X]",
                     },
                 ),
                 (

@@ -2086,17 +2086,18 @@ non-disappearing CH-15 Envoy arrival, CH-16 west escape, and Seize unlock.
 - All `122` `END-SOLO-*` and `END-PAIR-*` ending cards use consistent third-person chronicle prose
   within FE8's 5-line (2-line for `-DEAD`) limit, and `m7_reviewed_corpus.json` matches
   `catalog.{en,ja,zh-Hans}.json` identically.
-- Zero anachronistic modern/software jargon (`读数`, `这一版`, `控制厅`, `測定値`, `this version of`)
+- Zero anachronistic modern/software jargon (`这份读数`, `这一版`, `控制厅`, `測定値`, `this version of`)
   or drifted Oathsworn names (`誓言军`, `誓约军`, `誓約軍`) appear anywhere in the catalog (even across
   `[NL]` line breaks).
 
 ### Negative control
 
 - Injecting a known-speaker screenplay prefix (`巴德里克：`, `Baldric: `, `バルド：`) into any
-  `talk_dialogue_240` segment or injecting anachronistic technical jargon (`读数`/`測定値`/
+  `talk_dialogue_240` segment or injecting anachronistic technical jargon (`这份读数`/`測定値`/
   `this version of`, including `[NL]`-split variants) or drifted Oathsworn faction names (`誓言军`/
   `誓約軍`) fails `adapter.py validate` closed, while ordinary non-speaker dialogue colons
-  (`Remember: hold the gate!`, `记住：守住大门！`, `注意：門を守れ！`) pass cleanly.
+  (`Remember: hold the gate!`, `记住：守住大门！`, `注意：門を守れ！`) and non-jargon Chinese
+  verb-quantifier phrases (`克诺鲁解读数百年前的碑文。`, `克诺鲁阅读数本古书。`) pass cleanly.
 - Removing `[OpenMidLeft]` before the left speaker's line in `SCN-CH17/18/18X-OPEN-01-TALK` fails
   `test_m5_two_speaker_dialogues_activate_left_portrait_before_left_speaker_text` closed.
 - `FE8_PROJECT=default`, `FE8_PROJECT_PROFILE=reference`, and archival `fireemblem8.gba` builds

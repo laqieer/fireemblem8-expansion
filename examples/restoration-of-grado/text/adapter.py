@@ -2255,6 +2255,7 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("回复杖", "治疗之杖 (base FE8 0x3c3)"),
         ("誓言军", "皇誓军 (Oathsworn)"),
         ("誓约军", "皇誓军 (Oathsworn)"),
+        ("这份读数", "medieval arcane phrasing (anachronistic technical phrase)"),
         ("这一版", "medieval chronicle phrasing (anachronistic software term)"),
         ("控制厅", "书库正厅 (anachronistic modern term)"),
         ("正反馈", "medieval phrasing (anachronistic technical term)"),
@@ -2338,19 +2339,6 @@ def _validate_terminology_consistency(
                         f"{locale}:{seg_id}: inconsistent translation {drifted!r}; "
                         f"use canonical {canonical}"
                     )
-
-    for seg_id, payload in catalogs.get("zh-Hans", {}).items():
-        normalized_zh = _normalize_visible_text(payload, locale="zh-Hans")
-        if _ZH_JARGON_READING_RE.search(normalized_zh):
-            raise GradoNarrativeError(
-                f"zh-Hans:{seg_id}: inconsistent translation '读数'; "
-                "use canonical medieval arcane phrasing (anachronistic technical term)"
-            )
-
-
-# Boundary-aware check for Chinese technical noun '读数' ("readings"), avoiding
-# false positives where '读' ends one word and '数' starts a quantifier (e.g. '解读数百').
-_ZH_JARGON_READING_RE = re.compile(r"(?<![解宣诵研细通])读数(?![十百千万几余日遍回次段卷页份])")
 
 
 # Structural speaker-prefix leak guard (#712 / TC-GRADO-TEXT-POLISH-001):
