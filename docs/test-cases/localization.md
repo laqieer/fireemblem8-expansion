@@ -2029,5 +2029,107 @@ live ARM7TDMI `libmGBA` CH-11/CH-15 verification deterministically cover
 dialogue gating, exact danger avoidance, autonomous bridge/depot delivery,
 non-disappearing CH-15 Envoy arrival, CH-16 west escape, and Seize unlock.
 
+## TC-GRADO-TEXT-POLISH-001: Enforce Restoration of Grado natural narrative hygiene and trilingual voice parity
+
+- **Feature / originating issue:** `grado-narrative-bindings` /
+  [#712](https://github.com/laqieer/fireemblem8-expansion/issues/712) (originating playtest feedback:
+  Discussion [#559](https://github.com/laqieer/fireemblem8-expansion/discussions/559#discussioncomment-20956790);
+  authorized for autonomous trilingual LQA delivery under [#534](https://github.com/laqieer/fireemblem8-expansion/issues/534)).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`
+  (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB modern AAPCS release/debug builds; save epoch `256`),
+  plus clean host CPython 3.12 / GCC validation.
+- **Prerequisites and clean starting state:** Clean repository checkout with Python 3, host C
+  compiler (`cc`/`gcc`), modern `arm-none-eabi` toolchain, and `libmGBA` for live ROM verification.
+  No new CJK font binaries or base ROM modifications are required.
+
+### Actions
+
+1. Validate bindings, release providers, and structural narrative hygiene across all `1,062`
+   trilingual Grado segments (`en`, `ja`, `zh-Hans`):
+
+   ```bash
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   ```
+
+2. Run the focused host regression suites covering narrative hygiene positive and negative controls,
+   CH-13..CH-18X left-speaker portrait activation, M7 support/ending policy and native C pixel
+   rendering, M8 national ending reachability, and trilingual wiki generation:
+
+   ```bash
+   python3 -B -m unittest \
+     scripts.localization.game_catalog.tests.test_grado_narrative_bindings \
+     scripts.localization.game_catalog.tests.test_grado_m7_supports_endings \
+     scripts.localization.game_catalog.tests.test_grado_m5_late_campaign \
+     scripts.localization.game_catalog.tests.test_grado_balance_supports -v
+   python3 -B examples/restoration-of-grado/m7/verify_m7_slice.py check-all
+   python3 -B examples/restoration-of-grado/wiki/generate_wiki.py --validate
+   ```
+
+3. Build the `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` modern release ROM and
+   boot-verify live trilingual rendering in headless `libmGBA` (`GradoNarrativeLiveGoalWindowTests`
+   and clean boot/chapter checks).
+
+### Expected result
+
+- All `918` polished Restoration of Grado narrative segments (`CH-00`–`CH-FINAL`, world-map
+  narration, death quotes, unit descriptions, choice confirmations, `161` national ending segments,
+  `122` solo/paired ending cards, and `132` support conversations) across `zh-Hans`, `en`, and `ja`
+  pass `adapter.py validate`, `adapter.py check-release`, and native C pixel rendering (`<= 144px`
+  battle bubbles, `<= 208px` map talk bubbles, `<= 192px` box/ending/description lines) with 100%
+  glyph coverage in committed `graphics/fonts/grado/` atlases and zero new CJK font binaries.
+- Zero `talk_dialogue_240` speech bubbles contain leaked screenplay speaker-name prefixes
+  (`Name: ` / `名称：` / `名前：`).
+- `SCN-CH17-OPEN-01-TALK`, `SCN-CH18-OPEN-01-TALK`, and `SCN-CH18X-OPEN-01-TALK` (alongside the
+  six existing `CH-13`/`CH-15`/`CH-16` left-first scenes) activate `[OpenMidLeft]` before the left
+  speaker's opening line across all three locales.
+- All `122` `END-SOLO-*` and `END-PAIR-*` ending cards use consistent third-person chronicle prose
+  within FE8's 5-line (2-line for `-DEAD`) limit, and `m7_reviewed_corpus.json` matches
+  `catalog.{en,ja,zh-Hans}.json` identically.
+- Zero anachronistic modern/software jargon (`这份读数`, `这一版`, `控制厅`, `測定値`, `this version of`)
+  or drifted Oathsworn names (`誓言军`, `誓约军`, `誓約軍`) appear anywhere in the catalog (even across
+  `[NL]` line breaks).
+
+### Negative control
+
+- Injecting a known-speaker screenplay prefix (`巴德里克：`, `Baldric: `, `バルド：`) into any
+  `talk_dialogue_240` segment or injecting anachronistic technical jargon (`这份读数`/`測定値`/
+  `this version of`, including `[NL]`-split variants) or drifted Oathsworn faction names (`誓言军`/
+  `誓約軍`) fails `adapter.py validate` closed, while ordinary non-speaker dialogue colons
+  (`Remember: hold the gate!`, `记住：守住大门！`, `注意：門を守れ！`) and non-jargon Chinese
+  verb-quantifier phrases (`克诺鲁解读数百年前的碑文。`, `克诺鲁阅读数本古书。`) pass cleanly.
+- Removing `[OpenMidLeft]` before the left speaker's line in `SCN-CH17/18/18X-OPEN-01-TALK` fails
+  `test_m5_two_speaker_dialogues_activate_left_portrait_before_left_speaker_text` closed.
+- `FE8_PROJECT=default`, `FE8_PROJECT_PROFILE=reference`, and archival `fireemblem8.gba` builds
+  are unaffected.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`text/`, `data/m7_reviewed_corpus.json`);
+dependencies: none; conflicts: none. Preserves all `bindings.json` message IDs, retired tombstones,
+`#623` canonical terminology, `#326` committed CJK font atlases, platonic support policy
+(`SUP-033` romantic-only), and save compatibility (`EXPANSION_SAVE_COMPAT_EPOCH=256`, 32 KiB SRAM,
+Schema v1).
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_narrative_hygiene_polish_and_negative_controls -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m5_late_campaign -v`
+  — `scripts/localization/game_catalog/tests/test_grado_m5_late_campaign.py`.
+- `python3 -B examples/restoration-of-grado/m7/verify_m7_slice.py check-all`
+  — `examples/restoration-of-grado/m7/verify_m7_slice.py`.
+
+### Cleanup and limitations
+
+Temporary unittest directories are deleted automatically on teardown. Automated checks enforce
+deterministic structural hygiene (zero known-speaker prefix leaks, portrait-slot focus,
+`[NL]`-normalized anachronistic jargon and terminology drift blocking, FE8 ending line limits,
+width/glyph/control parity, and live ROM rendering); literary naturalness, third-person chronicle
+style, and character voice/pronoun consistency were validated through autonomous trilingual
+editorial polishing and independent AI review as authorized under `#534` (distinct from human
+native-speaker playtesting, which may continue asynchronously on refreshed bundles).
+
+
 
 
