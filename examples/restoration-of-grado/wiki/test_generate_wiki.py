@@ -431,7 +431,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             ch12_md = self.pages[f"Restoration-of-Grado-{slug}-Ch12.md"]
             self.assertIn("TRUTH = FULL", ch12_md)
 
-            # Ch.11 resolves GRADO_CH11_DELIVERY_X1..Y2 -> Area A (17, 5)–(19, 7)
+            # Ch.11 resolves GRADO_CH11_DELIVERY_X1..Y2 -> Area A (23, 7)–(25, 9)
             ch11_md = self.pages[f"Restoration-of-Grado-{slug}-Ch11.md"]
             self.assertIn("(23, 7)–(25, 9)", ch11_md)
 
@@ -579,7 +579,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         p1_u = idx00.player_badges[0][1]
         self.assertTrue(has_color(tile_patch(arr00, p1_u.x, p1_u.y), (29, 78, 216)))
 
-        # Ch.11 Area A (17, 5)-(19, 7) must render crimson rectangle border (220, 20, 60) on top-left & bottom-right tiles
+        # Ch.11 Area A (23, 7)-(25, 9) must render crimson rectangle border (220, 20, 60) on top-left & bottom-right tiles
         arr11 = np.asarray(renderer.render_chapter_image(ch11))
         self.assertTrue(has_color(tile_patch(arr11, 23, 7), (220, 20, 60)))
         self.assertTrue(has_color(tile_patch(arr11, 25, 9), (220, 20, 60)))
@@ -653,12 +653,35 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("| 25 | +15 | 4 / 10 / 16 |", sup_md)
             self.assertNotIn("| 25 | +15 | 4 / 9 / 15 |", sup_md)
 
-            # Ch.16 retained research spawns Shadowshot Gorgon at (22, 10)
+            # Ch.13/Ch.15/Ch.16/Choices-Endings/Differences reflect #707 expanded coordinates across all 3 locales
+            ch13_md = self.pages[f"Restoration-of-Grado-{slug}-Ch13.md"]
+            ch15_md = self.pages[f"Restoration-of-Grado-{slug}-Ch15.md"]
             ch16_md = self.pages[f"Restoration-of-Grado-{slug}-Ch16.md"]
+            diff_md = self.pages[f"Restoration-of-Grado-{slug}-Differences.md"]
+            self.assertIn("(18, 3)", ch13_md)
+            self.assertNotIn("`(12, 3)`", ch13_md)
+            self.assertIn("(21, 7)", ch15_md)
+            self.assertNotIn("`(15, 5)`", ch15_md)
             self.assertIn("(22, 10)", ch16_md)
+            self.assertIn("(22, 3)", ch16_md)
+            self.assertIn("(23, 3)", ch16_md)
+            self.assertNotIn("`(16, 8)`", ch16_md)
+            self.assertNotIn("`(16, 3)`", ch16_md)
+            self.assertNotIn("`(17, 3)`", ch16_md)
+            self.assertIn("(19,3)", diff_md)
+            self.assertIn("(22,3)", diff_md)
+            self.assertIn("(23,3)", diff_md)
+            self.assertNotIn("(13,3)", diff_md)
+            self.assertNotIn("(16,3)", diff_md)
+            self.assertNotIn("(17,3)", diff_md)
+            self.assertNotIn("(10,2)", diff_md)
 
             # Choices-Endings CH-FINAL consequence coordinates match live chfinal_events.c spawns
             choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
+            for exp_coord in ("(22, 10)", "(14, 4)", "(13, 2)", "(12, 14)", "(22, 14)"):
+                self.assertIn(f"`{exp_coord}`", choices_md)
+            for stale_coord in ("(5, 5)", "(14, 9)", "(16, 8)", "(10, 4)", "(10, 2)", "(9, 10)", "(16, 10)"):
+                self.assertNotIn(f"`{stale_coord}`", choices_md)
             live_coords = generate_wiki._chfinal_consequence_coords(self.game)
             for flag_token, key_name in (
                 ("TRUTH = SEALED", "witness_coord"),
@@ -672,8 +695,6 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                     "",
                 )
                 self.assertIn(f"`{live_coords[key_name]}`", row)
-            for stale_coord in ("(5, 5)", "(14, 9)"):
-                self.assertNotIn(f"`{stale_coord}`", choices_md)
 
             # Spot-check #648 repositioned chapter enemy coordinates emit directly from ch*_events.c
             self.assertIn("(11, 2)", self.pages[f"Restoration-of-Grado-{slug}-Ch01.md"])
