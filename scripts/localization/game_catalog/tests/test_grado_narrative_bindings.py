@@ -2286,6 +2286,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "zh-Hans",
                     {
                         "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]记住：守住大门！[A][X]",
+                        "SCN-ENDING-CENTRAL-INTRO": "克诺鲁解读数百年前的碑文。[A][X]",
                     },
                 ),
                 (
