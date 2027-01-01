@@ -14,6 +14,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -789,6 +790,8 @@ static void GradoCh01_SlotCNatashaActive(void)
 static CONST_DATA EventScr EventScr_GradoCh01_Opening[] = {
     MUSC(SONG_LOST_HEART)
     ASMC(GradoCh01_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(BG_VILLAGE_SUNSET)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -813,6 +816,8 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh01_InitOpeningState)
     FADU(16)
@@ -821,10 +826,18 @@ LABEL(0x2)
 };
 
 CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_NORMAL_VILLAGE)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_VISIT_V1)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh01_ClaimVillage1Gold)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
@@ -836,6 +849,10 @@ LABEL(0x1)
 CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
     ASMC(GradoCh01_VisitVillage2Recruit)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_NORMAL_VILLAGE)
+    FADU(16)
     MUSS(SONG_COMRADES)
     STAL(33)
     TEXTSTART
@@ -843,6 +860,10 @@ CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
     TEXTEND
     REMA
     MURE(0x2)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA)
@@ -850,10 +871,18 @@ CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
     REMA
     GOTO(0x2)
 LABEL(0x1)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_NORMAL_VILLAGE)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_VISIT_V2_OTHER)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
 LABEL(0x2)
     ASMC(GradoCh01_ClaimVillage2Gold)
     BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
@@ -864,10 +893,18 @@ LABEL(0x3)
 };
 
 CONST_DATA EventScr EventScr_GradoCh01_VisitHouse[] = {
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_HOUSE)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_VISIT_HOUSE)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_3, ITEM_LANCE_JAVELIN)
     GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
     EVBIT_T(7)
@@ -944,6 +981,10 @@ LABEL(0x0)
 static CONST_DATA EventScr EventScr_GradoCh01_Ending[] = {
     MUSC(SONG_VICTORY)
     ASMC(GradoCh01_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_VILLAGE_CLEAR)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_END_01_PART1)
     TEXTEND
@@ -962,6 +1003,8 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    FADI(16)
+    CLEAN
     MNC2(CHAPTER_L_2)
     ENDA
 };

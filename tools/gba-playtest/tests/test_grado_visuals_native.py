@@ -521,11 +521,17 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
 
         carriers = {
             f"bg_Grado_{name}_{part}"
-            for name in ("Imperial_Tomb", "Council_Hall")
+            for name in (
+                "Imperial_Tomb", "Council_Hall",
+                "Lyon_Library", "White_Tents", "Winter_Road", "Phantom_Rift",
+            )
             for part in ("tiles", "map", "palette")
         } | {
             f"cg_grado_{name}_{part}"
-            for name in ("funeral_omen", "title")
+            for name in (
+                "funeral_omen", "title",
+                "council_decree", "lyon_letters", "phantom_city", "dream_sealed",
+            )
             for part in ("tiles", "map", "palette", *(f"part_{i}_tiles" for i in range(10)))
         } | {
             f"portrait_Grado{name}_{part}"
@@ -571,8 +577,8 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 self.assertEqual(int.from_bytes(rom_bytes[lz_off + 1:lz_off + 4], "little"), 4096)
         else:
             self.assertFalse(linked, f"project carrier symbols linked in default: {sorted(linked)}")
-        self.assertEqual(symbols["gConvoBackgroundData"][1], (58 if selected else 54) * 12)
-        self.assertEqual(symbols["gCGDataTable"][1], (12 if selected else 10) * 12)
+        self.assertEqual(symbols["gConvoBackgroundData"][1], (62 if selected else 54) * 12)
+        self.assertEqual(symbols["gCGDataTable"][1], (16 if selected else 10) * 12)
 
         ewram = symbols["__ewram_used_end"][0] - symbols["__ewram_start"][0]
         iwram = symbols["__iwram_static_end"][0] - symbols["__iwram_start"][0]
@@ -707,8 +713,16 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             project_carriers = (
                 (1, 0x38, "bg/grado_imperial_tomb"),
                 (1, 0x39, "bg/grado_council_hall"),
+                (1, 0x3A, "bg/grado_lyon_library"),
+                (1, 0x3B, "bg/grado_white_tents"),
+                (1, 0x3C, "bg/grado_winter_road"),
+                (1, 0x3D, "bg/grado_phantom_rift"),
                 (2, 10, "cg/grado_funeral_omen"),
                 (2, 11, "cg/grado_title"),
+                (2, 12, "cg/grado_council_decree"),
+                (2, 13, "cg/grado_lyon_letters"),
+                (2, 14, "cg/grado_phantom_city"),
+                (2, 15, "cg/grado_dream_sealed"),
             )
             stock_carriers = (
                 (1, 0, "bg/bg_House"),
@@ -804,7 +818,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                             )
                         saved = struct.unpack("<4I2H", actual["saved-cg"])
                         expected_bits = (1 << index) if kind == 2 else 0
-                        self.assertEqual(saved, (expected_bits, 0, 0, 0, 2 * expected_bits, 0))
+                        self.assertEqual(saved, (expected_bits, 0, 0, 0, (2 * expected_bits) & 0xFFFF, 0))
                         records.append({
                             "carrier": carrier, "route": route,
                             "graphics_bytes": len(actual["graphics"]),
@@ -870,7 +884,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                         self.assertEqual(actual["palette"], expected_palette)
                         saved = struct.unpack("<4I2H", actual["saved-cg"])
                         expected_bits = (1 << index) if kind == 2 else 0
-                        self.assertEqual(saved, (expected_bits, 0, 0, 0, 2 * expected_bits, 0))
+                        self.assertEqual(saved, (expected_bits, 0, 0, 0, (2 * expected_bits) & 0xFFFF, 0))
                         copies.append({"carrier": carrier, "source": source_bg, "target": target_bg})
         print(json.dumps({
             ("selected" if selected else "default") + "_static_consumers": records,

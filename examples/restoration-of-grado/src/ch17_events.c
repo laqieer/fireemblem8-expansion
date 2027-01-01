@@ -20,6 +20,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static const struct UnitDefinition sGradoCh17DeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 9,  .yPosition = 11 },
@@ -183,9 +184,13 @@ void GradoCh17_RecordClear(void)
 static CONST_DATA EventScr EventScr_GradoCh17_Opening[] = {
     MUSC(SONG_LEGACY)
     ASMC(GradoCh17_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_IMPERIAL_TOMB)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH17_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh17_InitOpeningState)
     FADU(16)
@@ -238,9 +243,15 @@ static CONST_DATA EventScr EventScr_GradoCh17_CleanupRoderich[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh17_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_IMPERIAL_TOMB)
+    FADU(16)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH17_DUESSEL_STAND) TEXTEND REMA
     ASMC(GradoCh17_RecordClear)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH18)
     ENDA
 };

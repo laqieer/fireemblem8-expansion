@@ -20,6 +20,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static const struct UnitDefinition sGradoCh09DeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 7, .yPosition = 8 },
@@ -269,9 +270,14 @@ static void GradoCh09_CanActiveBlueRetakeDepot(void)
 static CONST_DATA EventScr EventScr_GradoCh09_Opening[] = {
     MUSC(SONG_TENSION)
     ASMC(GradoCh09_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_WHITE_TENTS)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH09_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH09_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     SVAL(EVT_SLOT_2, GRADO_CHAR_ARTUR)
     ASMC(Grado_SlotCIsUnitVisibleOnMap)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
@@ -349,7 +355,13 @@ static CONST_DATA EventScr EventScr_GradoCh09_Turn3Omen[] = {
 static CONST_DATA EventScr EventScr_GradoCh09_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
     ASMC(GradoCh09_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_WHITE_TENTS)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH09_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH10)
     ENDA
 };

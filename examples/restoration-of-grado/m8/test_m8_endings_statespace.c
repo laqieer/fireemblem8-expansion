@@ -699,7 +699,8 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         if (op == EV_CMD_END && sub == EVSUBCMD_ENDA) break;
         else if (op == EV_CMD_LABEL || op == EV_CMD_EVBITMODIFY
                  || (op == EV_CMD_EVSET && (sub == EVSUBCMD_EVBIT_T || sub == EVSUBCMD_EVBIT_F))
-                 || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_FADE || op == EV_CMD_SETTEXTTYPE)
+                 || op == EV_CMD_BGMCHANGE_12 || op == EV_CMD_FADE || op == EV_CMD_SETTEXTTYPE
+                 || op == EV_CMD_SHOWBG || op == EV_CMD_CLEARSCREEN)
         {
             p += words;
         }

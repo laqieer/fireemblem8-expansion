@@ -12,6 +12,7 @@
 #include "hardware.h"
 #include "uimenu.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -543,12 +544,17 @@ static void GradoCh06_SpawnT4(void) { GradoCh06_SpawnReinforceWave(4); }
 static CONST_DATA EventScr EventScr_GradoCh06_Opening[] = {
     MUSC(SONG_SOLVE_THE_RIDDLE)
     ASMC(GradoCh06_InitOpeningBase)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_2)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH06_OPEN_01_NARRATION)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     MUSC(SONG_COMRADES)
     LOAD1(0x0, sGradoCh06EnvoysJoin)
     ENUN
@@ -655,6 +661,10 @@ static void GradoCh06_SlotCCormagActive(void)
 
 static CONST_DATA EventScr EventScr_GradoCh06_Ending[] = {
     MUSC(SONG_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_RENAIS_CHAMBER)
+    FADU(16)
     ASMC(GradoCh06_SlotCFranzAlive)
     BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -734,11 +744,19 @@ LABEL(0x2)
     TEXTEND
     REMA
 LABEL(0x3)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh06_ClaimRenaisChoiceGold)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
 LABEL(0x30)
     ASMC(GradoCh06_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_1_SUNSET)
+    FADU(16)
     ASMC(GradoCh06_SlotCCormagActive)
     BEQ(0x4, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -753,6 +771,8 @@ LABEL(0x4)
     TEXTEND
     REMA
 LABEL(0x5)
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH07)
     ENDA
 };

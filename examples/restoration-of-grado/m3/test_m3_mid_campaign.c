@@ -95,6 +95,7 @@ static int sBlendClearCount = 0;
 static int sLastNextChapter = -1;
 static u32 sExecEvBits = 0;
 static int sExecFaduCount = 0;
+static int sExecFaduAtFirstMenu = -1;
 static int sExecEvBitModCount = 0;
 static u16 sExecEvBitModSeq[16];
 static int sExecGiveItemCount = 0;
@@ -215,6 +216,7 @@ static void ResetTestWorldRaw(u8 chapterIndex, u8 chapterStateBits, u8 controlle
     sLastNextChapter = -1;
     sExecEvBits = 0;
     sExecFaduCount = 0;
+    sExecFaduAtFirstMenu = -1;
     sExecEvBitModCount = 0;
     sExecGiveItemCount = 0;
     ResetMenuQueue();
@@ -588,6 +590,10 @@ struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
 {
     (void)p;
     EXPECT(d != NULL && d->menuItems != NULL);
+    EXPECT((sExecEvBits & (1u << 2)) == 0);
+    EXPECT((sExecEvBits & (1u << 8)) == 0);
+    if (sExecFaduAtFirstMenu < 0)
+        sExecFaduAtFirstMenu = sExecFaduCount;
     sMenuCallCount++;
     if (sMenuQueuePos < sMenuQueueLen)
     {
@@ -873,10 +879,20 @@ static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMs
             continue;
         }
 
-        if (cmd == EV_CMD_FADE && sub == EVSUBCMD_FADU)
+        if (cmd == EV_CMD_FADE)
         {
-            sExecFaduCount++;
-            sExecEvBits &= ~(1u << 8);
+            if ((sExecEvBits & (1u << 2)) == 0)
+            {
+                if (sub == EVSUBCMD_FADU)
+                {
+                    sExecFaduCount++;
+                    sExecEvBits &= ~(1u << 8);
+                }
+                else if (sub == EVSUBCMD_FADI)
+                {
+                    sExecEvBits |= (1u << 8);
+                }
+            }
             pc += stride;
             continue;
         }
@@ -1449,8 +1465,8 @@ static void RunTestCh06Main(void)
         sLastNextChapter = -1;
         n = ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
         EXPECT(sMenuQueuePos == sMenuQueueLen && sMenuCallCount == 6);
-        EXPECT(sExecFaduCount == 1);
-        EXPECT((sExecEvBits & (1u << 2)) == 0 && (sExecEvBits & (1u << 8)) == 0);
+        EXPECT(sExecFaduAtFirstMenu == 1 && sExecFaduCount >= 1);
+        EXPECT((sExecEvBits & (1u << 2)) == 0);
         EXPECT(sBlendClearCount >= 1);
         EXPECT(gLCDControlBuffer.dispcnt.bg0_on == 1 && gLCDControlBuffer.dispcnt.obj_on == 1);
         EXPECT(sExecEvBitModCount == 2 && sExecEvBitModSeq[0] == 0x1 && sExecEvBitModSeq[1] == 0x0);
@@ -1823,8 +1839,8 @@ static void RunTestCh08Main(void)
         sExecGiveItemCount = 0;
         n = ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
         EXPECT(sMenuQueuePos == sMenuQueueLen && sMenuCallCount == 6);
-        EXPECT(sExecFaduCount == 1);
-        EXPECT((sExecEvBits & (1u << 2)) == 0 && (sExecEvBits & (1u << 8)) == 0);
+        EXPECT(sExecFaduAtFirstMenu == 1 && sExecFaduCount >= 1);
+        EXPECT((sExecEvBits & (1u << 2)) == 0);
         EXPECT(sBlendClearCount >= 1);
         EXPECT(gLCDControlBuffer.dispcnt.bg0_on == 1 && gLCDControlBuffer.dispcnt.obj_on == 1);
         EXPECT(sExecEvBitModCount == 2 && sExecEvBitModSeq[0] == 0x1 && sExecEvBitModSeq[1] == 0x0);
