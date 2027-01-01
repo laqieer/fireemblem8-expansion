@@ -85,9 +85,16 @@ def _verify_symbols(elf_path: Path, config: str, nm_path: str) -> None:
             raise WinChapterCheckError(
                 f"release ELF {elf_path} must omit all Clear Chapter symbols, found: {win_syms}"
             )
-        if syms.get("gMapMenuItems") != 324:
+        expected_entries = 9  # 8 vanilla Map Menu entries + MenuItemsEnd terminator
+        if "ExpansionDangerOverlay_MenuSelect" in syms:
+            expected_entries += 1
+        if "ExpansionBluePhaseDelegate_MenuSelect" in syms:
+            expected_entries += 1
+        expected_size = expected_entries * 36
+        if syms.get("gMapMenuItems") != expected_size:
             raise WinChapterCheckError(
-                f"release ELF {elf_path} expected vanilla gMapMenuItems size 324, got {syms.get('gMapMenuItems')}"
+                f"release ELF {elf_path} expected gMapMenuItems size {expected_size} "
+                f"({expected_entries} entries), got {syms.get('gMapMenuItems')}"
             )
 
 
@@ -179,21 +186,20 @@ def _run_map_menu_check(
         # Move right onto an empty Peak tile and open the Map Menu.
         {"start": 13850, "end": 13856, "keys": ["RIGHT"]},
         {"start": 14000, "end": 14006, "keys": ["A"]},
-        # Step DOWN 5 times past Unit, Status, Guide, Options, Suspend -> Clear.
-        {"start": 14100, "end": 14106, "keys": ["DOWN"]},
-        {"start": 14160, "end": 14166, "keys": ["DOWN"]},
-        {"start": 14220, "end": 14226, "keys": ["DOWN"]},
-        {"start": 14280, "end": 14286, "keys": ["DOWN"]},
-        {"start": 14340, "end": 14346, "keys": ["DOWN"]},
+        # On Chapter 2 Turn 1 tutorial, EventScr_Ch2_3 runs DISABLEOPTIONS(0x4000)
+        # hiding End, so Clear (immediately above End) is always the final visible
+        # row regardless of whether optional Danger/Charge rows are present at top.
+        # One UP press wraps directly from row 0 onto Clear.
+        {"start": 14100, "end": 14106, "keys": ["UP"]},
         # Open localized R Help Box on Clear, then close it.
-        {"start": 14420, "end": 14426, "keys": ["R"]},
-        {"start": 14520, "end": 14526, "keys": ["B"]},
-        # Select Clear -> triggers EVFLAG_WIN + EventScr_Ch2_EndingScene.
-        {"start": 14620, "end": 14626, "keys": ["A"]},
+        {"start": 14200, "end": 14206, "keys": ["R"]},
+        {"start": 14300, "end": 14306, "keys": ["B"]},
+        # Select Clear -> triggers EVFLAG_WIN + EventScr_Ch2_EndingScene (MNCH 0x3).
+        {"start": 14400, "end": 14406, "keys": ["A"]},
         # Skip through the real Chapter 2 ending cutscene into post-chapter transition.
         *[
             {"start": frame, "end": frame + 6, "keys": ["START"]}
-            for frame in range(14800, 17500, 90)
+            for frame in range(14600, 17500, 90)
         ],
     ]
     scenario = {
@@ -210,19 +216,19 @@ def _run_map_menu_check(
             },
             {
                 "name": "map-menu-clear-highlighted",
-                "frame": 14380,
+                "frame": 14160,
                 "framebuffer": True,
                 "probes": _win_probes(flags_addr),
             },
             {
                 "name": "map-menu-clear-helpbox",
-                "frame": 14480,
+                "frame": 14260,
                 "framebuffer": True,
                 "probes": _win_probes(flags_addr),
             },
             {
                 "name": "ch2-victory-triggered",
-                "frame": 14720,
+                "frame": 14500,
                 "framebuffer": True,
                 "probes": _win_probes(flags_addr),
             },
@@ -241,6 +247,11 @@ def _run_map_menu_check(
     before = _probe_map(by_name["ch2-before-map-menu"])
     if before["gPlaySt+0x0e"] != 0x02 or before["gDebugToolsWinChapterProbe+0x00"] != 0:
         raise WinChapterCheckError(f"Map Menu pre-state invalid: {before}")
+    before_save_menu_type = (before["gPlaySt+0x4a"] >> 1) & 0x7
+    if before_save_menu_type == 1:
+        raise WinChapterCheckError(
+            f"Expected save_menu_type != 1 before Ch2 ending, got {before_save_menu_type}"
+        )
     if (before[flags_key] & (1 << 2)) != 0:
         raise WinChapterCheckError("EVFLAG_WIN unexpectedly set before Clear selection")
 
@@ -264,9 +275,11 @@ def _run_map_menu_check(
         raise WinChapterCheckError("EVFLAG_WIN bit not set after Map Menu Clear selection")
 
     post = _probe_map(by_name["ch2-post-ending-transition"])
-    if post["gPlaySt+0x4a"] == 0 and post["gPlaySt+0x0e"] == 0x02:
+    post_save_menu_type = (post["gPlaySt+0x4a"] >> 1) & 0x7
+    if post_save_menu_type != 1 and post["gPlaySt+0x0e"] == 0x02:
         raise WinChapterCheckError(
-            f"EndingScene did not transition out of Chapter 2 battle map: {post}"
+            f"EndingScene MNCH(0x3) did not commit post-chapter save_menu_type==1 or advance chapter: "
+            f"save_menu_type={post_save_menu_type} chapter={post['gPlaySt+0x0e']} probes={post}"
         )
 
 
@@ -370,9 +383,11 @@ def _run_hub_check(
         raise WinChapterCheckError("EVFLAG_WIN bit not set after Hub Clear Chapter")
 
     post = _probe_map(hub_by_name["hub-post-ending-transition"])
-    if post["gPlaySt+0x4a"] == 0 and post["gPlaySt+0x0e"] == 0x02:
+    post_save_menu_type = (post["gPlaySt+0x4a"] >> 1) & 0x7
+    if post_save_menu_type != 1 and post["gPlaySt+0x0e"] == 0x02:
         raise WinChapterCheckError(
-            f"Hub Clear Chapter ending did not transition out of Chapter 2: {post}"
+            f"Hub Clear Chapter ending MNCH(0x3) did not commit save_menu_type==1 or advance chapter: "
+            f"save_menu_type={post_save_menu_type} chapter={post['gPlaySt+0x0e']} probes={post}"
         )
 
 

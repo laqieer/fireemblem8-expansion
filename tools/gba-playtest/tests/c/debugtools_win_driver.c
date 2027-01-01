@@ -289,11 +289,19 @@ int main(void)
     sGuideLocked = 1;
     CHECK(MapMenu_IsDebugWinChapterAvailable(NULL, 0) == MENU_ENABLED);
 
-    /* Dungeon (Ruins, Records enabled) with Danger+Charge+Guide = 9 other rows -> yields. */
+    /* Dungeon (Ruins 0x2E, Records enabled, Status always visible in gMapMenuItems):
+     * even with only Danger enabled (Charge hidden) + Guide unlocked, 9 other rows
+     * are already visible (Danger, Unit, Status, Guide, Records, Options, Retreat,
+     * Suspend, End), so Clear must yield (MENU_NOTSHOWN) to avoid a 10-row clip. */
     sBattleMapKind = BATTLEMAP_KIND_DUNGEON;
     gPlaySt.chapterIndex = 0x2E;
     sGuideLocked = 0;
+    sBlueDelegateAvailable = 0;
     CHECK(MapMenu_IsDebugWinChapterAvailable(NULL, 0) == MENU_NOTSHOWN);
+
+    /* With Guide locked on Ruins 0x2E and only Danger enabled, 8 other rows -> ENABLED. */
+    sGuideLocked = 1;
+    CHECK(MapMenu_IsDebugWinChapterAvailable(NULL, 0) == MENU_ENABLED);
 
     /* Map Menu command triggers victory with MAP_MENU origin and closes menu. */
     ResetHarness();

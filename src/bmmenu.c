@@ -376,8 +376,9 @@ u8 ExpansionBluePhaseDelegate_MenuSelect(
 #if FE8_EXPANSION_DEBUG_MAP_WIN_MENU
 static int MapMenu_CountOtherVisibleRows(void)
 {
-    /* Always-visible vanilla rows: Unit, Options, Suspend, End. */
-    int visible = 4;
+    /* Always-visible vanilla rows in gMapMenuItems: Unit, Status (bound to
+     * MenuAlwaysEnabled in src/menu_def.c), Options, Suspend, End. */
+    int visible = 5;
 
 #if FE8_EXPANSION_DANGER_OVERLAY_MENU
     visible++;
@@ -386,8 +387,6 @@ static int MapMenu_CountOtherVisibleRows(void)
     if (ExpansionBluePhaseDelegate_MenuAvailability(NULL, 0) != MENU_NOTSHOWN)
         visible++;
 #endif
-    if (MapMenu_IsStatusCommandAvailable() != MENU_NOTSHOWN)
-        visible++;
     if (MapMenu_IsGuideCommandAvailable(NULL, 0) != MENU_NOTSHOWN)
         visible++;
     if (MapMenu_IsRecordsCommandAvailable(NULL, 0) != MENU_NOTSHOWN)
