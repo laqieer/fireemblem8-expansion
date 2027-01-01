@@ -445,12 +445,14 @@ _VISUAL_ASMC_HELPERS: frozenset[str] = frozenset({
     "GradoCh14_EnsureVisible",
     "GradoCh15_EnsureVisible",
     "GradoCh18_EnsureVisible",
-    # Pure area/trigger/idempotency eligibility checks (not narrative branch predicates)
+    # Pure area/trigger/idempotency/victory-eligibility checks (not narrative branch predicates)
     "GradoCh00_CanTriggerOmenAltar",
     "GradoCh02_CanTriggerCivicArea",
     "GradoCh03_CanActiveBlueCaptureBanner",
     "GradoCh05x_CanActiveBlueReadDesk",
     "GradoCh09_CanActiveBlueRetakeDepot",
+    "GradoCh11_CheckConvoyLoss",
+    "GradoCh11_CheckGrainDelivered",
     "GradoCh15_CheckMedCommitted",
     "GradoCh15_CheckDataCommitted",
 })
@@ -1314,6 +1316,9 @@ def _extract_event_script_guards_from_body(
                 active_guards = [g for g in active_guards if g[0] != lbl]
                 if lbl in pending_else and just_goto_label is not None and just_goto_label not in seen_labels:
                     fn_name, else_sense = pending_else.pop(lbl)
+                    # Entering an else/else-if target skipped the preceding branch body, so
+                    # EVT_SLOT_C still holds `fn_name`'s return value for chained comparisons.
+                    last_asmc = fn_name
                     active_guards.append((just_goto_label, fn_name, else_sense))
                 else:
                     pending_else.pop(lbl, None)
@@ -1412,6 +1417,7 @@ def _analyze_chapter_c_scripts(
 
     beg_sym: str | None = None
     end_sym: str | None = None
+    mid_event_scripts: set[str] = set()
     grp_m = re.search(r"struct\s+ChapterEventGroup\s+(?:CONST_DATA\s+)?\w+\s*=\s*\{", clean_c)
     if grp_m:
         grp_body, _ = data_loader._extract_balanced_braces(clean_c, grp_m.end() - 1)
@@ -1421,6 +1427,15 @@ def _analyze_chapter_c_scripts(
             beg_sym = bm.group(1)
         if em:
             end_sym = em.group(1)
+        # Identify scripts registered on turn/character/location/misc event tables so catch-up
+        # CALLs from Ending (e.g. Ch.16 Turn4Quake) do not misplace mid-chapter events into Ending.
+        for tbl_field in ("turnBasedEvents", "characterBasedEvents", "locationBasedEvents", "miscBasedEvents"):
+            tm_tbl = re.search(rf"\.{tbl_field}\s*=\s*(\w+)", grp_body)
+            if tm_tbl and tm_tbl.group(1) in scripts_by_name:
+                tbl_body = scripts_by_name[tm_tbl.group(1)]
+                for ev_ref in re.findall(r"\b(EventScr_\w+)\b", tbl_body):
+                    if ev_ref not in (beg_sym, end_sym):
+                        mid_event_scripts.add(ev_ref)
 
     def _collect_script_macros(sym: str | None, visited: set[str] | None = None) -> dict[str, int]:
         if not sym or sym not in scripts_by_name:
@@ -1437,7 +1452,7 @@ def _analyze_chapter_c_scripts(
             if mac:
                 if mac not in ordered:
                     ordered[mac] = len(ordered)
-            elif called and called in scripts_by_name:
+            elif called and called in scripts_by_name and called not in mid_event_scripts:
                 for sub_mac in _collect_script_macros(called, visited):
                     if sub_mac not in ordered:
                         ordered[sub_mac] = len(ordered)

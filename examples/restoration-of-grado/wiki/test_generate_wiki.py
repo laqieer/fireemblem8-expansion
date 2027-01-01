@@ -1343,6 +1343,12 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 ("Ch06", "SCN-CH06-CHOICE-RENAIS.FULL", "GRADO_STATE_RENAIS = 1"),
                 ("Ch07", "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED", "GradoCh07_IsCormagActive() == 0"),
                 ("Ch11", "SCN-CH11-RENAIS-SUBSIDY", "GRADO_STATE_RENAIS = 1"),
+                ("Ch11", "SCN-CH11-CHOICE-RATION.CAPITAL", "GRADO_STATE_RATION = 1"),
+                ("Ch11", "SCN-CH11-CHOICE-RATION.FRONTIER", "GRADO_STATE_RATION = 2"),
+                ("Ch11", "SCN-CH11-CHOICE-RATION.EVEN", "GRADO_STATE_RATION = 3"),
+                ("Ch15", "SCN-CH15-CHOICE-MED-FULL", "GRADO_STATE_RAUSTEN_MED = 1"),
+                ("Ch15", "SCN-CH15-CHOICE-MED-LIMITED", "GRADO_STATE_RAUSTEN_MED = 2"),
+                ("Ch15", "SCN-CH15-CHOICE-MED-REFUSE", "GRADO_STATE_RAUSTEN_MED = 3"),
                 ("Ch15", "SCN-CH15-CHOICE-DATA-RETAIN", "GRADO_STATE_RAUSTEN_DATA = 3"),
                 ("Ch16", "SCN-CH16-WYVERN-BONUS", "GRADO_STATE_WYVERN = 1"),
                 ("Ch18x", "SCN-CH18X-RESP-DUESSEL", "GradoCh18x_IsCompanionPresent(GRADO_CHAR_DUESSEL) == 1"),
@@ -1429,8 +1435,11 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertLess(ch18x_story.index("`SCN-CH18X-RESP-AMELIA`"), ch18x_story.index("`SCN-CH18X-CHEST`"))
 
             ch16_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch16-Story.md"]
-            self.assertLess(ch16_story.index("`SCN-CH16-QUAKE-WARN`"), ch16_story.index("`SCN-CH16-ARMORY`"))
-            self.assertLess(ch16_story.index("`SCN-CH16-ARMORY`"), ch16_story.index("`SCN-CH16-CHEST`"))
+            ch16_mid_sec = ch16_story.split(f"## {story_script.SECTION_TITLES['mid_events'][loc]}")[1].split("\n## ")[0]
+            self.assertIn("`SCN-CH16-CITY-REVEALED`", ch16_mid_sec)
+            self.assertLess(ch16_mid_sec.index("`SCN-CH16-QUAKE-WARN`"), ch16_mid_sec.index("`SCN-CH16-CITY-REVEALED`"))
+            self.assertLess(ch16_mid_sec.index("`SCN-CH16-CITY-REVEALED`"), ch16_mid_sec.index("`SCN-CH16-ARMORY`"))
+            self.assertLess(ch16_mid_sec.index("`SCN-CH16-ARMORY`"), ch16_mid_sec.index("`SCN-CH16-CHEST`"))
 
             # CH-11 Renais Courier speaker resolves to localized name (not raw NPC-RENAIS-COURIER)
             ch11_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch11-Story.md"]
@@ -1562,6 +1571,14 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         ].replace("`SCN-CH00-OMEN-FLAG`", "`SCN-CH00-REMOVED`")
         errs = generate_wiki.validate_pages(mut_drop_seg, self.game)
         self.assertTrue(any("missing source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
+
+        # Negative control: deleting actual dialogue body while keeping the `segment_id` heading fails validation!
+        mut_del_dialogue = dict(self.pages)
+        mut_del_dialogue["Restoration-of-Grado-EN-Ch00-Story.md"] = mut_del_dialogue[
+            "Restoration-of-Grado-EN-Ch00-Story.md"
+        ].replace("Not a breath of wind. Yet the corner of the flag stirs, as though a hand had brushed against it.", "")
+        errs = generate_wiki.validate_pages(mut_del_dialogue, self.game)
+        self.assertTrue(any("missing dialogue text in SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
 
         for bad_tok in ("[LoadFace][FID_Amelia]oops[NL][X]", "[ToggleSmile]", "[SendToBack]", "[FastPrint]", "[0x80]"):
             mut_raw_tag = dict(self.pages)

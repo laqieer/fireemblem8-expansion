@@ -1805,10 +1805,42 @@ def validate_pages(
                 raw_tag_m = story_script.RAW_CONTROL_TAG_RE.search(story_body)
                 if raw_tag_m is not None:
                     errors.append(f"{story_fn}: leaked raw FE8 control tag {raw_tag_m.group(0)}")
+                bindings_speakers = g.resolver.bindings.get("speakers", {})
+                seg_blocks: dict[str, str] = {}
+                cur_sid: str | None = None
+                cur_buf: list[str] = []
+                for sline in story_body.splitlines():
+                    if sline.startswith(("## ", "### ", "#### ", "---")):
+                        if cur_sid is not None:
+                            seg_blocks[cur_sid] = "\n".join(cur_buf)
+                            cur_sid = None
+                            cur_buf = []
+                        hm_sid = re.search(r"`([^`]+)`", sline)
+                        if hm_sid and sline.startswith(("### ", "#### ")):
+                            cur_sid = hm_sid.group(1)
+                            cur_buf = []
+                    elif cur_sid is not None:
+                        cur_buf.append(sline)
+                if cur_sid is not None:
+                    seg_blocks[cur_sid] = "\n".join(cur_buf)
                 for seg in story_script.chapter_story_segments(g, ch.key):
                     sid = seg["segment_id"]
-                    if f"`{sid}`" not in story_body:
+                    if sid not in seg_blocks:
                         errors.append(f"{story_fn}: missing source segment {sid}")
+                        continue
+                    block_text = seg_blocks[sid]
+                    expected_turns = story_script.parse_fe8_script(
+                        raw=g.resolver.raw_segment(sid, loc),
+                        locale=loc,
+                        bindings_speakers=bindings_speakers,
+                        seg_speakers=list(seg.get("speakers") or []),
+                        resolve_name=lambda spk_id, _loc=loc: story_script.resolve_speaker_name(g, spk_id, _loc),
+                    )
+                    for turn in expected_turns:
+                        for para in turn.paragraphs:
+                            if para not in block_text:
+                                errors.append(f"{story_fn}: missing dialogue text in {sid}")
+                                break
 
         choices_fn = f"{page_name(loc, 'Choices-Endings')}.md"
         choices_body = pages.get(choices_fn)
