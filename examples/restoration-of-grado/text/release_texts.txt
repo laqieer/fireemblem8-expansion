@@ -2703,7 +2703,7 @@ With the whole truth out in daylight,[NL]provinces dared confront past wrongs.[A
 The vital lore that saved lives passed[NL]into local hands, enough to carry on.[A][X]
 
 ## GRADO_MSG_SCN_ENDING_AUTONOMY_TRUTH_SEALED
-With the trial sealed, rumors filled[NL]the silence and grudges lingered on.[A][X]
+With the truth sealed, rumors filled[NL]the silence and grudges lingered on.[A][X]
 
 ## GRADO_MSG_SCN_ENDING_AUTONOMY_RATION_CAPITAL
 Never forgetting that hungry winter,[NL]outer towns forged self-rule from loss.[A][X]
