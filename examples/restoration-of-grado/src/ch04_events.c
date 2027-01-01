@@ -14,6 +14,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -606,6 +607,8 @@ static void GradoCh04_SpawnT7(void) { GradoCh04_SpawnReinforceWave1(7); }
 static CONST_DATA EventScr EventScr_GradoCh04_Opening[] = {
     MUSC(SONG_SORROW)
     ASMC(GradoCh04_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(BG_BURNING_CASTLE)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -616,6 +619,8 @@ static CONST_DATA EventScr EventScr_GradoCh04_Opening[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH04_OPEN_01_TALK)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh04_InitOpeningState)
     FADU(16)
@@ -642,10 +647,18 @@ static CONST_DATA EventScr EventScr_GradoCh04_TalkRein[] = {
 };
 
 CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] = {
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_NORMAL_VILLAGE)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_VISIT_VILLAGE)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh04_ClaimVillageGold)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
@@ -655,10 +668,18 @@ LABEL(0x1)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh04_VisitHouse[] = {
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_HOUSE)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_VISIT_HOUSE)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh04_ClaimHouseGold)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(CHAR_EVT_ACTIVE_UNIT)
@@ -726,6 +747,10 @@ static CONST_DATA EventScr EventScr_GradoCh04_Turn7R1[] = { ASMC(GradoCh04_Spawn
 static CONST_DATA EventScr EventScr_GradoCh04_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
     ASMC(GradoCh04_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_1_SUNSET)
+    FADU(16)
     ASMC(GradoCh04_SlotCEvacTier)
     SVAL(EVT_SLOT_1, 2)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
@@ -737,6 +762,10 @@ static CONST_DATA EventScr EventScr_GradoCh04_Ending[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH04_END_01_REWARD_HIGH)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_3, ITEM_ELIXIR)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
     GOTO(0x3)
@@ -751,6 +780,10 @@ LABEL(0x1)
     TEXTSHOW(GRADO_MSG_SCN_CH04_END_01_REWARD_MID)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_3, ITEM_VULNERARY)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
     GOTO(0x3)
@@ -760,11 +793,17 @@ LABEL(0x2)
     TEXTEND
     REMA
 LABEL(0x3)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_2_NIGHT)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_END_01_CLOSE)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH05)
     ENDA
 };

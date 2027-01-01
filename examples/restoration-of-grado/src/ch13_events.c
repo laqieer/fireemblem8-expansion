@@ -11,6 +11,7 @@
 #include "eventscript.h"
 #include "uimenu.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -365,8 +366,13 @@ static void GradoCh13_SurgeT7(void) { GradoCh13_SpawnFiniteSurge(7); }
 static CONST_DATA EventScr EventScr_GradoCh13_Opening[] = {
     MUSC(SONG_INDIGNATION)
     ASMC(GradoCh13_InitOpeningBase)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_2_FOG)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_OPEN_01_NARRATION) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     MUSC(SONG_COMRADES)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_TANA_JOIN) TEXTEND REMA
     LOAD1(0x0, sGradoCh13TanaJoin)
@@ -424,6 +430,10 @@ static CONST_DATA EventScr EventScr_GradoCh13_Turn7Surge[] = { ASMC(GradoCh13_Su
 
 static CONST_DATA EventScr EventScr_GradoCh13_Ending[] = {
     MUSC(SONG_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_FORT_SUNSET)
+    FADU(16)
     ASMC(GradoCh13_CheckCormagRetired)
     BNE(0x20, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH13_CHOICE_WYVERN_PROMPT) TEXTEND REMA
@@ -467,6 +477,10 @@ LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_CHOICE_WYVERN_DISBAND) TEXTEND REMA
 LABEL(0x3)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH13_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh13_RecordClearForEvent)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

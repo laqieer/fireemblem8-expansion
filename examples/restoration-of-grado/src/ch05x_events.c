@@ -20,6 +20,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 /* Full 9-slot walkable deployment table for CH-05X prep screen (West Study). */
 static const struct UnitDefinition sGradoCh05xPlayerDeploySlots[] = {
@@ -196,6 +197,8 @@ void GradoCh05x_RecordClear(void)
 static CONST_DATA EventScr EventScr_GradoCh05x_Opening[] = {
     MUSC(SONG_LYON_ORGAN_ARRANGEMENT)
     ASMC(GradoCh05x_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_LYON_LIBRARY)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -206,6 +209,8 @@ static CONST_DATA EventScr EventScr_GradoCh05x_Opening[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH05X_OPEN_01_TALK)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh05x_InitOpeningState)
     FADU(16)
@@ -289,10 +294,16 @@ LABEL(0x1)
 static CONST_DATA EventScr EventScr_GradoCh05x_Ending[] = {
     MUSC(SONG_LOST_HEART)
     ASMC(GradoCh05x_RecordClear)
+    FADI(16)
+    EvtTextStartType2
+    BACG(GRADO_CG_LYON_LETTERS)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05X_END_01)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH06)
     ENDA
 };

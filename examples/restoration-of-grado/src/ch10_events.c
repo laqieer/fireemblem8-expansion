@@ -22,6 +22,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static EWRAM_DATA u16 sGradoCh10PendingTruth = GRADO_TRUTH_UNSET;
 
@@ -260,9 +261,13 @@ static void GradoCh10_ReadCommittedTruth(void)
 static CONST_DATA EventScr EventScr_GradoCh10_Opening[] = {
     MUSC(SONG_SOLVE_THE_RIDDLE)
     ASMC(GradoCh10_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_COUNCIL_HALL)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH10_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH10_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh10_InitOpeningState)
     FADU(16)
@@ -305,6 +310,10 @@ static CONST_DATA EventScr EventScr_GradoCh10_Turn4Phantom[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh10_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_COUNCIL_HALL)
+    FADU(16)
     ASMC(GradoCh10_SlotCAliveWitnesses)
     BNE(0x14, EVT_SLOT_C, EVT_SLOT_0)
     /* All 3 witnesses lost: skip the 3-way choice menu and explicitly commit forced SEALED. */
@@ -360,6 +369,10 @@ LABEL(0x1)
 LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHOICE_TRUTH_LIMITED) TEXTEND REMA
 LABEL(0x3)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh10_RecordClearForEvent)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

@@ -20,6 +20,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static const struct UnitDefinition sGradoChFinalDeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 9,  .yPosition = 12 },
@@ -274,7 +275,15 @@ static CONST_DATA EventScr EventScr_GradoChFinal_SharedMidRetreats[] = {
 
 #define GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(fnName, DIR) \
 static CONST_DATA EventScr fnName[] = { \
+    FADI(16) \
+    EvtTextStartType2 \
+    BACG(GRADO_CG_DREAM_SEALED) \
+    FADU(16) \
     GRADO_END_BOX(GRADO_MSG_SCN_ENDING_##DIR##_OPEN) \
+    FADI(16) \
+    EvtTextStartType2 \
+    BACG(GRADO_CG_TITLE) \
+    FADU(16) \
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_ENDING_##DIR##_TALK) TEXTEND REMA \
     GRADO_END_BOX(GRADO_MSG_SCN_ENDING_##DIR##_INTRO) \
     GRADO_END_3WAY(GradoChFinal_ReadTransition, \
@@ -337,6 +346,8 @@ static CONST_DATA EventScr fnName[] = { \
     CALL(EventScr_GradoChFinal_SharedMidRetreats) \
     GRADO_END_IF_SET(GradoChFinal_ReadRetreatNatasha, GRADO_MSG_SCN_ENDING_##DIR##_RETREAT_NATASHA, 0x23) \
     GRADO_END_BOX(GRADO_MSG_SCN_ENDING_##DIR##_CLOSE) \
+    FADI(16) \
+    CLEAN \
     ENDA \
 }
 
@@ -348,9 +359,13 @@ GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(EventScr_GradoChFinal_EndReckoning, RECKONIN
 static CONST_DATA EventScr EventScr_GradoChFinal_Opening[] = {
     MUSC(SONG_THE_PRINCES_DESPAIR)
     ASMC(GradoChFinal_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_PHANTOM_RIFT)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CHFINAL_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoChFinal_InitOpeningState)
     FADU(16)
