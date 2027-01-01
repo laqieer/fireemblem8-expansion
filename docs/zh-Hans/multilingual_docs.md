@@ -19,7 +19,7 @@
   `Projects-Built-on-FE8-Expansion-JA.md`、`Projects-Built-on-FE8-Expansion-ZH.md`
   与 `_Sidebar.md`）的唯一数据源。
   `scripts/docs_i18n.py` 与 `examples/restoration-of-grado/wiki/generate_wiki.py`
-  共用同一规范渲染这些页面，确保全部 112 个生成的 Wiki 页面与仓库实时文档保持一致。
+  共用同一规范渲染这些页面，确保全部 178 个生成的 Wiki 页面与仓库实时文档保持一致。
 - **无哈希台账：** 同步校验直接基于实时工作树与 Git 差异计算，不维护提交入库的 SHA-256 台账。
 
 ## 自动化防冲突不变量
