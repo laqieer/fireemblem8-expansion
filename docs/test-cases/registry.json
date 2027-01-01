@@ -9428,6 +9428,42 @@
           "evidence": "tools/gba-playtest/run_transporter_runtime_checks.py"
         }
       ]
+    },
+    {
+      "id": "TC-GRADO-TEXT-POLISH-001",
+      "title": "Enforce Restoration of Grado natural narrative hygiene and trilingual voice parity",
+      "feature_id": "grado-narrative-bindings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/712"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-text-polish-001-enforce-restoration-of-grado-natural-narrative-hygiene-and-trilingual-voice-parity",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)"
+      ],
+      "purpose": "Prove that all 918 polished Restoration of Grado narrative segments across zh-Hans, en, and ja eliminate mechanical AI phrasing defects (leaked speaker-name prefixes in talk_dialogue_240 bubbles, CH-17/18/18X missing left-speaker portrait activation, broken 1st/3rd-person POV mixing in END-SOLO/END-PAIR chronicle cards, anachronistic modern/software jargon, and Japanese protagonist pronoun drift) while preserving GBA pixel widths, 100% committed CJK font coverage, canonical terminology, platonic support policy, and M7/wiki/ROM parity.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA for live ROM verification.",
+      "actions": "Run adapter.py validate, adapter.py check-release, test_grado_narrative_bindings, test_grado_m7_supports_endings, test_grado_m5_late_campaign, test_grado_balance_supports, verify_m7_slice.py check-all, wiki generate_wiki.py --validate, and live headless libmGBA verification against the built primary Grado release ROM.",
+      "expected_result": "All 1,062 segments pass adapter.py validate/check-release and native C pixel rendering with zero new CJK glyphs, zero talk_dialogue_240 known-speaker prefix leaks, correct [OpenMidLeft] activation on CH-13..CH-18X left-first dialogues, third-person chronicle prose across all 122 END-SOLO/END-PAIR cards within FE8 line limits, zero [NL]-normalized anachronistic jargon or drifted Oathsworn names, and exact m7_reviewed_corpus.json parity.",
+      "negative_control": "Injecting a known-speaker screenplay prefix into any talk_dialogue_240 segment or injecting [NL]-normalized anachronistic jargon (e.g. 这份读数/測定値/this version of) or drifted Oathsworn faction names fails adapter.py validate closed (while ordinary non-speaker dialogue colons and non-jargon Chinese verb-quantifier phrases like 解读数百/阅读数本 pass); removing [OpenMidLeft] on CH-17/18/18X fails test_grado_m5_late_campaign closed; default, reference, and archival builds are unaffected.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/ with zero new CJK glyphs, no compile-time flag, and preserved bindings.json IDs, retired tombstones, #623 terminology, and platonic support policy.",
+      "save_compatibility": "No save format, compatibility epoch, or SRAM layout change (Grado remains epoch 256; default remains epoch 2).",
+      "cleanup": "Temporary unittest directories are deleted automatically on teardown.",
+      "limitations": "Automated checks enforce structural narrative hygiene, width/glyph/control parity, and live ROM rendering; literary naturalness and voice quality were validated via autonomous trilingual editorial polish and independent AI review authorized under #534, distinct from human native-speaker playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeNativeTests.test_narrative_hygiene_polish_and_negative_controls -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m5_late_campaign -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m5_late_campaign.py"
+        },
+        {
+          "command": "python3 -B examples/restoration-of-grado/m7/verify_m7_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m7/verify_m7_slice.py"
+        }
+      ]
     }
   ]
 }

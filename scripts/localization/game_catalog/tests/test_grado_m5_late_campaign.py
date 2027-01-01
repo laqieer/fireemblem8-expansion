@@ -151,6 +151,9 @@ class TestGradoM5LateCampaign(unittest.TestCase):
             "SCN-CH15-CHOICE-MED-PROMPT",
             "SCN-CH15-CHOICE-DATA-PROMPT",
             "SCN-CH16-OPEN-01-TALK",
+            "SCN-CH17-OPEN-01-TALK",
+            "SCN-CH18-OPEN-01-TALK",
+            "SCN-CH18X-OPEN-01-TALK",
         )
         pat = re.compile(r"^\[OpenMidLeft\]\[LoadFace\]\[[^\]]+\]\[OpenMidRight\]\[LoadFace\]\[[^\]]+\]\[OpenMidLeft\]")
         for loc in ("en", "ja", "zh-Hans"):

@@ -2183,6 +2183,7 @@ def validate_grado_bindings(
                     )
 
     _validate_terminology_consistency(catalogs)
+    _validate_narrative_hygiene(segments_by_id, catalogs)
 
     return {
         "target_count": target_count,
@@ -2252,6 +2253,13 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("远愈之杖", "治愈之杖 (base FE8 0x3c5)"),
         ("大治疗杖", "治疗之杖 (base FE8 0x3c3)"),
         ("回复杖", "治疗之杖 (base FE8 0x3c3)"),
+        ("誓言军", "皇誓军 (Oathsworn)"),
+        ("誓约军", "皇誓军 (Oathsworn)"),
+        ("这份读数", "medieval arcane phrasing (anachronistic technical phrase)"),
+        ("这一版", "medieval chronicle phrasing (anachronistic software term)"),
+        ("控制厅", "书库正厅 (anachronistic modern term)"),
+        ("正反馈", "medieval phrasing (anachronistic technical term)"),
+        ("照护网", "救护体系/救护营 (anachronistic modern term)"),
     ),
     "ja": (
         ("レヴァ", "レーヴァ (UI-NAME-CHAR-REVA)"),
@@ -2262,6 +2270,13 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("シルヴァ", "シルバ"),
         ("外伝・第5章外伝", "第5章外伝"),
         ("避難営", "救護営"),
+        ("誓約軍", "皇誓軍 (Oathsworn)"),
+        ("測定値", "medieval arcane phrasing (anachronistic technical term)"),
+    ),
+    "en": (
+        ("this version of", "medieval chronicle phrasing (anachronistic software term)"),
+        ("network of care", "medieval phrasing (anachronistic modern term)"),
+        ("within a system", "medieval phrasing (anachronistic modern term)"),
     ),
 }
 
@@ -2315,12 +2330,94 @@ def _validate_terminology_consistency(
     for locale, rules in _FORBIDDEN_TERMINOLOGY_DRIFT.items():
         loc_cat = catalogs.get(locale, {})
         for seg_id, payload in loc_cat.items():
+            normalized = _normalize_visible_text(payload, locale=locale)
+            haystack = normalized.lower() if locale == "en" else normalized
             for drifted, canonical in rules:
-                if drifted in payload:
+                needle = drifted.lower() if locale == "en" else drifted
+                if needle in haystack:
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: inconsistent translation {drifted!r}; "
                         f"use canonical {canonical}"
                     )
+
+
+# Structural speaker-prefix leak guard (#712 / TC-GRADO-TEXT-POLISH-001):
+# Prevent regressions into leaked screenplay speaker prefixes inside GBA talk_dialogue_240
+# speech bubbles (which already point to the active portrait).
+_KNOWN_GRADO_SPEAKER_NAMES: Mapping[str, frozenset[str]] = {
+    "zh-Hans": frozenset((
+        "阿米莉娅", "杜塞尔", "娜塔莎", "克诺鲁", "科玛古",
+        "弗朗茨", "瓦内萨", "梅米", "科曼", "阿斯雷", "杰斯特",
+        "特缇斯", "玛莉卡", "塞勒夫", "尤恩", "多兹拉", "塔娜", "拉切尔",
+        "奥多", "佩兰", "蕾娃", "莱因", "薇拉", "法尔克", "哈里克", "艾尔娜",
+        "英格丽", "罗德里希", "伦德", "巴德里克", "卡恩", "埃尔文",
+        "沃斯克", "霍尔克", "魏斯", "德尔文", "克拉尔", "奥兰", "哈根",
+        "奥尼尔", "格伦", "利昂", "彼加尔德", "帝国之梦", "王子之影",
+    )),
+    "en": frozenset((
+        "Amelia", "Duessel", "Natasha", "Knoll", "Cormag",
+        "Franz", "Vanessa", "Neimi", "Colm", "Artur", "Gerik",
+        "Tethys", "Marisa", "Saleh", "Ewan", "Dozla", "Tana", "L'Arachel",
+        "Odo", "Perrin", "Reva", "Rein", "Vera", "Falk", "Halric", "Elna",
+        "Ingrid", "Roderich", "Lund", "Baldric", "Kahn", "Elwin",
+        "Vosk", "Holk", "Weiss", "Delvin", "Krahl", "Oran", "Hagen",
+        "O'Neill", "Glen", "Lyon", "Vigarde", "Dream", "Shadow",
+    )),
+    "ja": frozenset((
+        "アメリア", "デュッセル", "ナターシャ", "ノール", "クーガー",
+        "フランツ", "ヴァネッサ", "ネイミー", "コーマ", "アスレイ", "ジスト",
+        "テティス", "マリカ", "サレフ", "ユアン", "ドズラ", "ターナ", "ラーチェル",
+        "オド", "ペラン", "レーヴァ", "ライン", "ヴェラ", "ファルク", "ハルリク", "エルナ",
+        "イングリット", "ローデリヒ", "ルンド", "バルド", "カーン", "エルウィン",
+        "ヴォスク", "ホルク", "ヴァイス", "デルビン", "クラール", "オラン", "ハーゲン",
+        "オニール", "グレン", "リオン", "ヴィガルド", "帝国の夢", "王子の影",
+    )),
+}
+
+
+def _build_speaker_prefix_patterns(
+    catalogs: Mapping[str, Mapping[str, str]],
+) -> dict[str, re.Pattern[str]]:
+    """Build exact known-speaker prefix regexes from UI-NAME-* entries + canonical Grado cast."""
+    patterns: dict[str, re.Pattern[str]] = {}
+    for locale in SUPPORTED_LOCALES:
+        names = set(_KNOWN_GRADO_SPEAKER_NAMES[locale])
+        for seg_id, payload in catalogs.get(locale, {}).items():
+            if seg_id.startswith("UI-NAME-"):
+                clean = _strip_terminal_x(payload).strip()
+                if len(clean) >= 2:
+                    names.add(clean)
+        escaped = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+        colon = r":" if locale == "en" else r"[：:]"
+        patterns[locale] = re.compile(rf"(?:^|\])\s*(?:{escaped})\s*{colon}")
+    return patterns
+
+
+def _normalize_visible_text(payload: str, *, locale: str) -> str:
+    if locale == "en":
+        return re.sub(r"\s+", " ", re.sub(r"\[[^\]]+\]", " ", payload)).strip()
+    return re.sub(r"\[[^\]]+\]", "", payload)
+
+
+def _validate_narrative_hygiene(
+    segments_by_id: Mapping[str, Mapping[str, Any]],
+    catalogs: Mapping[str, Mapping[str, str]],
+) -> None:
+    """Reject leaked screenplay speaker prefixes inside talk_dialogue_240 speech bubbles."""
+    speaker_prefix_patterns = _build_speaker_prefix_patterns(catalogs)
+    for seg_id, seg in segments_by_id.items():
+        if seg.get("renderer") != "talk_dialogue_240":
+            continue
+        for locale in SUPPORTED_LOCALES:
+            payload = catalogs.get(locale, {}).get(seg_id)
+            if payload is None:
+                continue
+            spk_match = speaker_prefix_patterns[locale].search(payload)
+            if spk_match:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: leaked screenplay speaker prefix {spk_match.group(0)!r} "
+                    "inside talk_dialogue_240 speech bubble"
+                )
 
 
 def _build_character_consumer_entries(

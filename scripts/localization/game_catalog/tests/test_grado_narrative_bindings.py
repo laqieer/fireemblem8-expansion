@@ -2127,14 +2127,143 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("ja_ch02_dais_mismatch", "ja", "UI-OBJ-CH-02", "議事堂を制圧[X]", "CH-02 dais wording"),
                 ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
                 ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),
-                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂[NL]愿望的残响，并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……[NL]我们仍可以用活下去的方式回应。[A][X]", "inconsistent translation '里昂'"),
-                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
+                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]记住，这只是里昂[NL]愿望的残响，并非活着的灵魂。[A][OpenMidRight]即便如此……[NL]我们仍可以用活下去的方式回应。[A][X]", "inconsistent translation '里昂'"),
+                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]我巴尔德里克绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
                 ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
                 ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
                 ("ja_reva_drift", "ja", "UI-NOTICE-SCN-CH01-TALK-REVA", "レヴァが仲間になった。[A][X]", "inconsistent translation 'レヴァ'"),
                 ("ja_roderich_drift", "ja", "SCN-CH17-END-01", "五将の幻影は霧散した。[NL]ロデリヒは制憲議場へ向かう。[A][X]", "inconsistent translation 'ロデリヒ'"),
-                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリック：降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
-                ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", "[OpenMidLeft][LoadFace][FID_Knoll]サレハとユアンも裂け目の調査に[NL]駆けつけてくれたか。[A][OpenRight][LoadFace][FID_Saleh]あの影はリオン王子ではない。[NL]本体を討ち、召喚を断つのだ！[A][X]", "inconsistent translation 'サレハ'"),
+                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリックは降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
+                ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", None, "inconsistent translation 'サレハ'"),
+                ("zh_oathsworn_drift", "zh-Hans", "END-PAIR-SUP-047", "为了挽回誓言军毁坏的古拉德军誉。[X]", "inconsistent translation '誓言军'"),
+                ("ja_oathsworn_drift", "ja", "END-PAIR-SUP-047", "誓約軍が傷つけた軍の名誉を取り戻した。[X]", "inconsistent translation '誓約軍'"),
+            ]
+            for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
+                case_dir = _copy_text_dir(work / case_name)
+                cpath = case_dir / f"catalog.{loc}.json"
+                cdoc = json.loads(cpath.read_text(encoding="utf-8"))
+                if case_name == "ja_saleh_drift":
+                    cdoc["strings"][seg_id] = cdoc["strings"][seg_id].replace("サレフ", "サレハ", 1)
+                else:
+                    cdoc["strings"][seg_id] = bad_val
+                cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
+                    self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
+
+    def test_narrative_hygiene_polish_and_negative_controls(self):
+        """TC-GRADO-TEXT-POLISH-001 (#712): enforce deterministic narrative-hygiene guards
+        (zero screenplay speaker prefixes in talk_dialogue_240 bubbles, CH-17/18/18X left-portrait
+        activation, and [NL]-normalized anachronistic jargon / Oathsworn terminology bans) plus
+        fail-closed negative controls and non-speaker colon positive controls."""
+        report = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        segs_by_id = {seg["segment_id"]: seg for seg in report["bindings"]["segments"]}
+        catalogs = report["catalogs"]
+
+        # Positive controls on representative fixed scenes & talk bubbles.
+        for seg_id in ("SCN-CH17-OPEN-01-TALK", "SCN-CH18-OPEN-01-TALK", "SCN-CH18X-OPEN-01-TALK"):
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertRegex(
+                    catalogs[loc][seg_id],
+                    r"^\[OpenMidLeft\]\[LoadFace\]\[[^\]]+\]\[OpenMidRight\]\[LoadFace\]\[[^\]]+\]\[OpenMidLeft\]",
+                    f"{loc}:{seg_id} must activate left portrait before left speaker's line",
+                )
+        speaker_prefix_patterns = self.adapter._build_speaker_prefix_patterns(catalogs)
+        for seg_id, seg in segs_by_id.items():
+            if seg["renderer"] == "talk_dialogue_240":
+                for loc, pat in speaker_prefix_patterns.items():
+                    self.assertIsNone(
+                        pat.search(catalogs[loc][seg_id]),
+                        f"{loc}:{seg_id} contains leaked screenplay speaker prefix",
+                    )
+
+        # Fail-closed negative controls for every deterministic narrative-hygiene guard.
+        with tempfile.TemporaryDirectory(prefix="grado-polish-neg-") as tmp:
+            work = Path(tmp)
+            negative_cases = [
+                (
+                    "zh_speaker_leak",
+                    "zh-Hans",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴德里克：绝不投降！[A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "en_speaker_leak",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]Baldric: Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "en_speaker_leak_no_space",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]Baldric:Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "en_speaker_leak_leading_ws",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric] Baldric : Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "en_speaker_leak_nl",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]Baldric:[NL]Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "ja_speaker_leak",
+                    "ja",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルド：降伏などせぬ！[A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "ja_speaker_leak_ascii_no_space",
+                    "ja",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルド:降伏などせぬ！[A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "zh_anachronism",
+                    "zh-Hans",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "这份读数十分异常。[A][X]",
+                    "inconsistent translation '这份读数'",
+                ),
+                (
+                    "zh_anachronism_nl_split",
+                    "zh-Hans",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "这份读[NL]数几乎没有变化。[A][X]",
+                    "inconsistent translation '这份读数'",
+                ),
+                (
+                    "en_anachronism",
+                    "en",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "Early choices shaped this version of Grado.[A][X]",
+                    "inconsistent translation 'this version of'",
+                ),
+                (
+                    "en_anachronism_nl_split",
+                    "en",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "Early choices shaped this version[NL]of Grado.[A][X]",
+                    "inconsistent translation 'this version of'",
+                ),
+                (
+                    "ja_anachronism",
+                    "ja",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "この測定値は皆で見守るべきだ。[A][X]",
+                    "inconsistent translation '測定値'",
+                ),
             ]
             for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
                 case_dir = _copy_text_dir(work / case_name)
@@ -2144,6 +2273,36 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
                 with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
+
+            # Positive controls proving ordinary non-speaker colons do NOT false-positive.
+            ok_pos_dir = _copy_text_dir(work / "hygiene_positive_controls")
+            for loc, updates in (
+                (
+                    "en",
+                    {
+                        "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]Remember: hold[NL]the gate![A][X]",
+                    },
+                ),
+                (
+                    "zh-Hans",
+                    {
+                        "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]记住：守住大门！[A][X]",
+                        "SCN-ENDING-CENTRAL-INTRO": "克诺鲁解读数百年前的碑文。[A][X]",
+                        "SCN-ENDING-AUTONOMY-INTRO": "克诺鲁阅读数本古书。[A][X]",
+                    },
+                ),
+                (
+                    "ja",
+                    {
+                        "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]注意：門を守れ！[A][X]",
+                    },
+                ),
+            ):
+                p_path = ok_pos_dir / f"catalog.{loc}.json"
+                p_doc = json.loads(p_path.read_text(encoding="utf-8"))
+                p_doc["strings"].update(updates)
+                p_path.write_text(json.dumps(p_doc, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_pos_dir, repo_root=ROOT)
 
     def test_generic_enemy_slots_do_not_leak_vanilla_binks_or_pablo_descriptions(self):
         chars = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]

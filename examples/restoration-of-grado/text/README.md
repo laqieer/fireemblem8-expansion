@@ -44,7 +44,10 @@ in-battle control opcodes (rejecting map-only `0x12..0x15` bubble-resize/close,
 (`[OpenMidLeft]` for `EKR_POS_L` enemies and ally defeat responders,
 `[OpenMidRight]` for `EKR_POS_R` player/ally combatants) enforcement across all
 `gBattleTalkList` and `gDefeatTalkList` segments (including transitive
-`EventScr_*` sub-scripts).
+`EventScr_*` sub-scripts), plus deterministic narrative-hygiene validation (`#712` /
+`TC-GRADO-TEXT-POLISH-001`: rejecting leaked screenplay speaker prefixes in
+`talk_dialogue_240` bubbles and `[NL]`-normalized anachronistic jargon or
+drifted faction names via `_FORBIDDEN_TERMINOLOGY_DRIFT`).
 
 ## Boundaries and non-goals
 
