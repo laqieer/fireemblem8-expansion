@@ -2502,7 +2502,7 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
     };
     int a, i;
 
-    /* Verify decoded .mar / .tmx terrain tables across BOTH TileConfiguration5 (CH-00, CH-02)
+    /* Verify decoded .mar / .tmx terrain tables across BOTH TileConfiguration10 (CH-00, CH-02)
      * and TileConfiguration1 (CH-FINAL) before evaluating anchor combat stats. */
     EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_PROLOGUE].tiles[5][14] == TERRAIN_PILLAR);
     EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_2].tiles[1][14] == TERRAIN_THRONE);
@@ -6531,7 +6531,8 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], pass == 1);
                     if (sc >= 0 && ch == GRADO_CHAPTER_CHFINAL)
                     {
-                        sc += ITEM_USES(sTestConvoyItems[ci]) * 4;
+                        int uCnt = ITEM_USES(sTestConvoyItems[ci]);
+                        sc += (uCnt > 20 ? 20 : uCnt) * 4;
                         if (u->pClassData->number == CLASS_WYVERN_LORD
                             && GetItemType(sTestConvoyItems[ci]) == ITYPE_LANCE)
                             sc += 60;
@@ -8912,7 +8913,7 @@ after_self_medicine:
             u->yPos = (s8)bestY;
             if (!LegalExecuteCombat(u, bestSlot, bestFoe, bestDist, rep))
                 return 0;
-            if (bestUsedHeal && bestBh.valid)
+            if (bestUsedHeal && bestBh.valid && LegalIsUnitOnMap(u))
             {
                 int hBit = (int)(bestBh.healer->index - (FACTION_BLUE + 1));
                 if (ioReservedHealerMask != NULL && hBit >= 0 && hBit < 62)
@@ -9344,14 +9345,35 @@ after_self_medicine:
                     /* On CH-16 before Turn 4 Quake, keep Amelia around the east/center side of the fault */
                     if (ch == GRADO_CHAPTER_CH16 && isAmelia && turn < 4 && x < 13)
                         continue;
-                    if (ch == GRADO_CHAPTER_CHFINAL
-                        && (CountFactionAlive(FACTION_RED) == 1
-                            || (CountFactionAlive(FACTION_RED) == 2 && turn >= 6))
-                        && !isAmelia && !isCautiousSupport
-                        && u->curHP > threat + 6 && threat > 0)
-                        sc = 5000 - gDist[y][x] * 400 - threat;
-                    else
-                        sc = -gDist[y][x] * 20 - threat * 18;
+                    {
+                        int canCounterBait = 0;
+                        if (ch == GRADO_CHAPTER_CHFINAL
+                            && (CountFactionAlive(FACTION_RED) == 1
+                                || (CountFactionAlive(FACTION_RED) == 2 && turn >= 6))
+                            && !isAmelia && !isCautiousSupport
+                            && u->curHP > threat + 6 && threat > 0)
+                        {
+                            int eqSlot = GetUnitEquippedWeaponSlot(u);
+                            struct Unit * dr = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
+                            if (eqSlot >= 0)
+                            {
+                                if (dr != NULL && LegalIsUnitOnMap(dr))
+                                {
+                                    int bd = LegalManhattan(x, y, dr->xPos, dr->yPos);
+                                    if (bd >= GetItemMinRange(u->items[eqSlot]) && bd <= GetItemMaxRange(u->items[eqSlot]))
+                                        canCounterBait = 1;
+                                }
+                                else
+                                {
+                                    canCounterBait = 1;
+                                }
+                            }
+                        }
+                        if (canCounterBait)
+                            sc = 5000 - gDist[y][x] * 400 - threat;
+                        else
+                            sc = -gDist[y][x] * 20 - threat * 18;
+                    }
                     if (yieldSafeTileToLeader && x == oldX && y == oldY)
                         sc -= 500;
                     if (!isAmelia && !(UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID))
@@ -10391,7 +10413,43 @@ static int LegalSimRunChapter(
                 isPeg    = ((UNIT_CATTRIBUTES(u) & CA_PEGASUS) != 0) ? 1 : 0;
 
                 if (pass == 0 && !isCarry)
-                    continue;
+                {
+                    int preHeal = 0;
+                    if (ch == GRADO_CHAPTER_CHFINAL && isHealer)
+                    {
+                        int stSlot, bestReach = 0;
+                        for (stSlot = 0; stSlot < UNIT_ITEM_COUNT; stSlot++)
+                        {
+                            u16 stItem = u->items[stSlot];
+                            u16 stId = GetItemIndex(stItem);
+                            if (stItem != 0 && SimIsHealStaffId(stId) && CanUnitUseStaff(u, stItem))
+                            {
+                                int stReach = (stId == ITEM_STAFF_PHYSIC) ? GetUnitMagBy2Range(u) : 1;
+                                if (stReach > bestReach)
+                                    bestReach = stReach;
+                            }
+                        }
+                        if (bestReach > 0)
+                        {
+                            int ai;
+                            for (ai = FACTION_BLUE + 1; ai < FACTION_GREEN; ai++)
+                            {
+                                struct Unit * ally = GetUnit(ai);
+                                if (ally == NULL || ally == u || !LegalIsUnitOnMap(ally))
+                                    continue;
+                                if (ally->curHP < GetUnitMaxHp(ally)
+                                    && LegalManhattan(u->xPos, u->yPos, ally->xPos, ally->yPos)
+                                        <= UNIT_MOV(u) + bestReach)
+                                {
+                                    preHeal = 1;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!preHeal)
+                        continue;
+                }
                 if (pass == 1 && !isVanguard)
                     continue;
                 if (pass == 2 && !isAm)

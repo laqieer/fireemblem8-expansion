@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Restoration of Grado map-lint ruleset extending FE8 TC5 with project-scoped Fort+Armory tileset (metatile 1020).",
+  "description": "Restoration of Grado map-lint ruleset extending FE8 TC10 with project-scoped Grado Keep + Armory tileset (metatile 1020).",
   "tilesets": {
     "1": {
       "name": "Fields / Plains",
@@ -111,8 +111,8 @@
     },
     "5": {
       "name": "Palace / Castle Courtyard",
-      "object_type_png": "graphics/map/grado/ObjectType5.png",
-      "tile_config_asm": "graphics/map/grado/TileConfiguration5.S",
+      "object_type_png": "graphics/map/ObjectType5.png",
+      "tile_config_asm": "graphics/map/TileConfiguration5.S",
       "palette_pal": "graphics/map/MapPalette15.pal",
       "anim_png": null,
       "open_ground_groups": {
@@ -194,6 +194,21 @@
       "default_by_terrain": {
         "TERRAIN_FLOOR_REGULAR": 946,
         "TERRAIN_PILLAR": 623
+      }
+    },
+    "10": {
+      "name": "Grado Keep / Dark Shrine",
+      "object_type_png": "graphics/map/grado/ObjectType10.png",
+      "tile_config_asm": "graphics/map/grado/TileConfiguration10.S",
+      "palette_pal": "graphics/map/MapPalette18.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "FLOOR10": [514, 515, 516, 546, 547, 548, 417, 481, 482]
+      },
+      "default_by_terrain": {
+        "TERRAIN_FLOOR_REGULAR": 515,
+        "TERRAIN_WALL_REGULAR": 256,
+        "TERRAIN_PILLAR": 12
       }
     }
   },
@@ -484,6 +499,41 @@
           ],
           "clean_fallback_by_terrain": {
             "TERRAIN_FLOOR_REGULAR": 821
+          }
+        },
+        "10": {
+          "west_casters_terrains": [
+            "TERRAIN_WALL_REGULAR",
+            "TERRAIN_WALL_DAMAGED",
+            "TERRAIN_BRACE",
+            "TERRAIN_DOOR",
+            "TERRAIN_ROOF",
+            "TERRAIN_THRONE",
+            "TERRAIN_PILLAR",
+            "TERRAIN_STAIRS",
+            "TERRAIN_CHEST_FULL",
+            "TERRAIN_CHEST_EMPTY"
+          ],
+          "west_shadow_mts": [
+            416
+          ],
+          "north_casters_terrains": [
+            "TERRAIN_WALL_REGULAR",
+            "TERRAIN_WALL_DAMAGED",
+            "TERRAIN_BRACE",
+            "TERRAIN_DOOR",
+            "TERRAIN_ROOF",
+            "TERRAIN_THRONE",
+            "TERRAIN_PILLAR",
+            "TERRAIN_STAIRS",
+            "TERRAIN_CHEST_FULL",
+            "TERRAIN_CHEST_EMPTY"
+          ],
+          "north_shadow_mts": [
+            418
+          ],
+          "clean_fallback_by_terrain": {
+            "TERRAIN_FLOOR_REGULAR": 417
           }
         }
       }

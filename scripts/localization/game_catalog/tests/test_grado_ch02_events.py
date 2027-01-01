@@ -135,44 +135,96 @@ class GradoCh02EventsHostTests(unittest.TestCase):
     """Host-side parsed-asset & catalog regressions for TC-GRADO-CH02-EVENTS-001."""
 
     def test_grado_fort_armory_tileset_extends_vanilla_without_mutating_default(self) -> None:
-        vw, vh, _, vanilla_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/ObjectType5.png")
-        cw, _, _, castle_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/ObjectType3.png")
-        gw, gh, g_ctype, grado_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/grado/ObjectType5.png")
+        vw, vh, _, vanilla_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/ObjectType10.png")
+        gw, gh, g_ctype, grado_px = _read_indexed_or_gray_png(REPO_ROOT / "graphics/map/grado/ObjectType10.png")
 
         self.assertEqual(g_ctype, 0)  # 8-bit grayscale ("L")
-        self.assertEqual((gw, gh), (256, 160))
-        self.assertEqual((vw, vh), (256, 160))
-        # Tiles 0..631 remain byte-identical to vanilla Fort ObjectType5.
-        for tile_idx in range(632):
+        self.assertEqual((gw, gh), (256, 192))
+        self.assertEqual((vw, vh), (256, 192))
+        # All 764 vanilla Grado Keep ObjectType10 tiles outside unused Armory subtiles 0x174..0x177 (372..375)
+        # remain pixel-identical to vanilla ObjectType10.png.
+        for tile_idx in range(768):
+            if 0x174 <= tile_idx <= 0x177:
+                armory_tile = _extract_8x8_tile(grado_px, gw, tile_idx)
+                # _read_indexed_or_gray_png returns grayscale >> 4 (0..15), where gbagfx encodes
+                # transparent/blank palette index 0 as white (15). Verify each Armory subtile has
+                # non-blank artwork spanning multiple palette indices.
+                nibbles = set(armory_tile)
+                self.assertTrue(
+                    any(n != 15 for n in nibbles),
+                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must not be blank white (index 0)",
+                )
+                self.assertGreaterEqual(
+                    len(nibbles),
+                    4,
+                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must contain shaded pixel art, got nibbles {sorted(nibbles)}",
+                )
+                continue
             self.assertEqual(
                 _extract_8x8_tile(grado_px, gw, tile_idx),
                 _extract_8x8_tile(vanilla_px, vw, tile_idx),
-                f"Grado ObjectType5 tile {tile_idx} diverged from vanilla Fort tile",
-            )
-        # Tiles 632..635 carry the 4 vanilla Castle Armory 8x8 tiles (962, 963, 994, 995).
-        for dst, src in zip((632, 633, 634, 635), (962, 963, 994, 995)):
-            self.assertEqual(
-                _extract_8x8_tile(grado_px, gw, dst),
-                _extract_8x8_tile(castle_px, cw, src),
-                f"Grado ObjectType5 Armory tile {dst} did not match Castle tile {src}",
+                f"Grado ObjectType10 tile {tile_idx} diverged from vanilla Grado Keep tile",
             )
 
-        # Negative control: vanilla TileConfiguration5.S keeps metatile 1020 as TERRAIN_NONE (0x00),
-        # while Grado TileConfiguration5.S assigns metatile 1020 to TERRAIN_ARMORY (0x18).
+        # Verify TileConfiguration10.S preserves all 1023 non-1020 metatiles (both subtile entries and
+        # terrain bytes) while assigning metatile 1020 to Armory subtiles 0x2174..0x2177 (MapPalette18 bank 2)
+        # and TERRAIN_ARMORY, leaving vanilla TileConfiguration10.S[1020] as TERRAIN_NONE (negative control).
         sys.path.insert(0, str(GRADO_ROOT / "m1"))
         import verify_m1_slice as m1  # type: ignore[import-not-found]
 
         terrains = m1._load_terrain_constants(REPO_ROOT)
         armory_tid = terrains["TERRAIN_ARMORY"]
-        vanilla_tc5 = _parse_tileconfig_terrains(REPO_ROOT / "graphics/map/TileConfiguration5.S", terrains)
-        grado_tc5 = _parse_tileconfig_terrains(REPO_ROOT / "graphics/map/grado/TileConfiguration5.S", terrains)
-        self.assertEqual(vanilla_tc5[1020], terrains["TERRAIN_NONE"], "Vanilla TileConfiguration5.S metatile 1020 must remain untouched")
-        self.assertEqual(grado_tc5[1020], armory_tid, "Grado TileConfiguration5.S metatile 1020 must be TERRAIN_ARMORY")
+        van_tc10_txt = (REPO_ROOT / "graphics/map/TileConfiguration10.S").read_text(encoding="utf-8")
+        grd_tc10_txt = (REPO_ROOT / "graphics/map/grado/TileConfiguration10.S").read_text(encoding="utf-8")
+        van_mts = [
+            tuple(int(tok.strip(), 0) for tok in m.split(","))
+            for m in re.findall(r"\bmetatile\s+([^\n]+)", van_tc10_txt)
+        ]
+        grd_mts = [
+            tuple(int(tok.strip(), 0) for tok in m.split(","))
+            for m in re.findall(r"\bmetatile\s+([^\n]+)", grd_tc10_txt)
+        ]
+        self.assertEqual(len(van_mts), 1024)
+        self.assertEqual(len(grd_mts), 1024)
+        for idx in range(1024):
+            if idx == 1020:
+                self.assertEqual(
+                    grd_mts[idx],
+                    (0x2174, 0x2175, 0x2176, 0x2177),
+                    "Grado TileConfiguration10.S metatile 1020 must bind Armory subtiles 0x2174..0x2177 (bank 2)",
+                )
+            else:
+                self.assertEqual(
+                    grd_mts[idx],
+                    van_mts[idx],
+                    f"Grado TileConfiguration10.S metatile {idx} diverged from vanilla",
+                )
+
+        vanilla_tc10 = _parse_tileconfig_terrains(REPO_ROOT / "graphics/map/TileConfiguration10.S", terrains)
+        grado_tc10 = _parse_tileconfig_terrains(REPO_ROOT / "graphics/map/grado/TileConfiguration10.S", terrains)
+        for idx in range(1024):
+            if idx == 1020:
+                self.assertEqual(
+                    vanilla_tc10[idx],
+                    terrains["TERRAIN_NONE"],
+                    "Vanilla TileConfiguration10.S metatile 1020 must remain untouched",
+                )
+                self.assertEqual(
+                    grado_tc10[idx],
+                    armory_tid,
+                    "Grado TileConfiguration10.S metatile 1020 must be TERRAIN_ARMORY",
+                )
+            else:
+                self.assertEqual(
+                    grado_tc10[idx],
+                    vanilla_tc10[idx],
+                    f"Grado TileConfiguration10.S terrain {idx} diverged from vanilla",
+                )
 
         w, h, grid = m1._decode_ch02_tmx(REPO_ROOT)
         self.assertEqual((w, h), (16, 12))
         self.assertEqual(grid[10][1], 1020, "CH02.tmx (1, 10) must place metatile 1020 (TERRAIN_ARMORY)")
-        self.assertEqual(grado_tc5[grid[10][1]], armory_tid)
+        self.assertEqual(grado_tc10[grid[10][1]], armory_tid)
 
     def test_trilingual_closed_shop_help_and_armory_open_notice_bindings(self) -> None:
         required_ids = (

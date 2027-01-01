@@ -3,7 +3,7 @@
 
 Exercises real M1 contracts without mocks:
   1. Real map terrain & coordinate walkability on committed CH00.mar and CH02.tmx
-     decoded through TileConfiguration5 (ObjectType5 / MapPalette7 / TileConfig5).
+     decoded through TileConfiguration10 (ObjectType10 / MapPalette18 / TileConfig10).
   2. Deterministic characters.json roster & #325 portrait binding check.
   3. Native C gameplay suite compiling and linking the real M1 providers and
      event hooks (ch00_events.c, ch02_events.c, native_flags.c, bmdifficulty.c,
@@ -35,7 +35,7 @@ class M1VerificationError(RuntimeError):
     """Raised when any Restoration of Grado M1 acceptance criterion fails."""
 
 
-# TileConfiguration5 terrain IDs (include/constants/terrains.h)
+# TileConfiguration10 terrain IDs (include/constants/terrains.h)
 IMPASSABLE_TERRAINS: frozenset[int] = frozenset((0x00, 0x1A, 0x1B, 0x1F, 0x20, 0x22, 0x33))
 TERRAIN_THRONE = 0x1F  # Wait: checked dynamically against include/constants/terrains.h below!
 
@@ -76,10 +76,10 @@ def _decompress_lz77(data: bytes) -> bytes:
 
 
 def _load_tileconfig5_terrains(repo_root: Path) -> bytes:
-    """Load the 1024-entry Grado Fort TileConfiguration5 terrain table from committed source (clean-checkout safe)."""
-    src_s = repo_root / "graphics/map/grado/TileConfiguration5.S"
+    """Load the 1024-entry Grado Keep TileConfiguration10 terrain table from committed source (clean-checkout safe)."""
+    src_s = repo_root / "graphics/map/grado/TileConfiguration10.S"
     if not src_s.is_file():
-        src_s = repo_root / "graphics/map/TileConfiguration5.S"
+        src_s = repo_root / "graphics/map/TileConfiguration10.S"
     if src_s.is_file():
         terrains = _load_terrain_constants(repo_root)
         values: list[int] = []
@@ -97,17 +97,17 @@ def _load_tileconfig5_terrains(repo_root: Path) -> bytes:
                 f"{src_s} yielded {len(values)} terrain entries (expected 1024)"
             )
         return bytes(values)
-    tc_path = repo_root / "graphics/map/TileConfiguration5.bin"
+    tc_path = repo_root / "graphics/map/TileConfiguration10.bin"
     if not tc_path.is_file():
-        tc_lz = repo_root / "graphics/map/TileConfiguration5.bin.lz"
+        tc_lz = repo_root / "graphics/map/TileConfiguration10.bin.lz"
         if not tc_lz.is_file():
-            raise M1VerificationError(f"missing TileConfiguration5 source/asset under {repo_root / 'graphics/map'}")
+            raise M1VerificationError(f"missing TileConfiguration10 source/asset under {repo_root / 'graphics/map'}")
         raw = _decompress_lz77(tc_lz.read_bytes())
     else:
         raw = tc_path.read_bytes()
     # FE8 TileConfiguration layout: 1024 * 8 bytes metatile TSA + 1024 bytes terrain table.
     if len(raw) < 1024 * 9:
-        raise M1VerificationError(f"TileConfiguration5 too small ({len(raw)} B)")
+        raise M1VerificationError(f"TileConfiguration10 too small ({len(raw)} B)")
     return raw[1024 * 8 : 1024 * 9]
 
 
@@ -199,7 +199,7 @@ def _extract_unit_coords(c_source: str) -> list[tuple[str, int, int]]:
 
 
 def check_map_walkability(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Verify every M1 CH00/CH02 spawn, reinforcement, and objective tile against TileConfiguration5."""
+    """Verify every M1 CH00/CH02 spawn, reinforcement, and objective tile against TileConfiguration10."""
     repo_root = repo_root.resolve()
     terrains = _load_terrain_constants(repo_root)
     tc5 = _load_tileconfig5_terrains(repo_root)
@@ -227,7 +227,7 @@ def check_map_walkability(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     ch00_src = (repo_root / "examples/restoration-of-grado/src/ch00_events.c").read_text(encoding="utf-8")
     ch02_src = (repo_root / "examples/restoration-of-grado/src/ch02_events.c").read_text(encoding="utf-8")
 
-    # Verify key map landmarks directly on real TileConfiguration5 terrain grids.
+    # Verify key map landmarks directly on real TileConfiguration10 terrain grids.
     ch00_altar_t = tc5[ch00_grid[3][4]]
     if ch00_altar_t != throne_id:
         raise M1VerificationError(f"CH00 Altar (4,3) terrain 0x{ch00_altar_t:02X} != TERRAIN_THRONE (0x{throne_id:02X})")

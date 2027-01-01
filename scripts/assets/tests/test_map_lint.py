@@ -196,19 +196,21 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertEqual(rep.final_error_count, 0, f"Residual: {rep.final_findings}")
             self.assertTrue(all(ed.terrain_preserved for ed in rep.applied_fixes))
 
-            # 2. TMX round-trip: inject grass-tuft road shadow 762 (gid 3049) and unbacked floor shadow 824 (gid 3297) on CH02.tmx
+            # 2. TMX round-trip on Grado Keep TC10 CH02.tmx: inject invalid TERRAIN_NONE (mt 0 -> gid 1)
+            #    and verify autofix repairs it cleanly to valid TC10 tmx-safe-v1 output, plus check TC5 shadow rule directly.
             bad_tmx = Path(tmp) / "CH02_bad.tmx"
             fixed_tmx = Path(tmp) / "CH02_fixed.tmx"
             tmx_txt = (ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx").read_text(encoding="utf-8")
-            tmx_txt = tmx_txt.replace("2657,", "3049,", 1).replace("3285,", "3297,", 1)
+            tmx_txt = tmx_txt.replace("2061,", "1,", 1)
             bad_tmx.write_text(tmx_txt, encoding="utf-8")
-            rep_tmx = map_lint.lint_map(self.grado_ctx, bad_tmx, mode="autofix", tileset=5, output_path=fixed_tmx)
-            self.assertGreaterEqual(rep_tmx.initial_error_count, 2)
-            self.assertTrue(any(f.rule_id == "directional-shadow-backing" and f.metatile == 824 for f in rep_tmx.initial_findings))
+            rep_tmx = map_lint.lint_map(self.grado_ctx, bad_tmx, mode="autofix", tileset=10, output_path=fixed_tmx)
+            self.assertGreaterEqual(rep_tmx.initial_error_count, 1)
             self.assertEqual(rep_tmx.final_error_count, 0, f"Residual TMX: {rep_tmx.final_findings}")
-            # Validate output TMX conforms strictly to tmx-safe-v1 parser
             tw, th, tids = tmx_adapter.parse_tmx(fixed_tmx)
             self.assertEqual((tw, th, len(tids)), (16, 12, 192))
+            # Also retain TC5 directional-shadow regression coverage on a minimal TC5 grid:
+            f_tc5, _, _ = map_lint.evaluate_and_optionally_fix(self.ctx, "tc5_sh.mar", 5, [[821, 821], [821, 824]], apply_fixes=False)
+            self.assertTrue(any(f.rule_id == "directional-shadow-backing" and f.metatile == 824 for f in f_tc5))
 
     def test_tc6_non_mutation_autofix_override_bounds_and_fail_closed_cli(self) -> None:
         # 1. TC6 oasis shoreline cut: verify check mode & autofix=false never mutate grid, while autofix records companion FixEdit
@@ -539,11 +541,11 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertTrue(self.ctx.suggest_candidates(3, throne_grid, 1, 0, "TERRAIN_FLOOR_REGULAR", limit=16))
 
     def test_custom_rules_severity_warning_vs_error_and_schema_validation(self) -> None:
-        # Inject TERRAIN_WALL_DAMAGED (mt 588 in TC5) on CH00.mar
+        # Inject TERRAIN_WALL_DAMAGED (mt 263 in TC10) on CH00.mar
         src00 = ROOT / "graphics/map/layout/grado/CH00.mar"
         w0, h0 = 16, 12
         g0 = _read_mar_grid(src00, w0, h0)
-        damaged_mt = next(i for i, tr in enumerate(self.ctx.terrains[5]) if tr == "TERRAIN_WALL_DAMAGED")
+        damaged_mt = next(i for i, tr in enumerate(self.ctx.terrains[10]) if tr == "TERRAIN_WALL_DAMAGED")
         g0[0][2] = damaged_mt
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -562,7 +564,7 @@ class MapQualityLintTests(unittest.TestCase):
             cp_warn_ok = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
                     "--rules", str(warn_rules_path), "--check", "--json",
                 ],
                 cwd=ROOT,
@@ -578,7 +580,7 @@ class MapQualityLintTests(unittest.TestCase):
             cp_warn_fail = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
                     "--rules", str(warn_rules_path), "--check", "--fail-on-warning",
                 ],
                 cwd=ROOT,
@@ -597,8 +599,8 @@ class MapQualityLintTests(unittest.TestCase):
             cp_err = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
-                    "--rules", str(err_rules_path), "--check",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
+                    "--rules", str(err_rules_path), "--check", "--json",
                 ],
                 cwd=ROOT,
                 capture_output=True,
@@ -606,6 +608,58 @@ class MapQualityLintTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(cp_err.returncode, 1)
+            res_err = json.loads(cp_err.stdout)
+            self.assertEqual(res_err["summary"]["final_errors"], 1)
+            self.assertEqual(res_err["summary"]["final_warnings"], 0)
+            self.assertTrue(
+                any(f["rule_id"] == "no-unscripted-damaged-walls" for f in res_err["reports"][0]["initial_findings"])
+            )
+
+            # TC10 directional-shadow-backing: clean CH00 passes; unbacked 416 (west shadow) & 418 (north shadow)
+            # on open floor fail production map_lint --check and autofix cleanly to floor 417.
+            bad_shadow = Path(tmp) / "ch00_unbacked_shadow.mar"
+            g_sh = _read_mar_grid(src00, w0, h0)
+            g_sh[5][3] = 416  # open floor to the west at (2,5)
+            g_sh[6][4] = 418  # open floor to the north at (4,5)
+            _write_mar_grid(bad_shadow, g_sh)
+            cp_sh = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_shadow), "--width", str(w0), "--height", str(h0), "--tileset", "10",
+                    "--check", "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_sh.returncode, 1)
+            sh_findings = json.loads(cp_sh.stdout)["reports"][0]["initial_findings"]
+            self.assertTrue(
+                any(f["rule_id"] == "directional-shadow-backing" and f["x"] == 3 and f["y"] == 5 for f in sh_findings),
+                f"Expected unbacked west shadow 416 finding at (3,5), got {sh_findings}",
+            )
+            self.assertTrue(
+                any(f["rule_id"] == "directional-shadow-backing" and f["x"] == 4 and f["y"] == 6 for f in sh_findings),
+                f"Expected unbacked north shadow 418 finding at (4,6), got {sh_findings}",
+            )
+            fixed_shadow = Path(tmp) / "ch00_fixed_shadow.mar"
+            cp_sh_fix = subprocess.run(
+                [
+                    sys.executable, "-m", "scripts.assets.map_lint",
+                    str(bad_shadow), "--width", str(w0), "--height", str(h0), "--tileset", "10",
+                    "--autofix", "--output", str(fixed_shadow), "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_sh_fix.returncode, 0, cp_sh_fix.stdout + cp_sh_fix.stderr)
+            self.assertEqual(json.loads(cp_sh_fix.stdout)["summary"]["final_errors"], 0)
+            repaired_words = struct.unpack(f"<{w0 * h0}H", fixed_shadow.read_bytes())
+            self.assertEqual(repaired_words[5 * w0 + 3] >> 5, 417)
+            self.assertEqual(repaired_words[6 * w0 + 4] >> 5, 417)
 
             # Malformed ruleset fails closed with exit code 2
             bad_rules_path = Path(tmp) / "bad_rules.json"
@@ -613,7 +667,7 @@ class MapQualityLintTests(unittest.TestCase):
             cp_bad = subprocess.run(
                 [
                     sys.executable, "-m", "scripts.assets.map_lint",
-                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "5",
+                    str(bad00), "--width", str(w0), "--height", str(h0), "--tileset", "10",
                     "--rules", str(bad_rules_path), "--check",
                 ],
                 cwd=ROOT,

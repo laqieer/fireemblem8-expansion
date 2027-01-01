@@ -2473,7 +2473,7 @@ static void RunTestReview6403486787Regressions(void)
         u16 expectRuinsGateTile;
         u16 expectClosedTile;
     } kM3Villages[4] = {
-        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0B44u, 0x0B44u }, /* TC3 indoor stairwell 1x2 */
+        { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x080Cu, 0x080Cu }, /* TC10 indoor stairwell 1x2 */
         { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 4,  1, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
         { GRADO_CHAPTER_CH06, 16, 14, 1, 3, 15, 13, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
         { GRADO_CHAPTER_CH08, 10, 12, 0, 1, 9,  10, 3, 3, 7, 0x0FCCu, 0x0E50u }, /* TC6 desert village 3x3 */
@@ -2647,7 +2647,7 @@ static void RunTestReview6403486787Regressions(void)
             } kIndoorLandmarks[4] = {
                 {
                     GRADO_CHAPTER_CH05, "graphics/map/layout/grado/CH05.mar", 17, 12,
-                    3, 2, TERRAIN_STAIRS, 1, 4, 3, 0x0B44u, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH05_STEWARD
+                    3, 2, TERRAIN_STAIRS, 1, 4, 3, 0x080Cu, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH05_STEWARD
                 },
                 {
                     GRADO_CHAPTER_CH05X, "graphics/map/layout/grado/CH05X.mar", 15, 11,
@@ -2655,11 +2655,11 @@ static void RunTestReview6403486787Regressions(void)
                 },
                 {
                     GRADO_CHAPTER_CH17, "graphics/map/layout/grado/CH17.mar", 26, 18,
-                    13, 2, TERRAIN_PILLAR, 1, 1, 0, 0x0D38u, TERRAIN_PILLAR, GRADO_FLAG_CH18X_OPEN
+                    13, 2, TERRAIN_PILLAR, 1, 1, 0, 0x012Cu, TERRAIN_FLOOR_MAGIC, GRADO_FLAG_CH18X_OPEN
                 },
                 {
                     GRADO_CHAPTER_CH18, "graphics/map/layout/grado/CH18.mar", 26, 18,
-                    22, 14, TERRAIN_STAIRS, 1, 1, 0, 0x0C44u, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH18_ELWIN_FREED
+                    22, 14, TERRAIN_STAIRS, 1, 1, 0, 0x080Cu, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH18_ELWIN_FREED
                 },
             };
             int li;
