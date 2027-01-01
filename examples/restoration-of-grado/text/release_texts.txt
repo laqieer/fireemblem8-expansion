@@ -2592,13 +2592,13 @@ Vital truths were shared to save lives[NL]while volatile names stayed sealed.[A]
 The Dark Stone records stayed sealed,[NL]leaving buried secrets to fester.[A][X]
 
 ## GRADO_MSG_SCN_ENDING_CENTRAL_RATION_CAPITAL
-Winter grain kept the capital fed,[NL]leaving outer villages to starve alone.[A][X]
+Winter grain kept the capital fed,[NL]leaving outer villages to endure alone.[A][X]
 
 ## GRADO_MSG_SCN_ENDING_CENTRAL_RATION_FRONTIER
 Grain rushed to ruined border towns,[NL]leaving the capital a lean winter.[A][X]
 
 ## GRADO_MSG_SCN_ENDING_CENTRAL_RATION_EVEN
-Divided evenly across every province,[NL]the winter grain left all tables bare.[A][X]
+Divided evenly across every province,[NL]the winter grain left every table lean.[A][X]
 
 ## GRADO_MSG_SCN_ENDING_CENTRAL_VILLAGE_SELF_RULE
 Amelia's home of Silva kept its own[NL]council, defying uniform central rule.[A][X]
