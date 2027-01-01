@@ -6694,7 +6694,7 @@ static int LegalEstimateEnemyThreatAt(
 
         if (foe == killedFoe || !LegalIsUnitOnMap(foe) || LegalIsStatusIncapacitated(foe))
             continue;
-        foeMov = (foe->ai1 == AI_A_03) ? 0 : UNIT_MOV(foe);
+        foeMov = (foe->ai1 == AI_A_03 || (foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0) ? 0 : UNIT_MOV(foe);
         d = LegalManhattan(foe->xPos, foe->yPos, tx, ty);
 
         for (foeSlot = 0; foeSlot < UNIT_ITEM_COUNT; foeSlot++)
@@ -9865,8 +9865,8 @@ static int LegalActEnemyUnit(
 {
     int moveDist[32][32];
     int oldX = foe->xPos, oldY = foe->yPos;
-    int cannotMoveToAttack = (foe->ai1 == AI_A_03) ? 1 : 0;
-    int cannotAdvance = (foe->ai2 == AI_B_03) ? 1 : 0;
+    int cannotMoveToAttack = (foe->ai1 == AI_A_03 || (foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0) ? 1 : 0;
+    int cannotAdvance = (foe->ai2 == AI_B_03 || (foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0) ? 1 : 0;
     int maxMov = cannotMoveToAttack ? 0 : UNIT_MOV(foe);
     int x, y, s, staffRes, hasUsableWeapon = 0, hasBallista = 0;
 
@@ -12187,12 +12187,23 @@ static void RunLegalTurnClearabilitySuite(void)
         gBmMapUnit[8][10] = (u8)rg->index;
         rg->ai1 = AI_A_03;
         rg->ai2 = AI_B_03;
+        rg->ai_config = 0;
         rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
         am->curHP = 40;
         EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) == 0);
         memset(&rgRep, 0, sizeof(rgRep));
         EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
         EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
+        /* 4. Negative control { AI_A_00, AI_B_03, ai_config=AI_UNIT_CONFIG_FLAG_STAY }: stay bit locks movement! */
+        rg->ai1 = AI_A_00;
+        rg->ai2 = AI_B_03;
+        rg->ai_config = AI_UNIT_CONFIG_FLAG_STAY;
+        rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) == 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
+        rg->ai_config = 0;
     }
 
     sUseControlledRn = 1;

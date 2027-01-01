@@ -235,6 +235,12 @@ def fmt_ai(ai: list[str], locale: str) -> str:
         return "—"
     a0 = ai[0]
     a1 = ai[1] if len(ai) > 1 else ""
+    try:
+        a3 = int(ai[3], 0) if len(ai) > 3 else 0
+    except ValueError:
+        a3 = 0
+    if (a3 & 0x20) != 0:
+        return {"zh-Hans": "原地待机（不移动）", "en": "Stationary (No Move)", "ja": "その場待機（移動しない）"}[locale]
     if a0 in ("AI_A_00", "0"):
         if a1 == "AI_B_03":
             return {"zh-Hans": "范围迎击", "en": "Attack in Range", "ja": "範囲内迎撃"}[locale]

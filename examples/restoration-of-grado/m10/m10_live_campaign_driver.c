@@ -2272,7 +2272,7 @@ static void compute_enemy_danger_map(struct mCore * core, int w, int h, struct E
         int mov = (pclass ? (int)(int8_t)rd8(core, pclass + 0x12u) : 5) + (int)(int8_t)rd8(core, e + 0x1Du);
         if (mov < 0) mov = 0;
         if (mov > 10) mov = 10;
-        bool no_move_attack = (rd8(core, e + 0x42u) == 3u);
+        bool no_move_attack = (rd8(core, e + 0x42u) == 3u) || ((rd16(core, e + 0x40u) & 0x2000u) != 0u);
         bool is_stat = (rd8(core, e + 0x44u) == 3u);
 
         int max_r_all = 1;

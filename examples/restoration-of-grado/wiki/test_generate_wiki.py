@@ -1684,6 +1684,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertEqual(generate_wiki.fmt_ai(["AI_A_00", "AI_B_00", "0", "0"], locale), agg)
             self.assertEqual(generate_wiki.fmt_ai(["AI_A_00", "AI_B_03", "0", "0"], locale), rng)
             self.assertEqual(generate_wiki.fmt_ai(["AI_A_03", "AI_B_03", "0", "0"], locale), stat)
+            self.assertEqual(generate_wiki.fmt_ai(["AI_A_00", "AI_B_03", "0", "0x20"], locale), stat)
             self.assertNotEqual(
                 generate_wiki.fmt_ai(["AI_A_03", "AI_B_03", "0", "0"], locale),
                 rng,

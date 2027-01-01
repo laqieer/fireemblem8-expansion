@@ -152,11 +152,6 @@ void CallARM_FillMovementMap(void)
     }
 }
 
-void GenerateExtendedMovementMapOnRangeNeglectWallSnag(struct Unit * u)
-{
-    (void)u;
-}
-
 u8 * GetChapterFlagBits(void) { return gChapterFlagBits; }
 int GetChapterFlagBitsSize(void) { return 0x40; }
 u8 * GetPermanentFlagBits(void) { return gPermanentFlagBits; }
@@ -272,13 +267,6 @@ void BmMapFill(u8 ** map, int val)
     for (y = 0; y < gBmMapSize.y; y++)
         for (x = 0; x < gBmMapSize.x; x++)
             map[y][x] = (u8)val;
-}
-
-void GenerateUnitExtendedMovementMapOnRangeAt(int x, int y, struct Unit * unit)
-{
-    SetWorkingMoveCosts(GetUnitMovementCost(unit));
-    SetWorkingBmMap(gBmMapRange);
-    GenerateMovementMap(x, y, MAP_MOVEMENT_EXTENDED, unit->index);
 }
 
 s8 CanUnitUseWeapon(struct Unit * unit, int item)
@@ -397,7 +385,6 @@ s8 AiTryGetNearestHealPoint(struct Vec2 * out)
 
 void AiTryActionAfterMove(void) {}
 void AiTryDanceOrStealAfterMove(void) {}
-s8 AiTryDoSpecialItems(void) { return 0; }
 void AiDecisionMaker_AiScript1(void) { AiTryExecScriptA(); }
 void AiDecisionMaker_AiScript2(void) { AiTryExecScriptB(); }
 void AiDecisionMaker_HealEscape(void) {}
@@ -417,11 +404,9 @@ struct Trap * GetRiddenBallistaAt(int x, int y) { (void)x;(void)y; return NULL; 
 
 s8 AiTryDoStaff(s8(*f)(struct Unit*)) { (void)f; return 0; }
 s8 AiTryMoveTowardsEscape(void) { return 0; }
-void GenerateExtendedMovementMapOnRangeNeglectWall(int x, int y, const s8 * movCosts) { (void)x;(void)y;(void)movCosts; }
-void GenerateUnitExtendedMovementMapOnRangeNeglectWall(int x, int y, struct Unit * u) { (void)x;(void)y;(void)u; }
-/* Real production src/cp_battle.c AND src/cp_utility.c are linked directly below; provide only
- * unrelated battle-sim / ballista / phase / item helpers so AiAttemptOffensiveAction and
- * AiTryMoveTowards execute unmodified production FE8 code. */
+/* Real production src/cp_battle.c, src/cp_utility.c, and src/cpextra_80407F0.c are linked directly below;
+ * provide only unrelated battle-sim / ballista / phase / item helpers so CharStoreAI, AiUpdateNoMoveFlag,
+ * AiAttemptOffensiveAction, and AiTryMoveTowards execute unmodified production FE8 code. */
 struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
 static u8 sHiddenBuf[32][32];
@@ -469,10 +454,8 @@ int GetUnitItemCount(struct Unit * u)
 u16 GetUnitEquippedWeapon(struct Unit * u) { return u ? u->items[0] : 0; }
 int NextRN_N(int max) { (void)max; return 0; }
 int GetItemMight(int item) { (void)item; return 5; }
-s8 AiTryUseNightmareStaff(const void * p) { (void)p; return 0; }
-s8 AiDecideNightmareStaff(const void * p) { (void)p; return 0; }
-s8 AiTryDKSummon(const void * p) { (void)p; return 0; }
-s8 AiDecideDKSummon(const void * p) { (void)p; return 0; }
+int GetItemType(int item) { (void)item; return ITYPE_AXE; }
+int GetOffensiveStaffAccuracy(struct Unit * a, struct Unit * t) { (void)a;(void)t; return 0; }
 s8 AiCountEnemyInRangeOrTryMoveToSpecificPosition(const void * p) { (void)p; return 0; }
 s8 AiFunc_RestartDecisionState(const void * p) { (void)p; return 0; }
 s8 AiFunc_CountEnemiesInRange(const void * p) { (void)p; return 0; }
@@ -1190,7 +1173,8 @@ static void StepRedUnitThroughRealAi(struct Unit * u)
     gAiState.decideState = 0;
     memset(&gAiDecision, 0, sizeof(gAiDecision));
     RefreshEntityBmMaps();
-    /* Drive the real src/cp_decide.c::AiDecideMain state machine (AiScript1 -> AiScript2). */
+    /* Mirror src/cp_decide.c::CpDecide_Main (AiUpdateNoMoveFlag -> AiDecideMain). */
+    AiUpdateNoMoveFlag(gActiveUnit);
     for (int step = 0; step < 6 && !gAiDecision.actionPerformed; step++)
         AiDecideMain();
 }
@@ -1228,9 +1212,11 @@ static void TestRangeGuardVsStationaryAi(void)
     foe->yPos = 8;
     foe->items[0] = ITEM_AXE_STEEL; /* range 1 */
     foe->items[1] = 0;
-    foe->ai1 = AI_A_00;
-    foe->ai2 = AI_B_03;
-    foe->ai_config = 0;
+    {
+        struct UnitDefinition rgDef = { .ai = { AI_A_00, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &rgDef);
+    }
 
     /* 1A. Range Guard { AI_A_00, AI_B_03 }: target at (2,8) -> dist 8 > mov 5 + range 1 -> holds tile!
      *     Negative control { AI_A_00, AI_B_00 } (Aggressive): advances toward (2,8) via AiScr_AiB_MoveToEnemy! */
@@ -1287,21 +1273,57 @@ static void TestRangeGuardVsStationaryAi(void)
     EXPECT(gAiDecision.actionId == AI_ACTION_COMBAT);
     EXPECT(gAiDecision.xMove == 10 && gAiDecision.yMove == 8);
 
+    /* 2C. Config-Stay Negative Control { AI_A_00, AI_B_03, 0, 0x20 }:
+     *     real production CharStoreAI sets AI_UNIT_CONFIG_FLAG_STAY (1 << 13), so even with
+     *     AI_A_00, AiUpdateNoMoveFlag locks movement for dist-4 target (6,8)! */
+    {
+        struct UnitDefinition stayDef = { .ai = { AI_A_00, AI_B_03, 0, 0x20 } };
+        struct UnitDefinition cleanRg = { .ai = { AI_A_00, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &stayDef);
+        EXPECT((foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0);
+        amelia->xPos = 6;
+        amelia->yPos = 8;
+        StepRedUnitThroughRealAi(foe);
+        EXPECT((gAiState.flags & AI_FLAG_STAY) != 0);
+        EXPECT(gAiDecision.actionPerformed == 0);
+        /* Reset via CharStoreAI to clean { AI_A_00, AI_B_03, 0, 0 } for danger-map check below. */
+        foe->ai_config = 0;
+        CharStoreAI(foe, &cleanRg);
+    }
+
     /* 3. Escort danger map agreement (providers/cp_script.c::GradoAi_IsEnemyStrictlyImmobile):
-     *    { AI_A_00, AI_B_03 } projects mov+range onto (6,8), while { AI_A_03, AI_B_03 } leaves (6,8) safe! */
+     *    { AI_A_00, AI_B_03, 0, 0 } projects mov+range onto (6,8), while { AI_A_03, AI_B_03, 0, 0 }
+     *    and { AI_A_00, AI_B_03, 0, 0x20 } leave (6,8) safe! */
     amelia->state |= US_DEAD;
     w0->state &= ~US_DEAD;
     w0->xPos = 2;
     w0->yPos = 8;
-    foe->ai1 = AI_A_00;
-    foe->ai2 = AI_B_03;
+    {
+        struct UnitDefinition cleanRg = { .ai = { AI_A_00, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &cleanRg);
+    }
     StepGreenUnit(w0);
     EXPECT(gBmMapOther[8][6] >= 1);
 
     w0->xPos = 2;
     w0->yPos = 8;
-    foe->ai1 = AI_A_03;
-    foe->ai2 = AI_B_03;
+    {
+        struct UnitDefinition statDef = { .ai = { AI_A_03, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &statDef);
+    }
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[8][6] == 0 && gBmMapOther[8][9] >= 1);
+
+    w0->xPos = 2;
+    w0->yPos = 8;
+    {
+        struct UnitDefinition stayDef = { .ai = { AI_A_00, AI_B_03, 0, 0x20 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &stayDef);
+    }
     StepGreenUnit(w0);
     EXPECT(gBmMapOther[8][6] == 0 && gBmMapOther[8][9] >= 1);
 }
@@ -1488,6 +1510,7 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                 cp_decide_host,
                 ROOT / "src/cp_battle.c",
                 ROOT / "src/cp_utility.c",
+                ROOT / "src/cpextra_80407F0.c",
                 ROOT / "src/bmidoten.c",
                 gen_data / "data_movecost.c",
                 GRADO / "src/ch11_events.c",
@@ -1857,25 +1880,57 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
             ("CHFINAL", "sGradoChFinalWitnessWave", "GRADO_CHAR_CHFINAL_ECHO_FOE", "CLASS_GORGON", 4, 2),
         }
 
-        actual_range_guards: set[tuple[str, str, str, str, int, int]] = set()
-        actual_stationary_guards: set[tuple[str, str, str, str, int, int]] = set()
+        def _parse_ai_cfg_byte(tok: str) -> int:
+            return int(tok.strip(), 0)
 
+        def _audit_guard_ai(records: list[tuple[tuple[str, str, str, str, int, int], list[str]]]) -> list[str]:
+            errs: list[str] = []
+            actual_rg: set[tuple[str, str, str, str, int, int]] = set()
+            actual_st: set[tuple[str, str, str, str, int, int]] = set()
+            for entry, ai in records:
+                ai2 = tuple(ai[:2])
+                ai_cfg_l = _parse_ai_cfg_byte(ai[2]) if len(ai) >= 3 else 0
+                ai_cfg_h = _parse_ai_cfg_byte(ai[3]) if len(ai) >= 4 else 0
+                if ai2 == ("AI_A_00", "AI_B_03"):
+                    if len(ai) != 4 or ai_cfg_l != 0 or ai_cfg_h != 0:
+                        errs.append(f"range-guard {entry} has non-zero AI config bytes {ai}")
+                    else:
+                        actual_rg.add(entry)
+                elif ai2 == ("AI_A_03", "AI_B_03"):
+                    if len(ai) != 4 or ai_cfg_l != 0 or ai_cfg_h != 0:
+                        errs.append(f"stationary-guard {entry} has non-zero AI config bytes {ai}")
+                    else:
+                        actual_st.add(entry)
+            if actual_rg != expected_range_guards:
+                errs.append(f"range-guard mismatch: extra={actual_rg - expected_range_guards}, missing={expected_range_guards - actual_rg}")
+            if actual_st != expected_stationary_guards:
+                errs.append(f"stationary-guard mismatch: extra={actual_st - expected_stationary_guards}, missing={expected_stationary_guards - actual_st}")
+            return errs
+
+        live_records: list[tuple[tuple[str, str, str, str, int, int], list[str]]] = []
         for ch in game.chapters:
             for arr_name, units in ch.unit_arrays.items():
                 for u in units:
                     if u.allegiance != "FACTION_ID_RED":
                         continue
-                    ai2 = tuple(u.ai[:2])
-                    entry = (ch.key, arr_name, u.char_index, u.class_index, u.x, u.y)
-                    if ai2 == ("AI_A_00", "AI_B_03"):
-                        actual_range_guards.add(entry)
-                    elif ai2 == ("AI_A_03", "AI_B_03"):
-                        actual_stationary_guards.add(entry)
+                    live_records.append(((ch.key, arr_name, u.char_index, u.class_index, u.x, u.y), list(u.ai)))
 
-        self.assertEqual(actual_range_guards, expected_range_guards)
-        self.assertEqual(len(actual_range_guards), 11)
-        self.assertEqual(actual_stationary_guards, expected_stationary_guards)
-        self.assertEqual(len(actual_stationary_guards), 60)
+        self.assertEqual(_audit_guard_ai(live_records), [])
+        self.assertEqual(len(expected_range_guards), 11)
+        self.assertEqual(len(expected_stationary_guards), 60)
+
+        # Negative control: setting ai[3] = 0x20 (AI_UNIT_CONFIG_FLAG_STAY) on a registered range-guard
+        # must fail the audit closed!
+        sample_rg = next(e for e in sorted(expected_range_guards) if e[0] == "CH01")
+        mutated_stay = [
+            (entry, [ai[0], ai[1], ai[2], "0x20"] if entry == sample_rg else ai)
+            for entry, ai in live_records
+        ]
+        stay_errs = _audit_guard_ai(mutated_stay)
+        self.assertTrue(
+            any("non-zero AI config bytes" in e and "CH01" in e for e in stay_errs),
+            f"Expected AI_UNIT_CONFIG_FLAG_STAY mutation to fail closed, got {stay_errs}",
+        )
 
 
 if __name__ == "__main__":
