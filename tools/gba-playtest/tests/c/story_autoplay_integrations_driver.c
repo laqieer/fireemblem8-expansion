@@ -16,6 +16,8 @@
 #include "constants/songs.h"
 
 /* Real production functions from src/scene.c, src/cgtext.c, src/helpbox.c */
+extern struct ProcCmd gProcScr_TalkShiftClearAll[];
+extern struct ProcCmd gProcScr_TalkShiftClear[];
 extern void BoxDialogue_OnIdle(struct ProcBoxDialogue *proc);
 extern void BoxDialogue_OnClose(void);
 extern void YesNoChoice_Loop_KeyHandler(struct YesNoChoiceProc *proc);
@@ -44,9 +46,16 @@ static int sLastProcGotoLabel = -1;
 static int sSpriteCount = 0;
 static int sSfxCount = 0;
 static int sDialogueSkipCount = 0;
+static const struct ProcCmd *sActiveFindScript = NULL;
+static struct Proc sActiveFindDummyProc;
 
 u32 GetGameClock(void) { return sClock; }
-ProcPtr Proc_Find(const struct ProcCmd *script) { (void)script; return NULL; }
+ProcPtr Proc_Find(const struct ProcCmd *script)
+{
+    if (sActiveFindScript != NULL && script == sActiveFindScript)
+        return &sActiveFindDummyProc;
+    return NULL;
+}
 void Proc_Break(ProcPtr proc) { (void)proc; sProcBreakCount++; }
 void Proc_Goto(ProcPtr proc, int label) { (void)proc; sProcGotoCount++; sLastProcGotoLabel = label; }
 void Proc_End(ProcPtr proc) { (void)proc; }
@@ -95,6 +104,7 @@ static void ResetAll(void)
     sSpriteCount = 0;
     sSfxCount = 0;
     sDialogueSkipCount = 0;
+    sActiveFindScript = NULL;
 }
 
 static void TestSceneTalkMidPrintAndChoice(void)
@@ -110,6 +120,43 @@ static void TestSceneTalkMidPrintAndChoice(void)
     memset(&waitProc, 0, sizeof(waitProc));
     memset(&choiceProc, 0, sizeof(choiceProc));
 
+    /* L toggle during [2NL] full-clear transition (gProcScr_TalkShiftClearAll). */
+    sActiveFindScript = gProcScr_TalkShiftClearAll;
+    sKeyStatus.newKeys = L_BUTTON;
+    sKeyStatus.heldKeys = L_BUTTON;
+    sClock = 18;
+    TalkSkipListener_OnIdle(&dummyListener);
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_NORM);
+    assert(gExpansionStoryAutoPlayProbe.toggleOnCount == 1);
+    assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 1);
+    assert(sSpriteCount == 2);
+#else
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_OFF);
+    assert(gExpansionStoryAutoPlayProbe.toggleOnCount == 0);
+    assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 0);
+    assert(sSpriteCount == 0);
+#endif
+
+    /* L toggle during line-scroll transition (gProcScr_TalkShiftClear). */
+    sActiveFindScript = gProcScr_TalkShiftClear;
+    sClock = 19;
+    TalkSkipListener_OnIdle(&dummyListener);
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_OFF);
+    assert(gExpansionStoryAutoPlayProbe.toggleOffCount == 1);
+    assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 0);
+    assert(sSpriteCount == 2);
+#else
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_OFF);
+    assert(gExpansionStoryAutoPlayProbe.toggleOffCount == 0);
+    assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 0);
+    assert(sSpriteCount == 0);
+#endif
+
+    sActiveFindScript = NULL;
+    sSpriteCount = 0;
+
     /* Mid-print L toggle through real TalkSkipListener_OnIdle (before TalkWaitForInput starts). */
     sKeyStatus.newKeys = L_BUTTON;
     sKeyStatus.heldKeys = L_BUTTON;
@@ -118,7 +165,7 @@ static void TestSceneTalkMidPrintAndChoice(void)
 
 #if FE8_EXPANSION_STORY_AUTOPLAY
     assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_NORM);
-    assert(gExpansionStoryAutoPlayProbe.toggleOnCount == 1);
+    assert(gExpansionStoryAutoPlayProbe.toggleOnCount == 2);
     assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 1);
     assert(sSpriteCount == 2);
 

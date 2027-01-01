@@ -785,25 +785,29 @@ void SetTalkPrintColor(int color) {
     return;
 }
 
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+static void Talk_UpdateStoryAutoPlay(void) {
+    ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
+    ExpansionStoryAutoPlay_DrawIndicator(
+        !CheckTalkFlag(TALK_FLAG_SPRITE)
+        && !CheckTalkFlag(TALK_FLAG_7)
+        && !(s8)IsBattleDeamonActive());
+}
+#endif
+
 //! FE8U = 0x08006B4C
 void TalkSkipListener_OnIdle(ProcPtr proc) {
 
     if (Proc_Find(gProcScr_TalkShiftClearAll) != NULL) {
 #if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
-        ExpansionStoryAutoPlay_DrawIndicator(
-            !CheckTalkFlag(TALK_FLAG_SPRITE)
-            && !CheckTalkFlag(TALK_FLAG_7)
-            && !(s8)IsBattleDeamonActive());
+        Talk_UpdateStoryAutoPlay();
 #endif
         return;
     }
 
     if (Proc_Find(gProcScr_TalkShiftClear) != NULL) {
 #if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
-        ExpansionStoryAutoPlay_DrawIndicator(
-            !CheckTalkFlag(TALK_FLAG_SPRITE)
-            && !CheckTalkFlag(TALK_FLAG_7)
-            && !(s8)IsBattleDeamonActive());
+        Talk_UpdateStoryAutoPlay();
 #endif
         return;
     }
@@ -823,11 +827,7 @@ void TalkSkipListener_OnIdle(ProcPtr proc) {
     }
 
 #if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
-    ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
-    ExpansionStoryAutoPlay_DrawIndicator(
-        !CheckTalkFlag(TALK_FLAG_SPRITE)
-        && !CheckTalkFlag(TALK_FLAG_7)
-        && !(s8)IsBattleDeamonActive());
+    Talk_UpdateStoryAutoPlay();
 #endif
 
     if (Proc_Find(gProcScr_TalkWaitForInput) != 0) {
@@ -1972,11 +1972,7 @@ void TalkWaitForInput_OnIdle(struct Proc* proc) {
     }
 
 #if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
-    ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
-    ExpansionStoryAutoPlay_DrawIndicator(
-        !CheckTalkFlag(TALK_FLAG_SPRITE)
-        && !CheckTalkFlag(TALK_FLAG_7)
-        && !(s8)IsBattleDeamonActive());
+    Talk_UpdateStoryAutoPlay();
 #endif
 
     if (gKeyStatusPtr->newKeys & (DPAD_ANY | A_BUTTON | B_BUTTON)) {
