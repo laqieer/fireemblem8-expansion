@@ -6744,9 +6744,8 @@ static int LegalEstimateEnemyThreatAt(
                 int isVip = (u->pCharacterData->number == GRADO_CHAR_AMELIA
                     || (u->state & US_RESCUING) != 0
                     || LegalIsLateHealer(gPlaySt.chapterIndex, u->pCharacterData->number)) ? 1 : 0;
-                if ((isVip || gPlaySt.chapterIndex != GRADO_CHAPTER_CH17)
-                    && (foe->pClassData->number == CLASS_WYVERN_KNIGHT
-                        || foe->pClassData->number == CLASS_WYVERN_KNIGHT_F))
+                if (foe->pClassData->number == CLASS_WYVERN_KNIGHT
+                    || foe->pClassData->number == CLASS_WYVERN_KNIGHT_F)
                     dmg = fBu.battleAttack;
                 if (dmg <= 0 || fBu.battleEffectiveHitRate <= 0)
                     continue;
@@ -7514,6 +7513,10 @@ static int LegalEvaluateAttackAdmissible(
                   && atkEffect != WPN_EFFECT_HPHALVE
                   && GetItemIndex(atkWpn) != ITEM_MONSTER_STONE) ? 1 : 0;
     singleHitConfident = (out->aBu.battleEffectiveHitRate >= 80
+                          || (!isAmelia && ch == GRADO_CHAPTER_CH17
+                              && foe->pCharacterData->number == GRADO_CHAR_PHANTOM_VALTER
+                              && out->dmg >= remFoeHp
+                              && out->aBu.battleEffectiveHitRate >= 65)
                           || (!isAmelia && ch == GRADO_CHAPTER_CHFINAL
                               && CountFactionAlive(FACTION_RED) == 1
                               && foe->pCharacterData->number == GRADO_CHAR_BOSS_DREAM
@@ -8613,7 +8616,7 @@ static int LegalActBlueUnit(
 
     /* 3. Self-Vulnerary/Elixir if wounded below 55% HP (or Amelia below 65% HP),
      *    unless a non-Lord unit can deliver a 1-hit finishing blow to solo BOSS-DREAM! */
-    if (u->curHP * 100 < GetUnitMaxHp(u) * ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? 95 : ((isAmelia || (ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_SALEH)) ? 65 : 55)))
+    if (u->curHP * 100 < GetUnitMaxHp(u) * ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? 95 : ((ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_DUESSEL) ? 80 : ((isAmelia || (ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_SALEH)) ? 65 : 55))))
     {
         int skipForBossFinish = 0;
         if (ch == GRADO_CHAPTER_CHFINAL && !isAmelia && CountFactionAlive(FACTION_RED) == 1)
@@ -9176,6 +9179,16 @@ after_self_medicine:
         if (!hasTarget && !protectLeader && bestScore == -999999)
         {
             int j;
+            if (ch == GRADO_CHAPTER_CH17)
+            {
+                struct Unit * valter = GetUnitFromCharId(GRADO_CHAR_PHANTOM_VALTER);
+                if (valter != NULL && LegalIsUnitOnMap(valter) && valter->curHP <= 25)
+                {
+                    targetMask[valter->yPos][valter->xPos] = 1;
+                    hasTarget = 1;
+                }
+            }
+            if (!hasTarget)
             for (j = FACTION_RED + 1; j < FACTION_PURPLE; j++)
             {
                 struct Unit * foe = GetUnit(j);
