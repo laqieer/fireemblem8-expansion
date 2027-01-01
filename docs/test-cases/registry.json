@@ -8950,7 +8950,7 @@
       "purpose": "Prove every Restoration of Grado chapter shop's map tile terrain, location-event macro, action menu command, and item weaponTypes satisfy FE8 Armory (physical weapons only) and Vendor (magic tomes, staves, and items only) rules.",
       "prerequisites": "Clean repository checkout with Python 3, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and libmGBA for optional target-ROM runs.",
       "actions": "Run test_grado_maps_overhaul shop-consistency test, M9 check-all, M10 check-native, and wiki generate_wiki.py --validate; optionally inspect all 8 chapter shops on the rebuilt primary ROM.",
-      "expected_result": "All 8 authored shops (4 Armories: CH-02 (1,10), CH-08 (3,11) TC6 872, CH-14 (5,10), CH-16 (16,3) TC1 900; 4 Vendors: CH-06 (2,2), CH-09 (13,3), CH-15 (4,2), CH-16 (17,3) TC1 836) have 1:1 map-tile/event-macro/menu agreement with Armories stocking exclusively ITYPE_SWORD/LANCE/AXE/BOW and Vendors stocking exclusively ITYPE_STAFF/ANIMA/LIGHT/DARK/ITEM; SCN-CH02-SHOP-OPEN.PART1 matches CH-02 Armory stock across en/ja/zh-Hans.",
+      "expected_result": "All 8 authored shops (4 Armories: CH-02 (1,10), CH-08 (5,13) TC6 872, CH-14 (5,15), CH-16 (22,3) TC1 900; 4 Vendors: CH-06 (2,2), CH-09 (19,3), CH-15 (4,2), CH-16 (23,3) TC1 836) have 1:1 map-tile/event-macro/menu agreement with Armories stocking exclusively ITYPE_SWORD/LANCE/AXE/BOW and Vendors stocking exclusively ITYPE_STAFF/ANIMA/LIGHT/DARK/ITEM; SCN-CH02-SHOP-OPEN.PART1 matches CH-02 Armory stock across en/ja/zh-Hans.",
       "negative_control": "Pre-fix master @ c9ca8c010 placed CH-08 (3,11) on TERRAIN_VENDOR (TC6 871) with Vendor(...) selling weapons, and stocked ITYPE_ITEM entries inside CH-02, CH-14, and CH-16 Armories. Automated negative controls inject tile/event mismatches, weapon-in-Vendor, item/tome-in-Armory, and unpaired shop tiles and confirm every case fails closed. FE8_PROJECT=default and reference retain stock FE8 shop lists untouched.",
       "interactions": "Project-scoped under examples/restoration-of-grado/ and graphics/map/layout/grado/{CH08,CH16}.mar; dependencies: none; conflicts: none; negligible .rodata delta and zero RAM/archival delta.",
       "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
@@ -8963,6 +8963,51 @@
         },
         {
           "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-MAP-EXPANSION-001",
+      "title": "Expand mid-to-late Restoration of Grado maps while preserving landmarks, coordinates, and visual polish",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/707"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-map-expansion-001-expand-mid-to-late-restoration-of-grado-maps-while-preserving-landmarks-coordinates-and-visual-polish",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove all 15 mid-to-late Restoration of Grado maps (CH06..CHFINAL) expand to 22x16..26x20 (>=352 tiles, CHFINAL 26x20=520) with zero map_lint errors/warnings, synced events/MapChanges/shops/escort/destPos/Wiki, preserved early compact maps (CH00..CH05X), and full 20/20 M9 legal-turn and 22/22 M10 clearability.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and libmGBA for live ROM scenario runs.",
+      "actions": "Run test_grado_maps_overhaul, map_lint --grado-all --check --fail-on-warning, M3..M6 check-maps, M1..M10 check-native, test_grado_escort_and_subsidy, wiki generate_wiki.py --validate, and primary ROM M3/M5 libmGBA scenarios.",
+      "expected_result": "All 15 mid-to-late maps match exact expanded dimensions across .mar/.json/manifest.json with 0 map_lint findings and 0 subtile/shadow/fringe seams, all early maps stay <=234 tiles, all synchronized coordinates/MapChanges/escort/destPos/shops/Wiki pass, M9 clears 20/20 mandatory chapters legally, M10 clears 22/22 chapters, and live libmGBA boots with updated gBmMapSize.",
+      "negative_control": "Pre-#707 cramped dimensions (CH09 16x12, CHFINAL 20x15) fail closed in test_tc_grado_map_expansion_001; vanilla FE8 stock maps (PrologueMap 15x10) and FE8_PROJECT=default remain untouched.",
+      "interactions": "Project-scoped under graphics/map/layout/grado/ and examples/restoration-of-grado/; dependencies: none; conflicts: none; modest compressed map .rodata delta within 32 MiB ROM budget and zero RAM/archival delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary render and compile scratch directories are removed automatically on test exit.",
+      "limitations": "Automated checks prove dimensions, tile adjacency, reachability, timed budgets, escort AI, 20/20 legal-turn clearability, and live libmGBA loading; subjective tactical pacing feel on larger maps remains supplementary human playtesting.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_map_expansion_001_mid_to_late_maps_expanded_and_early_vanilla_preserved -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning",
+          "evidence": "scripts/assets/map_lint.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
         },
         {

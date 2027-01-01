@@ -54,9 +54,9 @@ M3_PORTRAIT_SPECS: dict[str, tuple[int, str]] = {
 M3_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
     ("CH05",  "ch05_events.c",  17, 12, [(15, 5), (8, 2), (3, 2), (13, 1), (13, 10)]),
     ("CH05X", "ch05x_events.c", 15, 11, [(11, 2), (3, 2), (7, 8), (10, 9)]),
-    ("CH06",  "ch06_events.c",  19, 12, [(17, 6), (5, 2), (13, 10), (2, 2)]),
-    ("CH07",  "ch07_events.c",  17, 13, [(8, 1), (8, 3), (5, 2), (11, 2)]),
-    ("CH08",  "ch08_events.c",  19, 14, [(13, 4), (6, 4), (10, 10), (9, 6), (16, 3), (8, 10), (3, 11)]),
+    ("CH06",  "ch06_events.c",  24, 16, [(22, 8), (5, 2), (16, 14), (2, 2)]),
+    ("CH07",  "ch07_events.c",  22, 17, [(10, 1), (10, 3), (7, 2), (13, 2)]),
+    ("CH08",  "ch08_events.c",  24, 18, [(15, 6), (8, 6), (12, 12), (11, 8), (18, 5), (10, 12), (5, 13)]),
 ]
 
 
@@ -466,11 +466,11 @@ def build_m3_choice_suspend_sram(chapter_slug: str, repo_root: Path = REPO_ROOT)
     from test_save_format_tool import make_header, make_image  # type: ignore[import-not-found]
 
     if chapter_slug == "ch06":
-        chapter, node_id, x, y = 7, 6, 17, 6
+        chapter, node_id, x, y = 7, 6, 22, 8
         perm_flags = [140, 201, 202, 203, 204, 205, 206]
         chap_flags: list[int] = []
         blue_units = [
-            (0x12, 0x47, 17, 6),  # Amelia on Seize waystation
+            (0x12, 0x47, 22, 8),  # Amelia on Seize waystation
             (0x04, 0x05, 3, 5),   # Franz
             (0x06, 0x48, 3, 7),   # Vanessa
             (0x08, 0x1A, 1, 5),   # Neimi
@@ -479,10 +479,10 @@ def build_m3_choice_suspend_sram(chapter_slug: str, repo_root: Path = REPO_ROOT)
         red_units = [(0x93, 0x05, 7, 5)]
         green_units: list[tuple[int, int, int, int]] = []
     elif chapter_slug == "ch08":
-        chapter, node_id, x, y = 9, 8, 13, 4
+        chapter, node_id, x, y = 9, 8, 15, 6
         perm_flags = [140, 143, 192, 201, 202, 203, 204, 205, 206, 208, 209]
         chap_flags = [19]  # EVFLAG_TMP(19): Krahl already withdrew
-        blue_units = [(0x12, 0x47, 13, 4)]  # Amelia on Seize customs post
+        blue_units = [(0x12, 0x47, 15, 6)]  # Amelia on Seize customs post
         red_units = [(0x96, 0x3F, 6, 4)]
         green_units = [
             (0x0A, 0x3F, 8, 10),  # Halric alive
@@ -653,7 +653,7 @@ def check_m3_emulator(
         _assert_visible_menu_checkpoint("ch06_after_b_cancel_back", x6, fb6["ch06_after_b_cancel_back"])
         if (
             r6["gplayst+0x0e"] != 7
-            or r6["gbmmapsize"] != 0x000C0013
+            or r6["gbmmapsize"] != 0x00100018
             or r6["gplayst+0x08"] != 1000
             or h6["sgradoch06pendingrenais+0x00"] != 0
             or ((h6["0x03005255"] >> 1) & 7) != 0
@@ -671,7 +671,7 @@ def check_m3_emulator(
             or l6["sgradoch06pendingrenais+0x00"] != 2
             or ((l6["0x03005255"] >> 1) & 7) != 0
             or f6["gplayst+0x0e"] != 8
-            or f6["gbmmapsize"] != 0x000D0011
+            or f6["gbmmapsize"] != 0x00110016
             or f6["sgradoch06pendingrenais+0x00"] != 0
             or ((f6["0x03005255"] >> 1) & 7) != 2
             or f6["gplayst+0x08"] != 2000
@@ -700,7 +700,7 @@ def check_m3_emulator(
         _assert_visible_menu_checkpoint("ch08_after_b_cancel_back", x8, fb8["ch08_after_b_cancel_back"])
         if (
             r8["gplayst+0x0e"] != 9
-            or r8["gbmmapsize"] != 0x000E0013
+            or r8["gbmmapsize"] != 0x00120018
             or r8["gplayst+0x08"] != 1000
             or r8["gunitarrayblue+0x20"] != 0
             or h8["sgradoch08pendingsaltroad+0x00"] != 0
@@ -739,7 +739,7 @@ def check_m3_emulator(
             "final_gold": 2000,
             "envoy_safe": 1,
             "next_chapter": 8,
-            "next_map_size": [17, 13],
+            "next_map_size": [22, 17],
         },
         "ch08_saltroad": {
             "held_a_start_blocked": True,

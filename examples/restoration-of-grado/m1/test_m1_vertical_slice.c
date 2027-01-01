@@ -435,8 +435,8 @@ bool8 HasConvoyAccess(void)
     return sSupplyEnabled ? TRUE : FALSE;
 }
 
-static u8 sTestBmMapUnitRows[16][16];
-static u8 * sTestBmMapUnitPtrs[16];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
 struct Vec2 gBmMapSize = { 16, 12 };
 
@@ -445,13 +445,13 @@ static struct SMSHandle sTestSmsHandles[100];
 void RefreshEntityBmMaps(void)
 {
     int x, y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 16) ? gBmMapSize.x : 16;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 16) ? gBmMapSize.y : 16;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 16; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
-        for (x = 0; x < 16; x++)
+        for (x = 0; x < 32; x++)
             sTestBmMapUnitRows[y][x] = 0;
     }
     for (i = 1; i < FACTION_PURPLE; i++)
@@ -671,8 +671,8 @@ int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
     return TILE_COMMAND_NONE;
 }
 
-static u8 sTestBmMapTerrainRows[16][16];
-static u8 * sTestBmMapTerrainPtrs[16];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
 
 u8 VisitCommandUsability(const struct MenuItemDef * def, int number);
@@ -1202,10 +1202,10 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     {
         int x, y;
         struct MenuItemProc fakeItem;
-        for (y = 0; y < 16; y++)
+        for (y = 0; y < 32; y++)
         {
             sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
-            for (x = 0; x < 16; x++)
+            for (x = 0; x < 32; x++)
                 sTestBmMapTerrainRows[y][x] = 0x17; /* TERRAIN_FLOOR_REGULAR */
         }
         sTestBmMapTerrainRows[10][1] = 0x06; /* TERRAIN_ARMORY */
@@ -3418,11 +3418,13 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
             n = ExecuteTestEventScript(altarScr, msgs, 16);
             EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH00_OMEN_FLAG && CheckFlag(EVFLAG_TMP(13)));
 
-            /* CH-09 pre-Visit Vendor (13,3) -> MENU_DISABLED + GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED */
+            /* CH-09 pre-Visit Vendor (19,3) -> MENU_DISABLED + GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED */
+            gBmMapSize.x = 22;
+            gBmMapSize.y = 16;
             ResetTestWorld(GRADO_CHAPTER_CH09, GRADO_DIFF_NORMAL);
             GradoCh09_InitOpeningState();
             amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-            amelia->xPos = 13;
+            amelia->xPos = 19;
             amelia->yPos = 3;
             amelia->state &= ~US_HAS_MOVED;
             gActiveUnit = amelia;
@@ -3435,6 +3437,8 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
             EXPECT(sTestFrozenHelpBoxCount == 1 && sTestLastFrozenHelpMsgId == GRADO_MSG_UI_DESC_CH09_VENDOR_CLOSED);
 
             /* CH-15 MED=REFUSE Vendor (4,2) -> MENU_DISABLED + GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED */
+            gBmMapSize.x = 24;
+            gBmMapSize.y = 16;
             ResetTestWorld(GRADO_CHAPTER_CH15, GRADO_DIFF_NORMAL);
             GradoCh15_InitOpeningState();
             GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_REFUSE);
@@ -3448,6 +3452,8 @@ static void RunTestCh00CortegeRewardsAndCh02Chest(void)
             sTestLastFrozenHelpMsgId = 0;
             EXPECT(VendorCommandEffect(NULL, &fakeItem) == MENU_ACT_SND6B);
             EXPECT(sTestFrozenHelpBoxCount == 1 && sTestLastFrozenHelpMsgId == GRADO_MSG_UI_DESC_CH15_VENDOR_CLOSED);
+            gBmMapSize.x = 16;
+            gBmMapSize.y = 12;
         }
     }
 }

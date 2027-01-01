@@ -65,13 +65,13 @@ ChapTitle chap_title_data[0x50];
 
 static struct CharacterData sTestCharData[0x100];
 static struct ClassData sTestClassData[0x100];
-static u8 sTestBmMapUnitRows[20][20];
-static u8 * sTestBmMapUnitPtrs[20];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
-static u8 sTestBmMapTerrainRows[20][20];
-static u8 * sTestBmMapTerrainPtrs[20];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
-struct Vec2 gBmMapSize = { 20, 15 };
+struct Vec2 gBmMapSize = { 26, 20 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static u16 sTestConvoyItems[200];
 static struct Trap sTestTraps[64];
@@ -277,7 +277,7 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sMenuQueueLen = 0;
     sMenuQueuePos = 0;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
@@ -654,10 +654,10 @@ static struct SMSHandle sTestSmsHandles[100];
 void RefreshEntityBmMaps(void)
 {
     int y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
@@ -870,8 +870,8 @@ static void RunTestCh17LastOfSix(void)
 
     /* Scripted chests via StartAvailableChestTileEvent */
     StartAvailableChestTileEvent(3, 2);   EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_ChestGarm);
-    StartAvailableChestTileEvent(16, 2);  EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_ChestGleipnir);
-    StartAvailableChestTileEvent(16, 11); EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_ChestRelic);
+    StartAvailableChestTileEvent(22, 2);  EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_ChestGleipnir);
+    StartAvailableChestTileEvent(22, 15); EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_ChestRelic);
     goldBefore = gPlaySt.partyGoldAmount;
     GradoCh17_OpenChestGarm();
     GradoCh17_OpenChestGleipnir();
@@ -1069,7 +1069,7 @@ static void RunTestCh18FourWayAndAntagonists(void)
             GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, 1);
             ClearFlag(EVFLAG_TMP(20));
             sLastCalledEvent = NULL;
-            EXPECT(HostRunLocationEvent(16, 10) == 1);
+            EXPECT(HostRunLocationEvent(22, 14) == 1);
             EXPECT(sLastCalledEvent != NULL);
             memset(&evTr, 0, sizeof(evTr));
             RunEventScr((const EventScr *)sLastCalledEvent, &evTr);
@@ -1180,7 +1180,7 @@ static void RunTestCh18FourWayAndAntagonists(void)
             GradoState_WriteSymbol(GRADO_FLAG_CH14_ELWIN_SAVED, GRADO_CHAPTER_CH18, 1);
             GradoCh18_FreeElwin();
             /* Non-Lund unit entering escape corridor (17,11) must NOT trigger Lund escape/abandon! */
-            amelia->xPos = 17; amelia->yPos = 11;
+            amelia->xPos = 23; amelia->yPos = 15;
             gActiveUnit = amelia;
             sLastCalledEvent = NULL;
             EXPECT(HostRunWaitEvents() == 1);
@@ -1190,8 +1190,8 @@ static void RunTestCh18FourWayAndAntagonists(void)
             EXPECT(evTr.textCount == 0);
             EXPECT(GetUnitFromCharId(GRADO_CHAR_LUND) != NULL);
 
-            /* Lund entering sealed escape corridor (17,11) triggers ABANDONED through AREA event! */
-            lund->xPos = 17; lund->yPos = 11;
+            /* Lund entering sealed escape corridor (23,15) triggers ABANDONED through AREA event! */
+            lund->xPos = 23; lund->yPos = 15;
             gActiveUnit = lund;
             sLastCalledEvent = NULL;
             EXPECT(HostRunWaitEvents() == 1);
@@ -1278,11 +1278,11 @@ static void RunTestCh18FourWayAndAntagonists(void)
         /* InitOpeningState closes Village(16,10) when Elwin died in CH-14. */
         EXPECT(CheckFlag(EVFLAG_TMP(20)));
         sLastCalledEvent = NULL;
-        EXPECT(HostRunLocationEvent(16, 10) == 0);
+        EXPECT(HostRunLocationEvent(22, 14) == 0);
         /* Even if EventScr_GradoCh18_FreeElwin runs directly, it skips ELWIN_FREED dialogue & flag! */
         ClearFlag(EVFLAG_TMP(20));
         sLastCalledEvent = NULL;
-        EXPECT(HostRunLocationEvent(16, 10) == 1);
+        EXPECT(HostRunLocationEvent(22, 14) == 1);
         EXPECT(sLastCalledEvent != NULL);
         memset(&evTr, 0, sizeof(evTr));
         RunEventScr((const EventScr *)sLastCalledEvent, &evTr);
@@ -1299,7 +1299,7 @@ static void RunTestCh18FourWayAndAntagonists(void)
         /* Lund entering escape corridor (18,12) escapes cleanly instead of ABANDONED. */
         lund = GetUnitFromCharId(GRADO_CHAR_LUND);
         EXPECT(lund != NULL);
-        lund->xPos = 18; lund->yPos = 12;
+        lund->xPos = 24; lund->yPos = 16;
         gActiveUnit = lund;
         sLastCalledEvent = NULL;
         EXPECT(HostRunWaitEvents() == 1);
@@ -1321,7 +1321,7 @@ static void RunTestCh18FourWayAndAntagonists(void)
  * paths, Turn 9 fallback still works, plus chest & SRAM! */
 static void RunTestCh18xMemoryShrine(void)
 {
-    static const s8 kMemCoords[5][2] = { { 9, 2 }, { 4, 3 }, { 13, 3 }, { 4, 9 }, { 13, 9 } };
+    static const s8 kMemCoords[5][2] = { { 12, 2 }, { 4, 3 }, { 19, 3 }, { 4, 13 }, { 19, 13 } };
     static const u16 kActiveMsgs[5] = {
         GRADO_MSG_SCN_CH18X_RESP_AMELIA,
         GRADO_MSG_SCN_CH18X_RESP_DUESSEL,
@@ -1359,7 +1359,7 @@ static void RunTestCh18xMemoryShrine(void)
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (UNIT_IS_VALID(u) && u->xPos == 9 && u->yPos == 2) { echoAt92 = u; break; }
+        if (UNIT_IS_VALID(u) && u->xPos == 12 && u->yPos == 2) { echoAt92 = u; break; }
     }
     EXPECT(echoAt92 != NULL);
     gActiveUnit = echoAt92;
@@ -1378,7 +1378,7 @@ static void RunTestCh18xMemoryShrine(void)
         if (UNIT_IS_VALID(u)) u->state |= US_DEAD;
     }
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    amelia->xPos = 9; amelia->yPos = 6; /* off memory tiles */
+    amelia->xPos = 12; amelia->yPos = 8; /* off memory tiles */
     gActiveUnit = amelia;
     sLastCalledEvent = NULL;
     EXPECT(HostRunWaitEvents() == 0);
@@ -1409,7 +1409,7 @@ static void RunTestCh18xMemoryShrine(void)
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH18X_MEMORY, GRADO_CHAPTER_CH18X, &val) == GRADO_STATE_VALUE_VALID && val == 4);
 
     /* Re-waiting on already-collected memory tile (9,2) plays NO duplicate dialogue and does NOT end chapter! */
-    amelia->xPos = 9; amelia->yPos = 2;
+    amelia->xPos = 12; amelia->yPos = 2;
     gActiveUnit = amelia;
     sLastCalledEvent = NULL;
     EXPECT(HostRunWaitEvents() == 1);
@@ -1419,7 +1419,7 @@ static void RunTestCh18xMemoryShrine(void)
     EXPECT(tr.textCount == 0 && tr.nextChapter == 0);
 
     /* Chest at (9,10) */
-    StartAvailableChestTileEvent(9, 10);
+    StartAvailableChestTileEvent(12, 14);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh18x_Chest);
     GradoCh18x_OpenChest();
     GradoCh18x_RecordCollapseWarn();
@@ -1544,9 +1544,9 @@ static void RunTestChFinalDreamAndEndings(void)
     EXPECT(GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC) == NULL); /* MED == REFUSE cancels med NPCs! */
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 6); /* 2 base + 4 flag waves! */
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,     4,  2) == 1);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      14, 5) == 1);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     10, 4) == 1);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 15, 5) == 1);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      20, 5) == 1);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     14, 4) == 1);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 21, 5) == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_WITNESS, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ABANDON, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_DATA, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -1562,7 +1562,7 @@ static void RunTestChFinalDreamAndEndings(void)
     GradoChFinal_InitOpeningState();
     {
         struct Unit * medNpc = GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC);
-        EXPECT(medNpc != NULL && medNpc->xPos == 7 && medNpc->yPos == 11);
+        EXPECT(medNpc != NULL && medNpc->xPos == 11 && medNpc->yPos == 16);
         EXPECT(medNpc->pCharacterData->nameTextId >= 3414 && medNpc->pCharacterData->descTextId >= 3414);
         EXPECT(medNpc->items[0] == ITEM_STAFF_PHYSIC && medNpc->items[1] == ITEM_STAFF_RESTORE);
         EXPECT(medNpc->ranks[ITYPE_STAFF] >= WPN_EXP_B);
@@ -1573,9 +1573,9 @@ static void RunTestChFinalDreamAndEndings(void)
     }
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 2); /* base only */
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,     4,  2) == 0);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      14, 5) == 0);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     10, 4) == 0);
-    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 15, 5) == 0);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      20, 5) == 0);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     14, 4) == 0);
+    EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 21, 5) == 0);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_WITNESS, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 0);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ABANDON, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 0);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_DATA,    GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 0);
@@ -1613,16 +1613,16 @@ static void RunTestChFinalDreamAndEndings(void)
         EXPECT(fMar    == (cIdx == 4 ? 1 : 0));
 
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,     4,  2) == (cIdx == 0 ? 1 : 0));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      14, 5) == (cIdx == 1 ? 1 : 0));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     10, 4) == (cIdx == 2 ? 1 : 0));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 15, 5) == (cIdx == 4 ? 1 : 0));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      20, 5) == (cIdx == 1 ? 1 : 0));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     14, 4) == (cIdx == 2 ? 1 : 0));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 21, 5) == (cIdx == 4 ? 1 : 0));
         EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == (cIdx == 3 ? 2 : 3));
 
         medNpc = GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC);
         if (cIdx == 3)
             EXPECT(medNpc == NULL);
         else
-            EXPECT(medNpc != NULL && medNpc->pClassData->number == CLASS_BISHOP && medNpc->xPos == 7 && medNpc->yPos == 11);
+            EXPECT(medNpc != NULL && medNpc->pClassData->number == CLASS_BISHOP && medNpc->xPos == 11 && medNpc->yPos == 16);
     }
 
     /* 3. All 4 parallel endings display ONLY their exact direction-specific ending dialogue and reach credits via SRAM! */

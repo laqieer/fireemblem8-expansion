@@ -7,7 +7,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000d0012"
+          "value": "0x00120018"
         },
         {
           "address": "gCharacterData+0x0F85",

@@ -39,16 +39,16 @@ u8 SupplyUsability(const struct MenuItemDef * def, int number)
 
 u8 VisitCommandUsability(const struct MenuItemDef * def, int number)
 {
-    /* CH-09 Relief Station (13,3) sits on a Vendor tile in CH09.mar; allow native
+    /* CH-09 Relief Station (19,3) sits on a Vendor tile in CH09.mar; allow native
      * Visit once to secure the station (+500G + GRADO_FLAG_CH09_SHOP_OPEN=1), after
      * which VendorCommandUsability unlocks supplies on the same tile. */
     if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH09
         && gActiveUnit != NULL
         && gActiveUnit->pClassData->number != CLASS_PHANTOM
         && (gActiveUnit->state & US_HAS_MOVED) == 0
-        && gActiveUnit->xPos == 13
+        && gActiveUnit->xPos == 19
         && gActiveUnit->yPos == 3
-        && GetAvailableTileEventCommand(13, 3) == TILE_COMMAND_VISIT)
+        && GetAvailableTileEventCommand(19, 3) == TILE_COMMAND_VISIT)
     {
         if (IsUnitMagicSealed(gActiveUnit))
             return MENU_DISABLED;
@@ -101,7 +101,7 @@ u8 ArmoryCommandEffect(struct MenuProc * menu, struct MenuItemProc * menuItem)
 
 u8 UnitActionMenu_CanSeize(const struct MenuItemDef * def, int number)
 {
-    /* CH-15 Rausten Temple Seize (15,5) requires the envoy to have arrived at the temple hall. */
+    /* CH-15 Rausten Temple Seize (21,7) requires the envoy to have arrived at the temple hall. */
     if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH15 && !GradoCh15_HasEnvoyArrivedAtTemple())
         return MENU_NOTSHOWN;
 
@@ -112,15 +112,15 @@ u8 VendorCommandUsability(const struct MenuItemDef * def, int number)
 {
     u8 base = GradoNative_VendorCommandUsability(def, number);
 
-    /* CH-09 Relief Station Vendor (13,3) shares its tile with the one-shot Visit House event:
-     * before Visit, GetAvailableTileEventCommand(13,3) returns TILE_COMMAND_VISIT, so expose
+    /* CH-09 Relief Station Vendor (19,3) shares its tile with the one-shot Visit House event:
+     * before Visit, GetAvailableTileEventCommand(19,3) returns TILE_COMMAND_VISIT, so expose
      * Vendor explicitly as greyed-out MENU_DISABLED with a help box directing the player to Visit. */
     if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH09
         && !GradoCh09_IsShopOpen()
         && gActiveUnit != NULL
         && gActiveUnit->pClassData->number != CLASS_PHANTOM
         && (gActiveUnit->state & US_HAS_MOVED) == 0
-        && gActiveUnit->xPos == 13
+        && gActiveUnit->xPos == 19
         && gActiveUnit->yPos == 3)
         return MENU_DISABLED;
 

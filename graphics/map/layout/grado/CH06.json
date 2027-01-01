@@ -1,7 +1,7 @@
 {
   "id": "Ch6Map",
-  "width": 19,
-  "height": 12,
+  "width": 24,
+  "height": 16,
   "tileset": "TileConfiguration1",
   "origin": "original-grado-m3-map (#331)"
 }

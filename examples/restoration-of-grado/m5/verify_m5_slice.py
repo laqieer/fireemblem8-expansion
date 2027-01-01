@@ -43,10 +43,10 @@ M5_PORTRAIT_SPECS: dict[str, tuple[int, str]] = {
 }
 
 M5_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
-    ("CH13", "ch13_events.c", 18, 13, [(2, 2), (12, 3), (14, 2), (3, 9)]),
-    ("CH14", "ch14_events.c", 19, 13, [(16, 2), (2, 10), (5, 10), (15, 2)]),
-    ("CH15", "ch15_events.c", 18, 12, [(15, 5), (4, 2), (14, 2), (2, 5)]),
-    ("CH16", "ch16_events.c", 20, 14, [(1, 4), (1, 6), (1, 8), (16, 3), (16, 10), (17, 6)]),
+    ("CH13", "ch13_events.c", 24, 18, [(2, 2), (18, 3), (20, 2), (3, 14)]),
+    ("CH14", "ch14_events.c", 25, 18, [(22, 2), (2, 15), (5, 15), (21, 2)]),
+    ("CH15", "ch15_events.c", 24, 16, [(21, 7), (4, 2), (20, 2), (2, 7)]),
+    ("CH16", "ch16_events.c", 26, 18, [(1, 6), (1, 8), (1, 10), (22, 3), (22, 14), (23, 8)]),
 ]
 
 
@@ -588,7 +588,7 @@ def check_m5_emulator(
         c13 = _run_m5_scenario(gba_playtest, rom_path, resolver, m5_dir, "grado-m5-ch13-baldric-equipable-live", sram_in=ch13_sav)["ch13_opening_loaded"]
         if (
             c13["gplayst+0x0e"] != 14
-            or c13["gbmmapsize"] != 0x000D0012
+            or c13["gbmmapsize"] != 0x00120018
             or c13["gcharacterdata+0x0f85"] != 0x47
             or (c13["gunitarrayred+0xf6"] & 0xFF) != 0x1D
             or c13["gunitarrayred+0x101"] < 0x79
@@ -618,7 +618,7 @@ def check_m5_emulator(
         d_cb = c15["ch15_data_after_cancel_back"]
         d_ok = c15["ch15_data_confirmed_retain"]
         if (
-            t1["gplayst+0x0e"] != 16 or t1["gbmmapsize"] != 0x000C0012
+            t1["gplayst+0x0e"] != 16 or t1["gbmmapsize"] != 0x00100018
             or t1["gunitarrayblue+0x194"] < 0x47 or t1["gunitarrayblue+0x196"] < 0x47
             or m_ha["sgradoch15pendingmed"] != 0 or _med_oh(m_ha) != 0 or m_ha["gplayst+0x08"] != 1000
             or m_bb["sgradoch15pendingmed"] != 0 or _med_oh(m_bb) != 0 or m_bb["gplayst+0x08"] != 1000

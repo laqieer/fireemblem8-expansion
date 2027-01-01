@@ -1778,14 +1778,14 @@ static bool clear_chapter_smoke(struct mCore * core, enum DriverMode mode, int c
         *out_trigger = "DefeatAll(CH-05X)";
         return clear_by_live_defeat_all_smoke(core, amelia);
     case 7:
-        *out_trigger = "Seize(17,6)+RenaisChoice";
-        return clear_by_seize_smoke(core, amelia, 17, 6);
+        *out_trigger = "Seize(22,8)+RenaisChoice";
+        return clear_by_seize_smoke(core, amelia, 22, 8);
     case 8:
         *out_trigger = "DefeatBoss(BOSS-CH07-DELVIN)";
         return clear_by_live_boss_smoke(core, amelia, PID_BOSS_CH07);
     case 9:
-        *out_trigger = "Seize(13,4)+SaltroadChoice";
-        return clear_by_seize_smoke(core, amelia, 13, 4);
+        *out_trigger = "Seize(15,6)+SaltroadChoice";
+        return clear_by_seize_smoke(core, amelia, 15, 6);
     case 10:
         *out_trigger = "DefeatAll";
         return clear_by_live_defeat_all_smoke(core, amelia);
@@ -1793,11 +1793,11 @@ static bool clear_chapter_smoke(struct mCore * core, enum DriverMode mode, int c
         *out_trigger = "DefeatAll+TruthChoice";
         return clear_by_live_defeat_all_smoke(core, amelia);
     case 12: {
-        *out_trigger = "WagonDelivery+Seize(18,6)+RationChoice";
+        *out_trigger = "WagonDelivery+Seize(24,8)+RationChoice";
         uint32_t wagon = find_unit_by_pid(core, gSym.gUnitArrayGreen, 20, PID_CH11_WAGON, true);
-        if (!wagon || !relocate_unit_smoke(core, wagon, 17, 6, 0))
+        if (!wagon || !relocate_unit_smoke(core, wagon, 23, 8, 0))
             return false;
-        return clear_by_seize_smoke(core, amelia, 18, 6);
+        return clear_by_seize_smoke(core, amelia, 24, 8);
     }
     case 13:
         *out_trigger = "DefeatBoss(BOSS-NEWLYON)";
@@ -1806,24 +1806,24 @@ static bool clear_chapter_smoke(struct mCore * core, enum DriverMode mode, int c
         *out_trigger = "DefeatAll+WyvernChoice";
         return clear_by_live_defeat_all_smoke(core, amelia);
     case 15:
-        *out_trigger = "Seize(16,2)+VillageChoice";
-        return clear_by_seize_smoke(core, amelia, 16, 2);
+        *out_trigger = "Seize(22,2)+VillageChoice";
+        return clear_by_seize_smoke(core, amelia, 22, 2);
     case 16: {
-        *out_trigger = "EnvoyTemple+Seize(15,5)+DualChoice";
+        *out_trigger = "EnvoyTemple+Seize(21,7)+DualChoice";
         uint32_t envoy = find_unit_by_pid(core, gSym.gUnitArrayGreen, 20, PID_CH15_ENVOY, true);
-        if (!envoy || !relocate_unit_smoke(core, envoy, 14, 5, 0))
+        if (!envoy || !relocate_unit_smoke(core, envoy, 20, 7, 0))
             return false;
-        return clear_by_seize_smoke(core, amelia, 15, 5);
+        return clear_by_seize_smoke(core, amelia, 21, 7);
     }
     case 17:
-        *out_trigger = "AREA_WestEscape(1,6)";
+        *out_trigger = "AREA_WestEscape(1,8)";
         buff_amelia_smoke(core, amelia, false);
-        return execute_unit_action_smoke(core, amelia, 1, 6, def_wait, false, 0);
+        return execute_unit_action_smoke(core, amelia, 1, 8, def_wait, false, 0);
     case 18:
         if (mode == MODE_SMOKE_PATH_A) {
-            *out_trigger = "Village(10,2)+DefeatAll->CH-18X";
+            *out_trigger = "Village(13,2)+DefeatAll->CH-18X";
             buff_amelia_smoke(core, amelia, false);
-            if (!execute_unit_action_smoke(core, amelia, 10, 2, def_visit, false, 0))
+            if (!execute_unit_action_smoke(core, amelia, 13, 2, def_visit, false, 0))
                 return false;
             if (!drive_to_player_phase_idle(core, mode, 2500, 1, NULL))
                 return false;
@@ -1838,7 +1838,7 @@ static bool clear_chapter_smoke(struct mCore * core, enum DriverMode mode, int c
         *out_trigger = (mode == MODE_SMOKE_PATH_A) ? "DefeatAll+CENTRAL->CH-18X" : "DefeatAll+RECKONING->CH-FINAL";
         return clear_by_live_defeat_all_smoke(core, amelia);
     case 20: {
-        static const int kMems[5][2] = { { 9, 2 }, { 4, 3 }, { 13, 3 }, { 4, 9 }, { 13, 9 } };
+        static const int kMems[5][2] = { { 12, 2 }, { 4, 3 }, { 19, 3 }, { 4, 13 }, { 19, 13 } };
         *out_trigger = "5xMemoryAREA(CH-18X)";
         for (int m = 0; m < 5; ++m) {
             amelia = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_AMELIA, true);
@@ -2222,6 +2222,7 @@ struct EnemyThreat {
 
 static struct EnemyThreat gThreat;
 static uint8_t gVisitedTile[MAX_MAP_DIM][MAX_MAP_DIM];
+static bool gCurLegalIsFull = false;
 static uint32_t gShoppedPidMask = 0;
 static uint32_t gShoppedVendorPidMask = 0;
 
@@ -2585,6 +2586,8 @@ static void compute_bfs_goal_dist(struct mCore * core, uint32_t unit, int w, int
             int cost = get_unit_terrain_mov_cost(core, unit, bm_map_terrain_get(core, nx, ny));
             if (cost <= 0)
                 continue;
+            if (rd8(core, gSym.gPlaySt + 0x0Eu) == 14u && (!gCurLegalIsFull || rd8(core, rd32(core, unit) + 4u) == 0x0Du) && !(nx == gx && ny == gy) && bm_map_unit_get(core, nx, ny) != 0)
+                cost += 2;
             if (cd + cost < dist[ny][nx] && qt < MAX_MAP_DIM * MAX_MAP_DIM) {
                 dist[ny][nx] = cd + cost;
                 qx[qt] = nx; qy[qt] = ny; ++qt;
@@ -2611,17 +2614,17 @@ static void get_chapter_objective(struct mCore * core, int ch_idx, struct Chapte
     case 4:  obj->kind = 3; obj->tx = 0;  obj->ty = 4; break;
     case 5:  obj->kind = 2; obj->tx = 15; obj->ty = 5; break;
     case 6:  obj->kind = 1; break;
-    case 7:  obj->kind = 2; obj->tx = 17; obj->ty = 6; break;
+    case 7:  obj->kind = 2; obj->tx = 22; obj->ty = 8; break;
     case 8:  obj->kind = 0; obj->boss_pid = PID_BOSS_CH07; break;
-    case 9:  obj->kind = 2; obj->tx = 13; obj->ty = 4; break;
+    case 9:  obj->kind = 2; obj->tx = 15; obj->ty = 6; break;
     case 10: obj->kind = 4; break; /* Survive Turn 8 or Rout */
     case 11: obj->kind = 4; break; /* Survive Turn 10 or Rout */
-    case 12: obj->kind = 2; obj->tx = 18; obj->ty = 6; break;
+    case 12: obj->kind = 2; obj->tx = 24; obj->ty = 8; break;
     case 13: obj->kind = 0; obj->boss_pid = PID_BOSS_CH12; break;
     case 14: obj->kind = 1; break;
-    case 15: obj->kind = 2; obj->tx = 16; obj->ty = 2; break;
-    case 16: obj->kind = 4; obj->tx = 15; obj->ty = 5; break; /* Survive Turn 9 or Seize */
-    case 17: obj->kind = 3; obj->tx = 1;  obj->ty = 6; break;
+    case 15: obj->kind = 2; obj->tx = 22; obj->ty = 2; break;
+    case 16: obj->kind = 4; obj->tx = 21; obj->ty = 7; break; /* Survive Turn 9 or Seize */
+    case 17: obj->kind = 3; obj->tx = 1;  obj->ty = 8; break;
     case 18: obj->kind = 1; break;
     case 19: obj->kind = 1; break; /* Rout (4 enemies) or Survive Turn 10 */
     case 20: obj->kind = 4; break; /* Survive Turn 9 or 5 memories */
@@ -3135,7 +3138,7 @@ static int compute_unit_medicine_heal_score(
     int my_hp, int my_max_hp, int terr_bonus, int ep_dmg, int ep_cnt,
     int * out_use_slot)
 {
-    int heal_thresh = is_amelia ? 75 : ((ch_idx >= 18) ? 72 : ((my_max_hp >= 38) ? 55 : 65));
+    int heal_thresh = is_amelia ? 75 : ((ch_idx >= 18) ? 72 : ((ch_idx == 13 && my_max_hp >= 38) ? 70 : ((my_max_hp >= 38) ? 55 : 65)));
     if (!wi->has_heal_item || my_hp > (my_max_hp * heal_thresh) / 100)
         return -2000000000;
     if (out_use_slot)
@@ -3340,7 +3343,7 @@ static bool eval_unit_attack_option(
         return false;
     if (ch_idx == 18 && epid == PID_PHANTOM_GLEN && ch17_phantoms_left > 1)
         return false;
-    if (ch16_wait_for_shoppers && epid == 0x53u && orko)
+    if (ch16_wait_for_shoppers && epid == 0x53u)
         return false;
 
     struct BoundFinisherPlan fin_plan;
@@ -3372,16 +3375,24 @@ static bool eval_unit_attack_option(
         return false;
     if (ch_idx >= 15 && !is_boss && !orko && !ally_finish && on_seize_gate && risk >= my_hp - 2)
         return false;
-    if (ch_idx >= 18 && (is_full || ch_idx > 18 || ch17_phantoms_left > 1)
+    if (ch_idx >= 18 && !(ch_idx == 21 && is_boss) && (is_full || ch_idx > 18 || ch17_phantoms_left > 1)
         && (my_pid == PID_DUESSEL || my_pid == PID_CORMAG || my_max_hp < 36) && risk >= my_hp - 4)
         return false;
     if (ch_idx == 11 && !is_full && my_pid == PID_CORMAG && my_hp <= 32)
         return false;
-    if (ch_idx == 21 && !is_boss && ejid == 0x65u && !orko && !ally_finish) {
-        if (abs(x - obj->tx) + abs(y - obj->ty) <= 2)
+    if (ch_idx == 13 && is_boss && !orko && !ally_finish && (int)rd16(core, gSym.gPlaySt + 0x10u) <= 2)
+        return false;
+    if (ch_idx == 13 && !is_full && is_boss && !orko && my_pid == PID_DUESSEL && my_hp < 32 && wi->has_heal_item)
+        return false;
+    if (ch_idx == 21 && !is_boss && ejid == 0x65u) {
+        if (my_hp < 42 && !ohko)
             return false;
-        if (my_hp < 42 || counter >= my_hp - 10)
-            return false;
+        if (!orko && !ally_finish) {
+            if (abs(x - obj->tx) + abs(y - obj->ty) <= 2)
+                return false;
+            if (counter >= my_hp - 10)
+                return false;
+        }
     }
 
     int sc = 25000 + total_dmg * 1100 + wta * 14000 + terr_bonus - counter * 1100 - rem_ep * 450;
@@ -3409,7 +3420,7 @@ static bool eval_unit_attack_option(
                 sc -= 380000;
         }
     } else if (risk >= my_hp - 3) {
-        if (ch_idx >= 18 && my_hp >= 38 && my_res >= 10 && counter < my_hp - 10)
+        if (ch_idx >= 18 && my_hp >= 38 && (my_res >= 10 || (ch_idx == 18 && epid == PID_PHANTOM_GLEN)) && counter < my_hp - 10)
             sc -= 35000;
         else
             sc -= 320000;
@@ -3667,6 +3678,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     if (!rd32(core, unit) || (st & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_UNSELECTABLE | US_HAS_MOVED | US_BIT16 | US_RESCUED)))
         return false;
 
+    gCurLegalIsFull = (mode == MODE_LEGAL_FULL);
     int w = (int)(int16_t)rd16(core, gSym.gBmMapSize);
     int h = (int)(int16_t)rd16(core, gSym.gBmMapSize + 2u);
     if (w <= 0 || h <= 0 || w > MAX_MAP_DIM || h > MAX_MAP_DIM)
@@ -3753,7 +3765,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     if (want_ch17_garm && ch17_phantoms_left <= 1) {
         gx = 3; gy = 2;
     } else if (want_ch17_stele && ch17_phantoms_left <= 1) {
-        gx = 10; gy = 2;
+        gx = 13; gy = 2;
     }
 
     /* 4. Armory/Vendor shopping targets on CH-14 (5,10) and CH-16 (16,3 Armory + 17,3 Vendor)! */
@@ -3764,7 +3776,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     if (ch_idx == 17 && !(gShoppedVendorPidMask & (1u << (my_pid & 31u)))) {
         shop_want_n = build_vendor_shopping_list(core, unit, ch_idx, shop_want);
         if (shop_want_n > 0) {
-            shop_x = 17; shop_y = 3;
+            shop_x = 23; shop_y = 3;
             shop_is_vendor = true;
             gx = shop_x; gy = shop_y;
         }
@@ -3773,14 +3785,14 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
         && !(gShoppedPidMask & (1u << (my_pid & 31u)))) {
         shop_want_n = build_armory_shopping_list(core, unit, ch_idx, shop_want);
         if (shop_want_n > 0) {
-            if (ch_idx == 15) { shop_x = 5; shop_y = 10; }
-            else              { shop_x = 16; shop_y = 3; }
+            if (ch_idx == 15) { shop_x = 5; shop_y = 15; }
+            else              { shop_x = 22; shop_y = 3; }
             shop_is_vendor = false;
             gx = shop_x; gy = shop_y;
         }
     }
     bool ch16_wait_for_shoppers = false;
-    if (ch_idx == 17 && cur_turn <= 4) {
+    if (ch_idx == 17 && cur_turn <= 7) {
         uint32_t corm = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_CORMAG, true);
         uint32_t dues = find_unit_by_pid(core, gSym.gUnitArrayBlue, 62, PID_DUESSEL, true);
         uint8_t tmpw[4];
@@ -3819,13 +3831,13 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             if (delivered) {
                 already_carrying_escort = false;
             } else {
-                int zx1 = (ch_idx == 12) ? 17 : 14;
-                int zx2 = (ch_idx == 12) ? 19 : 16;
-                int zy1 = (ch_idx == 12) ? 5  : 4;
-                int zy2 = (ch_idx == 12) ? 7  : 6;
+                int zx1 = (ch_idx == 12) ? 23 : 20;
+                int zx2 = (ch_idx == 12) ? 25 : 22;
+                int zy1 = (ch_idx == 12) ? 7  : 6;
+                int zy2 = (ch_idx == 12) ? 9  : 8;
                 int best_zd = 9999;
-                gx = (ch_idx == 12) ? 17 : 14;
-                gy = (ch_idx == 12) ? 6  : 5;
+                gx = (ch_idx == 12) ? 23 : 20;
+                gy = (ch_idx == 12) ? 8  : 7;
                 for (int zy = zy1; zy <= zy2; ++zy) {
                     for (int zx = zx1; zx <= zx2; ++zx) {
                         if (obj->kind == 2 && zx == obj->tx && zy == obj->ty)
@@ -3882,7 +3894,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     }
 
     /* 7. CH-18X memory collection goal (legal_full). */
-    static const int kCh18xMems[5][2] = { { 9, 2 }, { 4, 3 }, { 13, 3 }, { 4, 9 }, { 13, 9 } };
+    static const int kCh18xMems[5][2] = { { 12, 2 }, { 4, 3 }, { 19, 3 }, { 4, 13 }, { 19, 13 } };
     int ch18x_mem_x = -1, ch18x_mem_y = -1;
     if (ch_idx == 20 && !is_amelia && !carrying_amelia) {
         int best_md = 9999;
@@ -3900,10 +3912,28 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
     }
 
     /* 8. Standard BFS goal if no override goal was set. */
+    bool ch17_valter_alive = (ch_idx == 18 && find_unit_by_pid(core, gSym.gUnitArrayRed, 50, PID_PHANTOM_VALTER, true) != 0);
     if (ch_idx == 18 && carrying_amelia) {
-        gx = 4;
-        gy = 13;
-    } else if (((ch_idx == 18 && is_full) || ch_idx == 21) && my_pid == PID_DUESSEL && my_hp < 35) {
+        gx = ch17_valter_alive ? 24 : 5;
+        gy = ch17_valter_alive ? 16 : 17;
+    } else if ((ch_idx == 13 || ch_idx == 14) && !wi.has_weapon && wi.has_heal_staff) {
+        int best_wd = 9999;
+        for (int hi = 0; hi < 62; ++hi) {
+            uint32_t hu = gSym.gUnitArrayBlue + (uint32_t)hi * UNIT_STRIDE;
+            if (!rd32(core, hu) || hu == unit || (rd32(core, hu + 0x0Cu) & (US_DEAD | US_NOT_DEPLOYED | US_HIDDEN | US_BIT16 | US_RESCUED)))
+                continue;
+            int hcur = (int)rd8(core, hu + 0x13u), hmax = (int)rd8(core, hu + 0x12u);
+            if (hcur >= hmax)
+                continue;
+            int hx = (int)(int8_t)rd8(core, hu + 0x10u), hy = (int)(int8_t)rd8(core, hu + 0x11u);
+            int hd = abs(hx - ux) + abs(hy - uy) - (hmax - hcur);
+            if (hd < best_wd) {
+                best_wd = hd;
+                gx = hx;
+                gy = hy;
+            }
+        }
+    } else if (((ch_idx == 18 && is_full) || ch_idx == 21 || ((ch_idx == 13 || ch_idx == 14) && !is_full)) && my_pid == PID_DUESSEL && my_hp < 35) {
         int best_hd = 9999;
         for (int hi = 0; hi < 62; ++hi) {
             uint32_t hu = gSym.gUnitArrayBlue + (uint32_t)hi * UNIT_STRIDE;
@@ -4105,7 +4135,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
 
             /* 2b. CH-17: Duessel recovers Sacred Twin Garm at (3, 2) via legal ACT_CHEST, and
              *     in legal_full visits Prayer Stele village (10, 2) via legal ACT_VISIT! */
-            if ((want_ch17_garm || (need_ch17_garm && my_pid == PID_DUESSEL))
+            if ((want_ch17_garm || (is_full && need_ch17_garm && my_pid == PID_DUESSEL))
                 && x == 3 && y == 2 && ep_dmg < my_hp - 4) {
                 int sc = 8900000 - ep_dmg * 2000;
                 if (sc > best_score) {
@@ -4113,7 +4143,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                     best_act = ACT_CHEST; best_target_uid = 0;
                 }
             }
-            if (want_ch17_stele && x == 10 && y == 2 && ep_dmg < my_hp - 4) {
+            if (want_ch17_stele && x == 13 && y == 2 && ep_dmg < my_hp - 4) {
                 int sc = 8600000 - ep_dmg * 2000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
@@ -4146,7 +4176,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 bool on_escape = false;
                 if (ch_idx == 4 && x == 0 && y >= 3 && y <= 5 && !talk_rein_npc && !rescue_rein_ally)
                     on_escape = true;
-                if (ch_idx == 17 && is_amelia && !ch16_wait_for_shoppers && x == 1 && y >= 4 && y <= 8)
+                if (ch_idx == 17 && is_amelia && !ch16_wait_for_shoppers && x == 1 && y >= 6 && y <= 10)
                     on_escape = true;
                 if (on_escape) {
                     int sc = (ch_idx == 4 && is_amelia && count_alive_blue(core) > 1) ? 400000 : 9000000;
@@ -4171,7 +4201,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             }
             if (already_carrying_escort) {
                 int sc = 4000000 - bfs[y][x] * 5000 - ep_dmg * 1500;
-                if (ch_idx == 16 && x >= 14 && x <= 16 && y >= 4 && y <= 6 && ep_dmg < my_hp - 4)
+                if (ch_idx == 16 && x >= 20 && x <= 22 && y >= 6 && y <= 8 && ep_dmg < my_hp - 4)
                     sc = 6000000 - ep_dmg * 1000;
                 if (sc > best_score) {
                     best_score = sc; best_x = x; best_y = y;
@@ -4191,7 +4221,7 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             }
 
             /* 3. Opportunistic Village/Stairwell visit (NEVER visit CH-17 (10,2) in legal_main, nor detour on CH-18!). */
-            bool forbid_visit = ((ch_idx == 18 && !is_full && x == 10 && y == 2) || ch_idx == 19);
+            bool forbid_visit = ((ch_idx == 18 && !is_full && x == 13 && y == 2) || ch_idx == 19);
             bool is_visit_tile = (terr == 0x03u
                                   || (ch_idx == 5 && x == 3 && y == 2)
                                   || (ch_idx == 6 && x == 7 && y == 8));
@@ -4288,8 +4318,9 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
                 if (ch_idx == 21 && (is_amelia || carrying_amelia))
                     edge_bonus = x * 1800 + y * 800; /* On CH-FINAL, stay in SE corner away from west Draco Zombie! */
                 int ed_term = (ch_idx == 18 && carrying_amelia)
-                            ? (((terr == 0x15u || terr == 0x3Cu) ? 40000 : 0)
-                               - gdist * 2500 + min_edist * 400)
+                            ? (ch17_valter_alive
+                               ? (min_edist * 2200 - ((x <= 5 && y >= 14) ? 80000 : 0) + x * 300)
+                               : (((terr == 0x15u || terr == 0x3Cu) ? 40000 : 0) - gdist * 2500 + min_edist * 400))
                             : (carrying_amelia ? (min_edist * 1500 + edge_bonus)
                                : (((min_edist > 10) ? 10 : min_edist) * 450 + edge_bonus));
                 sc = 15000 + terr_bonus * 2 - ep_cnt * 450000 - ep_dmg * 30000 + ed_term;
@@ -4559,6 +4590,7 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
     uint64_t reserved_finisher_mask = 0;
     struct BoundFinisherPlan pending_finish;
     memset(&pending_finish, 0, sizeof(pending_finish));
+    gCurLegalIsFull = (mode == MODE_LEGAL_FULL);
     int max_turns = (ch_idx == 21) ? 40 : 28;
     *out_turns = 0;
 
@@ -4682,10 +4714,11 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
                     int self_y = (int)(int8_t)rd8(core, active_canto_u + 0x11u);
                     int canto_bfs[MAX_MAP_DIM][MAX_MAP_DIM];
                     if (ch_idx == 18) {
+                        bool v_alive = (find_unit_by_pid(core, gSym.gUnitArrayRed, 50, PID_PHANTOM_VALTER, true) != 0);
                         compute_bfs_goal_dist(
                             core, active_canto_u, w, h,
-                            is_amelia_carrier ? 4 : 3,
-                            is_amelia_carrier ? 13 : 2,
+                            is_amelia_carrier ? (v_alive ? 24 : 5) : 3,
+                            is_amelia_carrier ? (v_alive ? 16 : 17) : 2,
                             canto_bfs);
                     }
                     for (int yy = 0; yy < h; ++yy) {
@@ -4821,8 +4854,8 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
                 p = 1440;
             else if (ch_idx == 18 && mode == MODE_LEGAL_MAIN && cur_turn == 1 && pid == 0x14u)
                 p = 1430; /* Advance Gerik to (9,9) on Turn 1 while leaving (8,11) open for Tana's 1-step rescue! */
-            else if (ch_idx == 18 && mode == MODE_LEGAL_MAIN && cur_turn == 2 && pid == PID_CORMAG)
-                p = 1420; /* Initiate with full-HP Cormag on Turn 2 so full-HP Gerik finishes Caellach cleanly! */
+            else if (ch_idx == 18 && mode == MODE_LEGAL_MAIN && cur_turn == 2 && pid == PID_DUESSEL)
+                p = 1420; /* Lead with 48-HP Duessel on Turn 2 so Cormag stays clear of Valter's EP2 counter-rush! */
             else if (ch_idx == 21 && cur_turn == 1 && pid == PID_CORMAG)
                 p = 1420; /* Vacate (10,12) on Turn 1 of CH-FINAL so Tana (10,13) rescues Amelia in 1 step! */
             else if ((ch_idx == 18 || ch_idx == 21) && pid == 0x22u) {

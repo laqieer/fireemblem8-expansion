@@ -32,19 +32,19 @@ static const struct AiEscapePt sGradoCh04GreenEscapePts[] = {
     { 0xFF, 0, 0 },
 };
 
-/* CH-11 eastern ration depot fort (18,6) for green grain wagons (facing 5 = enter fort). */
+/* CH-11 eastern ration depot fort (24,8) for green grain wagons (facing 5 = enter fort). */
 static const struct AiEscapePt sGradoCh11GreenEscapePts[] = {
-    { 18, 6, 5 },
+    { 24, 8, 5 },
     { 0xFF, 0, 0 },
 };
 
-/* CH-16 western evacuation exits (1,4..8) for green evacuee squads. */
+/* CH-16 western evacuation exits (1,6..10) for green evacuee squads. */
 static const struct AiEscapePt sGradoCh16GreenEscapePts[] = {
-    { 1, 4, FACING_LEFT },
-    { 1, 5, FACING_LEFT },
     { 1, 6, FACING_LEFT },
     { 1, 7, FACING_LEFT },
     { 1, 8, FACING_LEFT },
+    { 1, 9, FACING_LEFT },
+    { 1, 10, FACING_LEFT },
     { 0xFF, 0, 0 },
 };
 
