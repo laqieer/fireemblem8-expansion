@@ -19,6 +19,18 @@ extern unsigned char bg_Grado_Imperial_Tomb_palette[];
 extern unsigned char bg_Grado_Council_Hall_tiles[];
 extern unsigned char bg_Grado_Council_Hall_map[];
 extern unsigned char bg_Grado_Council_Hall_palette[];
+extern const unsigned char bg_Grado_Lyon_Library_tiles[];
+extern const unsigned char bg_Grado_Lyon_Library_map[];
+extern const u16 bg_Grado_Lyon_Library_palette[];
+extern const unsigned char bg_Grado_White_Tents_tiles[];
+extern const unsigned char bg_Grado_White_Tents_map[];
+extern const u16 bg_Grado_White_Tents_palette[];
+extern const unsigned char bg_Grado_Winter_Road_tiles[];
+extern const unsigned char bg_Grado_Winter_Road_map[];
+extern const u16 bg_Grado_Winter_Road_palette[];
+extern const unsigned char bg_Grado_Phantom_Rift_tiles[];
+extern const unsigned char bg_Grado_Phantom_Rift_map[];
+extern const u16 bg_Grado_Phantom_Rift_palette[];
 
 void ReputConvoBg_unused(int index)
 {
@@ -146,4 +158,12 @@ struct CONST_DATA gfx_set gConvoBackgroundData[] = {
         {bg_Grado_Imperial_Tomb_tiles, bg_Grado_Imperial_Tomb_map, bg_Grado_Imperial_Tomb_palette},
     [GRADO_BG_COUNCIL_HALL] =
         {bg_Grado_Council_Hall_tiles, bg_Grado_Council_Hall_map, bg_Grado_Council_Hall_palette},
+    [GRADO_BG_LYON_LIBRARY] =
+        {(void *)bg_Grado_Lyon_Library_tiles, (void *)bg_Grado_Lyon_Library_map, (void *)bg_Grado_Lyon_Library_palette},
+    [GRADO_BG_WHITE_TENTS] =
+        {(void *)bg_Grado_White_Tents_tiles, (void *)bg_Grado_White_Tents_map, (void *)bg_Grado_White_Tents_palette},
+    [GRADO_BG_WINTER_ROAD] =
+        {(void *)bg_Grado_Winter_Road_tiles, (void *)bg_Grado_Winter_Road_map, (void *)bg_Grado_Winter_Road_palette},
+    [GRADO_BG_PHANTOM_RIFT] =
+        {(void *)bg_Grado_Phantom_Rift_tiles, (void *)bg_Grado_Phantom_Rift_map, (void *)bg_Grado_Phantom_Rift_palette},
 };

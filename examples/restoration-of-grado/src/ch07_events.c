@@ -10,6 +10,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -423,6 +424,8 @@ static void GradoCh07_SpawnT4(void) { GradoCh07_SpawnReinforceWave(4); }
 static CONST_DATA EventScr EventScr_GradoCh07_Opening[] = {
     MUSC(SONG_LEGACY)
     ASMC(GradoCh07_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(BG_FORT)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -442,6 +445,8 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh07_InitOpeningState)
     FADU(16)
@@ -530,6 +535,10 @@ static CONST_DATA EventScr EventScr_GradoCh07_Turn4[] = { ASMC(GradoCh07_SpawnT4
 
 static CONST_DATA EventScr EventScr_GradoCh07_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_FORT_SUNSET)
+    FADU(16)
     ASMC(GradoCh07_PrepareEnding)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
@@ -545,6 +554,10 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh07_RecordClearForEvent)
     BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

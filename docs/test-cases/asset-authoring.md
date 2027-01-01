@@ -1682,6 +1682,94 @@ Automated checks deterministically verify all 22 chapters' shop map tiles,
 event types, item `weaponType` categories, live ARM7TDMI CH-08 Armory / CH-16
 Armory & Vendor menu execution, and trilingual wiki/text parity.
 
+## TC-GRADO-STORY-BGCG-001: Story dialogue backgrounds (BG) and key event CGs across all 22 Restoration of Grado chapters
+
+- **Feature / originating issue:** `grado-native-visuals` /
+  [issue #711](https://github.com/laqieer/fireemblem8-expansion/issues/711).
+- **Supported configuration or artifact:** Restoration of Grado primary release
+  and debug profiles (`FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`,
+  plus `en-backup`, `ja-backup`, `zh-Hans-backup`); negative controls use
+  `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, Pillow, NumPy, host GCC (`gcc -E`), `tools/gbagfx/gbagfx`, modern
+  `arm-none-eabi` toolchain, and headless `libmGBA` (plus `mGBA` SDL + ARM GDB
+  for `test_grado_visuals_native.py`).
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.assets.tests.test_grado_visuals scripts.assets.tests.test_grado_story_bg_cg scripts.localization.game_catalog.tests.test_grado_presentation_bgm -v`.
+2. Build
+   `make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release MODERN_ABI=aapcs -j$(nproc)`
+   and re-run with `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_story_bg_cg -v`.
+3. Run
+   `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v`.
+4. Launch the built `primary` ROM in mGBA across CH-00 through CH-FINAL and
+   visually inspect dialogue BGs, key Event CGs (`GRADO_CG_FUNERAL_OMEN`,
+   `GRADO_CG_COUNCIL_DECREE`, `GRADO_CG_LYON_LETTERS`, `GRADO_CG_PHANTOM_CITY`,
+   `GRADO_CG_DREAM_SEALED`, `GRADO_CG_TITLE`), and clean fade transitions back
+   to the tactical map.
+
+### Expected result
+
+All 12 Restoration of Grado static carriers — 6 custom dialogue BGs
+(`GRADO_BG_IMPERIAL_TOMB` `0x38`, `GRADO_BG_COUNCIL_HALL` `0x39`,
+`GRADO_BG_LYON_LIBRARY` `0x3A`, `GRADO_BG_WHITE_TENTS` `0x3B`,
+`GRADO_BG_WINTER_ROAD` `0x3C`, `GRADO_BG_PHANTOM_RIFT` `0x3D`) and 6 custom
+10-part Event CGs (`GRADO_CG_FUNERAL_OMEN` `10`, `GRADO_CG_TITLE` `11`,
+`GRADO_CG_COUNCIL_DECREE` `12`, `GRADO_CG_LYON_LETTERS` `13`,
+`GRADO_CG_PHANTOM_CITY` `14`, `GRADO_CG_DREAM_SEALED` `15`) — are 240×160
+indexed 6-bank opaque PNGs (`(pixel & 15) != 0`), with the 8 new `image_generation`
+assets quantized via `--mode tile-cluster` to exact 5-bit GBA RGB555 colors and
+strictly 1 palette bank per 8×8 tile, converting cleanly through
+`scripts/gfxtools/tsa_generator.py` (`<= 640` tiles, 1,202 B TSA, banks `0..5`)
+and `derive_visuals.py split-cg` (10 × `0x800` B partitions). All 8 new custom
+binary payloads link in `.locale_data.grado_visuals` (`>= 0x09000000`) while
+retaining `>= 128 KiB` lower floating ROM headroom below `0x08C00000` and
+`gConvoBackgroundData` (`62 × 12` B) / `gCGDataTable` (`16 × 12` B) table sizes.
+Preprocessed 32-bit `EventScr` CFG bytecode verification across all 22 chapters
+proves every chapter invokes at least one valid BG or Event CG, all 6 custom BGs
+and all 6 custom CGs are actively wired, every `BACG` uses valid `REMOVEPORTRAITS`
+(`1`) or `EvtTextStartType2` (`2`) mode and valid IDs, every active BG/CG clears
+with `CLEAN` before any `CUMO_CHAR`/`CUMO_AT`, `LOAD1`, `GIVEITEMTO`/`GIVEITEMTOMAIN`,
+`CALL(EventScr_CommonPrep)`, `MNC2`/`MNC4`, or `ENDA`, and all existing
+`TC-GRADO-PRESENTATION-001`, `TC-GRADO-RECRUIT-BGM-001`, and
+`TC-GRADO-CURSOR-VISIBLE-001` invariants hold. Live ARM7TDMI `libmGBA` proves
+CH-00 Opening decompresses `GRADO_CG_FUNERAL_OMEN` into BG3 VRAM (`0x06008000`)
+and BG palettes `8..13` (`0x05000100..0x050001BF`) byte-for-byte and restores the
+CH-00 tactical map cleanly via `CLEAN`.
+
+### Negative control
+
+`FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference` omit all 12 Grado
+BG/CG symbol families and preserve 54 stock BGs and 10 stock CGs untouched.
+Synthetic EventScr bytecode mutations that omit `REMOVEPORTRAITS`/`EvtTextStartType2`,
+reference unused hole `0x36` or out-of-range CG `16`, emit `CUMO_CHAR` while a BG
+is active, or exit via `MNC2` without `CLEAN` fail `test_grado_story_bg_cg.py`
+closed.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/`, `graphics/bg/grado_*.png`,
+`graphics/cg/grado_*.png`, `graphics_file_rules.mk`, and `.gitignore`.
+Dependencies: `none`. Conflicts: `none`. Preserves Grado save schema v1
+(`EXPANSION_SAVE_COMPAT_EPOCH=256`), trilingual (`en`/`ja`/`zh-Hans`) text
+catalogs, lower-floating ROM headroom (`>= 128 KiB`), and archival lane builds.
+
+### Automation
+
+- `GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_story_bg_cg -v`
+- `python3 -B -m unittest scripts.assets.tests.test_grado_visuals -v`
+- `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v`
+
+### Cleanup and limitations
+
+Temporary scratch build directories are removed automatically on test exit.
+Subjective artistic quality and framing of custom BGs and Event CGs are
+supplemented by live emulator visual captures alongside deterministic pixel,
+VRAM, palette, and EventScr CFG assertions.
+
+
 
 
 

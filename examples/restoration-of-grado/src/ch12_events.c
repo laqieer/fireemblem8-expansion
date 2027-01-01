@@ -9,6 +9,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -231,8 +232,13 @@ static void GradoCh12_SummonT6(void) { GradoCh12_SummonPhantomWave(6); }
 static CONST_DATA EventScr EventScr_GradoCh12_Opening[] = {
     MUSC(SONG_LYON_ORGAN_ARRANGEMENT)
     ASMC(GradoCh12_InitOpeningBase)
+    REMOVEPORTRAITS
+    BACG(BG_STONE_CHAMBER)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH12_OPEN_01_NARRATION) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     MUSC(SONG_COMRADES)
     LOAD1(0x0, sGradoCh12SalehEwanJoin)
     ENUN
@@ -298,7 +304,15 @@ LABEL(0x1)
 
 static CONST_DATA EventScr EventScr_GradoCh12_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_STONE_CHAMBER)
+    FADU(16)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH12_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh12_RecordClearForEvent)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

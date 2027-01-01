@@ -1754,7 +1754,7 @@ static void RunTestCh16SouthernFissure(void)
     EXPECT(TraceHasTileChange(0) && TraceHasTileChange(1));
     EXPECT(sTestBmMapBaseTiles[5][8] == 0x005Cu && sTestBmMapBaseTiles[5][9] == 0x005Cu);
     EXPECT(sTestBmMapBaseTiles[7][8] == 0x005Cu && sTestBmMapBaseTiles[7][9] == 0x005Cu);
-    EXPECT(TraceHasBg(GRADO_BG_IMPERIAL_TOMB));
+    EXPECT(TraceHasBg(GRADO_CG_PHANTOM_CITY));
     EXPECT(TraceHasText(GRADO_MSG_SCN_CH16_CITY_REVEALED));
     EXPECT(sCleanCount == 1);
     EXPECT(amelia->curHP == 1); /* non-lethal floor */

@@ -18,6 +18,7 @@
 #include "uimenu.h"
 #include "bmmenu.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -28,6 +29,7 @@
 #include "constants/worldmap.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 extern CONST_DATA EventListScr EventScr_CommonPrep[];
 
@@ -1206,6 +1208,8 @@ static void GradoCh02_SlotCTurn5ShopAndR2(void)
 static CONST_DATA EventScr EventScr_GradoCh02_Opening[] = {
     MUSC(SONG_LEGACY)
     ASMC(GradoCh02_InitOpeningUnits)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_COUNCIL_HALL)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -1225,6 +1229,10 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_01_PART4)
@@ -1605,6 +1613,10 @@ LABEL(0x1)
 static CONST_DATA EventScr EventScr_GradoCh02_Ending[] = {
     MUSC(SONG_COMRADES)
     ASMC(GradoCh02_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_COUNCIL_HALL)
+    FADU(16)
     ASMC(GradoCh02_SlotCDuesselActive)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -1628,6 +1640,10 @@ LABEL(0x2)
     TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE)
     TEXTEND
     REMA
+    FADI(16)
+    EvtTextStartType2
+    BACG(GRADO_CG_COUNCIL_DECREE)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_END_01_PART1)
@@ -1702,6 +1718,10 @@ LABEL(0x5)
     TEXTEND
     REMA
     /* SCN-WM-CH02: post-CH-02 interlude introducing wyvern corps / Cormag and Local consequence. */
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_GRADO_CHAMBER)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_WM_CH02_PART1)
@@ -1748,6 +1768,8 @@ LABEL(0xE)
     TEXTEND
     REMA
 LABEL(0xF)
+    FADI(16)
+    CLEAN
     MNC2(CHAPTER_L_3)
     ENDA
 };

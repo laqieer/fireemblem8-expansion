@@ -15,6 +15,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -26,6 +27,7 @@
 #include "constants/worldmap.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 /*
  * CH-00: Funeral of an Empire (DOC-CH00)
@@ -977,6 +979,8 @@ static void GradoCh00_SlotCCortegeLost(void)
 static CONST_DATA EventScr EventScr_GradoCh00_Opening[] = {
     MUSC(SONG_SORROW)
     ASMC(GradoCh00_InitOpeningState)
+    EvtTextStartType2
+    BACG(GRADO_CG_FUNERAL_OMEN)
     FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_OPEN_01)
@@ -985,6 +989,9 @@ static CONST_DATA EventScr EventScr_GradoCh00_Opening[] = {
     TEXTCONT
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE)
@@ -1113,6 +1120,10 @@ LABEL(0x0)
 static CONST_DATA EventScr EventScr_GradoCh00_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
     ASMC(GradoCh00_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_IMPERIAL_TOMB)
+    FADU(16)
     ASMC(GradoCh00_SlotCDuesselActive)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -1145,6 +1156,10 @@ LABEL(0x3)
     TEXTSHOW(GRADO_MSG_SCN_CH00_END_01_CORTEGE_INTACT)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_3, ITEM_ELIXIR)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
     GOTO(0x6)
@@ -1153,9 +1168,17 @@ LABEL(0x7)
     TEXTSHOW(GRADO_MSG_SCN_CH00_END_01_CORTEGE_PARTIAL)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     SVAL(EVT_SLOT_3, ITEM_VULNERARY)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
 LABEL(0x6)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_1_SUNSET)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_WM_CH00_PART1)
@@ -1179,6 +1202,8 @@ LABEL(0x5)
     TEXTSHOW(GRADO_MSG_SCN_WM_CH00_PART4)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(CHAPTER_L_1)
     ENDA
 };

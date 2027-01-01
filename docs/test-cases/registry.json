@@ -90,12 +90,14 @@
       "id": "grado-native-visuals",
       "title": "Optional Grado native visual source derivatives",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/325"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/325",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/711"
       ],
       "reference": "examples/restoration-of-grado/assets/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-NATIVE-VISUALS-001"
+        "TC-GRADO-NATIVE-VISUALS-001",
+        "TC-GRADO-STORY-BGCG-001"
       ]
     },
     {
@@ -9055,6 +9057,43 @@
         {
           "command": "python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m5/test_m5_late_campaign.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-STORY-BGCG-001",
+      "title": "Story dialogue backgrounds (BG) and key event CGs across all 22 Restoration of Grado chapters",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/711"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-story-bgcg-001-story-dialogue-backgrounds-bg-and-key-event-cgs-across-all-22-restoration-of-grado-chapters",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release & debug)",
+        "Negative controls: FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Verify all 22 Restoration of Grado chapters wire fitting vanilla FE8 and custom image_generation dialogue BGs and 10-part Event CGs with clean transitions, valid 6-bank GBA RGB555 hardware formatting, upper-ROM placement, and live ARM7TDMI BG3 VRAM/palette rendering.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, NumPy, host gcc, tools/gbagfx/gbagfx, modern arm-none-eabi toolchain, and headless libmGBA (plus mGBA SDL and ARM GDB for test_grado_visuals_native.py).",
+      "actions": "Run test_grado_visuals, test_grado_story_bg_cg (with GRADO_REQUIRE_LIVE_ROM=1 against a built primary release ROM), test_grado_presentation_bgm, and test_grado_visuals_native; inspect live emulator BG/CG scenes across chapters.",
+      "expected_result": "All 12 custom static carriers (6 BGs 0x38..0x3D + 6 CGs 10..15) pass 240x160 6-bank opaque GBA RGB555, per-tile single-bank, tsa_generator.py (<=640 tiles, 1,202 B TSA), and 10-part 0x800 CG partition checks; the 8 new carriers link in .locale_data.grado_visuals (>=0x09000000) preserving >=128 KiB lower floating ROM headroom; preprocessed EventScr CFG audit proves all 22 chapters use valid BGs/CGs, all 6 custom BGs and 6 custom CGs are actively wired, and every BG/CG scope closes with CLEAN before CUMO_CHAR/LOAD1/GIVEITEM/Prep/MNC2/MNC4/ENDA; live libmGBA proves CH-00 Opening renders GRADO_CG_FUNERAL_OMEN byte-for-byte in BG3 VRAM/palettes and transitions cleanly via CLEAN to the map.",
+      "negative_control": "FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference link zero bg_Grado_*/cg_grado_* symbols and keep 54 BGs and 10 CGs; EventScr mutations omitting REMOVEPORTRAITS/EvtTextStartType2, using invalid BG 0x36 or CG 16, emitting CUMO_CHAR over an active BG, or exiting via MNC2 without CLEAN fail closed.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/, graphics/{bg,cg}/grado_*.png, graphics_file_rules.mk, and .gitignore. Dependencies: none. Conflicts: none. Preserves TC-GRADO-PRESENTATION-001, TC-GRADO-RECRUIT-BGM-001, TC-GRADO-CURSOR-VISIBLE-001, and TC-GRADO-M0B-001.",
+      "save_compatibility": "Preserves Grado save schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with zero save-format, migration, SRAM, or archival-lane changes; CG indices 10..15 participate naturally in vanilla SRAM CG bitfield bookkeeping.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Deterministic host, bytecode CFG, native GDB/mGBA, and live libmGBA checks cover hardware format, VRAM/palette integrity, and transition cleanliness; subjective artistic aesthetics are supplemented by live visual captures.",
+      "automation": [
+        {
+          "command": "GRADO_REQUIRE_LIVE_ROM=1 python3 -B -m unittest scripts.assets.tests.test_grado_story_bg_cg -v",
+          "evidence": "scripts/assets/tests/test_grado_story_bg_cg.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_visuals -v",
+          "evidence": "scripts/assets/tests/test_grado_visuals.py"
+        },
+        {
+          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest tools.gba-playtest.tests.test_grado_visuals_native -v",
+          "evidence": "tools/gba-playtest/tests/test_grado_visuals_native.py"
         }
       ]
     }

@@ -23,6 +23,7 @@
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
+#include "../include/grado_visuals.h"
 
 #define GRADO_FLAG_CH18_RODERICH_CAPTURED  EVFLAG_TMP(21)
 #define GRADO_FLAG_CH18_LUND_FAILED_ESCAPE EVFLAG_TMP(22)
@@ -398,9 +399,13 @@ static void GradoCh18_LundAreaHook(void) { GradoCh18_CheckLundEscapeArea(); }
 static CONST_DATA EventScr EventScr_GradoCh18_Opening[] = {
     MUSC(SONG_RAID)
     ASMC(GradoCh18_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_COUNCIL_HALL)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH18_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh18_InitOpeningState)
     FADU(16)
@@ -542,8 +547,16 @@ LABEL(0x4)
 
 static CONST_DATA EventScr EventScr_GradoCh18_Ending[] = {
     MUSC(SONG_VICTORY_AND_THE_FUTURE)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_COUNCIL_HALL)
+    FADU(16)
     CALL(EventScr_GradoCh18_FourWayPrompt)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh18_RecordClearForEvent)
     BEQ(0x32, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

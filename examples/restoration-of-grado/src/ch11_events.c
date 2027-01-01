@@ -22,6 +22,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static EWRAM_DATA u16 sGradoCh11PendingRation = GRADO_RATION_UNSET;
 
@@ -413,9 +414,13 @@ static void GradoCh11_ReadCommittedRation(void)
 static CONST_DATA EventScr EventScr_GradoCh11_Opening[] = {
     MUSC(SONG_GRIM_JOURNEY)
     ASMC(GradoCh11_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_WINTER_ROAD)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh11_InitOpeningState)
     FADU(16)
@@ -492,6 +497,10 @@ LABEL(0x16)
     GOTO(0x17)
 LABEL(0x14)
     MUSC(SONG_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_WINTER_ROAD)
+    FADU(16)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_PROMPT) TEXTEND REMA
     /* Lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirmation text, and Yes/No loop (ch02 pattern). */
     EVBIT_MODIFY(0x1)
@@ -532,6 +541,10 @@ LABEL(0x1)
 LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_EVEN) TEXTEND REMA
 LABEL(0x3)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh11_RecordClearForEvent)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

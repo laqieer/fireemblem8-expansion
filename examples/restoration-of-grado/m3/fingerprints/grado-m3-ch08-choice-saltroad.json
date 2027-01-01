@@ -79,7 +79,7 @@
     },
     {
       "frame": 2330,
-      "framebuffer_hash": "fnv1a64-rgb24:bf8044f24070f093",
+      "framebuffer_hash": "fnv1a64-rgb24:02a6e7d90877d008",
       "name": "ch08_held_a_start_no_commit",
       "probes": [
         {
@@ -156,7 +156,7 @@
     },
     {
       "frame": 2410,
-      "framebuffer_hash": "fnv1a64-rgb24:6da26e15c894adc4",
+      "framebuffer_hash": "fnv1a64-rgb24:02a6e7d90877d008",
       "name": "ch08_b_blocked_on_choice",
       "probes": [
         {
@@ -233,7 +233,7 @@
     },
     {
       "frame": 3060,
-      "framebuffer_hash": "fnv1a64-rgb24:656d8b643d075a1f",
+      "framebuffer_hash": "fnv1a64-rgb24:3c8d0e21c0978ad6",
       "name": "ch08_pending_held_a_confirm_no_commit",
       "probes": [
         {
@@ -310,7 +310,7 @@
     },
     {
       "frame": 3190,
-      "framebuffer_hash": "fnv1a64-rgb24:6163bf275577a5f5",
+      "framebuffer_hash": "fnv1a64-rgb24:d962068a73eaf3a1",
       "name": "ch08_after_b_cancel_back",
       "probes": [
         {
@@ -387,7 +387,7 @@
     },
     {
       "frame": 3390,
-      "framebuffer_hash": "fnv1a64-rgb24:823ba2a604a36eef",
+      "framebuffer_hash": "fnv1a64-rgb24:b829c241aaf653b2",
       "name": "ch08_pending_autonomy",
       "probes": [
         {
@@ -464,7 +464,7 @@
     },
     {
       "frame": 5150,
-      "framebuffer_hash": "fnv1a64-rgb24:62b8209b3101e463",
+      "framebuffer_hash": "fnv1a64-rgb24:db7d317c49f38b1b",
       "name": "ch08_confirmed_autonomy_to_ch09",
       "probes": [
         {
