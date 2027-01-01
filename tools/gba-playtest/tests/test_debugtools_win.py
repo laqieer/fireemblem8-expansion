@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,8 @@ WIN_SRC = ROOT / "src" / "debugtools_win.c"
 BMMENU_SRC = ROOT / "src" / "bmmenu.c"
 MENU_DEF_SRC = ROOT / "src" / "menu_def.c"
 DRIVER_SRC = Path(__file__).resolve().parent / "c" / "debugtools_win_driver.c"
+GRADO_DRIVER_SRC = Path(__file__).resolve().parent / "c" / "debugtools_win_grado_driver.c"
+GRADO_DIR = ROOT / "examples" / "restoration-of-grado"
 CC = shutil.which("gcc") or shutil.which("cc")
 NM = shutil.which("nm")
 
@@ -102,6 +105,77 @@ class DebugToolsWinChapterHostTests(unittest.TestCase):
 
     def test_strong_project_prepare_hook_override(self):
         self._run_driver(extra_defines=["-DTEST_STRONG_PREPARE_HOOK=1"])
+
+    def test_real_grado_prepare_override_and_ch11_ch15_predicates(self):
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+            work = Path(tmp)
+            gen_inc = work / "gen_text" / "include"
+            (gen_inc / "constants").mkdir(parents=True, exist_ok=True)
+            txt_proc = _run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "texttools" / "textprocess.py"),
+                    str(GRADO_DIR / "text" / "release_texts.txt"),
+                    str(GRADO_DIR / "text" / "textdefs.txt"),
+                    str(work / "gen_text" / "msg_data.c"),
+                    str(gen_inc / "constants" / "msg.h"),
+                    "utf8",
+                    "--grammar",
+                    "native",
+                ]
+            )
+            self.assertEqual(txt_proc.returncode, 0, txt_proc.stdout + txt_proc.stderr)
+
+            exe = work / "debugtools-win-grado-driver"
+            cmd = [
+                CC,
+                "-std=gnu11",
+                "-fgnu89-inline",
+                "-O2",
+                "-w",
+                "-funsigned-char",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Werror=implicit-function-declaration",
+                "-DMODERN=1",
+                "-DNONMATCHING=1",
+                "-DBUGFIX=1",
+                "-DFE8_EXPANSION_MODERN_BUILD=1",
+                "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=1",
+                "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
+                "-I",
+                str(gen_inc),
+                "-include",
+                str(gen_inc / "constants" / "msg.h"),
+                "-I",
+                str(ROOT / "include"),
+                "-I",
+                str(ROOT),
+                str(WIN_SRC),
+                str(GRADO_DIR / "src" / "native_flags.c"),
+                str(GRADO_DIR / "src" / "state.c"),
+                str(GRADO_DIR / "src" / "values.c"),
+                str(GRADO_DIR / "src" / "campaign_state.c"),
+                str(GRADO_DIR / "src" / "ch11_events.c"),
+                str(GRADO_DIR / "src" / "ch15_events.c"),
+                str(GRADO_DRIVER_SRC),
+                "-Wl,--gc-sections",
+                "-o",
+                str(exe),
+            ]
+            compiled = _run(cmd)
+            self.assertEqual(
+                compiled.returncode,
+                0,
+                compiled.stdout + compiled.stderr,
+            )
+            executed = _run([str(exe)])
+            self.assertEqual(
+                executed.returncode,
+                0,
+                executed.stdout + executed.stderr,
+            )
+            self.assertIn("DEBUGTOOLS_WIN_GRADO_TEST: PASS", executed.stdout)
 
     def test_release_build_physically_omits_all_win_chapter_symbols(self):
         if NM is None:
