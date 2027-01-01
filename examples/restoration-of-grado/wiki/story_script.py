@@ -252,6 +252,46 @@ FLAG_LABELS: dict[str, dict[bool, dict[str, str]]] = {
 
 # Structured descriptions for live C event-guard predicates that test numeric counters or sub-states
 EVENT_GUARD_LABELS: dict[str, tuple[str, dict[str, str]]] = {
+    "ch00_duessel_active": (
+        "GradoCh00_IsDuesselActive() == 1",
+        {"zh-Hans": "杜塞尔在场出战（未隐退、未阵亡且已出击）", "en": "Duessel active on map (not retired, dead, or benched)", "ja": "デュッセル出撃中・健在（未離脱・生存・出撃中）"},
+    ),
+    "ch00_duessel_unavailable": (
+        "GradoCh00_IsDuesselActive() == 0",
+        {"zh-Hans": "杜塞尔不在场（已隐退、未出击、阵亡或缺失）", "en": "Duessel unavailable on map (retired, benched, dead, or missing)", "ja": "デュッセル不在（離脱・未出撃・戦死・不在）"},
+    ),
+    "ch01_duessel_active": (
+        "GradoCh01_IsDuesselActive() == 1",
+        {"zh-Hans": "杜塞尔在场出战（未隐退、未阵亡且已出击）", "en": "Duessel active on map (not retired, dead, or benched)", "ja": "デュッセル出撃中・健在（未離脱・生存・出撃中）"},
+    ),
+    "ch01_duessel_unavailable": (
+        "GradoCh01_IsDuesselActive() == 0",
+        {"zh-Hans": "杜塞尔不在场（已隐退、未出击、阵亡或缺失）", "en": "Duessel unavailable on map (retired, benched, dead, or missing)", "ja": "デュッセル不在（離脱・未出撃・戦死・不在）"},
+    ),
+    "ch01_natasha_active": (
+        "GradoCh01_IsNatashaActive() == 1",
+        {"zh-Hans": "娜塔莎在场出战（未隐退、未阵亡且已出击）", "en": "Natasha active on map (not retired, dead, or benched)", "ja": "ナターシャ出撃中・健在（未離脱・生存・出撃中）"},
+    ),
+    "ch01_natasha_unavailable": (
+        "GradoCh01_IsNatashaActive() == 0",
+        {"zh-Hans": "娜塔莎不在场（已隐退、未出击、阵亡或缺失）", "en": "Natasha unavailable on map (retired, benched, dead, or missing)", "ja": "ナターシャ不在（離脱・未出撃・戦死・不在）"},
+    ),
+    "ch02_duessel_active": (
+        "GradoCh02_IsDuesselActive() == 1",
+        {"zh-Hans": "杜塞尔在场出战（未隐退、未阵亡且已出击）", "en": "Duessel active on map (not retired, dead, or benched)", "ja": "デュッセル出撃中・健在（未離脱・生存・出撃中）"},
+    ),
+    "ch02_duessel_unavailable": (
+        "GradoCh02_IsDuesselActive() == 0",
+        {"zh-Hans": "杜塞尔不在场（已隐退、未出击、阵亡或缺失）", "en": "Duessel unavailable on map (retired, benched, dead, or missing)", "ja": "デュッセル不在（離脱・未出撃・戦死・不在）"},
+    ),
+    "ch07_cormag_active": (
+        "GradoCh07_IsCormagActive() == 1",
+        {"zh-Hans": "科玛古在队且健在（未隐退、未阵亡）", "en": "Cormag active in roster (not retired, dead, or missing)", "ja": "クーガー健在（未離脱・生存・在籍）"},
+    ),
+    "ch07_cormag_unavailable": (
+        "GradoCh07_IsCormagActive() == 0",
+        {"zh-Hans": "科玛古不在队（已隐退、阵亡或缺失）", "en": "Cormag unavailable in roster (retired, dead, or missing)", "ja": "クーガー不在（離脱・戦死・不在）"},
+    ),
     "ch00_cortege_all_intact": (
         "GradoCh00_SlotCCortegeSurvivors == 3",
         {"zh-Hans": "送葬队列 3 人全员生还（获特效药）", "en": "All 3 funeral cortege members survived (Elixir reward)", "ja": "葬列3名全員が生存（特効薬獲得）"},
@@ -432,22 +472,37 @@ def _guard_cond(guard_id: str) -> dict[str, Any]:
     return {"kind": "event_guard", "guard": guard_id}
 
 
+# Availability event guards whose live C helper checks deployment/roster state in addition to the
+# retirement flag; when present, they supersede coarser retirement-only binding predicates.
+SUPERSEDED_BINDING_FLAGS: dict[str, str] = {
+    "ch00_duessel_active":      "GRADO_STATE_RETREAT_DUESSEL",
+    "ch00_duessel_unavailable": "GRADO_STATE_RETREAT_DUESSEL",
+    "ch01_duessel_active":      "GRADO_STATE_RETREAT_DUESSEL",
+    "ch01_duessel_unavailable": "GRADO_STATE_RETREAT_DUESSEL",
+    "ch01_natasha_active":      "GRADO_STATE_RETREAT_NATASHA",
+    "ch01_natasha_unavailable": "GRADO_STATE_RETREAT_NATASHA",
+    "ch02_duessel_active":      "GRADO_STATE_RETREAT_DUESSEL",
+    "ch02_duessel_unavailable": "GRADO_STATE_RETREAT_DUESSEL",
+    "ch07_cormag_active":       "GRADO_STATE_RETREAT_CORMAG",
+    "ch07_cormag_unavailable":  "GRADO_STATE_RETREAT_CORMAG",
+}
+
 LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
-    ("GradoCh00_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
-    ("GradoCh00_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
+    ("GradoCh00_SlotCDuesselActive", "nonzero"):  _guard_cond("ch00_duessel_active"),
+    ("GradoCh00_SlotCDuesselActive", "zero"):     _guard_cond("ch00_duessel_unavailable"),
     ("GradoCh00_CheckCortegeStatus", "nonzero"):  _flag_cond("GRADO_FLAG_CH00_CORTEGE_LOST", True),
     ("GradoCh00_SlotCCortegeLost", "nonzero"):    _flag_cond("GRADO_FLAG_CH00_CORTEGE_LOST", True),
     ("GradoCh00_SlotCCortegeLost", "zero"):       _flag_cond("GRADO_FLAG_CH00_CORTEGE_LOST", False),
     ("GradoCh00_SlotCCortegeSurvivors", "==3"):   _guard_cond("ch00_cortege_all_intact"),
     ("GradoCh00_SlotCCortegeSurvivors", "else"):  _guard_cond("ch00_cortege_partial"),
-    ("GradoCh01_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
-    ("GradoCh01_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
-    ("GradoCh01_SlotCNatashaActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_NATASHA", False),
-    ("GradoCh01_SlotCNatashaActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_NATASHA", True),
+    ("GradoCh01_SlotCDuesselActive", "nonzero"):  _guard_cond("ch01_duessel_active"),
+    ("GradoCh01_SlotCDuesselActive", "zero"):     _guard_cond("ch01_duessel_unavailable"),
+    ("GradoCh01_SlotCNatashaActive", "nonzero"):  _guard_cond("ch01_natasha_active"),
+    ("GradoCh01_SlotCNatashaActive", "zero"):     _guard_cond("ch01_natasha_unavailable"),
     ("GradoCh01_VisitVillage2Recruit", "nonzero"): _unit_cond("unit_match", "CHAR-AMELIA"),
     ("GradoCh01_VisitVillage2Recruit", "zero"):    _unit_cond("unit_match", "ANY_OTHER_ALLY"),
-    ("GradoCh02_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
-    ("GradoCh02_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
+    ("GradoCh02_SlotCDuesselActive", "nonzero"):  _guard_cond("ch02_duessel_active"),
+    ("GradoCh02_SlotCDuesselActive", "zero"):     _guard_cond("ch02_duessel_unavailable"),
     ("GradoCh02_SlotCIngridAlive", "nonzero"):    _unit_cond("unit_alive", "NPC-CH02-INGRID"),
     ("GradoCh02_SlotCIngridAlive", "zero"):       _unit_cond("unit_unavailable", "NPC-CH02-INGRID"),
     ("GradoCh02_SlotCPendingLegitimacy", "==1"):  _state_cond("GRADO_STATE_LEGITIMACY", 1, "choice_option"),
@@ -478,8 +533,8 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh06_EnsureRenaisResolved", "==1"):    _state_cond("GRADO_STATE_RENAIS", 1),
     ("GradoCh06_EnsureRenaisResolved", "==3"):    _state_cond("GRADO_STATE_RENAIS", 3),
     ("GradoCh06_EnsureRenaisResolved", "else"):   _state_cond("GRADO_STATE_RENAIS", 2),
-    ("GradoCh07_SlotCCormagActive", "nonzero"):   _flag_cond("GRADO_STATE_RETREAT_CORMAG", False),
-    ("GradoCh07_SlotCCormagActive", "zero"):      _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
+    ("GradoCh07_SlotCCormagActive", "nonzero"):   _guard_cond("ch07_cormag_active"),
+    ("GradoCh07_SlotCCormagActive", "zero"):      _guard_cond("ch07_cormag_unavailable"),
     ("GradoCh07_TryRecruitFalk", "nonzero"):      _unit_cond("unit_match", "CHAR-CORMAG"),
     ("GradoCh07_TryRecruitFalk", "zero"):         _unit_cond("unit_match", "ANY_OTHER_ALLY"),
     ("GradoCh07_SlotCCormagRetired", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
@@ -1469,7 +1524,16 @@ def effective_condition(
         unique_paths: list[dict[str, Any]] = []
         seen_paths: set[tuple[Any, ...]] = set()
         for occ in occurrences:
-            merged = _make_conjunction(list(base_preds) + list(occ.conjunction))
+            superseded_flags = {
+                SUPERSEDED_BINDING_FLAGS[p["guard"]]
+                for p in occ.conjunction
+                if p.get("kind") == "event_guard" and p.get("guard") in SUPERSEDED_BINDING_FLAGS
+            }
+            filtered_base = [
+                p for p in base_preds
+                if not (p.get("kind") in ("flag_set", "flag_clear") and p.get("field") in superseded_flags)
+            ]
+            merged = _make_conjunction(filtered_base + list(occ.conjunction))
             if merged is None:
                 continue
             pkey = _predicate_key(merged)

@@ -1330,15 +1330,18 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             for ch_slug_c, sid_c, expected_token in (
                 ("Ch00", "SCN-CH00-END-01.CORTEGE_INTACT", "GradoCh00_SlotCCortegeSurvivors == 3"),
                 ("Ch00", "SCN-CH00-END-01.CORTEGE_PARTIAL", "1 <= GradoCh00_SlotCCortegeSurvivors <= 2"),
-                ("Ch01", "SCN-CH01-OPEN-01.DUESSEL_ACTIVE", "GRADO_STATE_RETREAT_DUESSEL = 0"),
-                ("Ch01", "SCN-CH01-OPEN-01.NATASHA_ACTIVE", "GRADO_STATE_RETREAT_NATASHA = 0"),
-                ("Ch01", "SCN-CH01-END-01.DUESSEL_RETIRED", "GRADO_STATE_RETREAT_DUESSEL = 1"),
+                ("Ch00", "SCN-CH00-END-01.DUESSEL_ABSENT", "GradoCh00_IsDuesselActive() == 0"),
+                ("Ch01", "SCN-CH01-OPEN-01.DUESSEL_ACTIVE", "GradoCh01_IsDuesselActive() == 1"),
+                ("Ch01", "SCN-CH01-OPEN-01.NATASHA_ACTIVE", "GradoCh01_IsNatashaActive() == 1"),
+                ("Ch01", "SCN-CH01-END-01.DUESSEL_RETIRED", "GradoCh01_IsDuesselActive() == 0"),
                 ("Ch01", "SCN-CH01-BATTLE-GARR.AMELIA", amelia_nm),
+                ("Ch02", "SCN-CH02-OPEN-01.DUESSEL_RETIRED", "GradoCh02_IsDuesselActive() == 0"),
                 ("Ch02", "SCN-CH02-RETREAT-DUESSEL", self.game.resolver.text_segment("UI-NAME-NPC-CH02-INGRID", loc)),
                 ("Ch03", "SCN-CH03-OPEN-01.LOCAL", "GRADO_STATE_LEGITIMACY = 3"),
                 ("Ch04", "SCN-CH04-END-01.HIGH", "GRADO_FLAG_CH04_EVAC_COUNT >= 3"),
                 ("Ch05", "SCN-CH05-END-01.UNLOCKED", "GRADO_FLAG_CH05X_OPEN = 1"),
                 ("Ch06", "SCN-CH06-CHOICE-RENAIS.FULL", "GRADO_STATE_RENAIS = 1"),
+                ("Ch07", "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED", "GradoCh07_IsCormagActive() == 0"),
                 ("Ch11", "SCN-CH11-RENAIS-SUBSIDY", "GRADO_STATE_RENAIS = 1"),
                 ("Ch15", "SCN-CH15-CHOICE-DATA-RETAIN", "GRADO_STATE_RAUSTEN_DATA = 3"),
                 ("Ch16", "SCN-CH16-WYVERN-BONUS", "GRADO_STATE_WYVERN = 1"),
@@ -1357,7 +1360,19 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 self.assertIn(cond_hdr, seg_blk, f"{sid_c} missing condition line in {loc_slug}")
                 self.assertIn(expected_token, seg_blk, f"{sid_c} missing live guard {expected_token} in {loc_slug}")
 
-            # 1g. Verify round-2 accuracy invariants:
+            # 1g. Verify accuracy invariants:
+            # - Ch.01/Ch.02 Duessel & Ch.07 Cormag unavailability branches reconcile with live availability helpers
+            #   (never retaining coarser retirement-only GRADO_STATE_RETREAT_* = 1 alongside Is*Active() == 0)
+            for ch_u, sid_u, bad_ret in (
+                ("Ch01", "SCN-CH01-END-01.DUESSEL_RETIRED", "GRADO_STATE_RETREAT_DUESSEL = 1"),
+                ("Ch02", "SCN-CH02-OPEN-01.DUESSEL_RETIRED", "GRADO_STATE_RETREAT_DUESSEL = 1"),
+                ("Ch07", "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED", "GRADO_STATE_RETREAT_CORMAG = 1"),
+            ):
+                u_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-{ch_u}-Story.md"].split(
+                    f"`{sid_u}`"
+                )[1].split("\n### ")[0]
+                self.assertNotIn(bad_ret, u_blk, f"{sid_u} retained coarser retirement-only predicate in {loc_slug}")
+
             # - Ch.18x absence uses companion presence (never false retirement-only GRADO_STATE_RETREAT_* = 1)
             ch18x_absent_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch18x-Story.md"].split(
                 "`SCN-CH18X-RESP-DUESSEL-ABSENT`"
