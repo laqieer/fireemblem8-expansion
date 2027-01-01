@@ -554,7 +554,7 @@
     "SCN-CH18-CHOICE-DIR-PROMPT": "[OpenMidLeft][LoadFace][FID_Amelia]摄政的日子，终于画上句号了。[NL]新的古拉德该走哪一条路呢？[A][X]",
     "SCN-CH18-END-01": "人间的政争终告落幕，[NL]前路只剩南方裂谷的幻影城。[A][X]",
     "SCN-CH18X-OPEN-01-NARRATION": "崩塌在即的神殿里残留着五道[NL]旧日记忆。赶在坍塌前收齐撤离！[A][X]",
-    "SCN-CH18X-OPEN-01-TALK": "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]阿米莉娅，别靠那光影太近……[NL]这只是利昂殿下愿望的余光，[A][NL2]早已不是活着的灵魂了。[A][OpenMidRight]我知道……就算殿下听不见了，[NL]我们好好活下去，也是回答吧。[A][X]",
+    "SCN-CH18X-OPEN-01-TALK": "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]阿米莉娅，别靠那光影太近……[NL]这只是利昂殿下愿望的余光，[A][NL2]并非活着的灵魂。[A][OpenMidRight]我知道……就算殿下听不见了，[NL]我们好好活下去，也是回答吧。[A][X]",
     "SCN-CH18X-RESP-AMELIA": "阿米莉娅轻声应答那道微光：[NL]“幸福，要由活人亲手建起来。”[A][X]",
     "SCN-CH18X-RESP-DUESSEL": "杜塞尔对着旧影沉声立誓：“绝不[NL]让后辈再背旧帝国的重债。”[A][X]",
     "SCN-CH18X-RESP-KNOLL": "克诺鲁低头回应旧主的残光：[NL]“暗魔虽散，真相记录永不磨灭。”[A][X]",
