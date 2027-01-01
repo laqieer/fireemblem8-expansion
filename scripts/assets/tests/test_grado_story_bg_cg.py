@@ -157,6 +157,7 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
     ev_settext = env["EV_CMD_SETTEXTTYPE"]
     ev_showbg = env["EV_CMD_SHOWBG"]
     ev_clean = env["EV_CMD_CLEARSCREEN"]
+    ev_enable_map = env["EV_CMD_24"]
     ev_cursor = env["EV_CMD_DISPLAYCURSOR"]
     ev_loadunit = env["EV_CMD_LOADUNIT"]
     ev_giveitem = env["EV_CMD_GIVEITEM"]
@@ -166,6 +167,8 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
     sub_rem_portraits = env["EVSUBCMD_REMOVEPORTRAITS"]
     sub_cg = env["EVSUBCMD_0x1A22"]
     sub_bacg = env["EVSUBCMD_BACG"]
+    sub_cure = env["EVSUBCMD_CURE"]
+    sub_giveitem_popups = (env["EVSUBCMD_GIVEITEMTO"], env["EVSUBCMD_GIVEITEMTOMAIN"])
 
     violations: list[str] = []
     bgs_used: set[int] = set()
@@ -175,10 +178,13 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
     arr_re = re.compile(r"\b(EventScr_\w+)\s*\[\s*\]\s*=\s*\{(.*?)\};", re.S)
     scripts: dict[str, list[tuple[int, int, int, int, str]]] = {}
     label_maps: dict[str, dict[int, int]] = {}
-    called_local: set[str] = set()
+    is_static: dict[str, bool] = {}
 
     for m in arr_re.finditer(pp_text):
         sym = m.group(1)
+        decl_start = max(pp_text.rfind(";", 0, m.start()), pp_text.rfind("}", 0, m.start())) + 1
+        decl_prefix = pp_text[decl_start : m.start()]
+        is_static[sym] = bool(re.search(r"\bstatic\b", decl_prefix))
         raw_items = [tok.strip() for tok in m.group(2).split(",") if tok.strip()]
         words = [_eval_event_word(tok, env) for tok in raw_items]
         insns: list[tuple[int, int, int, int, str]] = []
@@ -204,18 +210,14 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
             scripts[sym] = insns
             label_maps[sym] = lmap
 
-    for sym, insns in scripts.items():
-        for _pc, cmd, _sub, _arg0, next_raw in insns:
-            if cmd == ev_call:
-                cm = re.search(r"\b(EventScr_\w+)\b", next_raw)
-                if cm and cm.group(1) in scripts:
-                    called_local.add(cm.group(1))
-
-    # Identify root entry scripts: referenced outside EventScr definitions (ChapterEventGroup /
-    # EventListScr / exported symbols) or never called as a local helper.
+    # Identify actual root entry points: referenced outside EventScr definitions and forward
+    # declarations (e.g. ChapterEventGroup / EventListScr / C callers), or non-static symbols
+    # with external linkage (callable across translation units). Uncalled static helpers are
+    # unreachable orphans and must not satisfy active BG/CG usage assertions.
     outside_text = arr_re.sub(" ", pp_text)
+    outside_text = re.sub(r"[^;{}]*\bEventScr_\w+\s*\[\s*\]\s*;", " ", outside_text)
     referenced_outside = set(re.findall(r"\b(EventScr_\w+)\b", outside_text))
-    roots = [sym for sym in scripts if (sym in referenced_outside or sym not in called_local)]
+    roots = [sym for sym in scripts if (sym in referenced_outside or not is_static.get(sym, False))]
 
     summary_cache: dict[tuple[str, bool, int, bool], frozenset[tuple[bool, int]]] = {}
 
@@ -294,16 +296,16 @@ def _audit_bg_cg_cfg(pp_text: str, *, filename: str, env: dict[str, int]) -> dic
                 queue.append((idx + 1, True, text_type))
                 continue
 
-            if cmd == ev_clean:
+            if cmd in (ev_clean, ev_enable_map):
                 # Event22_ClearScreen / Event24_EnableMapDisp clears active BG without resetting activeTextType.
                 queue.append((idx + 1, False, text_type))
                 continue
 
-            if cmd == ev_cursor and bg_active:
+            if cmd == ev_cursor and (sub & 3) != sub_cure and bg_active:
                 violations.append(f"{filename}:{sym}: map cursor opcode executed while BG/CG is active without CLEAN")
             elif cmd == ev_loadunit and bg_active:
                 violations.append(f"{filename}:{sym}: LOAD1 unit spawn executed while BG/CG is active without CLEAN")
-            elif cmd == ev_giveitem and bg_active:
+            elif cmd == ev_giveitem and sub in sub_giveitem_popups and bg_active:
                 violations.append(f"{filename}:{sym}: GIVEITEM executed while BG/CG is active without CLEAN")
             elif cmd == ev_changech and bg_active:
                 violations.append(f"{filename}:{sym}: chapter transition (MNC2/MNC4) executed while BG/CG is active without CLEAN")
@@ -578,6 +580,42 @@ class GradoStoryBgCgTests(unittest.TestCase):
                 "    REMOVEPORTRAITS BACG(BG_PLAIN_2) FADU(16) CUMO_CHAR(CHARACTER_AMELIA) FADI(16) CLEAN ENDA",
             )
             self.assertTrue(any("map cursor opcode" in v for v in bad_cursor["violations"]))
+
+            # Positive control: CURE (EVSUBCMD_CURE) only ends ProcScr_EventDisplayCursor and
+            # does not draw a cursor over an active BG (src/eventscr.c::Event3B_DisplayCursor).
+            ok_cure = _audit_snippet(
+                "CureOverBg",
+                "    REMOVEPORTRAITS BACG(BG_PLAIN_1) CURE CLEAN ENDA",
+            )
+            self.assertEqual(ok_cure["violations"], [])
+
+            # Negative control: an uncalled static helper (even with a forward declaration) is
+            # unreachable and MUST NOT satisfy active BG/CG usage assertions; an exported
+            # non-static cross-file entry point or chapter-table-referenced static script DOES.
+            orphan_c = td / "OrphanStaticHelper.c"
+            orphan_c.write_text(
+                '#include "global.h"\n#include "EAstdlib.h"\n'
+                '#include "constants/backgrounds.h"\n'
+                '#include "examples/restoration-of-grado/include/grado_visuals.h"\n'
+                "static CONST_DATA EventScr EventScr_OrphanBg[];\n"
+                "static CONST_DATA EventScr EventScr_OrphanBg[] = {\n"
+                "    REMOVEPORTRAITS BACG(GRADO_BG_PHANTOM_RIFT) FADU(16) FADI(16) CLEAN ENDA\n};\n"
+                "CONST_DATA EventScr EventScr_ExportedEntry[] = {\n"
+                "    REMOVEPORTRAITS BACG(GRADO_BG_WINTER_ROAD) FADU(16) FADI(16) CLEAN ENDA\n};\n",
+                encoding="utf-8",
+            )
+            orphan_res = _audit_bg_cg_cfg(_pp(orphan_c), filename="OrphanStaticHelper.c", env=enum_env)
+            self.assertEqual(orphan_res["violations"], [])
+            self.assertNotIn(
+                enum_env["GRADO_BG_PHANTOM_RIFT"],
+                orphan_res["bgs_used"],
+                "unreachable static orphan helper must not count toward active BG usage",
+            )
+            self.assertIn(
+                enum_env["GRADO_BG_WINTER_ROAD"],
+                orphan_res["bgs_used"],
+                "non-static cross-file entry point must count toward active BG usage",
+            )
 
             bad_unclosed = _audit_snippet(
                 "UnclosedAtMnc2",
