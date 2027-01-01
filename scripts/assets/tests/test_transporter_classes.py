@@ -489,6 +489,355 @@ int main(void) {{
             ["CLASS_CIVILIAN_F1", "CLASS_CIVILIAN_M1"],
         )
 
+        # Verify Restoration of Grado provider promotion table mirrors core Tent -> Wagon promotion via real C compile
+        grado_promo_driver = """
+#include <stdio.h>
+#include "global.h"
+#include "constants/characters.h"
+#include "constants/classes.h"
+#include "examples/restoration-of-grado/providers/classchg-data.c"
+int main(void) {
+    if (gPromoJidLut[CLASS_TENT][0] != CLASS_TRANSPORTER_WAGON) return 1;
+    if (gPromoJidLut[CLASS_TENT][1] != CLASS_NONE) return 2;
+    if (gPromoJidLut[CLASS_TRANSPORTER_WAGON][0] != CLASS_NONE) return 3;
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as gtmp:
+            gsrc = Path(gtmp) / "grado_promo.c"
+            gexe = Path(gtmp) / "grado_promo"
+            gsrc.write_text(grado_promo_driver, encoding="utf-8")
+            gc = subprocess.run(
+                ["cc", "-std=gnu99", f"-I{REPO_ROOT}", f"-I{REPO_ROOT / 'include'}", str(gsrc), "-o", str(gexe)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(gc.returncode, 0, msg=gc.stderr)
+            gr = subprocess.run([str(gexe)], capture_output=True, text=True)
+            self.assertEqual(gr.returncode, 0, msg=f"Grado gPromoJidLut check failed (rc={gr.returncode})")
+
+    def test_production_map_sprite_ap_motion_banim_and_portrait_table_bindings(self):
+        """Exercise real production GetMuImg/GetMuAnimForJid (src/mu.c), real AP_LoadDefinition/
+        AP_SwitchAnimation/AP_ExecFrame (src/ap.c) over assembled unit_icon_move_{Wagon,Tent}_motion
+        across all 4 movement directions + idle (with Unk77 negative control), plus real
+        unit_icon_wait_data.c, banim_data.c, and generated portrait_data[] bindings."""
+        move_s = (REPO_ROOT / "src/data/unit_icon/const_data_unit_icon_move.s").read_text(encoding="utf-8")
+
+        def extract_motion_asm(name: str) -> str:
+            marker = f"\t.global unit_icon_move_{name}_motion\n"
+            start = move_s.index(marker)
+            end = move_s.index("\t.align 2, 0", start) + len("\t.align 2, 0\n")
+            return move_s[start:end]
+
+        motion_names = ("Wagon", "Tent", "Unk77")
+        raw_motion_blocks = {name: extract_motion_asm(name) for name in motion_names}
+
+        # Convert ARM '@' comments and ARM power-of-two '.align 2, 0' to portable '.balign 4, 0' for host GAS,
+        # and cross-check byte-for-byte parity with arm-none-eabi-as when available.
+        host_asm_lines = ["\t.section .rodata\n", "\t.balign 4, 0\n"]
+        for name in motion_names:
+            for line in raw_motion_blocks[name].splitlines():
+                cleaned = re.sub(r"\s+@.*$", "", line)
+                cleaned = re.sub(r"\.align\s+2,\s*0", ".balign 4, 0", cleaned)
+                host_asm_lines.append(cleaned + "\n")
+        host_asm_src = "".join(host_asm_lines)
+
+        # Build unique sentinel definitions for every extern pointer in unit_icon_pointer.h and banim_pointer.h
+        # except the 3 real assembled motion symbols above.
+        unit_icon_h = (REPO_ROOT / "include/unit_icon_pointer.h").read_text(encoding="utf-8")
+        real_syms = {f"unit_icon_move_{name}_motion" for name in motion_names}
+        unit_icon_syms = re.findall(r"extern\s+char\s+([A-Za-z0-9_]+)\s*\[\s*\]\s*;", unit_icon_h)
+        sentinel_lines = [f"char {sym}[1];" for sym in sorted(set(unit_icon_syms)) if sym not in real_syms]
+
+        banim_h = (REPO_ROOT / "include/banim_pointer.h").read_text(encoding="utf-8")
+        for ctype, sym in re.findall(r"extern\s+(int|char)\s+([A-Za-z0-9_]+)\s*;", banim_h):
+            sentinel_lines.append(f"{ctype} {sym};")
+
+        mu_src = (REPO_ROOT / "src/mu.c").read_text(encoding="utf-8")
+        ap_src = (REPO_ROOT / "src/ap.c").read_text(encoding="utf-8")
+        prod_get_mu_img = _extract_c_function(mu_src, "const void * GetMuImg(")
+        prod_get_mu_anim = _extract_c_function(mu_src, "const void * GetMuAnimForJid(")
+        prod_ap_load = _extract_c_function(ap_src, "void AP_LoadDefinition(")
+        prod_ap_exec = _extract_c_function(ap_src, "s8 AP_ExecFrame(")
+        prod_ap_dummy = _extract_c_function(ap_src, "void AP_ExecDummyFrame(")
+        prod_ap_switch = _extract_c_function(ap_src, "void AP_SwitchAnimation(")
+
+        driver = f"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "global.h"
+#include "ap.h"
+#include "mu.h"
+#include "unit_icon_data.h"
+#include "banim_data.h"
+#include "constants/classes.h"
+
+void AP_Delete(struct APHandle * handle) {{
+    (void)handle;
+}}
+
+/* Real production lookup & AP frame-stepper functions extracted verbatim from src/mu.c & src/ap.c */
+{prod_get_mu_img}
+{prod_get_mu_anim}
+{prod_ap_load}
+{prod_ap_exec}
+{prod_ap_dummy}
+{prod_ap_switch}
+
+extern UnitIconWait unit_icon_wait_table[];
+extern struct BattleAnim banim_data[];
+
+/* Unique link-time sentinels for referenced graphics/banim symbols */
+{os.linesep.join(sentinel_lines)}
+
+static int fail(const char * msg) {{
+    fprintf(stderr, "FAIL: %s\\n", msg);
+    return 1;
+}}
+
+static int check_mu_binding(u16 jid, const void * expected_sheet, const void * expected_motion) {{
+    struct MuProc proc;
+    memset(&proc, 0, sizeof(proc));
+    proc.jid = jid;
+    if (GetMuImg(&proc) != expected_sheet) return 1;
+    if (GetMuAnimForJid(jid) != expected_motion) return 2;
+    return 0;
+}}
+
+static int dump_ap_animations(const char * label, u16 jid) {{
+    const u16 * def = (const u16 *)GetMuAnimForJid(jid);
+    for (int anim = 0; anim < 5; ++anim) {{
+        struct APHandle ap;
+        memset(&ap, 0, sizeof(ap));
+        AP_LoadDefinition(&ap, def);
+        ap.frameInterval = 0x100;
+        AP_SwitchAnimation(&ap, anim);
+
+        int steps = 0;
+        while (steps < 16) {{
+            u16 duration = ap.pAnimDataCurrent[0];
+            const u16 * obj = ap.pCurrentObjData;
+            u16 oam_count = obj[0];
+            u16 attr0 = obj[1];
+            u16 attr1 = obj[2];
+            u16 tile = obj[1 + oam_count * 3] & 0x3FF;
+            printf("AP %s %d %d %u %u 0x%04x 0x%04x 0x%03x\\n",
+                   label, anim, steps, duration, oam_count, attr0, attr1, tile);
+            steps++;
+
+            /* Advance timer until AP_ExecFrame loads the next frame or loops to start */
+            ap.frameTimer = 1;
+            if (!AP_ExecFrame(&ap)) {{
+                fprintf(stderr, "FAIL: %s anim %d terminated instead of looping\\n", label, anim);
+                return 1;
+            }}
+            if (ap.pAnimDataCurrent == ap.pAnimDataStart) {{
+                break;
+            }}
+        }}
+        if (steps < 4 || steps >= 16) {{
+            fprintf(stderr, "FAIL: %s anim %d unexpected cycle length %d\\n", label, anim, steps);
+            return 1;
+        }}
+    }}
+    return 0;
+}}
+
+int main(void) {{
+    /* 1. Production GetMuImg / GetMuAnimForJid positive bindings */
+    if (check_mu_binding(CLASS_TRANSPORTER_WAGON, unit_icon_move_Wagon_sheet, unit_icon_move_Wagon_motion) != 0)
+        return fail("CLASS_TRANSPORTER_WAGON GetMuImg/GetMuAnimForJid mismatch");
+    if (check_mu_binding(CLASS_TENT, unit_icon_move_Tent_sheet, unit_icon_move_Tent_motion) != 0)
+        return fail("CLASS_TENT GetMuImg/GetMuAnimForJid mismatch");
+
+    /* 2. Negative control: restoring slot 0x77 back to Unk77 sprites must fail closed */
+    struct MuInfo saved_wagon = unit_icon_move_table[CLASS_TRANSPORTER_WAGON - 1];
+    unit_icon_move_table[CLASS_TRANSPORTER_WAGON - 1].img = unit_icon_move_Unk77_sheet;
+    unit_icon_move_table[CLASS_TRANSPORTER_WAGON - 1].anim = unit_icon_move_Unk77_motion;
+    if (check_mu_binding(CLASS_TRANSPORTER_WAGON, unit_icon_move_Wagon_sheet, unit_icon_move_Wagon_motion) == 0)
+        return fail("Negative control failed: Unk77 fallback passed Wagon MU check");
+    unit_icon_move_table[CLASS_TRANSPORTER_WAGON - 1] = saved_wagon;
+
+    /* 3. Execute real AP frame stepper for all 4 movement directions + idle */
+    if (dump_ap_animations("WAGON", CLASS_TRANSPORTER_WAGON) != 0) return 1;
+    if (dump_ap_animations("TENT", CLASS_TENT) != 0) return 1;
+
+    /* 4. Production standing map sprite table bindings (unit_icon_wait_table) */
+    if (unit_icon_wait_table[104].size != UNIT_ICON_SIZE_16x32 ||
+        unit_icon_wait_table[104].sheet != unit_icon_wait_Tent_sheet)
+        return fail("unit_icon_wait_table[104] Tent standing sprite binding mismatch");
+    if (unit_icon_wait_table[107].size != UNIT_ICON_SIZE_16x32 ||
+        unit_icon_wait_table[107].sheet != unit_icon_wait_Wagon_sheet)
+        return fail("unit_icon_wait_table[107] Wagon standing sprite binding mismatch");
+    if (unit_icon_wait_table[107].sheet == unit_icon_wait_Blank_sheet)
+        return fail("Negative control: Wagon standing sprite points to Blank sheet");
+
+    /* 5. Production battle animation table bindings (0-based banim_data[0xC9], banim_data[0xCA]) */
+    if (strcmp(banim_data[0xC9].abbr, "yuso_no1") != 0 ||
+        banim_data[0xC9].modes != &banim_yuso_no1_tent_modes_bin ||
+        banim_data[0xC9].script != &banim_yuso_no1_tent_motion_o ||
+        banim_data[0xC9].oam_r != &banim_yuso_no1_tent_oam_r_bin ||
+        banim_data[0xC9].oam_l != &banim_yuso_no1_tent_oam_l_bin ||
+        banim_data[0xC9].pal != &banim_yuso_no1_tent_agbpal)
+        return fail("banim_data[0xC9] Tent binding mismatch");
+    if (strcmp(banim_data[0xCA].abbr, "yuso_no1") != 0 ||
+        banim_data[0xCA].modes != &banim_yuso_no1_wagon_modes_bin ||
+        banim_data[0xCA].script != &banim_yuso_no1_wagon_motion_o ||
+        banim_data[0xCA].oam_r != &banim_yuso_no1_wagon_oam_r_bin ||
+        banim_data[0xCA].oam_l != &banim_yuso_no1_wagon_oam_l_bin ||
+        banim_data[0xCA].pal != &banim_yuso_no1_wagon_agbpal)
+        return fail("banim_data[0xCA] Wagon binding mismatch");
+
+    return 0;
+}}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            asm_file = tmp_path / "motions.s"
+            asm_obj = tmp_path / "motions.o"
+            src_file = tmp_path / "table_driver.c"
+            exe_file = tmp_path / "table_driver"
+            (tmp_path / "banim_runtime_symbols.h").write_text("/* empty stub */\n", encoding="utf-8")
+            (tmp_path / "banim_data_entries.inc").write_text("/* empty stub */\n", encoding="utf-8")
+            asm_file.write_text(host_asm_src, encoding="utf-8")
+            src_file.write_text(driver, encoding="utf-8")
+
+            as_res = subprocess.run(["cc", "-c", str(asm_file), "-o", str(asm_obj)], capture_output=True, text=True)
+            self.assertEqual(as_res.returncode, 0, msg=f"host motion assemble failed:\n{as_res.stderr}")
+
+            # When arm-none-eabi binutils are present, verify exact byte parity of assembled motion data
+            arm_as = shutil.which("arm-none-eabi-as")
+            arm_objcopy = shutil.which("arm-none-eabi-objcopy")
+            host_objcopy = shutil.which("objcopy")
+            if arm_as and arm_objcopy and host_objcopy:
+                arm_asm = tmp_path / "motions_arm.s"
+                arm_obj = tmp_path / "motions_arm.o"
+                arm_bin = tmp_path / "motions_arm.bin"
+                host_bin = tmp_path / "motions_host.bin"
+                arm_asm.write_text(
+                    "\t.section .rodata\n\t.align 2\n" + "".join(raw_motion_blocks[n] for n in motion_names),
+                    encoding="utf-8",
+                )
+                r1 = subprocess.run([arm_as, "-mcpu=arm7tdmi", str(arm_asm), "-o", str(arm_obj)], capture_output=True, text=True)
+                self.assertEqual(r1.returncode, 0, msg=r1.stderr)
+                r2 = subprocess.run([arm_objcopy, "-O", "binary", "-j", ".rodata", str(arm_obj), str(arm_bin)], capture_output=True, text=True)
+                self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+                r3 = subprocess.run([host_objcopy, "-O", "binary", "-j", ".rodata", str(asm_obj), str(host_bin)], capture_output=True, text=True)
+                self.assertEqual(r3.returncode, 0, msg=r3.stderr)
+                self.assertEqual(host_bin.read_bytes(), arm_bin.read_bytes())
+
+            cc_res = subprocess.run(
+                [
+                    "cc",
+                    "-std=gnu99",
+                    "-Wall",
+                    "-Wextra",
+                    "-Wno-unused-parameter",
+                    "-Wno-unused-variable",
+                    "-Wno-missing-field-initializers",
+                    f"-I{REPO_ROOT}",
+                    f"-I{REPO_ROOT / 'include'}",
+                    f"-I{tmp_path}",
+                    str(src_file),
+                    str(REPO_ROOT / "src/unit_icon_move_data.c"),
+                    str(REPO_ROOT / "src/unit_icon_wait_data.c"),
+                    str(REPO_ROOT / "src/banim_data.c"),
+                    str(asm_obj),
+                    "-o",
+                    str(exe_file),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cc_res.returncode, 0, msg=f"table driver compile failed:\n{cc_res.stderr}")
+
+            run = subprocess.run([str(exe_file)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, msg=f"table driver failed:\n{run.stderr}")
+
+            # Decode both moving sheets and verify every AP frame referenced across all 4 directions + idle
+            # lands in bounds and contains non-transparent sprite pixels.
+            sheets = {}
+            for label, png_rel in (
+                ("WAGON", "graphics/unit_icon/move/unit_icon_move_Wagon_sheet.png"),
+                ("TENT", "graphics/unit_icon/move/unit_icon_move_Tent_sheet.png"),
+            ):
+                sw, sh, _, spx, _ = _read_indexed_png(REPO_ROOT / png_rel)
+                self.assertEqual((sw, sh), (32, 480))
+                sheets[label] = spx
+
+            observed: dict[tuple[str, int], list[tuple[int, int, int, int, int]]] = {}
+            for line in run.stdout.splitlines():
+                if not line.startswith("AP "):
+                    continue
+                _, label, anim_s, _step_s, dur_s, oam_s, attr0_s, attr1_s, tile_s = line.split()
+                observed.setdefault((label, int(anim_s)), []).append(
+                    (int(dur_s), int(oam_s), int(attr0_s, 16), int(attr1_s, 16), int(tile_s, 16))
+                )
+
+            expected_tiles = {
+                0: [0x00, 0x10, 0x20, 0x30],  # Left
+                1: [0x00, 0x10, 0x20, 0x30],  # Right (H-flipped)
+                2: [0x40, 0x50, 0x60, 0x70],  # Down
+                3: [0x80, 0x90, 0xA0, 0xB0],  # Up
+                4: [0xE0, 0xD0, 0xC0, 0xD0],  # Selected / Idle
+            }
+            for label in ("WAGON", "TENT"):
+                spx = sheets[label]
+                for anim in range(5):
+                    frames = observed.get((label, anim), [])
+                    self.assertEqual(len(frames), 4, f"{label} anim {anim} expected 4 frames, got {frames}")
+                    tiles_seen = []
+                    for dur, oam_count, attr0, attr1, tile in frames:
+                        self.assertGreater(dur, 0)
+                        self.assertEqual(oam_count, 1)
+                        # 32x32 square OAM: shape=0 (attr0 bits 14-15), size=2 (attr1 bits 14-15)
+                        self.assertEqual(attr0 & 0xC000, 0x0000)
+                        self.assertEqual(attr1 & 0xC000, 0x8000)
+                        if anim == 1:
+                            self.assertNotEqual(attr1 & 0x1000, 0, f"{label} right-facing anim must set H-flip")
+                        else:
+                            self.assertEqual(attr1 & 0x1000, 0, f"{label} anim {anim} must not set H-flip")
+                        self.assertEqual(tile % 16, 0)
+                        self.assertLessEqual(tile + 16, 240)
+                        frame_y = (tile // 16) * 32
+                        frame_pixels = [p for row in spx[frame_y : frame_y + 32] for p in row]
+                        self.assertTrue(
+                            any(p != 0 for p in frame_pixels),
+                            f"{label} anim {anim} tile 0x{tile:02x} (y={frame_y}..{frame_y + 32}) has no visible pixels",
+                        )
+                        tiles_seen.append(tile)
+                    self.assertEqual(tiles_seen, expected_tiles[anim], f"{label} anim {anim} tiles mismatch")
+
+            # Verify all 3 standing 16x32 frames have visible pixels for both Tent and Wagon
+            for png_rel in (
+                "graphics/unit_icon/wait/unit_icon_wait_Tent_sheet.png",
+                "graphics/unit_icon/wait/unit_icon_wait_Wagon_sheet.png",
+            ):
+                ww, wh, _, wpx, _ = _read_indexed_png(REPO_ROOT / png_rel)
+                self.assertEqual((ww, wh), (16, 96))
+                for frame_idx in range(3):
+                    fy = frame_idx * 32
+                    self.assertTrue(
+                        any(p != 0 for row in wpx[fy : fy + 32] for p in row),
+                        f"{png_rel} standing frame {frame_idx} has no visible pixels",
+                    )
+
+            # Verify generated portrait_data[] table binds 1-based IDs 173 & 174 to Tent & Wagon class cards
+            from scripts.assets import manifest as asset_manifest
+
+            records = asset_manifest.load_and_validate(str(REPO_ROOT / "assets/manifest.json"))
+            rendered_portrait_c = asset_manifest.render_portrait_data(records)
+            self.assertIn(
+                "{0, 0, portrait_Tent_palette, 0, portrait_Tent_card, 0, 0, 0, 0, FACE_BLINK_NORMAL}, // 172",
+                rendered_portrait_c,
+            )
+            self.assertIn(
+                "{0, 0, portrait_Wagon_palette, 0, portrait_Wagon_card, 0, 0, 0, 0, FACE_BLINK_NORMAL}, // 173",
+                rendered_portrait_c,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

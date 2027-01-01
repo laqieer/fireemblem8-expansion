@@ -2528,16 +2528,21 @@ Dependencies: `none`. Conflicts: `none`. Zero save-format/epoch changes
 - `make generated-data-check` — `src/data/classes.json`, `src/data_classes.c`.
 - `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v` —
   `scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py`.
-- `make expansion-modern-banim-package-runtime-check` —
+- `make expansion-modern-banim-package-runtime-check` (also invoked from debug
+  `expansion-modern-linker-check` in Build CI) —
   `tools/gba-playtest/run_transporter_runtime_checks.py`.
 
 ### Cleanup and limitations
 
 Temporary compile and scratch directories are removed automatically on test
-exit. CI-automated host C production-function tests, decoded PNG/palette asset
-checks, ARM per-mode bytecode verification, Grado escort/narrative suites, and
-the CI-wired headless `libmGBA` target-ROM gate
-(`make expansion-modern-banim-package-runtime-check` ->
+exit. CI-automated host C production-function tests (`GetBattleAnimationId`,
+`GetUnitAid`, `CanUnitRescue`, `GetMuImg`, `GetMuAnimForJid`, and `AP_*`
+four-direction movement frame stepping with `Unk77` negative control, plus
+`unit_icon_wait_table`, `banim_data`, `portrait_data`, and Grado
+`gPromoJidLut`), decoded PNG/palette asset checks, ARM per-mode bytecode
+verification, Grado escort/narrative suites, and the debug-CI headless `libmGBA`
+target-ROM gate (`expansion-modern-linker-check` ->
+`expansion-modern-banim-package-runtime-check` ->
 `run_transporter_runtime_checks.py`) verify full-screen animation entry
 (`gAnims[0] != 0`, `gEkrGaugeHp[0] == 15`), in-battle HP depletion
 (`gEkrGaugeHp[0] == 0`), clean exit (`gEkrBattleEndFlag == 1`), and a map-combat

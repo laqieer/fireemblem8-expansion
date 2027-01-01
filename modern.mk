@@ -5502,6 +5502,7 @@ ifeq ($(MODERN_CONFIG),debug)
 		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
 		"$(PYTHON)" -m unittest discover \
 		-s tools/gba-playtest/tests -p 'test_grado_*_native.py' -v
+	+$(modern_recursive_make) expansion-modern-banim-package-runtime-check MODERN_CONFIG=debug MODERN_ABI=aapcs
 endif
 	"$(PYTHON)" scripts/shiftcheck/scan_build_addrs.py \
 		--makefile Makefile \
