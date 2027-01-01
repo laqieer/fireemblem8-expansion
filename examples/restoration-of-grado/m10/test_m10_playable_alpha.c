@@ -718,15 +718,15 @@ static u8 GetChapterVisitOpenTerrain(u8 ch)
     u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
     if (ch == GRADO_CHAPTER_CH17)
         return TERRAIN_PILLAR;
-    return (tcNum == 3u) ? TERRAIN_STAIRS : TERRAIN_VILLAGE_REGULAR;
+    return (tcNum == 3u || tcNum == 10u) ? TERRAIN_STAIRS : TERRAIN_VILLAGE_REGULAR;
 }
 
 static u8 GetChapterVisitClosedTerrain(u8 ch)
 {
     u8 tcNum = (ch < 22u) ? kGradoChapterTileConfigNum[ch] : 1u;
     if (ch == GRADO_CHAPTER_CH17)
-        return TERRAIN_PILLAR;
-    return (tcNum == 3u) ? TERRAIN_FLOOR_REGULAR : TERRAIN_VILLAGE_CLOSED;
+        return TERRAIN_FLOOR_MAGIC;
+    return (tcNum == 3u || tcNum == 10u) ? TERRAIN_FLOOR_REGULAR : TERRAIN_VILLAGE_CLOSED;
 }
 
 static u8 ResolveTileConfig1Terrain(u16 baseTile)

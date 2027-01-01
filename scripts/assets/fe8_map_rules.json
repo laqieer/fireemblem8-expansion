@@ -114,6 +114,21 @@
         "TERRAIN_FLOOR_REGULAR": 946,
         "TERRAIN_PILLAR": 623
       }
+    },
+    "10": {
+      "name": "Grado Keep / Dark Shrine",
+      "object_type_png": "graphics/map/ObjectType10.png",
+      "tile_config_asm": "graphics/map/TileConfiguration10.S",
+      "palette_pal": "graphics/map/MapPalette18.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "FLOOR10": [514, 515, 516, 546, 547, 548, 417, 481, 482]
+      },
+      "default_by_terrain": {
+        "TERRAIN_FLOOR_REGULAR": 515,
+        "TERRAIN_WALL_REGULAR": 256,
+        "TERRAIN_PILLAR": 12
+      }
     }
   },
   "rules": [
@@ -198,6 +213,15 @@
           "north_shadow_mts": [722, 723, 823, 824, 825],
           "clean_fallback_by_terrain": {
             "TERRAIN_FLOOR_REGULAR": 821
+          }
+        },
+        "10": {
+          "west_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_STAIRS", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY"],
+          "west_shadow_mts": [416],
+          "north_casters_terrains": ["TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_BRACE", "TERRAIN_DOOR", "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_STAIRS", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY"],
+          "north_shadow_mts": [418],
+          "clean_fallback_by_terrain": {
+            "TERRAIN_FLOOR_REGULAR": 417
           }
         }
       }

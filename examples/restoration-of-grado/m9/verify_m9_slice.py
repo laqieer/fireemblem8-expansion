@@ -405,9 +405,13 @@ def _parse_tile_config_terrain_lut(repo_root: Path, tc_num: int, terrains: dict[
     for m in re.finditer(r"^\s*\.byte\s+(.+)$", path.read_text(encoding="utf-8"), re.M):
         for tok in m.group(1).split(","):
             tok = tok.strip()
-            if tok not in terrains:
-                raise M9VerificationError(f"{path.name}: unknown terrain token {tok!r}")
-            lut.append(terrains[tok])
+            if tok in terrains:
+                lut.append(terrains[tok])
+            else:
+                try:
+                    lut.append(int(tok, 0))
+                except ValueError as exc:
+                    raise M9VerificationError(f"{path.name}: unknown terrain token {tok!r}") from exc
     if len(lut) != 1024:
         raise M9VerificationError(f"{path.name}: expected 1024 terrain LUT entries, got {len(lut)}")
     return lut
@@ -426,6 +430,7 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
         (62, 5),
         (68, 6),
         (97, 8),
+        (123, 10),
     ]
     lut_by_tile_config_id: dict[int, list[int]] = {
         tc_id: _parse_tile_config_terrain_lut(repo_root, tc_num, terrains)

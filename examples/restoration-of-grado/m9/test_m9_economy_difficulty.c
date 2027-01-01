@@ -2502,7 +2502,7 @@ static void RunTestDifficultyAnchors(const u32 anchorGold[8])
     };
     int a, i;
 
-    /* Verify decoded .mar / .tmx terrain tables across BOTH TileConfiguration5 (CH-00, CH-02)
+    /* Verify decoded .mar / .tmx terrain tables across BOTH TileConfiguration10 (CH-00, CH-02)
      * and TileConfiguration1 (CH-FINAL) before evaluating anchor combat stats. */
     EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_PROLOGUE].tiles[5][14] == TERRAIN_PILLAR);
     EXPECT(gGradoM9ChapterTerrains[CHAPTER_L_2].tiles[1][14] == TERRAIN_THRONE);
@@ -6392,7 +6392,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
     }
 
     {
-        int order[64], nOrd = 0, oi;
+        int order[64], nOrd = 0, oi, ch17Elixirs = 0;
         for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
         {
             struct Unit * u0 = GetUnit(i);
@@ -6528,19 +6528,27 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     break;
                 for (ci = 0; ci < 200; ci++)
                 {
-                    int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], pass == 1);
-                    if (sc >= 0 && ch == GRADO_CHAPTER_CHFINAL)
+                    if ((ch == GRADO_CHAPTER_CH17 || ch == GRADO_CHAPTER_CH18)
+                        && GetItemIndex(sTestConvoyItems[ci]) == ITEM_AXE_SILVER)
+                        continue;
                     {
-                        int uCnt = ITEM_USES(sTestConvoyItems[ci]);
-                        sc += (uCnt > 20 ? 20 : uCnt) * 4;
-                        if (u->pClassData->number == CLASS_WYVERN_LORD
-                            && GetItemType(sTestConvoyItems[ci]) == ITYPE_LANCE)
-                            sc += 60;
-                    }
-                    if (sc > bestSc)
-                    {
-                        bestSc = sc;
-                        bestCi = ci;
+                        int wantRanged = (ch == GRADO_CHAPTER_CHFINAL && u->pow >= 18 && u->ranks[ITYPE_AXE] > 0) ? (pass == 0) : (pass == 1);
+                        int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], wantRanged);
+                        if (sc >= 0 && ch == GRADO_CHAPTER_CHFINAL)
+                        {
+                            int uCnt = ITEM_USES(sTestConvoyItems[ci]);
+                            sc += (uCnt > 20 ? 20 : uCnt) * 4;
+                            if (wantRanged && GetItemMaxRange(sTestConvoyItems[ci]) >= 2)
+                                sc += 120;
+                            if (u->pClassData->number == CLASS_WYVERN_LORD
+                                && GetItemType(sTestConvoyItems[ci]) == ITYPE_LANCE)
+                                sc += 60;
+                        }
+                        if (sc > bestSc)
+                        {
+                            bestSc = sc;
+                            bestCi = ci;
+                        }
                     }
                 }
                 if (bestCi >= 0 && UnitAddItem(u, sTestConvoyItems[bestCi]) == TRUE)
@@ -6556,7 +6564,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
             {
                 u16 wantMed = (medPass == 0) ? ITEM_ELIXIR : ITEM_VULNERARY;
                 int gotMed = 0;
-                if (medPass == 0 && ch == GRADO_CHAPTER_CH17 && u->pow < 16)
+                if (medPass == 0 && ((ch == GRADO_CHAPTER_CH17 && (u->pow < 17 || ch17Elixirs >= 2)) || ch == GRADO_CHAPTER_CH18))
                     continue;
                 for (ci = 0; ci < 200; ci++)
                 {
@@ -6566,12 +6574,32 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                         {
                             sTestConvoyItems[ci] = 0;
                             gotMed = 1;
+                            if (wantMed == ITEM_ELIXIR && ch == GRADO_CHAPTER_CH17)
+                                ch17Elixirs++;
                             break;
                         }
                     }
                 }
                 if (gotMed)
                     break;
+            }
+            /* High-HP frontline tanks (maxHP >= 45) on CH-17 pack a second Elixir from Supply
+             * (up to the 2-Elixir CH-17 cap) so they sustain through all 5 Phantom Generals
+             * while leaving newly bought CH-16 Vendor Elixirs in Supply for CH-FINAL. */
+            if (ch == GRADO_CHAPTER_CH17 && u->maxHP >= 45 && ch17Elixirs < 2 && GetUnitItemCount(u) < UNIT_ITEM_COUNT)
+            {
+                for (ci = 0; ci < 200; ci++)
+                {
+                    if (GetItemIndex(sTestConvoyItems[ci]) == ITEM_ELIXIR)
+                    {
+                        if (UnitAddItem(u, sTestConvoyItems[ci]) == TRUE)
+                        {
+                            sTestConvoyItems[ci] = 0;
+                            ch17Elixirs++;
+                            break;
+                        }
+                    }
+                }
             }
         }
         }
@@ -6608,7 +6636,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     {
                         struct Unit * donor = GetUnit(di);
                         if (donor == NULL || donor == u || donor->pCharacterData == NULL
-                            || (donor->state & (US_DEAD | US_BIT16)) != 0 || donor->pow >= 12)
+                            || (donor->state & (US_DEAD | US_BIT16)) != 0 || donor->pow >= 18)
                             continue;
                         if (donor->pCharacterData->number == GRADO_CHAR_AMELIA)
                             continue;
@@ -6998,9 +7026,15 @@ static u16 LegalPickWantedShopItem(u8 ch, const u16 * shopList)
             continue;
         if (SimIsHealStaffId(id) && SimCountTotalUsesByKind(1) >= 75)
             continue;
-        if (SimIsMedicineItemId(id) && SimCountTotalUsesByKind(2) >= 24)
+        if (id == ITEM_ELIXIR)
+        {
+            if (ch != GRADO_CHAPTER_CH16 || SimConvoyCountItemId(ITEM_ELIXIR) >= 6)
+                continue;
+        }
+        else if (SimIsMedicineItemId(id) && SimCountTotalUsesByKind(2) >= 24)
             continue;
-        if (isSilver && (ch != GRADO_CHAPTER_CH14 || SimConvoyCountItemId(id) >= 2))
+        if (isSilver && ((ch != GRADO_CHAPTER_CH14 && !(ch == GRADO_CHAPTER_CH16 && id == ITEM_AXE_SILVER))
+                         || SimConvoyCountItemId(id) >= ((ch == GRADO_CHAPTER_CH16) ? 1 : 2)))
             continue;
         if (id != ITEM_STAFF_RESTORE && !SimIsHealStaffId(id) && !SimIsMedicineItemId(id) && !isSilver && SimCountTotalUsesByKind(0) >= 240)
             continue;
@@ -7020,19 +7054,23 @@ static int LegalShopWantsAnyItem(u8 ch, const u16 * shopList)
 
 static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
 {
-    u16 id = LegalPickWantedShopItem(ch, shopList);
-    u16 item;
-    u32 cost;
-    if (id == 0)
-        return 0;
-    item = (u16)MakeNewItem(id);
-    cost = (u32)GetItemCost(item);
-    if (SimConvoyAddItem(item, 0))
+    int bought = 0;
+    int maxBuys = (ch == GRADO_CHAPTER_CH16) ? 4 : 1;
+    while (bought < maxBuys)
     {
+        u16 id = LegalPickWantedShopItem(ch, shopList);
+        u16 item;
+        u32 cost;
+        if (id == 0)
+            break;
+        item = (u16)MakeNewItem(id);
+        cost = (u32)GetItemCost(item);
+        if (!SimConvoyAddItem(item, 0))
+            break;
         gPlaySt.partyGoldAmount -= cost;
-        return 1;
+        bought++;
     }
-    return 0;
+    return bought > 0 ? 1 : 0;
 }
 
 struct LegalBoundHeal {
@@ -8410,9 +8448,19 @@ static int LegalActBlueUnit(
                         if (minTh < 0)
                             break;
                     }
-                    carrySc = (hasWaterRefuge && waterDist[y][x] < 9999)
-                        ? (2000 - waterDist[y][x] * 50)
-                        : (minEd * 14 - minAd * 5);
+                    if (hasWaterRefuge && waterDist[y][x] < 9999)
+                        carrySc = 2000 - waterDist[y][x] * 50;
+                    else if (th > 0)
+                    {
+                        int openSpace = 0, dy, ox;
+                        for (dy = -3; dy <= 3; dy++)
+                            for (ox = -3; ox <= 3; ox++)
+                                if (abs(ox) + abs(dy) <= 3 && LegalTerrainStepCost(u, x + ox, y + dy) > 0)
+                                    openSpace++;
+                        carrySc = minEd * 14 + openSpace * 2;
+                    }
+                    else
+                        carrySc = minEd * 14 - minAd * 5;
                     if (th < minTh || (th == minTh && carrySc > bestCarryDist))
                     {
                         minTh = th;
@@ -8769,14 +8817,20 @@ after_self_medicine:
      *    If the unlocked shop is reachable THIS turn, step onto it and buy 1 item; otherwise if
      *    this unit is our designated shopper (e.g., Franz/Vanessa/Knoll/Neimi) walk toward the shop! */
     if (!isAmelia && !isThief && *ioShopVisits < 3 && gPlaySt.partyGoldAmount >= 800u
-        && (SimCountTotalUsesByKind(1) < 60 || SimCountTotalUsesByKind(2) < 18 || SimCountTotalUsesByKind(0) < 200))
+        && (SimCountTotalUsesByKind(1) < 60 || SimCountTotalUsesByKind(2) < 18 || SimCountTotalUsesByKind(0) < 200
+            || (ch == GRADO_CHAPTER_CH16 && gPlaySt.partyGoldAmount >= 1000u
+                && (SimConvoyCountItemId(ITEM_ELIXIR) < 6
+                    || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1))))
     {
         int sx = -1, sy = -1;
         const u16 * slist = NULL;
         u8 cid = u->pCharacterData->number;
         int isShopper = (cid == GRADO_CHAR_FRANZ || cid == GRADO_CHAR_VANESSA
                       || cid == GRADO_CHAR_NEIMI || cid == GRADO_CHAR_KNOLL
-                      || cid == GRADO_CHAR_MARISA) ? 1 : 0;
+                      || cid == GRADO_CHAR_MARISA
+                      || (ch == GRADO_CHAPTER_CH16
+                          && ((u->ranks[ITYPE_STAFF] > 0 && (UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID) != 0)
+                              || cid == GRADO_CHAR_TANA))) ? 1 : 0;
         if (LegalFindUnlockedShop(ch, grp, &sx, &sy, &slist))
         {
             if (moveDist[sy][sx] <= UNIT_MOV(u) && LegalCanStopOn(u, sx, sy)
@@ -8936,7 +8990,7 @@ after_self_medicine:
         u8 targetMask[32][32];
         int gDist[32][32];
         int hasTarget = 0, allowOcc = 1;
-        int bestX = oldX, bestY = oldY, bestScore = -999999;
+        int bestX = oldX, bestY = oldY, bestScore = -999999, bestBaitSlot = -1;
         struct LegalBoundHeal bestAdvBh;
         memset(&bestAdvBh, 0, sizeof(bestAdvBh));
         int hasWeapon = (GetUnitEquippedWeaponSlot(u) >= 0) ? 1 : 0;
@@ -9234,26 +9288,6 @@ after_self_medicine:
             }
         }
 
-        /* If a wounded combat unit has no safe attack or medicine, seek a safe terrain-recovery tile (Fort/Gate/Throne). */
-        if (!hasTarget && !isAmelia && !isCautiousSupport && hasWeapon && bestScore == -999999
-            && u->curHP * 100 < GetUnitMaxHp(u) * 65)
-        {
-            int rx, ry;
-            for (ry = 0; ry < gBmMapSize.y; ry++)
-            {
-                for (rx = 0; rx < gBmMapSize.x; rx++)
-                {
-                    if (GetTerrainHealAmount(gBmMapTerrain[ry][rx]) > 0
-                        && LegalCanStopOn(u, rx, ry)
-                        && LegalEstimateEnemyThreatAt(u, rx, ry, NULL) == 0)
-                    {
-                        targetMask[ry][rx] = 1;
-                        hasTarget = 1;
-                    }
-                }
-            }
-        }
-
         if (!hasTarget && !protectLeader && bestScore == -999999)
         {
             int j;
@@ -9365,6 +9399,7 @@ after_self_medicine:
                     /* On CH-16 before Turn 4 Quake, keep Amelia around the east/center side of the fault */
                     if (ch == GRADO_CHAPTER_CH16 && isAmelia && turn < 4 && x < 13)
                         continue;
+                    int candBaitSlot = -1;
                     {
                         int canCounterBait = 0;
                         if (ch == GRADO_CHAPTER_CHFINAL
@@ -9373,19 +9408,44 @@ after_self_medicine:
                             && !isAmelia && !isCautiousSupport
                             && u->curHP > threat + 6 && threat > 0)
                         {
-                            int eqSlot = GetUnitEquippedWeaponSlot(u);
-                            struct Unit * dr = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
-                            if (eqSlot >= 0 && dr != NULL && LegalIsUnitOnMap(dr))
+                            int ws;
+                            for (ws = 0; ws < UNIT_ITEM_COUNT && !canCounterBait; ws++)
                             {
-                                int bd = LegalManhattan(x, y, dr->xPos, dr->yPos);
-                                if (bd >= GetItemMinRange(u->items[eqSlot]) && bd <= GetItemMaxRange(u->items[eqSlot]))
-                                    canCounterBait = 1;
+                                u16 wpn = u->items[ws];
+                                int minR, maxR, fi;
+                                if (wpn == 0 || !SimIsAllowedItem(wpn, 0) || CanUnitUseWeapon(u, wpn) != TRUE)
+                                    continue;
+                                minR = GetItemMinRange(wpn);
+                                maxR = GetItemMaxRange(wpn);
+                                for (fi = FACTION_RED + 1; fi < FACTION_PURPLE; fi++)
+                                {
+                                    struct Unit * of = GetUnit(fi);
+                                    int bd, foeMov;
+                                    if (!LegalIsUnitOnMap(of))
+                                        continue;
+                                    foeMov = (of->ai1 == AI_A_03 || (of->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0)
+                                        ? 0 : UNIT_MOV(of);
+                                    bd = LegalManhattan(x, y, of->xPos, of->yPos);
+                                    if (foeMov == 0)
+                                    {
+                                        if (bd >= minR && bd <= maxR)
+                                        {
+                                            canCounterBait = 1;
+                                            candBaitSlot = ws;
+                                            break;
+                                        }
+                                    }
+                                    else if (bd <= foeMov + maxR && maxR >= 2)
+                                    {
+                                        canCounterBait = 1;
+                                        candBaitSlot = ws;
+                                        break;
+                                    }
+                                }
                             }
-                            else
-                                canCounterBait = 1;
                         }
                         if (canCounterBait)
-                            sc = 5000 - gDist[y][x] * 400 - threat;
+                            sc = 5000 - threat * 30 - gDist[y][x] * 10;
                         else
                             sc = -gDist[y][x] * 20 - threat * 18;
                     }
@@ -9418,6 +9478,7 @@ after_self_medicine:
                         bestX = x;
                         bestY = y;
                         bestAdvBh = candAdvBh;
+                        bestBaitSlot = candBaitSlot;
                     }
                 }
             }
@@ -9502,6 +9563,8 @@ after_self_medicine:
             return 0;
         u->xPos = (s8)bestX;
         u->yPos = (s8)bestY;
+        if (bestBaitSlot > 0 && bestBaitSlot < UNIT_ITEM_COUNT && u->items[bestBaitSlot] != 0)
+            EquipUnitItemSlot(u, bestBaitSlot);
         if (bestAdvBh.valid)
         {
             int hBit = (int)(bestAdvBh.healer->index - (FACTION_BLUE + 1));
@@ -10433,13 +10496,44 @@ static int LegalSimRunChapter(
                     int preHeal = 0;
                     if (ch == GRADO_CHAPTER_CHFINAL && isHealer)
                     {
-                        struct Unit * du = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
-                        struct Unit * co = GetUnitFromCharId(GRADO_CHAR_CORMAG);
-                        if ((du != NULL && LegalIsUnitOnMap(du) && du->curHP < GetUnitMaxHp(du)
-                                && LegalManhattan(u->xPos, u->yPos, du->xPos, du->yPos) <= UNIT_MOV(u) + 1)
-                            || (co != NULL && LegalIsUnitOnMap(co) && co->curHP < GetUnitMaxHp(co)
-                                && LegalManhattan(u->xPos, u->yPos, co->xPos, co->yPos) <= UNIT_MOV(u) + 1))
-                            preHeal = 1;
+                        int stSlot, bestReach = 0;
+                        for (stSlot = 0; stSlot < UNIT_ITEM_COUNT; stSlot++)
+                        {
+                            u16 stItem = u->items[stSlot];
+                            u16 stId = GetItemIndex(stItem);
+                            if (stItem != 0 && SimIsHealStaffId(stId) && CanUnitUseStaff(u, stItem))
+                            {
+                                int stReach = (stId == ITEM_STAFF_PHYSIC) ? GetUnitMagBy2Range(u) : 1;
+                                if (stReach > bestReach)
+                                    bestReach = stReach;
+                            }
+                        }
+                        if (bestReach > 0)
+                        {
+                            int ai;
+                            for (ai = FACTION_BLUE + 1; ai < FACTION_GREEN; ai++)
+                            {
+                                struct Unit * ally = GetUnit(ai);
+                                if (ally == NULL || ally == u || !LegalIsUnitOnMap(ally))
+                                    continue;
+                                if (ally->curHP < GetUnitMaxHp(ally)
+                                    && LegalManhattan(u->xPos, u->yPos, ally->xPos, ally->yPos)
+                                        <= UNIT_MOV(u) + bestReach)
+                                {
+                                    preHeal = 1;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (ch == GRADO_CHAPTER_CH16 && turn >= 2
+                        && ((isHealer && (UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID) != 0)
+                            || cid == GRADO_CHAR_TANA)
+                        && gPlaySt.partyGoldAmount >= 1000u
+                        && (SimConvoyCountItemId(ITEM_ELIXIR) < 6
+                            || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1))
+                    {
+                        preHeal = 1;
                     }
                     if (!preHeal)
                         continue;

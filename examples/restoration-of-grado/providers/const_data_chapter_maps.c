@@ -5,23 +5,23 @@
  */
 
 const u8 __attribute__((aligned(4))) TowerOfValniObjectType[] = INCBIN_U8("graphics/map/TowerOfValniObjectType.4bpp.lz");
-const u8 __attribute__((aligned(4))) ObjectType10[] = INCBIN_U8("graphics/map/ObjectType10.4bpp.lz");
+const u8 __attribute__((aligned(4))) ObjectType10[] = INCBIN_U8("graphics/map/grado/ObjectType10.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType9[] = INCBIN_U8("graphics/map/ObjectType9.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType8[] = INCBIN_U8("graphics/map/ObjectType8.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType7[] = INCBIN_U8("graphics/map/ObjectType7.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType6[] = INCBIN_U8("graphics/map/ObjectType6.4bpp.lz");
-const u8 __attribute__((aligned(4))) ObjectType5[] = INCBIN_U8("graphics/map/grado/ObjectType5.4bpp.lz");
+const u8 __attribute__((aligned(4))) ObjectType5[] = INCBIN_U8("graphics/map/ObjectType5.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType4[] = INCBIN_U8("graphics/map/ObjectType4.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType3[] = INCBIN_U8("graphics/map/ObjectType3.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType2[] = INCBIN_U8("graphics/map/ObjectType2.4bpp.lz");
 const u8 __attribute__((aligned(4))) ObjectType1[] = INCBIN_U8("graphics/map/ObjectType1.4bpp.lz");
 const u8 __attribute__((aligned(4))) TowerOfValniTileConfiguration[] = INCBIN_U8("graphics/map/TowerOfValniTileConfiguration.bin.lz");
-const u8 __attribute__((aligned(4))) TileConfiguration10[] = INCBIN_U8("graphics/map/TileConfiguration10.bin.lz");
+const u8 __attribute__((aligned(4))) TileConfiguration10[] = INCBIN_U8("graphics/map/grado/TileConfiguration10.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration9[] = INCBIN_U8("graphics/map/TileConfiguration9.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration8[] = INCBIN_U8("graphics/map/TileConfiguration8.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration7[] = INCBIN_U8("graphics/map/TileConfiguration7.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration6[] = INCBIN_U8("graphics/map/TileConfiguration6.bin.lz");
-const u8 __attribute__((aligned(4))) TileConfiguration5[] = INCBIN_U8("graphics/map/grado/TileConfiguration5.bin.lz");
+const u8 __attribute__((aligned(4))) TileConfiguration5[] = INCBIN_U8("graphics/map/TileConfiguration5.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration4[] = INCBIN_U8("graphics/map/TileConfiguration4.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration3[] = INCBIN_U8("graphics/map/TileConfiguration3.bin.lz");
 const u8 __attribute__((aligned(4))) TileConfiguration2[] = INCBIN_U8("graphics/map/TileConfiguration2.bin.lz");

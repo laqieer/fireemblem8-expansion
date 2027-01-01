@@ -36,6 +36,7 @@ TILE_CONFIG_ID_TO_NUM = {
     62: 5,
     68: 6,
     97: 8,
+    123: 10,
 }
 
 STAMP_LANDMARK_TERRAINS = frozenset({

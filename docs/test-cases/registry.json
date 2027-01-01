@@ -9034,6 +9034,55 @@
       ]
     },
     {
+      "id": "TC-GRADO-MAP-LORE-001",
+      "title": "Align all 9 Grado indoor palace/sanctum/crypt chapters onto canonical Grado Keep / Dark Shrine TC10 tilesets",
+      "feature_id": "grado-native-visuals",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/722"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-grado-map-lore-001-align-all-9-grado-indoor-palacesanctumcrypt-chapters-onto-canonical-grado-keep--dark-shrine-tc10-tilesets",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; release/debug; standard & EZ-FLASH OMEGA)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove all 9 Grado indoor palace/sanctum/crypt chapters (CH00, CH02, CH05, CH05X, CH10, CH12, CH17, CH18, CH18X) replace foreign-nation tilesets (Jehanna Hall, Castle Renais, Rausten Court, Renvall, Lagdou Ruins) with canonical Grado Keep (121/122/123) or Grado Dark Shrine (121/230/123), unify CH02 and CH18 on Grado Keep TC10 with project-scoped Armory metatile 1020 at CH02 (1,10), and pass 22/22 map_lint, Wiki, native, and live libmGBA checks.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and libmGBA for live ROM scenario runs.",
+      "actions": "Run test_grado_maps_overhaul, test_map_lint, map_lint --grado-all --check --fail-on-warning, M1/M3/M9/M10 native checks, wiki generate_wiki.py --validate, and primary ROM libmGBA visual/slice scenarios.",
+      "expected_result": "CH00/CH02/CH05/CH10/CH18 use 121/122/123 (Grado Keep), CH05X/CH12/CH17/CH18X use 121/230/123 (Grado Dark Shrine), zero Grado chapters use foreign-nation tilesets, CH02 (1,10) resolves to project-scoped TC10 metatile 1020 (TERRAIN_ARMORY), all 22 chapters pass map_lint with 0 errors and 0 warnings, TC10 MapChanges (0x0004/0x080C/0x012C) resolve cleanly, Wiki renders all 22 maps with 178 valid pages, and live libmGBA renders the updated Grado Keep/Dark Shrine maps cleanly.",
+      "negative_control": "Pre-#722 foreign-nation indoor tileset assignments (Jehanna Hall 60/61/62 on CH00/CH02, Renvall 24/25/26 on CH05, Rausten Court 24/87/26 on CH05X, Castle Renais 24/72/26 on CH12/CH18, Lagdou Ruins 24/185/26 on CH17/CH18X), CH02 != CH18 palette divergence, and vanilla metatile 1020 == TERRAIN_NONE all fail closed via mutated negative controls in test_tc_grado_map_lore_001; vanilla graphics/map/{ObjectType10.png,TileConfiguration10.S}, FE8_PROJECT=default, and FE8_PROJECT_PROFILE=reference remain untouched.",
+      "interactions": "Project-scoped under graphics/map/grado/, graphics/map/layout/grado/, and examples/restoration-of-grado/ plus generic TC10 rules in scripts/assets/{fe8_map_rules.json,map_lint.py}; dependencies: none; conflicts: none; zero EWRAM/IWRAM or archival-lane delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary render and compile scratch directories are removed automatically on test exit.",
+      "limitations": "Automated checks verify tileset/palette/tile-configuration IDs, directional subtile edges, Armory palette remapping, terrain lookup, MapChanges, Wiki rendering, M9/M10 clearability, and live libmGBA loading; subjective interior aesthetics remain supplementary visual inspection.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_map_lore_001_nation_palace_tilesets_and_canonical_grado_keep_alignment -v",
+          "evidence": "scripts/assets/tests/test_grado_maps_overhaul.py"
+        },
+        {
+          "command": "python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning",
+          "evidence": "scripts/assets/map_lint.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-maps",
+          "evidence": "examples/restoration-of-grado/m1/verify_m1_slice.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m3/test_m3_mid_campaign.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        }
+      ]
+    },
+    {
       "id": "TC-GRADO-REINFORCE-WARN-001",
       "title": "Ensure all Restoration of Grado reinforcement warnings and summon announcements match exact spawn conditions",
       "feature_id": "grado-m10-playable-alpha",

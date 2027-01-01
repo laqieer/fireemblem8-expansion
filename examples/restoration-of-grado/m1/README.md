@@ -14,7 +14,7 @@ and **CH-02 ("The Three Houses of Grado" / 古拉德的三重权柄 / グラド�
   `Roderich = 113` bound to `#325` authored-original portraits; `Cortege`,
   `CH00 Raider Captain`, `Drus`), and dedicated generic enemy squad PIDs.
 - **CH-00 Prologue (`examples/restoration-of-grado/src/ch00_events.c`):**
-  - 16×12 `graphics/map/layout/grado/CH00.mar` (`TileConfiguration5` with altar
+  - 16×12 `graphics/map/layout/grado/CH00.mar` (`TileConfiguration10` Grado Keep with altar
     `TERRAIN_THRONE` at `(4, 3)`), Amelia (`(2, 5)`), Duessel (`(2, 4)`),
     Natasha (`(2, 6)`), neutral Funeral Cortege (`(1, 5)`), and Raider Captain
     + garrison.
@@ -29,7 +29,7 @@ and **CH-02 ("The Three Houses of Grado" / 古拉德的三重权柄 / グラド�
     `GRADO_FLAG_CH00_CORTEGE_LOST` (consumed by `SCN-CH00-END-01` before
     leaving CH-00).
 - **CH-02 Opening Politics & Choice (`examples/restoration-of-grado/src/ch02_events.c`):**
-  - 16×12 `examples/restoration-of-grado/assets/maps/CH02.tmx` (`TileConfiguration5`
+  - 16×12 `examples/restoration-of-grado/assets/maps/CH02.tmx` (`TileConfiguration10` Grado Keep
     with Assembly Hall dais `TERRAIN_THRONE` at `(14, 1)`), Prep screen
     enabled, Amelia/Duessel/Natasha deployment + pre-retreat enforcement when
     Duessel/Natasha already withdrew in CH-00.
@@ -126,7 +126,7 @@ python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-ch02-emulator 
      `(2, 4)`, Natasha `(2, 6)`, and Cortege `(1, 5)`, and verify localized
      opening dialogue, objectives, unit names, and Turn-1 map UI.
 - **Expected result:** All 66 CH-00/CH-02 `UnitDefinition` coordinates land on
-  walkable `TileConfiguration5` tiles with Throne landmarks at CH-00 `(4, 3)`
+  walkable `TileConfiguration10` tiles with Throne landmarks at CH-00 `(4, 3)`
   and CH-02 `(14, 1)`; all 4 `#325` original portraits match `characters.json`;
   the strict-linked native C harness passes all 6 contracts across all 3
   difficulties and all 3 CH-02 legitimacy branches (including Duessel/Natasha
@@ -145,6 +145,6 @@ python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-ch02-emulator 
   default or archival builds; persists all CH-00/CH-02 state symbols inside
   Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`).
 - **Automation mapping / limitations:**
-  - *Automated host/native C evidence (`verify_m1_slice.py`, `test_m1_vertical_slice.c`, `test_grado_m1_vertical_slice.py`):* clean-checkout `TileConfiguration5.S` terrain decoding, field-order/radix-independent `UnitDefinition` walkability across all spawns, BFS infantry traversal reachability from Amelia to CH-00 Altar/Boss and CH-02 Seize Dais `(14,1)`/Civic Hall `(13,5)`/Armory `(1,10)`/Odo/Perrin (with Duessel retired), `#325` original portrait & `characters.json` parity, strict-linked native C execution of CH-00/CH-02 hooks + real `lifecycle.c` Normal/Suspend save-slice persistence round-trips across all 3 difficulties and all 3 legitimacy branches (confirm/back cancel safety, occupancy-safe reinforcement shifts, bidirectional Drus battle quotes, `VisitCommandUsability`/`ArmoryCommandUsability`).
+  - *Automated host/native C evidence (`verify_m1_slice.py`, `test_m1_vertical_slice.c`, `test_grado_m1_vertical_slice.py`):* clean-checkout `TileConfiguration10.S` terrain decoding, field-order/radix-independent `UnitDefinition` walkability across all spawns, BFS infantry traversal reachability from Amelia to CH-00 Altar/Boss and CH-02 Seize Dais `(14,1)`/Civic Hall `(13,5)`/Armory `(1,10)`/Odo/Perrin (with Duessel retired), `#325` original portrait & `characters.json` parity, strict-linked native C execution of CH-00/CH-02 hooks + real `lifecycle.c` Normal/Suspend save-slice persistence round-trips across all 3 difficulties and all 3 legitimacy branches (confirm/back cancel safety, occupancy-safe reinforcement shifts, bidirectional Drus battle quotes, `VisitCommandUsability`/`ArmoryCommandUsability`).
   - *Automated target-ROM `libmGBA` evidence:* four-profile 32 MiB compilation/boot verification (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`) and live trilingual (`en`/`ja`/`zh-Hans`) CH-00 Turn-1 boot-to-gameplay scenarios (`grado-m1-ch00-turn1-{en,ja,zh-hans}.json`).
   - *Manual / deferred criteria:* interactive end-to-end target-ROM CH-00 clear -> CH-02 Prep -> Turn-2 legitimacy menu -> Seize playthrough pacing/balance and physical GBA flashcart spot-checks remain tracked for M10–M13 (`#338`–`#341`).

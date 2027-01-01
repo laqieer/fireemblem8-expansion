@@ -1852,6 +1852,109 @@ adjacency, reachability, timed turn budgets, MapChanges, escort AI, 20/20
 legal-turn clearability, and live `libmGBA` runtime map loading; subjective
 tactical pacing feel on larger maps remains supplementary human playtesting.
 
+## TC-GRADO-MAP-LORE-001: Align all 9 Grado indoor palace/sanctum/crypt chapters onto canonical Grado Keep / Dark Shrine TC10 tilesets
+
+- **Feature ID:** `grado-native-visuals`
+- **Issue:** [#722](https://github.com/laqieer/fireemblem8-expansion/issues/722)
+- **Profiles:**
+  - `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (plus `en-backup`, `ja-backup`, `zh-Hans-backup`; `release`/`debug`; standard & EZ-FLASH OMEGA)
+  - Negative controls: `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+
+### Purpose
+
+Verify that every *Restoration of Grado* chapter uses a vanilla FE8 tileset
+authentic to its Magvel nation and narrative setting—specifically moving all 9
+Grado Capital / Keep / Palace / Sanctum / Crypt indoor chapters (`CH00`, `CH02`,
+`CH05`, `CH05X`, `CH10`, `CH12`, `CH17`, `CH18`, `CH18X`) off foreign-nation
+tilesets (`Castle Renais`, `Rausten Court`, `Jehanna Hall`, `Renvall`,
+`Lagdou Ruins`) onto canonical FE8 Grado Keep (`ObjectType10 = 121`,
+`MapPalette18 = 122`, `TileConfiguration10 = 123`) for palace/hall/vault
+chapters (`CH00`, `CH02`, `CH05`, `CH10`, `CH18`) and canonical Grado Dark
+Shrine (`ObjectType10 = 121`, `AnotherShrinePalette = 230`,
+`TileConfiguration10 = 123`) for underground sanctum/crypt chapters (`CH05X`,
+`CH12`, `CH17`, `CH18X`), unifying `CH02` and `CH18` on the shared Grado Keep
+hallway architecture, preserving the project-scoped TC10 Armory tile (`1020`)
+at `CH02 (1, 10)`, and enforcing 0-seam directional TC10 transitions across all
+22 chapters.
+
+### Prerequisites
+
+Clean repository checkout with Python 3, Pillow, a host C compiler (`gcc`/`cc`),
+the modern `arm-none-eabi` toolchain, and `libmGBA` for live ROM scenario checks.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul scripts.assets.tests.test_map_lint -v`.
+2. Run `python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning`.
+3. Run `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-maps`,
+   `check-native`, `m3/verify_m3_slice.py check-native`,
+   `m9/verify_m9_slice.py check-native`, and `m10/verify_m10_slice.py check-native`.
+4. Run `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+   and `python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v`.
+5. Build `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release`
+   and run `test_grado_visuals_native` plus live `libmGBA` M1/M3/M4/M5/M9/M10
+   scenarios.
+
+### Expected result
+
+All 5 Grado Keep palace chapters (`CH00`, `CH02`, `CH05`, `CH10`, `CH18`) use
+`121/122/123` (`ObjectType10 / MapPalette18 / TileConfiguration10`), all 4
+Grado Crypt/Sanctum chapters (`CH05X`, `CH12`, `CH17`, `CH18X`) use
+`121/230/123` (`ObjectType10 / AnotherShrinePalette / TileConfiguration10`),
+zero Grado-location chapters use foreign-nation tilesets (Jehanna Hall
+`60/61/62`, Castle Renais `24/72/26`, Rausten Court `24/87/26`, Renvall
+`24/25/26`, Lagdou Ruins `24/185/26`), `CH02` and `CH18` share the Grado Keep
+palette and tileset (`121/122/123`) with a valid TC10 Armory tile (`1020`,
+`TERRAIN_ARMORY`) at `CH02 (1, 10)`, all 22 chapters pass `map_lint --grado-all`
+with 0 errors and 0 warnings, all TC10 MapChange tiles (`0x0004`, `0x080C`,
+`0x012C`) resolve to valid chest/floor/magic-seal terrains, all 22 chapters pass
+feasibility, M9/M10 clearability, trilingual Wiki generation, and live
+`libmGBA` checks, and vanilla `graphics/map/{ObjectType10.png,TileConfiguration10.S}`
+remain byte-identical.
+
+### Negative control
+
+Pre-#722 foreign-nation indoor assignments (`CH00`/`CH02` using Jehanna Hall
+`60/61/62`, `CH05` using Renvall `24/25/26`, `CH05X` using Rausten Court
+`24/87/26`, `CH12`/`CH18` using Castle Renais `24/72/26`, `CH17`/`CH18X` using
+Lagdou Ruins `24/185/26`), `CH02 != CH18` palette divergence, and vanilla TC10
+metatile `1020 == TERRAIN_NONE` all fail
+`test_tc_grado_map_lore_001_nation_palace_tilesets_and_canonical_grado_keep_alignment`
+closed via explicit mutated negative controls. `FE8_PROJECT=default` and
+`FE8_PROJECT_PROFILE=reference` never link
+`graphics/map/grado/{ObjectType10.png,TileConfiguration10.S}` and remain
+untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `graphics/map/grado/`, `graphics/map/layout/grado/`, and
+`examples/restoration-of-grado/` (with generic `TC10` rules added to
+`scripts/assets/{fe8_map_rules.json,map_lint.py}`). Dependencies: `none`.
+Conflicts: `none`. Reuses existing `ObjectType10` and `TileConfiguration10`
+chapter-map asset override symbols in `providers/const_data_chapter_maps.c`
+within the 32 MiB ROM budget; zero EWRAM/IWRAM static-layout delta, zero
+save-format or compatibility-epoch change (`EXPANSION_SAVE_COMPAT_EPOCH=256`),
+and zero archival-lane impact.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_map_lore_001_nation_palace_tilesets_and_canonical_grado_keep_alignment -v`
+- `python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning`
+- `python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-maps`
+- `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native`
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary rendered PNGs and scratch build directories are removed automatically
+on test exit. Automated checks verify tileset/palette/tile-configuration IDs,
+subtile adjacency seams, Armory metatile palette remapping, terrain lookup,
+MapChanges, Wiki rendering, M9/M10 clearability, and live `libmGBA` rendering;
+subjective aesthetic taste across the 9 Grado indoor halls remains supplementary
+visual inspection.
+
+
 
 
 

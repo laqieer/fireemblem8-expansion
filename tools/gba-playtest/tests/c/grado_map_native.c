@@ -11,15 +11,15 @@
 #ifdef GRADO_NATIVE_SOURCE_OWNER
 #define GradoNativeMapCH00 PrologueMap
 #define GradoNativeMapCH02 Ch2Map
-#define GradoNativeTileConfig TileConfiguration5
+#define GradoNativeTileConfig TileConfiguration10
 #endif
 
 extern const u8 GradoNativeMapCH00[];
 extern const u8 GradoNativeMapCH02[];
 extern const u8 GradoNativeTileConfig[];
 #ifdef GRADO_NATIVE_SOURCE_OWNER
-extern const u8 ObjectType5[];
-extern const u8 MapPalette7[];
+extern const u8 ObjectType10[];
+extern const u8 MapPalette18[];
 #endif
 
 #ifdef GRADO_RENDER_CHAPTER
@@ -84,19 +84,19 @@ EWRAM_DATA struct MusicPlayerInfo gMPlayInfo_SE6_BMP4;
 EWRAM_DATA struct MusicPlayerInfo gMPlayInfo_SE7_EVT;
 
 struct ROMChapterData CONST_DATA gChapterDataTable[] = {
-    {.map = {.obj1Id = 60, .paletteId = 61, .tileConfigId = 62, .mainLayerId = 4}},
+    {.map = {.obj1Id = 121, .paletteId = 122, .tileConfigId = 123, .mainLayerId = 4}},
     {0},
-    {.map = {.obj1Id = 60, .paletteId = 61, .tileConfigId = 62, .mainLayerId = 11}},
+    {.map = {.obj1Id = 121, .paletteId = 122, .tileConfigId = 123, .mainLayerId = 11}},
 };
 
-const void * gChapterDataAssetTable[63] = {
+const void * gChapterDataAssetTable[124] = {
     [4] = GradoNativeMapCH00,
     [11] = GradoNativeMapCH02,
 #ifdef GRADO_NATIVE_SOURCE_OWNER
-    [60] = ObjectType5,
-    [61] = MapPalette7,
+    [121] = ObjectType10,
+    [122] = MapPalette18,
 #endif
-    [62] = GradoNativeTileConfig,
+    [123] = GradoNativeTileConfig,
 };
 
 static void UnexpectedRoute(void) __attribute__((noreturn));
