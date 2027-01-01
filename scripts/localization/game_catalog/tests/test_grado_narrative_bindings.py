@@ -2194,10 +2194,31 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "leaked screenplay speaker prefix",
                 ),
                 (
+                    "en_speaker_leak_no_space",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]Baldric:Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "en_speaker_leak_nl",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]Baldric:[NL]Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
                     "ja_speaker_leak",
                     "ja",
                     "SCN-CH13-BATTLE-BALDRIC-OTHER",
                     "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルド：降伏などせぬ！[A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "ja_speaker_leak_ascii_no_space",
+                    "ja",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルド:降伏などせぬ！[A][X]",
                     "leaked screenplay speaker prefix",
                 ),
                 (

@@ -2388,7 +2388,7 @@ def _build_speaker_prefix_patterns(
                 if len(clean) >= 2:
                     names.add(clean)
         escaped = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-        colon = r": " if locale == "en" else r"(?:：|: )"
+        colon = r":" if locale == "en" else r"[：:]"
         patterns[locale] = re.compile(rf"(?:^|\])(?:{escaped}){colon}")
     return patterns
 
