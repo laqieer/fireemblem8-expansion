@@ -1573,10 +1573,19 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertTrue(any("missing source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
 
         # Negative controls: deleting dialogue body, duplicating a segment, or swapping a speaker fails validation!
+        orig_ch00_story = self.pages["Restoration-of-Grado-EN-Ch00-Story.md"]
+        omen_seg = next(s for s in self.game.resolver.bindings["segments"] if s["segment_id"] == "SCN-CH00-OMEN-FLAG")
+        omen_turns = story_script.parse_fe8_script(
+            self.game.resolver.grado_catalogs["en"]["SCN-CH00-OMEN-FLAG"],
+            "en",
+            self.game.resolver.bindings["speakers"],
+            omen_seg["speakers"],
+            lambda spk_id: story_script.resolve_speaker_name(self.game, spk_id, "en"),
+        )
+        omen_text = generate_wiki.esc_md(omen_turns[0].paragraphs[0])
         mut_del_dialogue = dict(self.pages)
-        mut_del_dialogue["Restoration-of-Grado-EN-Ch00-Story.md"] = mut_del_dialogue[
-            "Restoration-of-Grado-EN-Ch00-Story.md"
-        ].replace("Not a breath of wind. Yet the corner of the flag stirs, as though a hand had brushed against it.", "")
+        mut_del_dialogue["Restoration-of-Grado-EN-Ch00-Story.md"] = orig_ch00_story.replace(omen_text, "", 1)
+        self.assertNotEqual(mut_del_dialogue["Restoration-of-Grado-EN-Ch00-Story.md"], orig_ch00_story)
         errs = generate_wiki.validate_pages(mut_del_dialogue, self.game)
         self.assertTrue(any("missing narration text in SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
 
@@ -1585,10 +1594,21 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         errs = generate_wiki.validate_pages(mut_dup_seg, self.game)
         self.assertTrue(any("duplicate source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
 
+        open_seg = next(s for s in self.game.resolver.bindings["segments"] if s["segment_id"] == "SCN-CH00-OPEN-01")
+        open_turns = story_script.parse_fe8_script(
+            self.game.resolver.grado_catalogs["en"]["SCN-CH00-OPEN-01"],
+            "en",
+            self.game.resolver.bindings["speakers"],
+            open_seg["speakers"],
+            lambda spk_id: story_script.resolve_speaker_name(self.game, spk_id, "en"),
+        )
+        duessel_turn = next(t for t in open_turns if t.speaker_name == "Duessel")
+        duessel_line = f"**Duessel:** {generate_wiki.esc_md(duessel_turn.paragraphs[0])}"
         mut_wrong_spk = dict(self.pages)
-        mut_wrong_spk["Restoration-of-Grado-EN-Ch00-Story.md"] = mut_wrong_spk[
-            "Restoration-of-Grado-EN-Ch00-Story.md"
-        ].replace("**Duessel:** ...Six months.", "**Amelia:** ...Six months.")
+        mut_wrong_spk["Restoration-of-Grado-EN-Ch00-Story.md"] = orig_ch00_story.replace(
+            duessel_line, duessel_line.replace("**Duessel:**", "**Amelia:**", 1), 1
+        )
+        self.assertNotEqual(mut_wrong_spk["Restoration-of-Grado-EN-Ch00-Story.md"], orig_ch00_story)
         errs = generate_wiki.validate_pages(mut_wrong_spk, self.game)
         self.assertTrue(any("missing or misattributed dialogue in SCN-CH00-OPEN-01" in e for e in errs), errs)
 
