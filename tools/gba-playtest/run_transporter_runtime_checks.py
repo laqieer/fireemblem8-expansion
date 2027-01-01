@@ -92,6 +92,8 @@ def verify_transporter_runtime(
     map_combat_rom: Path | None = None,
     map_combat_elf: Path | None = None,
 ) -> None:
+    if (map_combat_rom is None) != (map_combat_elf is None):
+        raise ValueError("--map-combat-rom and --map-combat-elf must be provided together")
     syms = _resolve_symbols(elf)
     for req in (
         "gUnitArrayRed",
@@ -266,6 +268,8 @@ def main() -> int:
         help="ELF matching --map-combat-rom",
     )
     args = parser.parse_args()
+    if (args.map_combat_rom is None) != (args.map_combat_elf is None):
+        parser.error("--map-combat-rom and --map-combat-elf must be provided together")
     verify_transporter_runtime(args.rom, args.elf, args.map_combat_rom, args.map_combat_elf)
     return 0
 

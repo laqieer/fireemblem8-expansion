@@ -919,6 +919,20 @@ int main(void) {{
             s_run = subprocess.run([str(swapped_exe)], capture_output=True, text=True)
             self.assertNotEqual(s_run.returncode, 0, msg="Negative control failed: swapped portrait_data[172/173] passed")
 
+    def test_transporter_runtime_cli_rejects_unpaired_map_combat_control_args(self):
+        script = REPO_ROOT / "tools/gba-playtest/run_transporter_runtime_checks.py"
+        for extra in (
+            ["--map-combat-rom", "/nonexistent/rom.gba"],
+            ["--map-combat-elf", "/nonexistent/rom.elf"],
+        ):
+            res = subprocess.run(
+                ["python3", str(script), "--rom", "/nonexistent/p.gba", "--elf", "/nonexistent/p.elf"] + extra,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res.returncode, 0, msg=f"unpaired {extra} unexpectedly succeeded")
+            self.assertIn("--map-combat-rom and --map-combat-elf must be provided together", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
