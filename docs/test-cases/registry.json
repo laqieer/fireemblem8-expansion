@@ -81,7 +81,8 @@
       "flashcart-safe-rom-header",
       "ezflash-omega-profile",
       "map-unit-stat-debug-menu",
-      "muzaipixel-missing-glyphs"
+      "muzaipixel-missing-glyphs",
+      "grado-wiki-chapter-story"
     ],
     "deferred_issues": []
   },
@@ -1278,6 +1279,18 @@
       "status": "current",
       "required_cases": [
         "TC-FONTS-MUZAIPIXEL-001"
+      ]
+    },
+    {
+      "id": "grado-wiki-chapter-story",
+      "title": "Restoration of Grado standalone trilingual per-chapter Story & Dialogue Wiki pages",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/713"
+      ],
+      "reference": "examples/restoration-of-grado/wiki/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-WIKI-STORY-001"
       ]
     }
   ],
@@ -9055,6 +9068,42 @@
         {
           "command": "python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m5/test_m5_late_campaign.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-WIKI-STORY-001",
+      "title": "Generate separate trilingual per-chapter Story & Dialogue Wiki pages directly from source",
+      "feature_id": "grado-wiki-chapter-story",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/713"
+      ],
+      "document": "examples/restoration-of-grado/wiki/README.md",
+      "anchor": "tc-grado-wiki-story-001",
+      "profiles": [
+        "Host-only documentation generator checkout (Python 3, Pillow, NumPy; no ROM, emulator, or save required)"
+      ],
+      "purpose": "Verify Restoration of Grado generates 66 separate trilingual per-chapter Story & Dialogue Wiki pages (22 chapters across zh-Hans, en, ja) directly from bindings.json, trilingual catalogs, battle-quote tables, and live chapter C event scripts with 100% lossless segment coverage, accurate speaker attribution, live event-guard conditions, and reciprocal walkthrough/portal/language navigation.",
+      "prerequisites": "Repository root checkout with Python 3, Pillow, NumPy, examples/restoration-of-grado/text/bindings.json, catalog.{zh-Hans,en,ja}.json, providers/data_battlequotes.c, and src/ch*_events.c.",
+      "actions": "Run python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_generate_wiki.py' -k story -v, python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate, python3 scripts/docs_i18n.py --check --check-diff origin/master, and python3 scripts/check_docs.py --check --check-examples.",
+      "expected_result": "All 178 Wiki pages emit deterministically with zero validation errors; all 66 standalone Restoration-of-Grado-{ZH,EN,JA}-{Ch00..ChFinal}-Story.md pages stay separate from chapter walkthroughs with reciprocal links, cover 100% of chapter narrative, choice, notice, battle/retreat/death, and Ch.Final national/character ending segments in live C playback order, attribute every speaker turn accurately without duplicated or mismatched inline prefixes, display live binding and C event-guard conditions, and leak zero raw FE8 control tags or EN CJK text.",
+      "negative_control": "Dropping any -Story page, omitting a segment_id, injecting raw FE8 control tags ([LoadFace], [NL], [X]), breaking walkthrough<->story links, injecting CJK on EN story pages, or leaving a speaker unmapped each fail validation deterministically; the pre-change generator emits only 112 pages without any -Story pages.",
+      "interactions": "Extends examples/restoration-of-grado/wiki/generate_wiki.py and wiki_slugs.py (shared with scripts/docs_i18n.py); dependencies: existing Grado text bindings/catalogs and C event scripts; conflicts: none.",
+      "save_compatibility": "Host-only Wiki generation tooling; zero ROM, RAM, save-format, configuration, or archival-lane impact; EXPANSION_SAVE_COMPAT_EPOCH unchanged.",
+      "cleanup": "Temporary --out-dir inspection directories are removed automatically on test exit.",
+      "limitations": "Automates deterministic source extraction, parsing, ordering, link closure, and parity across all 66 story pages; subjective narrative prose quality belongs separately to #712.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest discover -s examples/restoration-of-grado/wiki -p 'test_generate_wiki.py' -k story -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate",
+          "evidence": "examples/restoration-of-grado/wiki/generate_wiki.py"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check --check-examples",
+          "evidence": "scripts/check_docs.py"
         }
       ]
     }

@@ -166,10 +166,21 @@ STATE_FIELD_META: dict[str, tuple[dict[str, str], dict[int, str]]] = {
     ),
 }
 
+# Reverse index: CHOICE-*-LABEL segment_id -> (GRADO_STATE_*, numeric_value)
+CHOICE_LABEL_TO_STATE: dict[str, tuple[str, int]] = {
+    seg_id: (field, val)
+    for field, (_title, val_map) in STATE_FIELD_META.items()
+    for val, seg_id in val_map.items()
+}
+
 FLAG_LABELS: dict[str, dict[bool, dict[str, str]]] = {
     "GRADO_FLAG_CH00_CORTEGE_LOST": {
         True:  {"zh-Hans": "送葬队列全员阵亡", "en": "Funeral cortege lost", "ja": "葬列が全滅"},
         False: {"zh-Hans": "送葬队列有幸存者", "en": "Funeral cortege survived", "ja": "葬列に生存者あり"},
+    },
+    "GRADO_FLAG_CH05X_OPEN": {
+        True:  {"zh-Hans": "已抢救利昂私钥书箱（解锁第5章外传）", "en": "Lyon's private box salvaged (Ch.5x unlocked)", "ja": "リオンの私文書箱を回収済み（第5章外伝解放）"},
+        False: {"zh-Hans": "未抢救利昂私钥书箱（跳过第5章外传）", "en": "Lyon's private box missed (Ch.5x skipped)", "ja": "リオンの私文書箱が未回収（第5章外伝未解放）"},
     },
     "GRADO_FLAG_CH18X_OPEN": {
         True:  {"zh-Hans": "已解锁第18章外传", "en": "Ch.18x unlocked", "ja": "第18章外伝を解放済み"},
@@ -191,6 +202,244 @@ FLAG_LABELS: dict[str, dict[bool, dict[str, str]]] = {
         True:  {"zh-Hans": "科玛古已负伤隐退", "en": "Cormag retired wounded", "ja": "クーガーが負傷離脱済み"},
         False: {"zh-Hans": "科玛古健在出阵", "en": "Cormag active", "ja": "クーガー健在"},
     },
+}
+
+# Structured descriptions for live C event-guard predicates that test numeric counters or sub-states
+EVENT_GUARD_LABELS: dict[str, tuple[str, dict[str, str]]] = {
+    "ch03_kahn_alive": (
+        "GRADO_FLAG_CH03_KAHN_ALIVE",
+        {"zh-Hans": "卡恩存活并停战倒戈", "en": "Kahn alive when faction switches", "ja": "カーン生存で動揺隊が離脱"},
+    ),
+    "ch03_kahn_fallen": (
+        "GRADO_FLAG_CH03_KAHN_FALLEN",
+        {"zh-Hans": "夺旗时卡恩已阵亡", "en": "Kahn already fallen when banner captured", "ja": "軍旗奪取時にカーン戦死済み"},
+    ),
+    "ch03_wyverns_high": (
+        "GRADO_FLAG_CH03_WYVERN_KEPT >= 2",
+        {"zh-Hans": "保住至少 2 名动摇飞龙骑", "en": "At least 2 wavering wyverns spared", "ja": "動揺飛竜隊を2体以上温存"},
+    ),
+    "ch03_wyverns_low": (
+        "GRADO_FLAG_CH03_WYVERN_KEPT < 2",
+        {"zh-Hans": "保住的动摇飞龙骑不足 2 名", "en": "Fewer than 2 wavering wyverns spared", "ja": "動揺飛竜隊の温存が2体未満"},
+    ),
+    "ch04_evac_high": (
+        "GRADO_FLAG_CH04_EVAC_COUNT >= 3",
+        {"zh-Hans": "至少 3 名村民安全撤离", "en": "At least 3 civilians evacuated safely", "ja": "村人を3名以上避難成功"},
+    ),
+    "ch04_evac_mid": (
+        "1 <= GRADO_FLAG_CH04_EVAC_COUNT <= 2",
+        {"zh-Hans": "1–2 名村民安全撤离", "en": "1–2 civilians evacuated safely", "ja": "村人を1〜2名避難成功"},
+    ),
+    "ch04_evac_zero": (
+        "GRADO_FLAG_CH04_EVAC_COUNT == 0",
+        {"zh-Hans": "无村民撤离", "en": "0 civilians evacuated", "ja": "村人の避難成功0名"},
+    ),
+    "ch07_guard_kept": (
+        "GRADO_FLAG_CH07_GUARD_KEPT == 1",
+        {"zh-Hans": "保住动摇守军（奥兰停战/守军生还）", "en": "Wavering garrison preserved", "ja": "動揺守備隊を温存"},
+    ),
+    "ch07_guard_low": (
+        "GRADO_FLAG_CH07_GUARD_KEPT != 1",
+        {"zh-Hans": "未能保住动摇守军", "en": "Wavering garrison not preserved", "ja": "動揺守備隊を温存できず"},
+    ),
+    "ch10_witnesses_lost": (
+        "GradoCh10_SlotCAliveWitnesses == 0",
+        {"zh-Hans": "全部证人阵亡（强制封存档案）", "en": "All witnesses fallen (forced sealed archive)", "ja": "証人全滅（強制的に記録封印）"},
+    ),
+    "ch18_roderich_captured": (
+        "GRADO_STATE_RODERICH == CAPTURED",
+        {"zh-Hans": "选择非致命捕缚罗德里希", "en": "Chose non-lethal capture of Roderich", "ja": "ローデリヒの非殺傷捕縛を選択"},
+    ),
+    "ch18_roderich_continue": (
+        "GRADO_STATE_RODERICH != CAPTURED",
+        {"zh-Hans": "放弃捕缚、继续交战", "en": "Declined capture and continued battle", "ja": "捕縛せず戦闘続行を選択"},
+    ),
+    "ch18_lund_abandoned": (
+        "GRADO_STATE_LUND == ABANDONED",
+        {"zh-Hans": "埃尔文获救导致伦德失援受阻", "en": "Elwin freed; Lund abandoned at escape", "ja": "エルウィン救出済みでルンドが孤立"},
+    ),
+    "ch18_lund_escaped": (
+        "GRADO_STATE_LUND == ESCAPED",
+        {"zh-Hans": "埃尔文未获救，伦德趁乱逃脱", "en": "Elwin not freed; Lund escapes", "ja": "エルウィン未救出でルンドが逃亡"},
+    ),
+    "chfinal_transition_smooth": (
+        "GRADO_FLAG_CH18_TRANSITION_SMOOTH == 1",
+        {"zh-Hans": "政体过渡平稳", "en": "Smooth transition", "ja": "体制移行：円滑"},
+    ),
+    "chfinal_transition_mixed": (
+        "GRADO_FLAG_CH18_TRANSITION_MIXED == 1",
+        {"zh-Hans": "政体过渡摩擦与妥协并存", "en": "Mixed transition", "ja": "体制移行：折衷"},
+    ),
+    "chfinal_transition_conflict": (
+        "GRADO_FLAG_CH18_TRANSITION_CONFLICT == 1",
+        {"zh-Hans": "政体过渡冲突剧烈", "en": "Conflict-ridden transition", "ja": "体制移行：対立"},
+    ),
+    "chfinal_roderich_killed": (
+        "GRADO_STATE_RODERICH == 1",
+        {"zh-Hans": "第18章击杀罗德里希", "en": "Roderich killed in Ch.18", "ja": "第18章でローデリヒを討伐"},
+    ),
+    "chfinal_roderich_captured": (
+        "GRADO_STATE_RODERICH == 2",
+        {"zh-Hans": "第18章生擒罗德里希", "en": "Roderich captured in Ch.18", "ja": "第18章でローデリヒを捕縛"},
+    ),
+    "chfinal_roderich_exiled": (
+        "GRADO_STATE_RODERICH == 3",
+        {"zh-Hans": "罗德里希被流放", "en": "Roderich exiled", "ja": "ローデリヒを追放"},
+    ),
+    "chfinal_lund_exposed": (
+        "GRADO_STATE_LUND == 1",
+        {"zh-Hans": "伦德阴谋败露受审", "en": "Count Lund exposed", "ja": "ルンド伯の陰謀が露見"},
+    ),
+    "chfinal_lund_rescued": (
+        "GRADO_STATE_LUND == 2",
+        {"zh-Hans": "伦德被击破 / 埃尔文获救线", "en": "Count Lund dealt with (Elwin rescued)", "ja": "ルンド伯決着（エルウィン救出）"},
+    ),
+    "chfinal_lund_abandoned": (
+        "GRADO_STATE_LUND == 3",
+        {"zh-Hans": "伦德失援失势 / 逃亡线", "en": "Count Lund abandoned / escaped", "ja": "ルンド伯失脚・逃亡"},
+    ),
+}
+
+_VISUAL_ASMC_HELPERS: frozenset[str] = frozenset({
+    "Grado_SlotCIsUnitVisibleOnMap",
+    "GradoCh02_EnsureDisplayVisible",
+    "GradoCh06_EnsureDisplayVisible",
+    "GradoCh08_EnsureDisplayVisible",
+    "GradoCh10_EnsureDisplayVisible",
+    "GradoCh11_EnsureDisplayVisible",
+    "GradoCh13_EnsureVisible",
+    "GradoCh14_EnsureVisible",
+    "GradoCh15_EnsureVisible",
+    "GradoCh18_EnsureVisible",
+})
+
+
+def _state_cond(field: str, value: int, kind: str = "state_equals") -> dict[str, Any]:
+    return {"kind": kind, "field": field, "value": value}
+
+
+def _flag_cond(field: str, is_set: bool) -> dict[str, Any]:
+    return {"kind": "flag_set" if is_set else "flag_clear", "field": field}
+
+
+def _unit_cond(kind: str, unit: str) -> dict[str, Any]:
+    return {"kind": kind, "unit": unit}
+
+
+def _guard_cond(guard_id: str) -> dict[str, Any]:
+    return {"kind": "event_guard", "guard": guard_id}
+
+
+LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
+    ("GradoCh01_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
+    ("GradoCh01_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
+    ("GradoCh01_SlotCNatashaActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_NATASHA", False),
+    ("GradoCh01_SlotCNatashaActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_NATASHA", True),
+    ("GradoCh01_VisitVillage2Recruit", "nonzero"): _unit_cond("unit_match", "CHAR-AMELIA"),
+    ("GradoCh01_VisitVillage2Recruit", "zero"):    _unit_cond("unit_match", "ANY_OTHER_ALLY"),
+    ("GradoCh03_SlotCIsLocal", "nonzero"):        _state_cond("GRADO_STATE_LEGITIMACY", 3),
+    ("GradoCh03_ApplyFactionSwitch", "slot7_nonzero"): _guard_cond("ch03_kahn_alive"),
+    ("GradoCh03_ApplyFactionSwitch", "nonzero"):  _guard_cond("ch03_kahn_alive"),
+    ("GradoCh03_ApplyFactionSwitch", "zero"):     _guard_cond("ch03_kahn_fallen"),
+    ("GradoCh03_SlotCWyvernsHigh", "nonzero"):    _guard_cond("ch03_wyverns_high"),
+    ("GradoCh03_SlotCWyvernsHigh", "zero"):       _guard_cond("ch03_wyverns_low"),
+    ("GradoCh04_SlotCEvacTier", "==2"):           _guard_cond("ch04_evac_high"),
+    ("GradoCh04_SlotCEvacTier", "==1"):           _guard_cond("ch04_evac_mid"),
+    ("GradoCh04_SlotCEvacTier", "else"):          _guard_cond("ch04_evac_zero"),
+    ("GradoCh05_RecordClear", "nonzero"):         _flag_cond("GRADO_FLAG_CH05X_OPEN", True),
+    ("GradoCh05_RecordClear", "zero"):            _flag_cond("GRADO_FLAG_CH05X_OPEN", False),
+    ("GradoCh06_SlotCFranzAlive", "nonzero"):     _unit_cond("unit_alive", "CHAR-FRANZ"),
+    ("GradoCh06_SlotCFranzAlive", "zero"):        _unit_cond("unit_unavailable", "CHAR-FRANZ"),
+    ("GradoCh06_SlotCPendingRenais", "==1"):      _state_cond("GRADO_STATE_RENAIS", 1, "choice_option"),
+    ("GradoCh06_SlotCPendingRenais", "==3"):      _state_cond("GRADO_STATE_RENAIS", 3, "choice_option"),
+    ("GradoCh06_SlotCPendingRenais", "else"):     _state_cond("GRADO_STATE_RENAIS", 2, "choice_option"),
+    ("GradoCh06_EnsureRenaisResolved", "==1"):    _state_cond("GRADO_STATE_RENAIS", 1),
+    ("GradoCh06_EnsureRenaisResolved", "==3"):    _state_cond("GRADO_STATE_RENAIS", 3),
+    ("GradoCh06_EnsureRenaisResolved", "else"):   _state_cond("GRADO_STATE_RENAIS", 2),
+    ("GradoCh07_SlotCCormagActive", "nonzero"):   _flag_cond("GRADO_STATE_RETREAT_CORMAG", False),
+    ("GradoCh07_SlotCCormagActive", "zero"):      _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
+    ("GradoCh07_TryRecruitFalk", "nonzero"):      _unit_cond("unit_match", "CHAR-CORMAG"),
+    ("GradoCh07_TryRecruitFalk", "zero"):         _unit_cond("unit_match", "ANY_OTHER_ALLY"),
+    ("GradoCh07_SlotCCormagRetired", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
+    ("GradoCh07_SlotCCormagRetired", "zero"):     _flag_cond("GRADO_STATE_RETREAT_CORMAG", False),
+    ("GradoCh07_PrepareEnding", "nonzero"):       _guard_cond("ch07_guard_kept"),
+    ("GradoCh07_PrepareEnding", "zero"):          _guard_cond("ch07_guard_low"),
+    ("GradoCh08_SlotCHalricAlive", "nonzero"):    _unit_cond("unit_alive", "CHAR-HALRIC"),
+    ("GradoCh08_SlotCHalricAlive", "zero"):       _unit_cond("unit_unavailable", "CHAR-HALRIC"),
+    ("GradoCh08_SlotCPendingSaltroad", "==1"):    _state_cond("GRADO_STATE_SALTROAD", 1, "choice_option"),
+    ("GradoCh08_SlotCPendingSaltroad", "==3"):    _state_cond("GRADO_STATE_SALTROAD", 3, "choice_option"),
+    ("GradoCh08_SlotCPendingSaltroad", "else"):   _state_cond("GRADO_STATE_SALTROAD", 2, "choice_option"),
+    ("GradoCh08_EnsureSaltroadResolved", "==1"):  _state_cond("GRADO_STATE_SALTROAD", 1),
+    ("GradoCh08_EnsureSaltroadResolved", "==3"):  _state_cond("GRADO_STATE_SALTROAD", 3),
+    ("GradoCh08_EnsureSaltroadResolved", "else"): _state_cond("GRADO_STATE_SALTROAD", 2),
+    ("GradoCh10_SlotCAliveWitnesses", "zero"):    _guard_cond("ch10_witnesses_lost"),
+    ("GradoCh10_SlotCPendingTruth", "==1"):       _state_cond("GRADO_STATE_TRUTH", 1, "choice_option"),
+    ("GradoCh10_SlotCPendingTruth", "==3"):       _state_cond("GRADO_STATE_TRUTH", 3, "choice_option"),
+    ("GradoCh10_SlotCPendingTruth", "else"):      _state_cond("GRADO_STATE_TRUTH", 2, "choice_option"),
+    ("GradoCh10_ReadCommittedTruth", "==1"):      _state_cond("GRADO_STATE_TRUTH", 1),
+    ("GradoCh10_ReadCommittedTruth", "==3"):      _state_cond("GRADO_STATE_TRUTH", 3),
+    ("GradoCh10_ReadCommittedTruth", "else"):     _state_cond("GRADO_STATE_TRUTH", 2),
+    ("GradoCh11_ClaimPostPrepSubsidy", "nonzero"): _state_cond("GRADO_STATE_RENAIS", 1),
+    ("GradoCh11_SlotCPendingRation", "==1"):      _state_cond("GRADO_STATE_RATION", 1, "choice_option"),
+    ("GradoCh11_SlotCPendingRation", "==2"):      _state_cond("GRADO_STATE_RATION", 2, "choice_option"),
+    ("GradoCh11_SlotCPendingRation", "else"):     _state_cond("GRADO_STATE_RATION", 3, "choice_option"),
+    ("GradoCh11_ReadCommittedRation", "==1"):     _state_cond("GRADO_STATE_RATION", 1),
+    ("GradoCh11_ReadCommittedRation", "==2"):     _state_cond("GRADO_STATE_RATION", 2),
+    ("GradoCh11_ReadCommittedRation", "else"):    _state_cond("GRADO_STATE_RATION", 3),
+    ("GradoCh13_ReadPending", "==1"):             _state_cond("GRADO_STATE_WYVERN", 1, "choice_option"),
+    ("GradoCh13_ReadPending", "==2"):             _state_cond("GRADO_STATE_WYVERN", 2, "choice_option"),
+    ("GradoCh13_ReadPending", "else"):            _state_cond("GRADO_STATE_WYVERN", 3, "choice_option"),
+    ("GradoCh13_ReadCommitted", "==1"):           _state_cond("GRADO_STATE_WYVERN", 1),
+    ("GradoCh13_ReadCommitted", "==2"):           _state_cond("GRADO_STATE_WYVERN", 2),
+    ("GradoCh13_ReadCommitted", "else"):          _state_cond("GRADO_STATE_WYVERN", 3),
+    ("GradoCh14_ReadPending", "==1"):             _state_cond("GRADO_STATE_VILLAGE", 1, "choice_option"),
+    ("GradoCh14_ReadPending", "==2"):             _state_cond("GRADO_STATE_VILLAGE", 2, "choice_option"),
+    ("GradoCh14_ReadPending", "else"):            _state_cond("GRADO_STATE_VILLAGE", 3, "choice_option"),
+    ("GradoCh14_ReadCommitted", "==1"):           _state_cond("GRADO_STATE_VILLAGE", 1),
+    ("GradoCh14_ReadCommitted", "==2"):           _state_cond("GRADO_STATE_VILLAGE", 2),
+    ("GradoCh14_ReadCommitted", "else"):          _state_cond("GRADO_STATE_VILLAGE", 3),
+    ("GradoCh15_ReadPendingMed", "==1"):          _state_cond("GRADO_STATE_RAUSTEN_MED", 1, "choice_option"),
+    ("GradoCh15_ReadPendingMed", "==3"):          _state_cond("GRADO_STATE_RAUSTEN_MED", 3, "choice_option"),
+    ("GradoCh15_ReadPendingMed", "else"):         _state_cond("GRADO_STATE_RAUSTEN_MED", 2, "choice_option"),
+    ("GradoCh15_ReadCommittedMed", "==1"):        _state_cond("GRADO_STATE_RAUSTEN_MED", 1),
+    ("GradoCh15_ReadCommittedMed", "==3"):        _state_cond("GRADO_STATE_RAUSTEN_MED", 3),
+    ("GradoCh15_ReadCommittedMed", "else"):       _state_cond("GRADO_STATE_RAUSTEN_MED", 2),
+    ("GradoCh15_ReadPendingData", "==1"):         _state_cond("GRADO_STATE_RAUSTEN_DATA", 1, "choice_option"),
+    ("GradoCh15_ReadPendingData", "==3"):         _state_cond("GRADO_STATE_RAUSTEN_DATA", 3, "choice_option"),
+    ("GradoCh15_ReadPendingData", "else"):        _state_cond("GRADO_STATE_RAUSTEN_DATA", 2, "choice_option"),
+    ("GradoCh15_ReadCommittedData", "==1"):       _state_cond("GRADO_STATE_RAUSTEN_DATA", 1),
+    ("GradoCh15_ReadCommittedData", "==3"):       _state_cond("GRADO_STATE_RAUSTEN_DATA", 3),
+    ("GradoCh15_ReadCommittedData", "else"):      _state_cond("GRADO_STATE_RAUSTEN_DATA", 2),
+    ("GradoCh16_ClaimOpeningBonus", "nonzero"):   _state_cond("GRADO_STATE_WYVERN", 1),
+    ("GradoCh18_StartCaptureMenu", "nonzero"):    _guard_cond("ch18_roderich_captured"),
+    ("GradoCh18_StartCaptureMenu", "zero"):       _guard_cond("ch18_roderich_continue"),
+    ("GradoCh18_LundAreaHook", "==1"):            _guard_cond("ch18_lund_abandoned"),
+    ("GradoCh18_LundAreaHook", "else"):           _guard_cond("ch18_lund_escaped"),
+    ("GradoCh18_ReadPending", "==1"):             _state_cond("GRADO_STATE_DIRECTION", 1, "choice_option"),
+    ("GradoCh18_ReadPending", "==2"):             _state_cond("GRADO_STATE_DIRECTION", 2, "choice_option"),
+    ("GradoCh18_ReadPending", "==3"):             _state_cond("GRADO_STATE_DIRECTION", 3, "choice_option"),
+    ("GradoCh18_ReadPending", "else"):            _state_cond("GRADO_STATE_DIRECTION", 4, "choice_option"),
+    ("GradoCh18_ReadCommitted", "==1"):           _state_cond("GRADO_STATE_DIRECTION", 1),
+    ("GradoCh18_ReadCommitted", "==2"):           _state_cond("GRADO_STATE_DIRECTION", 2),
+    ("GradoCh18_ReadCommitted", "==3"):           _state_cond("GRADO_STATE_DIRECTION", 3),
+    ("GradoCh18_ReadCommitted", "else"):          _state_cond("GRADO_STATE_DIRECTION", 4),
+    ("GradoCh18x_Prep1", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
+    ("GradoCh18x_Prep1", "else"):                 _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
+    ("GradoCh18x_Prep2", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_KNOLL", False),
+    ("GradoCh18x_Prep2", "else"):                 _flag_cond("GRADO_STATE_RETREAT_KNOLL", True),
+    ("GradoCh18x_Prep3", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_CORMAG", False),
+    ("GradoCh18x_Prep3", "else"):                 _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
+    ("GradoCh18x_Prep4", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_NATASHA", False),
+    ("GradoCh18x_Prep4", "else"):                 _flag_cond("GRADO_STATE_RETREAT_NATASHA", True),
+    ("GradoChFinal_ReadTransition", "==1"):       _guard_cond("chfinal_transition_smooth"),
+    ("GradoChFinal_ReadTransition", "==2"):       _guard_cond("chfinal_transition_mixed"),
+    ("GradoChFinal_ReadTransition", "==3"):       _guard_cond("chfinal_transition_conflict"),
+    ("GradoChFinal_ReadRoderich", "==1"):         _guard_cond("chfinal_roderich_killed"),
+    ("GradoChFinal_ReadRoderich", "==2"):         _guard_cond("chfinal_roderich_captured"),
+    ("GradoChFinal_ReadRoderich", "==3"):         _guard_cond("chfinal_roderich_exiled"),
+    ("GradoChFinal_ReadLund", "==1"):             _guard_cond("chfinal_lund_exposed"),
+    ("GradoChFinal_ReadLund", "==2"):             _guard_cond("chfinal_lund_rescued"),
+    ("GradoChFinal_ReadLund", "==3"):             _guard_cond("chfinal_lund_abandoned"),
 }
 
 SECTION_ORDER: tuple[str, ...] = (
@@ -337,6 +586,14 @@ class ScriptTurn:
     paragraphs: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ChapterCContext:
+    opening_order: dict[str, int]
+    ending_order: dict[str, int]
+    c_line_order: dict[str, int]
+    live_guards: dict[str, list[dict[str, Any]]]
+
+
 def chapter_key_to_binding_chapter(ch_key: str) -> str:
     """Convert wiki chapter key (e.g. ``CH00``, ``CH05X``, ``CHFINAL``) to bindings chapter (``CH-00``, ...)."""
     if not ch_key.startswith("CH"):
@@ -391,16 +648,21 @@ def _normalize_paragraph(chunks: list[str], locale: str) -> str:
     return raw
 
 
-def _strip_duplicate_inline_speaker(text: str, speaker_name: str | None) -> str:
-    if not speaker_name:
-        return text
-    for sep in ("：", ":"):
-        prefix = f"{speaker_name}{sep}"
-        if text.startswith(prefix):
-            stripped = text[len(prefix) :].lstrip()
-            if stripped:
-                return stripped
-    return text
+def _match_inline_speaker_prefix(
+    text: str,
+    candidate_speakers: list[tuple[str, str]],
+) -> tuple[str, str, str] | None:
+    """Match a leading ``<Name>:`` / ``<Name>：`` against candidate ``(speaker_id, speaker_name)`` pairs."""
+    for spk_id, spk_name in sorted(candidate_speakers, key=lambda pair: -len(pair[1])):
+        if not spk_name:
+            continue
+        for sep in ("：", ":"):
+            prefix = f"{spk_name}{sep}"
+            if text.startswith(prefix):
+                rest = text[len(prefix) :].lstrip()
+                if rest:
+                    return (spk_id, spk_name, rest)
+    return None
 
 
 def parse_fe8_script(
@@ -413,8 +675,11 @@ def parse_fe8_script(
     """Parse an FE8 dialogue/narration script string into structured speaker turns.
 
     Models FE8's active face slots (``OpenMidLeft``, ``OpenMidRight``, etc.),
-    ``[LoadFace][FID_*]``, ``[Move*]``, ``[ClearFace]``, ``[BreakTalk]``, and
-    timing pauses (``[....]``..``[.......]``) without losing source words.
+    ``[LoadFace][FID_*]``, ``[Move*]``, ``[ClearFace]``, ``[BreakTalk]``,
+    explicit ``[NL2][NL]`` paragraph breaks, and timing pauses (``[....]``..``[.......]``)
+    without losing source words. Also detects explicit inline ``Name:`` / ``Name：``
+    prefixes matching another loaded/declared speaker when two portraits are loaded
+    consecutively before the first speaker speaks.
     """
     fid_to_speakers: dict[str, list[str]] = {}
     for spk, info in bindings_speakers.items():
@@ -432,7 +697,7 @@ def parse_fe8_script(
         return cands[0]
 
     nl_join = "" if locale in ("zh-Hans", "ja") else " "
-    tokens = re.split(r"(\[[^\]]+\])", raw)
+    tokens = [tok for tok in re.split(r"(\[[^\]]+\])", raw) if tok]
 
     slot_faces: dict[str, str | None] = {}
     active_slot: str | None = None
@@ -452,14 +717,33 @@ def parse_fe8_script(
             cur_paragraphs.append(para)
 
     def _flush_turn() -> None:
-        nonlocal cur_speaker_id
         _flush_paragraph()
-        if cur_paragraphs:
-            spk_name = resolve_name(cur_speaker_id) if cur_speaker_id else None
-            deduped = list(cur_paragraphs)
-            deduped[0] = _strip_duplicate_inline_speaker(deduped[0], spk_name)
-            turns.append(ScriptTurn(cur_speaker_id, spk_name, tuple(deduped)))
-            cur_paragraphs.clear()
+        if not cur_paragraphs:
+            return
+        effective_spk_id = cur_speaker_id
+        effective_spk_name = resolve_name(effective_spk_id) if effective_spk_id else None
+        deduped = list(cur_paragraphs)
+
+        cand_ids: list[str] = []
+        if effective_spk_id:
+            cand_ids.append(effective_spk_id)
+        for fid in slot_faces.values():
+            if fid:
+                spk = _speaker_for_fid(fid)
+                if spk and spk not in cand_ids:
+                    cand_ids.append(spk)
+        for spk in seg_speakers:
+            if spk not in ("NARRATION", "SYSTEM") and spk not in cand_ids:
+                cand_ids.append(spk)
+
+        if cand_ids:
+            cand_pairs = [(sid, resolve_name(sid)) for sid in cand_ids]
+            matched = _match_inline_speaker_prefix(deduped[0], cand_pairs)
+            if matched is not None:
+                effective_spk_id, effective_spk_name, deduped[0] = matched
+
+        turns.append(ScriptTurn(effective_spk_id, effective_spk_name, tuple(deduped)))
+        cur_paragraphs.clear()
 
     def _active_speaker() -> str | None:
         if active_slot is None:
@@ -474,8 +758,6 @@ def parse_fe8_script(
     while i < n:
         tok = tokens[i]
         i += 1
-        if not tok:
-            continue
         if tok.startswith("[") and tok.endswith("]"):
             tag = tok[1:-1]
             if expect_fid:
@@ -544,7 +826,7 @@ def parse_fe8_script(
                 # only add English spacing when the next non-tag text does not start with punctuation.
                 if cur_chunks and nl_join and i < n:
                     nxt = tokens[i]
-                    if nxt and not nxt.startswith("["):
+                    if not nxt.startswith("["):
                         cur_chunks.append(nl_join)
                 continue
 
@@ -553,7 +835,7 @@ def parse_fe8_script(
                 if locale == "en" and cur_chunks and i < n:
                     prev_ch = cur_chunks[-1][-1:]
                     nxt_tok = tokens[i]
-                    if prev_ch.isalnum() and nxt_tok and not nxt_tok.startswith("[") and nxt_tok[:1].isalnum():
+                    if prev_ch.isalnum() and not nxt_tok.startswith("[") and nxt_tok[:1].isalnum():
                         cur_chunks.append(" ")
                 continue
 
@@ -611,27 +893,397 @@ def format_condition(
         uname = resolve_speaker_name(g, unit, locale)
         return lbl[kind].format(name=uname)
 
+    if kind == "event_guard":
+        guard_id = cond.get("guard", "")
+        gmeta = EVENT_GUARD_LABELS.get(guard_id)
+        if gmeta is not None:
+            code, label_map = gmeta
+            return f"{label_map[locale]} (`{code}`)"
+        return f"`{guard_id}`"
+
     return f"`{kind}`"
 
 
-def _scan_chapter_c_macro_order(g: data_loader.GradoGameData, ch: data_loader.ChapterData) -> dict[str, int]:
-    """Return first line-number occurrence of each ``GRADO_MSG_*`` macro in the chapter's C source."""
+def _extract_battle_quote_guards(g: data_loader.GradoGameData) -> dict[str, list[dict[str, Any]]]:
+    """Parse ``providers/data_battlequotes.c`` to derive live attacker guards for boss battle quotes."""
+    bq_path = g.repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c"
+    if not bq_path.is_file():
+        return {}
+    clean = data_loader._strip_c_comments(bq_path.read_text(encoding="utf-8"))
+    m = re.search(r"gBattleTalkList\[\]\s*=\s*\{", clean)
+    if not m:
+        return {}
+    body, _ = data_loader._extract_balanced_braces(clean, m.end() - 1)
+
+    pair_allies: dict[str, list[str]] = {}
+    single_side: set[str] = set()
+    idx = 0
+    while idx < len(body):
+        brace = body.find("{", idx)
+        if brace < 0:
+            break
+        entry, idx = data_loader._extract_balanced_braces(body, brace)
+        mm = re.search(r"\.msg\s*=\s*(GRADO_MSG_[A-Z0-9_]+)", entry)
+        if not mm:
+            continue
+        mac = mm.group(1)
+        pa = re.search(r"\.pidA\s*=\s*(GRADO_CHAR_\w+|CHARACTER_\w+)", entry)
+        pb = re.search(r"\.pidB\s*=\s*(GRADO_CHAR_\w+|CHARACTER_\w+)", entry)
+        if pa and pb:
+            for sym in (pa.group(1), pb.group(1)):
+                if sym.startswith("GRADO_CHAR_"):
+                    slug = sym[len("GRADO_CHAR_") :]
+                    if slug in g.playable_by_slug:
+                        pair_allies.setdefault(mac, []).append(f"CHAR-{slug}")
+        else:
+            single_side.add(mac)
+
+    guards: dict[str, list[dict[str, Any]]] = {}
+    for mac, allies in pair_allies.items():
+        if allies:
+            guards[mac] = [_unit_cond("unit_match", allies[0])]
+    for mac in single_side:
+        if mac not in guards:
+            guards[mac] = [_unit_cond("unit_match", "ANY_OTHER_ALLY")]
+    return guards
+
+
+def _strip_c_comments_preserve_lines(text: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        s = match.group(0)
+        return "".join("\n" if ch == "\n" else " " for ch in s)
+
+    text = re.sub(r"/\*.*?\*/", _repl, text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+def _parse_grado_state_enum_constants(repo_root: Any) -> dict[str, int]:
+    """Parse ``GRADO_* = <int>`` enum constants from ``include/grado_roster.h``."""
+    roster_path = repo_root / "examples/restoration-of-grado/include/grado_roster.h"
+    if not roster_path.is_file():
+        return {}
+    clean = data_loader._strip_c_comments(roster_path.read_text(encoding="utf-8"))
+    out: dict[str, int] = {}
+    for m in re.finditer(r"\b(GRADO_[A-Z0-9_]+)\s*=\s*(0x[0-9A-Fa-f]+|\d+)", clean):
+        out[m.group(1)] = int(m.group(2), 0)
+    return out
+
+
+def _extract_event_script_guards_from_body(
+    body: str,
+    out: dict[str, list[dict[str, Any]]],
+    enum_consts: dict[str, int],
+) -> None:
+    """Walk one GBA FE8 EventScr body and record live ``ASMC`` + ``BEQ/BNE`` guards for each ``TEXTSHOW``."""
+    cmd_pat = re.compile(
+        r"\b(ASMC|SVAL|BEQ|BNE|GOTO|LABEL|TEXTSHOW|GRADO_END_3WAY)\s*\(([^)]*)\)"
+    )
+
+    last_asmc: str | None = None
+    last_slot1: int | None = None
+    active_guards: list[tuple[int, str, str]] = []
+    pending_else: dict[int, tuple[str, str]] = {}
+    just_goto_label: int | None = None
+
+    def _parse_int(tok: str) -> int | None:
+        tok = tok.strip()
+        if tok in enum_consts:
+            return enum_consts[tok]
+        try:
+            return int(tok, 0)
+        except ValueError:
+            return None
+
+    def _record(mac: str, asmc_fn: str, sense: str) -> None:
+        cond = LIVE_C_GUARD_MAP.get((asmc_fn, sense))
+        if cond is None:
+            return
+        bucket = out.setdefault(mac, [])
+        if cond not in bucket:
+            bucket.append(cond)
+
+    for m in cmd_pat.finditer(body):
+        op = m.group(1)
+        args = [a.strip() for a in m.group(2).split(",")]
+
+        if op == "GRADO_END_3WAY" and len(args) >= 4:
+            fn_name = args[0]
+            for val_idx, mac in enumerate(args[1:4], 1):
+                if mac.startswith("GRADO_MSG_"):
+                    _record(mac, fn_name, f"=={val_idx}")
+            just_goto_label = None
+            continue
+
+        if op == "ASMC" and args:
+            fn_name = args[0]
+            if fn_name not in _VISUAL_ASMC_HELPERS:
+                last_asmc = fn_name
+                last_slot1 = None
+            just_goto_label = None
+            continue
+
+        if op == "SVAL" and len(args) >= 2:
+            if args[0] == "EVT_SLOT_1":
+                last_slot1 = _parse_int(args[1])
+            just_goto_label = None
+            continue
+
+        if op in ("BEQ", "BNE") and len(args) >= 3 and last_asmc:
+            lbl = _parse_int(args[0])
+            lhs, rhs = args[1], args[2]
+            if lbl is not None:
+                if lhs == "EVT_SLOT_C" and rhs == "EVT_SLOT_0":
+                    sense = "nonzero" if op == "BEQ" else "zero"
+                    else_sense = "zero" if op == "BEQ" else "nonzero"
+                    active_guards.append((lbl, last_asmc, sense))
+                    pending_else[lbl] = (last_asmc, else_sense)
+                elif lhs == "EVT_SLOT_7" and rhs == "EVT_SLOT_0" and op == "BEQ":
+                    active_guards.append((lbl, last_asmc, "slot7_nonzero"))
+                elif lhs == "EVT_SLOT_C" and rhs == "EVT_SLOT_1" and last_slot1 is not None:
+                    if op == "BNE":
+                        active_guards.append((lbl, last_asmc, f"=={last_slot1}"))
+                        pending_else[lbl] = (last_asmc, "else")
+                    else:
+                        active_guards.append((lbl, last_asmc, "else"))
+                        pending_else[lbl] = (last_asmc, f"=={last_slot1}")
+            just_goto_label = None
+            continue
+
+        if op == "GOTO" and args:
+            just_goto_label = _parse_int(args[0])
+            if active_guards:
+                active_guards.pop()
+            continue
+
+        if op == "LABEL" and args:
+            lbl = _parse_int(args[0])
+            if lbl is not None:
+                active_guards = [g for g in active_guards if g[0] != lbl]
+                if lbl in pending_else and just_goto_label is not None:
+                    fn_name, else_sense = pending_else.pop(lbl)
+                    active_guards.append((just_goto_label, fn_name, else_sense))
+                else:
+                    pending_else.pop(lbl, None)
+            just_goto_label = None
+            continue
+
+        if op == "TEXTSHOW" and args:
+            mac = args[0]
+            if mac.startswith("GRADO_MSG_") and active_guards:
+                _end_lbl, fn_name, sense = active_guards[-1]
+                _record(mac, fn_name, sense)
+            just_goto_label = None
+
+
+def _extract_chfinal_direction_macro_guards(
+    clean_c: str,
+    out: dict[str, list[dict[str, Any]]],
+    enum_consts: dict[str, int],
+) -> None:
+    """Expand ``GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(fnName, DIR)`` in ``chfinal_events.c`` for live 3-way guards."""
+    macro_m = re.search(
+        r"#define\s+GRADO_DEFINE_NATIONAL_ENDING_SCRIPT\([^)]*\)\s*(.*?)\n\s*\n",
+        clean_c,
+        re.S,
+    )
+    if not macro_m:
+        return
+    template = macro_m.group(1).replace("\\\n", "\n")
+    dirs = re.findall(
+        r"\bGRADO_DEFINE_NATIONAL_ENDING_SCRIPT\s*\(\s*\w+\s*,\s*([A-Z0-9_]+)\s*\)",
+        clean_c,
+    )
+    for d in dirs:
+        if d == "DIR":
+            continue
+        expanded = template.replace("##DIR##", d)
+        _extract_event_script_guards_from_body(expanded, out, enum_consts)
+
+
+def _analyze_chapter_c_scripts(
+    g: data_loader.GradoGameData,
+    ch: data_loader.ChapterData,
+    battle_guards: dict[str, list[dict[str, Any]]],
+) -> ChapterCContext:
+    """Parse ``src/<ch.event_file>`` for live Opening/Ending playback order and event guards."""
     c_path = g.repo_root / "examples/restoration-of-grado/src" / ch.event_file
     if not c_path.is_file():
-        return {}
-    order: dict[str, int] = {}
-    for lineno, line in enumerate(c_path.read_text(encoding="utf-8").splitlines(), 1):
+        return ChapterCContext({}, {}, {}, dict(battle_guards))
+
+    raw_c = c_path.read_text(encoding="utf-8")
+    clean_c = _strip_c_comments_preserve_lines(raw_c)
+    enum_consts = _parse_grado_state_enum_constants(g.repo_root)
+
+    c_line_order: dict[str, int] = {}
+    c_last_line: dict[str, int] = {}
+    for lineno, line in enumerate(clean_c.splitlines(), 1):
         for m in re.finditer(r"\b(GRADO_MSG_[A-Z0-9_]+)\b", line):
             mac = m.group(1)
-            if mac not in order:
-                order[mac] = lineno
-    return order
+            if mac not in c_line_order:
+                c_line_order[mac] = lineno
+            c_last_line[mac] = lineno
+    # For shared recruitment wrap-ups (e.g. TALK-ODO.PART3 / TALK-PERRIN.PART3 reused across both
+    # Duessel and Amelia talk scripts), anchor at their last talk script line so both talkers appear first.
+    for mac, last_ln in c_last_line.items():
+        if mac.endswith("_PART3") and "_TALK_" in mac:
+            c_line_order[mac] = last_ln
+
+    scripts_by_name: dict[str, str] = {}
+    scr_pat = re.compile(
+        r"(?:static\s+)?(?:const\s+)?(?:CONST_DATA\s+)?Event(?:List)?Scr\s+(?:CONST_DATA\s+)?(\w+)\[\]\s*=\s*\{"
+    )
+    for m in scr_pat.finditer(clean_c):
+        sym = m.group(1)
+        body, _ = data_loader._extract_balanced_braces(clean_c, m.end() - 1)
+        scripts_by_name[sym] = body
+
+    beg_sym: str | None = None
+    end_sym: str | None = None
+    grp_m = re.search(r"struct\s+ChapterEventGroup\s+(?:CONST_DATA\s+)?\w+\s*=\s*\{", clean_c)
+    if grp_m:
+        grp_body, _ = data_loader._extract_balanced_braces(clean_c, grp_m.end() - 1)
+        bm = re.search(r"\.beginningSceneEvents\s*=\s*(\w+)", grp_body)
+        em = re.search(r"\.endingSceneEvents\s*=\s*(\w+)", grp_body)
+        if bm:
+            beg_sym = bm.group(1)
+        if em:
+            end_sym = em.group(1)
+
+    def _collect_script_macros(sym: str | None, visited: set[str] | None = None) -> dict[str, int]:
+        if not sym or sym not in scripts_by_name:
+            return {}
+        if visited is None:
+            visited = set()
+        if sym in visited:
+            return {}
+        visited.add(sym)
+        ordered: dict[str, int] = {}
+        body = scripts_by_name[sym]
+        for tm in re.finditer(r"\b(?:CALL\s*\(\s*(\w+)\s*\)|(GRADO_MSG_[A-Z0-9_]+))", body):
+            called, mac = tm.group(1), tm.group(2)
+            if mac:
+                if mac not in ordered:
+                    ordered[mac] = len(ordered)
+            elif called and called in scripts_by_name:
+                for sub_mac in _collect_script_macros(called, visited):
+                    if sub_mac not in ordered:
+                        ordered[sub_mac] = len(ordered)
+        return ordered
+
+    opening_order = _collect_script_macros(beg_sym)
+    ending_order = _collect_script_macros(end_sym)
+
+    live_guards: dict[str, list[dict[str, Any]]] = {k: list(v) for k, v in battle_guards.items()}
+    for body in scripts_by_name.values():
+        _extract_event_script_guards_from_body(body, live_guards, enum_consts)
+    if ch.key == "CHFINAL":
+        _extract_chfinal_direction_macro_guards(clean_c, live_guards, enum_consts)
+
+    return ChapterCContext(
+        opening_order=opening_order,
+        ending_order=ending_order,
+        c_line_order=c_line_order,
+        live_guards=live_guards,
+    )
 
 
-def _classify_segment(ch_key: str, seg: dict[str, Any]) -> tuple[str, tuple[int, int]]:
+def _flatten_predicates(cond: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not cond:
+        return []
+    if cond.get("kind") == "all_of":
+        out: list[dict[str, Any]] = []
+        for p in cond.get("predicates", []):
+            out.extend(_flatten_predicates(p))
+        return out
+    return [cond]
+
+
+def _predicate_key(pred: dict[str, Any]) -> tuple[Any, ...]:
+    kind = pred.get("kind")
+    if kind in ("state_equals", "choice_option"):
+        return ("state", pred.get("field"), pred.get("value"))
+    if kind in ("flag_set", "flag_clear"):
+        return (kind, pred.get("field"))
+    if kind in ("unit_match", "unit_alive", "unit_defeated", "unit_unavailable"):
+        return (kind, pred.get("unit"))
+    if kind == "event_guard":
+        return (kind, pred.get("guard"))
+    return (kind, pred.get("field"), pred.get("value"), pred.get("unit"))
+
+
+def effective_condition(
+    seg: dict[str, Any],
+    ctx: ChapterCContext,
+) -> dict[str, Any] | None:
+    """Return the combined condition for ``seg`` from ``bindings.json`` plus live C event/battle guards."""
+    preds: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+
+    def _add(p: dict[str, Any]) -> None:
+        key = _predicate_key(p)
+        if key not in seen:
+            seen.add(key)
+            preds.append(p)
+
+    for p in _flatten_predicates(seg.get("condition")):
+        _add(p)
+
+    sid = seg["segment_id"]
+    if not preds and sid in CHOICE_LABEL_TO_STATE:
+        field, val = CHOICE_LABEL_TO_STATE[sid]
+        _add(_state_cond(field, val, "choice_option"))
+
+    c_guards = ctx.live_guards.get(seg["macro"], [])
+    if len(c_guards) == 1:
+        _add(c_guards[0])
+    elif len(c_guards) > 1 and not preds:
+        preferred = [p for p in c_guards if p.get("kind") in ("state_equals", "choice_option")]
+        _add(preferred[0] if preferred else c_guards[0])
+
+    if not preds:
+        return None
+    if len(preds) == 1:
+        return preds[0]
+    return {"kind": "all_of", "predicates": preds}
+
+
+def _is_choice_segment(seg: dict[str, Any]) -> bool:
+    sid = seg["segment_id"]
+    kind = seg["kind"]
+    return (
+        kind in ("choice_label", "choice_confirm")
+        or "-CHOICE-" in sid
+        or sid.startswith("SCN-CH18-DIR-")
+    )
+
+
+def _decision_group_key(seg: dict[str, Any]) -> str:
+    """Extract the decision key for a choice segment so multi-decision chapters stay cleanly separated."""
+    sid = seg["segment_id"]
+    if sid in ("CHOICE-CONFIRM-YES", "CHOICE-CONFIRM-NO"):
+        return "LEGITIMACY"
+    m = re.match(r"^(?:CHOICE|SCN)-CH[0-9A-Z]+-(?:CHOICE-)?([A-Z]+)", sid)
+    return m.group(1) if m else sid
+
+
+def _is_choice_prompt(sid: str) -> bool:
+    if "PROMPT" in sid:
+        return True
+    if sid.startswith("SCN-CH02-CHOICE-LEGITIMACY.") and ".OUTCOME_" not in sid:
+        return True
+    return False
+
+
+def _classify_segment(
+    seg: dict[str, Any],
+    ctx: ChapterCContext,
+    decision_order: dict[str, int],
+) -> tuple[str, tuple[int, int]]:
     """Assign ``(section_key, (group_rank, sub_rank))`` for chronological chapter playback."""
     sid = seg["segment_id"]
     kind = seg["kind"]
+    mac = seg["macro"]
 
     if sid == "SCN-WM-PROLOGUE-OP":
         return ("wm_prologue", (0, 0))
@@ -651,19 +1303,32 @@ def _classify_segment(ch_key: str, seg: dict[str, Any]) -> tuple[str, tuple[int,
             return ("character_epilogues", (0, 0))
         return ("character_epilogues", (1, 0))
 
-    # Strategic choices (labels, confirmations, prompts, outcomes)
-    if (
-        kind in ("choice_label", "choice_confirm")
-        or "-CHOICE-" in sid
-        or sid.startswith("SCN-CH18-DIR-")
-    ):
-        if "PROMPT" in sid:
-            return ("choices", (0, 0))
-        if sid in ("CHOICE-CONFIRM-YES", "CHOICE-CONFIRM-NO"):
-            return ("choices", (2, 0 if sid.endswith("YES") else 1))
-        if kind in ("choice_label", "choice_confirm") or sid.endswith("-CONFIRM"):
-            return ("choices", (1, 0 if kind == "choice_label" else 1))
-        return ("choices", (3, 0))
+    # Strategic choices (grouped per decision first, then Prompt -> Labels -> Confirmations -> Yes/No -> Outcomes)
+    if _is_choice_segment(seg):
+        dec_key = _decision_group_key(seg)
+        dec_rank = decision_order.get(dec_key, 99)
+        if _is_choice_prompt(sid):
+            sub = 0
+        elif sid in ("CHOICE-CONFIRM-YES", "CHOICE-CONFIRM-NO"):
+            sub = 3
+        elif kind == "choice_label":
+            sub = 1
+        elif kind == "choice_confirm" or sid.endswith("-CONFIRM"):
+            sub = 2
+        else:
+            sub = 4
+        return ("choices", (dec_rank, sub))
+
+    # Opening: driven directly by the chapter's live `beginningSceneEvents` script!
+    if mac in ctx.opening_order:
+        return ("opening", (1, ctx.opening_order[mac]))
+    if "-OPEN-" in sid:
+        if "INTRO_NARRATION" in sid:
+            return ("opening", (0, 0))
+        if "BANNER_NARRATION" in sid:
+            base_idx = ctx.opening_order.get("GRADO_MSG_SCN_CH00_OPEN_01", 0)
+            return ("opening", (1, base_idx))
+        return ("opening", (2, 0))
 
     # Battle, boss defeat/withdraw (combat), ally retreat, ordinary death, Game Over
     if "-BATTLE-" in sid:
@@ -688,44 +1353,20 @@ def _classify_segment(ch_key: str, seg: dict[str, Any]) -> tuple[str, tuple[int,
     if "-GAMEOVER-" in sid:
         return ("battle_defeat", (4, 0))
 
-    # Chapter clear endings & post-chapter world-map transitions
+    # Ending: driven directly by the chapter's live `endingSceneEvents` script!
+    if mac in ctx.ending_order:
+        return ("ending", (1, ctx.ending_order[mac]))
     if sid.startswith("SCN-WM-"):
         return ("ending", (3, 0))
     if "-END-KNOLL" in sid or sid == "UI-NOTICE-SCN-CH02-END-KNOLL":
-        return ("ending", (0, 1 if sid.endswith("NOTICE") or sid.startswith("UI-NOTICE") else 0))
+        knoll_idx = ctx.ending_order.get("GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE", 0)
+        return ("ending", (1, knoll_idx))
     if "-END-" in sid:
-        sub = 0
-        if "WITHDRAW_NARRATION" in sid:
-            sub = 0
-        elif "PART1" in sid:
-            sub = 1
-        elif "CLOSE" in sid or "PART10" in sid:
-            sub = 5
-        else:
-            sub = 2
-        return ("ending", (1, sub))
-
-    # Opening narration, talk, conditional open lines, objective notice, opening stipend/unit intro
-    if "-OPEN-" in sid:
-        if "INTRO_NARRATION" in sid:
-            sub = 0
-        elif "NARRATION" in sid and "BANNER" not in sid:
-            sub = 1
-        elif "PART1" in sid:
-            sub = 1
-        elif sid == "SCN-CH00-OPEN-01":
-            sub = 2
-        elif "BANNER_NARRATION" in sid:
-            sub = 3
-        elif "TALK" in sid:
-            sub = 4
-        elif "DUESSEL" in sid or "NATASHA" in sid or "LOCAL" in sid:
-            sub = 5
-        elif "OBJECTIVE_NOTICE" in sid or "PART4" in sid:
-            sub = 6
-        else:
-            sub = 7
-        return ("opening", (0, sub))
+        if "WITHDRAW_NARRATION" in sid or sid.endswith(".PART1"):
+            return ("ending", (0, 0 if "WITHDRAW_NARRATION" in sid else 1))
+        if sid.endswith(".CLOSE") or sid.endswith(".PART10"):
+            return ("ending", (2, 5))
+        return ("ending", (2, 2))
 
     # Everything else is a mid-chapter event (talks, recruitments, visits, chests, omens, waves, etc.)
     if "-RODERICH-CHALLENGE" in sid:
@@ -737,8 +1378,7 @@ def _classify_segment(ch_key: str, seg: dict[str, Any]) -> tuple[str, tuple[int,
     if "-SHOP-" in sid or "ARMORY-OPEN" in sid:
         return ("mid_events", (3, 0))
     if "-TALK-" in sid or "-JOIN" in sid or "-TANA-JOIN" in sid or "-FACTION-" in sid:
-        sub = 1 if (sid.startswith("UI-NOTICE-") or sid.endswith(".PART3")) else 0
-        return ("mid_events", (4, sub))
+        return ("mid_events", (4, 0))
     if "-VISIT-" in sid or "-VILLAGE" in sid or "-CHEST" in sid or "-LYONBOX" in sid or "-LETTER" in sid:
         return ("mid_events", (5, 0))
     if "-REINFORCE-" in sid or "-SUMMON-" in sid or "-WAVE-" in sid:
@@ -748,30 +1388,75 @@ def _classify_segment(ch_key: str, seg: dict[str, Any]) -> tuple[str, tuple[int,
     return ("mid_events", (7, 0))
 
 
+def _resolve_c_rank(
+    seg: dict[str, Any],
+    ctx: ChapterCContext,
+    base_macro_by_sid: dict[str, str],
+    bind_idx: int,
+) -> int:
+    """Resolve live C line order for ``seg``, anchoring unreferenced companion/notice segments to their parent."""
+    mac = seg["macro"]
+    if mac in ctx.c_line_order:
+        return ctx.c_line_order[mac]
+    sid = seg["segment_id"]
+    if sid.startswith("UI-NOTICE-"):
+        target_sid = sid[len("UI-NOTICE-") :]
+        for cand in (target_sid, f"{target_sid}.PART3", f"{target_sid}.RECRUIT_NOTICE"):
+            cand_mac = base_macro_by_sid.get(cand)
+            if cand_mac and cand_mac in ctx.c_line_order:
+                return ctx.c_line_order[cand_mac] + 1
+    if "." in sid:
+        base_sid = sid.split(".", 1)[0]
+        base_mac = base_macro_by_sid.get(base_sid)
+        if base_mac and base_mac in ctx.c_line_order:
+            return ctx.c_line_order[base_mac]
+    return 100_000 + bind_idx
+
+
 def organize_chapter_segments(
     g: data_loader.GradoGameData,
     ch: data_loader.ChapterData,
-) -> list[tuple[str, list[dict[str, Any]]]]:
-    """Group and chronologically sort every story segment for ``ch``."""
+    ctx: ChapterCContext | None = None,
+) -> tuple[list[tuple[str, list[dict[str, Any]]]], ChapterCContext]:
+    """Group and chronologically sort every story segment for ``ch`` using its live C event scripts."""
+    if ctx is None:
+        battle_guards = _extract_battle_quote_guards(g)
+        ctx = _analyze_chapter_c_scripts(g, ch, battle_guards)
+
     raw_segs = chapter_story_segments(g, ch.key)
-    c_order = _scan_chapter_c_macro_order(g, ch)
     base_macro_by_sid = {s["segment_id"]: s["macro"] for s in raw_segs}
+
+    # Determine per-chapter decision order directly from live C prompt appearance order
+    decision_first_pos: dict[str, tuple[int, int, int]] = {}
+    for bind_idx, seg in enumerate(raw_segs):
+        if not _is_choice_segment(seg):
+            continue
+        dec_key = _decision_group_key(seg)
+        c_line = ctx.c_line_order.get(seg["macro"], 100_000 + bind_idx)
+        is_prompt = 0 if _is_choice_prompt(seg["segment_id"]) else 1
+        cand_pos = (is_prompt, c_line, bind_idx)
+        if dec_key not in decision_first_pos or cand_pos < decision_first_pos[dec_key]:
+            decision_first_pos[dec_key] = cand_pos
+    decision_order = {
+        dec_key: rank
+        for rank, (dec_key, _pos) in enumerate(sorted(decision_first_pos.items(), key=lambda kv: kv[1]))
+    }
+
     buckets: dict[str, list[tuple[tuple[int, int, int, int], dict[str, Any]]]] = {
         sec: [] for sec in SECTION_ORDER
     }
 
     for bind_idx, seg in enumerate(raw_segs):
-        sec_key, (grp_rank, sub_rank) = _classify_segment(ch.key, seg)
-        # Preserve exact bindings.json order for national endings / character epilogues & choice blocks
-        # where C uses macro expansion or menus; use C script order for in-chapter event scripts.
-        if sec_key in ("national_endings", "character_epilogues", "choices"):
+        sec_key, (grp_rank, sub_rank) = _classify_segment(seg, ctx, decision_order)
+        if sec_key in ("national_endings", "character_epilogues"):
             c_rank = bind_idx
-        elif seg["macro"] in c_order:
-            c_rank = c_order[seg["macro"]]
+        elif sec_key == "choices":
+            if seg["kind"] == "choice_label":
+                c_rank = bind_idx
+            else:
+                c_rank = ctx.c_line_order.get(seg["macro"], 100_000 + bind_idx)
         else:
-            base_sid = seg["segment_id"].split(".", 1)[0]
-            base_mac = base_macro_by_sid.get(base_sid)
-            c_rank = c_order.get(base_mac, 100_000 + bind_idx) if base_mac else 100_000 + bind_idx
+            c_rank = _resolve_c_rank(seg, ctx, base_macro_by_sid, bind_idx)
         buckets[sec_key].append(((grp_rank, sub_rank, c_rank, bind_idx), seg))
 
     ordered_sections: list[tuple[str, list[dict[str, Any]]]] = []
@@ -785,19 +1470,19 @@ def organize_chapter_segments(
         ordered_sections.append((sec_key, segs))
         seen_ids.extend(seg["segment_id"] for seg in segs)
 
-    # Hard invariant: 100% lossless, duplicate-free coverage of bindings.json for this chapter
     expected_ids = [s["segment_id"] for s in raw_segs]
     if len(seen_ids) != len(expected_ids) or set(seen_ids) != set(expected_ids):
         raise AssertionError(
             f"{ch.key}: story segment partitioning mismatch "
             f"(expected {len(expected_ids)}, got {len(seen_ids)})"
         )
-    return ordered_sections
+    return ordered_sections, ctx
 
 
 def _render_segment_block(
     g: data_loader.GradoGameData,
     seg: dict[str, Any],
+    ctx: ChapterCContext,
     locale: str,
     heading_level: int = 3,
     extra_title: str | None = None,
@@ -812,7 +1497,7 @@ def _render_segment_block(
     lines: list[str] = [f"{hashes} {title_prefix}`{sid}` · {badge}", ""]
 
     colon = lbl["colon"]
-    cond_str = format_condition(g, seg.get("condition"), locale)
+    cond_str = format_condition(g, effective_condition(seg, ctx), locale)
     if cond_str:
         lines.append(f"**{lbl['cond_label']}{colon}** {cond_str}")
         lines.append("")
@@ -901,7 +1586,7 @@ def render_chapter_story(
         )
     nav_bar = " · ".join(nav_parts)
 
-    sections = organize_chapter_segments(g, ch)
+    sections, ctx = organize_chapter_segments(g, ch)
     total_segs = sum(len(segs) for _sec, segs in sections)
 
     lines: list[str] = [
@@ -947,7 +1632,7 @@ def render_chapter_story(
                 )
                 lines.extend([f"### {sub_heading}", ""])
                 for seg in sub_segs:
-                    lines.extend(_render_segment_block(g, seg, locale, heading_level=4))
+                    lines.extend(_render_segment_block(g, seg, ctx, locale, heading_level=4))
         elif sec_key == "character_epilogues":
             solo_segs = [s for s in segs if s["segment_id"].startswith("END-SOLO-")]
             pair_segs = [s for s in segs if not s["segment_id"].startswith("END-SOLO-")]
@@ -955,15 +1640,15 @@ def render_chapter_story(
                 lines.extend([f"### {lbl['solo_endings']}", ""])
                 for seg in solo_segs:
                     extra = _epilogue_title(g, seg["segment_id"], locale)
-                    lines.extend(_render_segment_block(g, seg, locale, heading_level=4, extra_title=extra))
+                    lines.extend(_render_segment_block(g, seg, ctx, locale, heading_level=4, extra_title=extra))
             if pair_segs:
                 lines.extend([f"### {lbl['paired_endings']}", ""])
                 for seg in pair_segs:
                     extra = _epilogue_title(g, seg["segment_id"], locale)
-                    lines.extend(_render_segment_block(g, seg, locale, heading_level=4, extra_title=extra))
+                    lines.extend(_render_segment_block(g, seg, ctx, locale, heading_level=4, extra_title=extra))
         else:
             for seg in segs:
-                lines.extend(_render_segment_block(g, seg, locale, heading_level=3))
+                lines.extend(_render_segment_block(g, seg, ctx, locale, heading_level=3))
 
     lines.extend(["---", "", nav_bar, "", f"*{u['footer_note']}*"])
     return "\n".join(lines) + "\n"

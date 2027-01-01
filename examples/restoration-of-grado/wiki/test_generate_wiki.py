@@ -1200,19 +1200,173 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             chf_positions = [chf_story.index(tok) for tok in chf_seq]
             self.assertEqual(chf_positions, sorted(chf_positions), f"ChFinal story order wrong in {loc_slug}")
 
-            # CH-13..CH-FINAL inline speaker prefix deduplication (no **Knoll:** Knoll: ...)
-            knoll_name = self.game.playable_by_slug["KNOLL"].names[loc]
-            self.assertNotIn(f"**{knoll_name}:** {knoll_name}:", chf_story)
-            self.assertNotIn(f"**{knoll_name}：** {knoll_name}：", chf_story)
+            # 1a. [NL2][NL] splits explicitly separated narration paragraphs in SCN-WM-PROLOGUE-OP (12 paragraphs)
+            wm_sec = ch00_story.split("### `SCN-WM-PROLOGUE-OP`")[1].split("\n## ")[0]
+            wm_paras = [ln for ln in wm_sec.splitlines() if ln.startswith("> ")]
+            self.assertEqual(len(wm_paras), 12, f"Expected 12 paragraphs in SCN-WM-PROLOGUE-OP ({loc_slug})")
+
+            # 1b. Zero leaked or mismatched inline `<SpeakerName>:` / `<SpeakerName>：` prefixes across ALL 22 chapters
+            all_spk_names = [
+                story_script.resolve_speaker_name(self.game, spk, loc)
+                for spk in self.game.resolver.bindings["speakers"]
+                if spk not in ("NARRATION", "SYSTEM")
+            ]
+            for ch in self.game.chapters:
+                story_md = self.pages[f"Restoration-of-Grado-{loc_slug}-{ch.slug}-Story.md"]
+                for ln in story_md.splitlines():
+                    m_spk = re.match(r"^\*\*([^*]+?)[：:]\*\*\s+(.+)$", ln)
+                    if not m_spk:
+                        continue
+                    body = m_spk.group(2)
+                    for nm in all_spk_names:
+                        self.assertFalse(
+                            body.startswith(f"{nm}:") or body.startswith(f"{nm}："),
+                            f"Leaked/mismatched inline speaker prefix on {ch.slug} ({loc_slug}): {ln}",
+                        )
+
+            # Spot-check Ch.17/18/18x double-loaded portrait opening speaker attribution
+            duessel_nm = self.game.playable_by_slug["DUESSEL"].names[loc]
+            cormag_nm = self.game.playable_by_slug["CORMAG"].names[loc]
+            amelia_nm = self.game.playable_by_slug["AMELIA"].names[loc]
+            knoll_nm = self.game.playable_by_slug["KNOLL"].names[loc]
+            colon = story_script.STORY_LABELS[loc]["colon"]
+
+            ch17_open_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch17-Story.md"].split(
+                "`SCN-CH17-OPEN-01-TALK`"
+            )[1].split("\n## ")[0]
+            self.assertLess(ch17_open_blk.index(f"**{duessel_nm}{colon}**"), ch17_open_blk.index(f"**{cormag_nm}{colon}**"))
+
+            ch18_open_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch18-Story.md"].split(
+                "`SCN-CH18-OPEN-01-TALK`"
+            )[1].split("\n## ")[0]
+            self.assertLess(ch18_open_blk.index(f"**{duessel_nm}{colon}**"), ch18_open_blk.index(f"**{amelia_nm}{colon}**"))
+
+            ch18x_open_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch18x-Story.md"].split(
+                "`SCN-CH18X-OPEN-01-TALK`"
+            )[1].split("\n## ")[0]
+            self.assertLess(ch18x_open_blk.index(f"**{knoll_nm}{colon}**"), ch18x_open_blk.index(f"**{amelia_nm}{colon}**"))
+
+            # 1c. Ch.02 ordering: prompt before labels/confirmations, Odo talk contiguous before Perrin, PART10 after branches
+            ch02_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch02-Story.md"]
+            ch02_talk_seq = (
+                "`SCN-CH02-TALK-ODO.DUESSEL`",
+                "`SCN-CH02-TALK-ODO.AMELIA`",
+                "`SCN-CH02-TALK-ODO.PART3`",
+                "`UI-NOTICE-SCN-CH02-TALK-ODO`",
+                "`SCN-CH02-TALK-PERRIN.AMELIA`",
+                "`SCN-CH02-TALK-PERRIN.DUESSEL`",
+                "`SCN-CH02-TALK-PERRIN.PART3`",
+                "`UI-NOTICE-SCN-CH02-TALK-PERRIN`",
+            )
+            self.assertEqual([ch02_story.index(t) for t in ch02_talk_seq], sorted(ch02_story.index(t) for t in ch02_talk_seq))
+
+            ch02_choice_seq = (
+                "`SCN-CH02-CHOICE-LEGITIMACY.PART1`",
+                "`SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_ACTIVE`",
+                "`CHOICE-CH02-LEGITIMACY.CENTRAL.LABEL`",
+                "`CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM`",
+                "`SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_CENTRAL`",
+            )
+            self.assertEqual([ch02_story.index(t) for t in ch02_choice_seq], sorted(ch02_story.index(t) for t in ch02_choice_seq))
+
+            ch02_end_seq = (
+                "`SCN-CH02-END-01.PART1`",
+                "`SCN-CH02-END-01.DUESSEL_ACTIVE`",
+                "`SCN-CH02-END-01.INGRID_ALIVE_CENTRAL`",
+                "`SCN-CH02-END-01.PART10`",
+                "`SCN-WM-CH02.PART1`",
+            )
+            self.assertEqual([ch02_story.index(t) for t in ch02_end_seq], sorted(ch02_story.index(t) for t in ch02_end_seq))
+
+            # 1d. Ch.15 dual choice completes MED decision completely before DATA decision
+            ch15_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch15-Story.md"]
+            ch15_choice_seq = (
+                "`SCN-CH15-CHOICE-MED-PROMPT`",
+                "`CHOICE-CH15-MED-FULL-LABEL`",
+                "`SCN-CH15-CHOICE-MED-FULL-CONFIRM`",
+                "`SCN-CH15-CHOICE-MED-FULL`",
+                "`SCN-CH15-CHOICE-DATA-PROMPT`",
+                "`CHOICE-CH15-DATA-SURRENDER-LABEL`",
+                "`SCN-CH15-CHOICE-DATA-SURRENDER-CONFIRM`",
+                "`SCN-CH15-CHOICE-DATA-SURRENDER`",
+            )
+            self.assertEqual([ch15_story.index(t) for t in ch15_choice_seq], sorted(ch15_story.index(t) for t in ch15_choice_seq))
+
+            # 1e. Opening membership derived from live beginningSceneEvents (Ch.13, Ch.06, Ch.08, Ch.11, Ch.12, Ch.15, Ch.16)
+            #     and Ending membership derived from live endingSceneEvents (Ch.17 Duessel stand before End-01)
+            ch13_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch13-Story.md"]
+            ch13_open_sec = ch13_story.split(f"## {story_script.SECTION_TITLES['opening'][loc]}")[1].split("\n## ")[0]
+            ch13_open_seq = (
+                "`SCN-CH13-OPEN-01-NARRATION`",
+                "`SCN-CH13-TANA-JOIN`",
+                "`SCN-CH13-OPEN-01-TALK`",
+                "`SCN-CH13-JOIN-TANA`",
+                "`UI-NOTICE-CH13-JOIN-TANA`",
+            )
+            self.assertEqual([ch13_open_sec.index(t) for t in ch13_open_seq], sorted(ch13_open_sec.index(t) for t in ch13_open_seq))
+
+            for ch_slug_check, expected_open_sid in (
+                ("Ch06", "SCN-CH06-JOIN-ENVOYS"),
+                ("Ch08", "SCN-CH08-JOIN-MERCS"),
+                ("Ch11", "SCN-CH11-RENAIS-SUBSIDY"),
+                ("Ch12", "SCN-CH12-JOIN-MAGES"),
+                ("Ch15", "SCN-CH15-JOIN-RAUSTEN"),
+                ("Ch16", "SCN-CH16-WYVERN-BONUS"),
+            ):
+                chk_md = self.pages[f"Restoration-of-Grado-{loc_slug}-{ch_slug_check}-Story.md"]
+                open_sec = chk_md.split(f"## {story_script.SECTION_TITLES['opening'][loc]}")[1].split("\n## ")[0]
+                self.assertIn(f"`{expected_open_sid}`", open_sec, f"{expected_open_sid} missing from {ch_slug_check} Opening ({loc_slug})")
+
+            ch17_end_sec = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch17-Story.md"].split(
+                f"## {story_script.SECTION_TITLES['ending'][loc]}"
+            )[1]
+            self.assertLess(ch17_end_sec.index("`SCN-CH17-DUESSEL-STAND`"), ch17_end_sec.index("`SCN-CH17-END-01`"))
+
+            # 1f. Live C event-guard enrichment covers null-condition branches across chapters
+            cond_hdr = f"**{story_script.STORY_LABELS[loc]['cond_label']}{colon}**"
+            for ch_slug_c, sid_c, expected_token in (
+                ("Ch01", "SCN-CH01-OPEN-01.DUESSEL_ACTIVE", "GRADO_STATE_RETREAT_DUESSEL = 0"),
+                ("Ch01", "SCN-CH01-OPEN-01.NATASHA_ACTIVE", "GRADO_STATE_RETREAT_NATASHA = 0"),
+                ("Ch01", "SCN-CH01-END-01.DUESSEL_RETIRED", "GRADO_STATE_RETREAT_DUESSEL = 1"),
+                ("Ch01", "SCN-CH01-BATTLE-GARR.AMELIA", amelia_nm),
+                ("Ch03", "SCN-CH03-OPEN-01.LOCAL", "GRADO_STATE_LEGITIMACY = 3"),
+                ("Ch04", "SCN-CH04-END-01.HIGH", "GRADO_FLAG_CH04_EVAC_COUNT >= 3"),
+                ("Ch05", "SCN-CH05-END-01.UNLOCKED", "GRADO_FLAG_CH05X_OPEN = 1"),
+                ("Ch06", "SCN-CH06-CHOICE-RENAIS.FULL", "GRADO_STATE_RENAIS = 1"),
+                ("Ch11", "SCN-CH11-RENAIS-SUBSIDY", "GRADO_STATE_RENAIS = 1"),
+                ("Ch15", "SCN-CH15-CHOICE-DATA-RETAIN", "GRADO_STATE_RAUSTEN_DATA = 3"),
+                ("Ch16", "SCN-CH16-WYVERN-BONUS", "GRADO_STATE_WYVERN = 1"),
+                ("Ch18x", "SCN-CH18X-RESP-DUESSEL-ABSENT", "GRADO_STATE_RETREAT_DUESSEL = 1"),
+                ("ChFinal", "SCN-ENDING-CENTRAL-TRANSITION-SMOOTH", "GRADO_FLAG_CH18_TRANSITION_SMOOTH == 1"),
+                ("ChFinal", "SCN-ENDING-CENTRAL-RODERICH-CAPTURED", "GRADO_STATE_RODERICH == 2"),
+                ("ChFinal", "SCN-ENDING-LUND-EXPOSED", "GRADO_STATE_LUND == 1"),
+            ):
+                blk_md = self.pages[f"Restoration-of-Grado-{loc_slug}-{ch_slug_c}-Story.md"]
+                seg_blk = blk_md.split(f"`{sid_c}`")[1].split("\n### ")[0].split("\n#### ")[0]
+                self.assertIn(cond_hdr, seg_blk, f"{sid_c} missing condition line in {loc_slug}")
+                self.assertIn(expected_token, seg_blk, f"{sid_c} missing live guard {expected_token} in {loc_slug}")
 
             # CH-11 Renais Courier speaker resolves to localized name (not raw NPC-RENAIS-COURIER)
             ch11_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch11-Story.md"]
             self.assertNotIn("NPC-RENAIS-COURIER", ch11_story)
             self.assertIn(story_script.GENERIC_SPEAKER_NAMES["NPC-RENAIS-COURIER"][loc], ch11_story)
 
-        # 2. Direct parser unit checks: slot switching, Move, ClearFace, BreakTalk, pause tags, FID disambiguation
+        # 2. Direct parser unit checks: [NL2][NL], slot switching, double-loaded portrait attribution, Move, ClearFace, BreakTalk, pause tags, FID disambiguation
         speakers = self.game.resolver.bindings["speakers"]
         resolve_en = lambda spk: story_script.resolve_speaker_name(self.game, spk, "en")
+        nl2_turns = story_script.parse_fe8_script("First para.[A][NL2][NL]Second para.[A][X]", "en", speakers, ["NARRATION"], resolve_en)
+        self.assertEqual(nl2_turns, [story_script.ScriptTurn(None, None, ("First para.", "Second para."))])
+
+        raw_double_load = (
+            "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Cormag]"
+            "Duessel: First speaker line.[A][NL][OpenMidRight]Cormag: Second speaker line.[A][X]"
+        )
+        dbl_turns = story_script.parse_fe8_script(raw_double_load, "en", speakers, ["CHAR-DUESSEL", "CHAR-CORMAG"], resolve_en)
+        self.assertEqual([(t.speaker_id, t.paragraphs) for t in dbl_turns], [
+            ("CHAR-DUESSEL", ("First speaker line.",)),
+            ("CHAR-CORMAG", ("Second speaker line.",)),
+        ])
+
         raw_slot_test = (
             "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Knoll]"
             "Knoll: First line[NL]continued.[....][A][OpenMidLeft]Amelia: Reply here.[A]"
