@@ -1317,7 +1317,10 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 open_sec = chk_md.split(f"## {story_script.SECTION_TITLES['opening'][loc]}")[1].split("\n## ")[0]
                 self.assertIn(f"`{expected_open_sid}`", open_sec, f"{expected_open_sid} missing from {ch_slug_check} Opening ({loc_slug})")
 
-            ch17_end_sec = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch17-Story.md"].split(
+            ch17_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch17-Story.md"]
+            ch17_battle_sec = ch17_story.split(f"## {story_script.SECTION_TITLES['battle_defeat'][loc]}")[1].split("\n## ")[0]
+            self.assertLess(ch17_battle_sec.index("`SCN-CH17-CORMAG-GLEN`"), ch17_battle_sec.index("`SCN-CH17-RODERICH-WITHDRAW`"))
+            ch17_end_sec = ch17_story.split(
                 f"## {story_script.SECTION_TITLES['ending'][loc]}"
             )[1]
             self.assertLess(ch17_end_sec.index("`SCN-CH17-DUESSEL-STAND`"), ch17_end_sec.index("`SCN-CH17-END-01`"))
@@ -1409,6 +1412,29 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         resolve_en = lambda spk: story_script.resolve_speaker_name(self.game, spk, "en")
         nl2_turns = story_script.parse_fe8_script("First para.[A][NL2][NL]Second para.[A][X]", "en", speakers, ["NARRATION"], resolve_en)
         self.assertEqual(nl2_turns, [story_script.ScriptTurn(None, None, ("First para.", "Second para."))])
+
+        # Eye-expression controls ([OpenEyes]) preserve active speaker; printable FE8 tokens decode losslessly
+        eye_turns = story_script.parse_fe8_script(
+            "[OpenMidLeft][LoadFace][FID_Amelia]First.[A][OpenEyes]Second.[A][X]",
+            "en",
+            speakers,
+            ["CHAR-AMELIA"],
+            resolve_en,
+        )
+        self.assertEqual([(t.speaker_id, t.paragraphs) for t in eye_turns], [
+            ("CHAR-AMELIA", ("First. Second.",)),
+        ])
+
+        print_turns = story_script.parse_fe8_script(
+            "[OpenMidLeft][LoadFace][FID_Amelia][LQuote]Caf[AccentedE] [HASH]1[RQuote][A][X]",
+            "en",
+            speakers,
+            ["CHAR-AMELIA"],
+            resolve_en,
+        )
+        self.assertEqual([(t.speaker_id, t.paragraphs) for t in print_turns], [
+            ("CHAR-AMELIA", ("“Café #1”",)),
+        ])
 
         raw_double_load = (
             "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Cormag]"

@@ -24,6 +24,37 @@ STORY_EXCLUDED_KINDS: frozenset[str] = frozenset({
     "ui_objective",
 })
 
+OPEN_SLOT_TAGS: frozenset[str] = frozenset({
+    "OpenFarLeft",
+    "OpenMidLeft",
+    "OpenLeft",
+    "OpenRight",
+    "OpenMidRight",
+    "OpenFarRight",
+    "OpenFarFarLeft",
+    "OpenFarFarRight",
+})
+
+MOVE_SLOT_TO_OPEN: dict[str, str] = {
+    "MoveFarLeft": "OpenFarLeft",
+    "MoveMidLeft": "OpenMidLeft",
+    "MoveLeft": "OpenLeft",
+    "MoveRight": "OpenRight",
+    "MoveMidRight": "OpenMidRight",
+    "MoveFarRight": "OpenFarRight",
+    "MoveFarFarLeft": "OpenFarFarLeft",
+    "MoveFarFarRight": "OpenFarFarRight",
+}
+
+PRINTABLE_FE8_TOKENS: dict[str, str] = {
+    "HASH": "#",
+    "LQuote": "“",
+    "RQuote": "”",
+    "AccentedE": "é",
+    "DashedLine": "—",
+    "TAB": " ",
+}
+
 # Complete FE8 control-token vocabulary (from examples/restoration-of-grado/text/textdefs.txt
 # and scripts/texttools/textdeparser.py) used to reject any raw control-tag leakage in story pages.
 RAW_CONTROL_TAG_RE = re.compile(
@@ -671,6 +702,7 @@ class ChapterCContext:
     opening_order: dict[str, int]
     ending_order: dict[str, int]
     c_line_order: dict[str, int]
+    battle_talk_macros: frozenset[str]
     live_guards: dict[str, list[OccurrenceGuard]]
 
 
@@ -857,14 +889,14 @@ def parse_fe8_script(
                 expect_fid = True
                 continue
 
-            if tag.startswith("Open"):
+            if tag in OPEN_SLOT_TAGS:
                 _flush_turn()
                 active_slot = tag
                 cur_speaker_id = _active_speaker()
                 continue
 
-            if tag.startswith("Move"):
-                dest_slot = "Open" + tag[4:]
+            if tag in MOVE_SLOT_TO_OPEN:
+                dest_slot = MOVE_SLOT_TO_OPEN[tag]
                 moved_face = slot_faces.pop(active_slot, None) if active_slot else None
                 _flush_turn()
                 slot_faces[dest_slot] = moved_face
@@ -879,7 +911,7 @@ def parse_fe8_script(
                 cur_speaker_id = None
                 continue
 
-            if tag == "BreakTalk":
+            if tag in ("BreakTalk", "LoadOverworldFaces"):
                 _flush_paragraph()
                 continue
 
@@ -887,31 +919,44 @@ def parse_fe8_script(
                 _flush_turn()
                 continue
 
-            if tag == "NL2":
-                # Check for explicit paragraph break `[NL2][NL]` (used in World Map prologue narration)
-                if i < n and tokens[i] == "[NL]":
+            if tag in ("NL2", "CR"):
+                # Check for explicit paragraph break `[NL2][NL]` / `[CR][LF]` (used in World Map prologue narration)
+                if i < n and tokens[i] in ("[NL]", "[LF]"):
                     i += 1
                     _flush_paragraph()
                 elif cur_chunks and nl_join:
                     cur_chunks.append(nl_join)
                 continue
 
-            if tag == "NL":
+            if tag in ("NL", "LF"):
                 if cur_chunks and nl_join:
                     cur_chunks.append(nl_join)
                 continue
 
             if tag == "A":
-                # Mid-turn `[A]` followed by more text in the same bubble continues the sentence;
-                # only add English spacing when the next non-tag text does not start with punctuation.
-                if cur_chunks and nl_join and i < n:
-                    nxt = tokens[i]
-                    if not nxt.startswith("["):
-                        cur_chunks.append(nl_join)
+                # Mid-turn `[A]` followed by more text (possibly after non-slot expression tags like
+                # `[OpenEyes]`) continues the same bubble; insert spacing in EN.
+                if cur_chunks and nl_join:
+                    j = i
+                    while j < n and tokens[j].startswith("[") and tokens[j].endswith("]"):
+                        nt = tokens[j][1:-1]
+                        if (
+                            nt in OPEN_SLOT_TAGS
+                            or nt in MOVE_SLOT_TO_OPEN
+                            or nt in ("LoadFace", "ClearFace", "BreakTalk", "LoadOverworldFaces", "X", "NL", "NL2", "LF", "CR")
+                        ):
+                            break
+                        if nt in PRINTABLE_FE8_TOKENS:
+                            cur_chunks.append(nl_join)
+                            break
+                        j += 1
+                    else:
+                        if j < n and not tokens[j].startswith("["):
+                            cur_chunks.append(nl_join)
                 continue
 
-            if re.fullmatch(r"\.{4,7}", tag):
-                # GBA FE8 pause control (0x04..0x07): timing wait only, no printed ellipsis.
+            if tag == "." or re.fullmatch(r"\.{4,7}", tag):
+                # GBA FE8 pause control (0x04..0x07, 0x1F): timing wait only, no printed ellipsis.
                 if locale == "en" and cur_chunks and i < n:
                     prev_ch = cur_chunks[-1][-1:]
                     nxt_tok = tokens[i]
@@ -919,7 +964,11 @@ def parse_fe8_script(
                         cur_chunks.append(" ")
                 continue
 
-            # Ignore any other non-printing FE8 control tag (e.g. [ToggleSmile], [SendToBack])
+            if tag in PRINTABLE_FE8_TOKENS:
+                cur_chunks.append(PRINTABLE_FE8_TOKENS[tag])
+                continue
+
+            # Ignore any other non-printing FE8 control tag (e.g. [OpenEyes], [ToggleSmile], [SendToBack])
             continue
 
         # Plain text chunk
@@ -1243,8 +1292,9 @@ def _analyze_chapter_c_scripts(
 ) -> ChapterCContext:
     """Parse ``src/<ch.event_file>`` for live Opening/Ending playback order and event guards."""
     c_path = g.repo_root / "examples/restoration-of-grado/src" / ch.event_file
+    battle_talk_macros = frozenset(battle_guards.keys())
     if not c_path.is_file():
-        return ChapterCContext({}, {}, {}, {k: list(v) for k, v in battle_guards.items()})
+        return ChapterCContext({}, {}, {}, battle_talk_macros, {k: list(v) for k, v in battle_guards.items()})
 
     raw_c = c_path.read_text(encoding="utf-8")
     clean_c = _strip_c_comments_preserve_lines(raw_c)
@@ -1317,6 +1367,7 @@ def _analyze_chapter_c_scripts(
         opening_order=opening_order,
         ending_order=ending_order,
         c_line_order=c_line_order,
+        battle_talk_macros=battle_talk_macros,
         live_guards=live_guards,
     )
 
@@ -1482,7 +1533,7 @@ def _classify_segment(
         return ("opening", (2, 0))
 
     # Battle, boss defeat/withdraw (combat), ally retreat, ordinary death, Game Over
-    if "-BATTLE-" in sid:
+    if mac in ctx.battle_talk_macros or "-BATTLE-" in sid:
         sub = 2 if (sid.endswith(".DEFEAT") or sid.endswith("-DEFEAT") or sid.endswith(".PART3")) else 0
         return ("battle_defeat", (0, sub))
     if (
