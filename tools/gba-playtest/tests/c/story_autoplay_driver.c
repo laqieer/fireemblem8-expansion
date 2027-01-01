@@ -266,6 +266,48 @@ static void TestEnabledRuntime(void)
     ExpansionStoryAutoPlay_OnDialogueEnd();
     assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 0);
 
+    /* All three paces (Slow=1, Norm=2, Fast=3) must animate across 16-frame phases. */
+    ExpansionStoryAutoPlay_SetMode(EXPANSION_STORY_AUTOPLAY_SLOW);
+    sSpriteCallCount = 0;
+    sFakeClock = 320; /* (320 >> 4) & 1 == 0 -> tile 0x08 */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 1);
+    assert(sLastOam2[0] == OAM2_CHR(0x08));
+    sSpriteCallCount = 0;
+    sFakeClock = 336; /* (336 >> 4) & 1 == 1 -> tile 0x09 */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 1);
+    assert(sLastOam2[0] == OAM2_CHR(0x09));
+
+    ExpansionStoryAutoPlay_SetMode(EXPANSION_STORY_AUTOPLAY_NORM);
+    sSpriteCallCount = 0;
+    sFakeClock = 320; /* phase 0 -> [0x08, 0x09] */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 2);
+    assert(sLastOam2[0] == OAM2_CHR(0x08) && sLastOam2[1] == OAM2_CHR(0x09));
+    sSpriteCallCount = 0;
+    sFakeClock = 336; /* phase 1 -> [0x09, 0x08] */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 2);
+    assert(sLastOam2[0] == OAM2_CHR(0x09) && sLastOam2[1] == OAM2_CHR(0x08));
+
+    ExpansionStoryAutoPlay_SetMode(EXPANSION_STORY_AUTOPLAY_FAST);
+    sSpriteCallCount = 0;
+    sFakeClock = 384; /* (384 >> 4) % 3 == 0 -> [0x08, 0x09, 0x09] */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 3);
+    assert(sLastOam2[0] == OAM2_CHR(0x08) && sLastOam2[1] == OAM2_CHR(0x09) && sLastOam2[2] == OAM2_CHR(0x09));
+    sSpriteCallCount = 0;
+    sFakeClock = 400; /* (400 >> 4) % 3 == 1 -> [0x09, 0x08, 0x09] */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 3);
+    assert(sLastOam2[0] == OAM2_CHR(0x09) && sLastOam2[1] == OAM2_CHR(0x08) && sLastOam2[2] == OAM2_CHR(0x09));
+    sSpriteCallCount = 0;
+    sFakeClock = 416; /* (416 >> 4) % 3 == 2 -> [0x09, 0x09, 0x08] */
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(sSpriteCallCount == 3);
+    assert(sLastOam2[0] == OAM2_CHR(0x09) && sLastOam2[1] == OAM2_CHR(0x09) && sLastOam2[2] == OAM2_CHR(0x08));
+
     /* Context exclusions: Shop, ArenaMain, ArenaResults, Link Arena all block toggle/tick/draw. */
     ExpansionStoryAutoPlay_SetMode(EXPANSION_STORY_AUTOPLAY_FAST);
     waitFrames = 10;

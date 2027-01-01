@@ -2445,5 +2445,8 @@ void EndAllBoxDialogue(void) {
     Proc_EndEach(ProcScr_MergeBoxDialogue);
     Proc_EndEach(ProcScr_BoxDialogueDrawTextExt);
     Proc_EndEach(gHelpbox_3);
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ExpansionStoryAutoPlay_OnDialogueEnd();
+#endif
     return;
 }

@@ -283,6 +283,89 @@ def _prologue_cutscene_scenario(
     }
 
 
+def _prologue_midprint_talk_scenario(talk_state_addr: int) -> dict[str, Any]:
+    """Toggle L mid-print during Renais Castle opening dialogue (frame 2720,
+    while characters are still being drawn and before TalkWaitForInput starts)."""
+    frames = [
+        {"start": 90, "end": 95, "keys": ["A"]},
+        {"start": 155, "end": 160, "keys": ["START"]},
+        {"start": 220, "end": 225, "keys": ["A"]},
+        {"start": 285, "end": 290, "keys": ["START"]},
+        {"start": 350, "end": 355, "keys": ["A"]},
+        {"start": 415, "end": 420, "keys": ["START"]},
+        {"start": 480, "end": 485, "keys": ["A"]},
+        {"start": 545, "end": 550, "keys": ["START"]},
+        {"start": 950, "end": 956, "keys": ["A"]},
+        {"start": 1020, "end": 1026, "keys": ["DOWN"]},
+        {"start": 1090, "end": 1096, "keys": ["A"]},
+        {"start": 1380, "end": 1386, "keys": ["A"]},
+        {"start": 1487, "end": 1493, "keys": ["START"]},
+        {"start": 1583, "end": 1589, "keys": ["START"]},
+        {"start": 1748, "end": 1754, "keys": ["START"]},
+        {"start": 1844, "end": 1850, "keys": ["START"]},
+        {"start": 2085, "end": 2091, "keys": ["START"]},
+        # Text prints across frames ~2670..2800; press L right in the middle at 2720!
+        {"start": 2720, "end": 2726, "keys": ["L"]},
+    ]
+    probes = _story_autoplay_probes(talk_state_addr)
+    return {
+        "schema_version": 1,
+        "name": "story-autoplay-prologue-midprint-talk",
+        "description": "Toggle L mid-print in Talk and verify subsequent hands-free multi-page auto-advance.",
+        "frames": frames,
+        "checkpoints": [
+            {"name": "midprint-before-l", "frame": 2700, "framebuffer": False, "probes": probes},
+            {"name": "midprint-after-l", "frame": 2750, "framebuffer": False, "probes": probes},
+            {"name": "midprint-page1-wait", "frame": 2830, "framebuffer": True, "probes": probes},
+            {"name": "midprint-auto-multi-page", "frame": 3450, "framebuffer": True, "probes": probes},
+        ],
+    }
+
+
+def _prologue_easy_box_dialogue_scenario() -> dict[str, Any]:
+    """Enter Prologue Easy Mode Turn 1, select Eirika to trigger live BoxDialogue
+    (TUTORIALTEXTBOXSTART), toggle L to enable Story Auto-Play, and verify
+    hands-free auto-advance through BoxDialogue_OnClose."""
+    frames = [
+        {"start": 90, "end": 95, "keys": ["A"]},
+        {"start": 155, "end": 160, "keys": ["START"]},
+        {"start": 220, "end": 225, "keys": ["A"]},
+        {"start": 285, "end": 290, "keys": ["START"]},
+        {"start": 350, "end": 355, "keys": ["A"]},
+        {"start": 415, "end": 420, "keys": ["START"]},
+        {"start": 480, "end": 485, "keys": ["A"]},
+        {"start": 545, "end": 550, "keys": ["START"]},
+        {"start": 950, "end": 956, "keys": ["A"]},       # New Game
+        {"start": 1090, "end": 1096, "keys": ["A"]},     # Easy Mode (no DOWN)
+        {"start": 1380, "end": 1386, "keys": ["A"]},     # Slot 1
+        {"start": 1487, "end": 1493, "keys": ["START"]},
+        {"start": 1583, "end": 1589, "keys": ["START"]},
+        {"start": 1748, "end": 1754, "keys": ["START"]},
+        {"start": 1844, "end": 1850, "keys": ["START"]},
+        {"start": 2085, "end": 2091, "keys": ["START"]},
+        {"start": 2238, "end": 2244, "keys": ["START"]},
+        {"start": 2347, "end": 2353, "keys": ["START"]},
+        {"start": 2588, "end": 2594, "keys": ["START"]},
+        {"start": 2829, "end": 2835, "keys": ["START"]},
+        {"start": 3070, "end": 3076, "keys": ["START"]},
+        {"start": 3450, "end": 3456, "keys": ["A"]},     # Select Eirika -> Tutorial BoxDialogue
+        {"start": 3600, "end": 3606, "keys": ["L"]},     # Toggle Story Auto-Play ON inside BoxDialogue
+    ]
+    probes = _story_autoplay_probes()
+    return {
+        "schema_version": 1,
+        "name": "story-autoplay-easy-box-dialogue",
+        "description": "Live Easy Mode Tutorial BoxDialogue L toggle and hands-free auto-advance.",
+        "frames": frames,
+        "checkpoints": [
+            {"name": "box-open-off", "frame": 3550, "framebuffer": True, "probes": probes},
+            {"name": "box-toggled-on", "frame": 3650, "framebuffer": True, "probes": probes},
+            {"name": "box-auto-page2", "frame": 3950, "framebuffer": True, "probes": probes},
+            {"name": "box-auto-closed", "frame": 4350, "framebuffer": True, "probes": probes},
+        ],
+    }
+
+
 def _prologue_config_scenario(generic_buf_addr: int) -> dict[str, Any]:
     # Reach Prologue battle map (same clean-boot sequence as locale-settings-inline-single-modern-release)
     # then open Map Menu -> Options -> press DOWN 14 times to row 14 (Story Auto-Play).
@@ -473,6 +556,58 @@ def _verify_enabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
             "START skip framebuffer matched no-START control; START did not skip the cutscene"
         )
 
+    # Mid-print L toggle during Talk printing -> auto-advances subsequent pages hands-free.
+    mid = _run_scenario(
+        rom, elf, _prologue_midprint_talk_scenario(talk_state_addr),
+        work_dir, "enabled-midprint-talk",
+    )
+    m_pre = mid["midprint-before-l"]
+    m_post = mid["midprint-after-l"]
+    m_wait = mid["midprint-page1-wait"]
+    m_multi = mid["midprint-auto-multi-page"]
+    _assert_eq("enabled.midprint.beforeL.toggleOnCount", m_pre["gExpansionStoryAutoPlayProbe+0x04"], 0)
+    _assert_eq("enabled.midprint.afterL.toggleOnCount", m_post["gExpansionStoryAutoPlayProbe+0x04"], 1)
+    _assert_eq("enabled.midprint.afterL.activeMode", m_post["gExpansionStoryAutoPlayProbe+0x01"], 2)
+    _assert_eq("enabled.midprint.afterL.indicatorVisible", m_post["gExpansionStoryAutoPlayProbe+0x03"], 1)
+    _assert_eq("enabled.midprint.afterL.stillPrintingNoAutoYet", m_post["gExpansionStoryAutoPlayProbe+0x08"], 0)
+    if m_post[str_key] == m_pre[str_key] or m_wait[str_key] == m_post[str_key]:
+        raise StoryAutoPlayCheckError("mid-print scenario did not toggle during active text printing")
+    if m_multi["gExpansionStoryAutoPlayProbe+0x08"] < 2:
+        raise StoryAutoPlayCheckError(
+            f"mid-print L toggle did not auto-advance multiple pages: got {m_multi['gExpansionStoryAutoPlayProbe+0x08']}"
+        )
+    if m_multi[str_key] == m_wait[str_key] or m_multi["__framebuffer_hash__"] == m_wait["__framebuffer_hash__"]:
+        raise StoryAutoPlayCheckError("mid-print L toggle did not advance sTalkStateCore.str / framebuffer")
+
+    # Live Easy Mode Tutorial BoxDialogue L toggle -> hands-free auto-advance and close.
+    box = _run_scenario(
+        rom, elf, _prologue_easy_box_dialogue_scenario(),
+        work_dir, "enabled-easy-box",
+    )
+    b0 = box["box-open-off"]
+    b1 = box["box-toggled-on"]
+    b_p2 = box["box-auto-page2"]
+    b2 = box["box-auto-closed"]
+    _assert_eq("enabled.box.open.featureEnabled", b0["gExpansionStoryAutoPlayProbe+0x00"], 1)
+    _assert_eq("enabled.box.open.activeModeOff", b0["gExpansionStoryAutoPlayProbe+0x01"], 0)
+    _assert_eq("enabled.box.open.indicatorHidden", b0["gExpansionStoryAutoPlayProbe+0x03"], 0)
+    _assert_eq("enabled.box.toggled.activeModeNorm", b1["gExpansionStoryAutoPlayProbe+0x01"], 2)
+    _assert_eq("enabled.box.toggled.toggleOnCount", b1["gExpansionStoryAutoPlayProbe+0x04"], 1)
+    _assert_eq("enabled.box.toggled.indicatorVisible", b1["gExpansionStoryAutoPlayProbe+0x03"], 1)
+    if b_p2["gExpansionStoryAutoPlayProbe+0x08"] < 1:
+        raise StoryAutoPlayCheckError(
+            f"BoxDialogue did not auto-advance past first [A]: got {b_p2['gExpansionStoryAutoPlayProbe+0x08']}"
+        )
+    if b2["gExpansionStoryAutoPlayProbe+0x08"] < 2:
+        raise StoryAutoPlayCheckError(
+            f"BoxDialogue did not auto-advance past both [A] prompts: got {b2['gExpansionStoryAutoPlayProbe+0x08']}"
+        )
+    _assert_eq("enabled.box.closed.indicatorCleared", b2["gExpansionStoryAutoPlayProbe+0x03"], 0)
+    if b_p2["__framebuffer_hash__"] == b0["__framebuffer_hash__"]:
+        raise StoryAutoPlayCheckError("BoxDialogue framebuffer did not advance from page 1 to page 2")
+    if b2["__framebuffer_hash__"] == b_p2["__framebuffer_hash__"]:
+        raise StoryAutoPlayCheckError("BoxDialogue framebuffer did not change after auto-advance close")
+
     generic_buf = syms["gGenericBuffer"]
     sel_addr = f"0x{generic_buf + 0x2a:08x}"
     max_addr = f"0x{generic_buf + 0x34:08x}"
@@ -506,6 +641,27 @@ def _verify_disabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
         _assert_eq(f"disabled.cutscene.{cp_name}.storyBits", _story_bits(cp), 0)
     # Pressing L on the disabled ROM must leave dialogue frozen on page 1 through frame 3600.
     _assert_eq("disabled.cutscene.lNoOpStrUnchanged", cut["auto-advanced-multi-page"][str_key], cut["off-default-entry"][str_key])
+
+    mid = _run_scenario(
+        rom, elf, _prologue_midprint_talk_scenario(talk_state_addr),
+        work_dir, "disabled-midprint-talk",
+    )
+    _assert_eq("disabled.midprint.toggleOnZero", mid["midprint-after-l"]["gExpansionStoryAutoPlayProbe+0x04"], 0)
+    _assert_eq("disabled.midprint.autoZero", mid["midprint-auto-multi-page"]["gExpansionStoryAutoPlayProbe+0x08"], 0)
+    _assert_eq(
+        "disabled.midprint.strFrozenAtPage1",
+        mid["midprint-auto-multi-page"][str_key],
+        mid["midprint-page1-wait"][str_key],
+    )
+
+    box = _run_scenario(
+        rom, elf, _prologue_easy_box_dialogue_scenario(),
+        work_dir, "disabled-easy-box",
+    )
+    for cp_name, cp in box.items():
+        _assert_eq(f"disabled.box.{cp_name}.featureEnabled", cp["gExpansionStoryAutoPlayProbe+0x00"], 0)
+        _assert_eq(f"disabled.box.{cp_name}.toggleOnCount", cp["gExpansionStoryAutoPlayProbe+0x04"], 0)
+        _assert_eq(f"disabled.box.{cp_name}.autoAdvanceCount", cp["gExpansionStoryAutoPlayProbe+0x08"], 0)
 
     generic_buf = syms["gGenericBuffer"]
     sel_addr = f"0x{generic_buf + 0x2a:08x}"

@@ -24,10 +24,21 @@ documented in [`docs/story_autoplay.md`](../story_autoplay.md) and
 
 1. Run
    `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_story_autoplay -v`
-   to execute the host C runtime harness (`story_autoplay_driver.c` compiled
-   against the real `src/expansion_story_autoplay.c` under both `1` and `0`),
-   ARM AAPCS `PlaySt`/`GameOption`/`Selector` ABI checks, dedicated `0x24` icon
-   sheet checks, and 7-locale catalog checks.
+   to execute:
+   - the host C runtime harness (`story_autoplay_driver.c` compiled against the
+     real `src/expansion_story_autoplay.c` under both `1` and `0`, including
+     save-load → Config `OFF` → `L` pace recall, Slow/Norm/Fast pulsing
+     animation phases, Shop/Arena/Link Arena exclusions, and `L` chord guards);
+   - the real engine integration harness (`story_autoplay_integrations_driver.c`
+     compiled against the real `src/scene.c`, `src/cgtext.c`, `src/helpbox.c`,
+     and `src/expansion_story_autoplay.c` under both `1` and `0`, exercising
+     mid-print `L` toggle, `TalkWaitForInput_OnIdle` auto-advance, teardown
+     indicator clear on `Talk_OnEnd`/`CgText_OnEnd`/`BoxDialogue_OnClose`,
+     non-skippable `CG_TEXT_FLAG_6`/`0x82` boxes, and manual-only
+     `TalkChoice_OnIdle` + `YesNoChoice_Loop_KeyHandler` choices remaining
+     pending even at `Fast` until explicit `A`/`B`);
+   - ARM AAPCS `PlaySt`/`GameOption`/`Selector` ABI checks, dedicated `0x24`
+     icon sheet checks, and 7-locale catalog checks.
 2. Run
    `python3 -m unittest scripts.modernize.tests.test_expansion_config.StoryAutoPlayFlagTests -v`
    to verify `EXPANSION_STORY_AUTOPLAY` default (`1`), strict `0`/`1`
@@ -36,7 +47,11 @@ documented in [`docs/story_autoplay.md`](../story_autoplay.md) and
 3. Run `make expansion-modern-story-autoplay-check MODERN_CONFIG=debug` and
    `make expansion-modern-story-autoplay-check MODERN_CONFIG=release` to
    execute headless `libmGBA` verification on both enabled (`1`) and disabled
-   (`0`) target ROMs.
+   (`0`) target ROMs, covering Prologue `Talk` default-OFF pause, wait-state
+   and mid-print `L` toggles, real `sTalkStateCore.str` + framebuffer
+   multi-page advancement, manual `A` advance, `START` skip verified against a
+   no-`START` control, live Easy Mode `BoxDialogue` (`TUTORIALTEXTBOXSTART`)
+   toggle/auto-advance/close, and 15-row vs 14-row Options/Config navigation.
 4. For manual playtest verification on a modern ROM (default or Restoration of
    Grado), start a New Game and enter the opening cutscene:
    - Leave inputs idle at the first `[A]` prompt and verify dialogue remains
@@ -94,13 +109,20 @@ default, `256` Restoration of Grado); existing saves default cleanly to `OFF`.
 ### Automation
 
 - `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_story_autoplay -v`
-  — `tools/gba-playtest/tests/test_story_autoplay.py` and
-  `tools/gba-playtest/tests/c/story_autoplay_driver.c`.
+  — `tools/gba-playtest/tests/test_story_autoplay.py`,
+  `tools/gba-playtest/tests/c/story_autoplay_driver.c`, and
+  `tools/gba-playtest/tests/c/story_autoplay_integrations_driver.c` (real
+  `src/scene.c`, `src/cgtext.c`, and `src/helpbox.c` enabled/disabled
+  integrations including mid-print `L` toggle, teardown, and manual-only
+  `TalkChoice_OnIdle`/`YesNoChoice_Loop_KeyHandler`).
 - `python3 -m unittest scripts.modernize.tests.test_expansion_config.StoryAutoPlayFlagTests -v`
   — `scripts/modernize/tests/test_expansion_config.py`.
 - `make expansion-modern-story-autoplay-check MODERN_CONFIG=debug` and
   `make expansion-modern-story-autoplay-check MODERN_CONFIG=release` —
-  `tools/gba-playtest/run_story_autoplay_checks.py`.
+  `tools/gba-playtest/run_story_autoplay_checks.py` (live `libmGBA` `Talk`
+  wait + mid-print `L` toggle + `sTalkStateCore.str`/framebuffer multi-page
+  advancement + `START` vs no-`START` control, live Easy Mode `BoxDialogue`,
+  and 15-row vs 14-row Config menu).
 
 No manual-only criterion blocks delivery; all functional, ABI, localization,
 and live emulator assertions are automated.

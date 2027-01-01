@@ -22,6 +22,9 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INCLUDE_DIRS = [REPO_ROOT / "include", REPO_ROOT / "include" / "generated"]
 C_DRIVER = Path(__file__).resolve().parent / "c" / "story_autoplay_driver.c"
+C_INTEGRATIONS_DRIVER = (
+    Path(__file__).resolve().parent / "c" / "story_autoplay_integrations_driver.c"
+)
 IMPL_SRC = REPO_ROOT / "src" / "expansion_story_autoplay.c"
 ICON_PNG = REPO_ROOT / "graphics" / "misc" / "Img_ConfigUiIcons.png"
 LEGACY_ICON_PNG = REPO_ROOT / "graphics" / "misc" / "Img_ConfigUiIcons.legacy.png"
@@ -91,6 +94,88 @@ class StoryAutoPlayHostRuntimeTests(unittest.TestCase):
                         run.returncode,
                         0,
                         f"driver failed for flag={flag_val}:\n{run.stdout}{run.stderr}",
+                    )
+                    self.assertIn(expected_banner, run.stdout)
+
+    @unittest.skipIf(CC is None, "no host C compiler available")
+    def test_scene_cgtext_helpbox_real_integrations_enabled_and_disabled(self):
+        """Compile and execute real scene.c, cgtext.c, and helpbox.c callbacks."""
+        for flag_val, expected_banner in (
+            (1, "story_autoplay_integrations_driver: enabled OK"),
+            (0, "story_autoplay_integrations_driver: disabled OK"),
+        ):
+            with self.subTest(FE8_EXPANSION_STORY_AUTOPLAY=flag_val):
+                with tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp)
+                    common = [
+                        CC,
+                        "-std=gnu89",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror=implicit-function-declaration",
+                        "-Wno-unused-parameter",
+                        "-Wno-int-to-pointer-cast",
+                        "-Wno-pointer-to-int-cast",
+                        "-Wno-address-of-packed-member",
+                        "-no-pie",
+                        "-funsigned-char",
+                        "-ffunction-sections",
+                        "-fdata-sections",
+                        *_include_flags(),
+                        "-DMODERN=1",
+                        "-DNONMATCHING=1",
+                        "-DFE8_EXPANSION_MODERN_BUILD=1",
+                        f"-DFE8_EXPANSION_STORY_AUTOPLAY={flag_val}",
+                        "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
+                    ]
+                    objects = []
+                    for rel_src in (
+                        "src/expansion_story_autoplay.c",
+                        "src/scene.c",
+                        "src/cgtext.c",
+                        "src/helpbox.c",
+                    ):
+                        obj = work / f"{Path(rel_src).stem}.o"
+                        comp = subprocess.run(
+                            [*common, "-c", str(REPO_ROOT / rel_src), "-o", str(obj)],
+                            cwd=str(REPO_ROOT),
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertEqual(
+                            comp.returncode,
+                            0,
+                            f"compile {rel_src} (flag={flag_val}) failed:\n{comp.stdout}{comp.stderr}",
+                        )
+                        objects.append(obj)
+
+                    exe = work / f"story_autoplay_integrations_{flag_val}"
+                    link = subprocess.run(
+                        [
+                            *common,
+                            str(C_INTEGRATIONS_DRIVER),
+                            *[str(o) for o in objects],
+                            "-Wl,--gc-sections",
+                            "-Wl,--unresolved-symbols=ignore-all",
+                            "-o",
+                            str(exe),
+                        ],
+                        cwd=str(REPO_ROOT),
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(
+                        link.returncode,
+                        0,
+                        f"link integrations driver (flag={flag_val}) failed:\n{link.stdout}{link.stderr}",
+                    )
+                    run = subprocess.run(
+                        [str(exe)], cwd=str(REPO_ROOT), capture_output=True, text=True
+                    )
+                    self.assertEqual(
+                        run.returncode,
+                        0,
+                        f"integrations driver failed (flag={flag_val}):\n{run.stdout}{run.stderr}",
                     )
                     self.assertIn(expected_banner, run.stdout)
 

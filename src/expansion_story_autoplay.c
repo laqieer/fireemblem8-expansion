@@ -276,12 +276,20 @@ void ExpansionStoryAutoPlay_DrawIndicator(bool8 allowVisual)
      * (compact '>'), requiring zero additional OBJ VRAM allocation. */
     count = (int)mode;
     baseX = 232 - count * 6;
-    activeIdx = (int)((clock >> 4) % (u32)count);
 
-    for (i = 0; i < count; i++)
+    if (count == 1)
     {
-        u16 oam2 = (i == activeIdx) ? OAM2_CHR(0x08) : OAM2_CHR(0x09);
-        PutSprite(0, baseX + i * 6, 4, gObject_8x8, oam2);
+        u16 oam2 = (((clock >> 4) & 1u) == 0u) ? OAM2_CHR(0x08) : OAM2_CHR(0x09);
+        PutSprite(0, baseX, 4, gObject_8x8, oam2);
+    }
+    else
+    {
+        activeIdx = (int)((clock >> 4) % (u32)count);
+        for (i = 0; i < count; i++)
+        {
+            u16 oam2 = (i == activeIdx) ? OAM2_CHR(0x08) : OAM2_CHR(0x09);
+            PutSprite(0, baseX + i * 6, 4, gObject_8x8, oam2);
+        }
     }
 }
 
