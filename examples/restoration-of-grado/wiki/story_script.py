@@ -252,6 +252,14 @@ FLAG_LABELS: dict[str, dict[bool, dict[str, str]]] = {
 
 # Structured descriptions for live C event-guard predicates that test numeric counters or sub-states
 EVENT_GUARD_LABELS: dict[str, tuple[str, dict[str, str]]] = {
+    "ch00_cortege_all_intact": (
+        "GradoCh00_SlotCCortegeSurvivors == 3",
+        {"zh-Hans": "送葬队列 3 人全员生还（获特效药）", "en": "All 3 funeral cortege members survived (Elixir reward)", "ja": "葬列3名全員が生存（特効薬獲得）"},
+    ),
+    "ch00_cortege_partial": (
+        "1 <= GradoCh00_SlotCCortegeSurvivors <= 2",
+        {"zh-Hans": "送葬队列部分生还（1–2 人存活，获伤药）", "en": "1–2 funeral cortege members survived (Vulnerary reward)", "ja": "葬列が一部生存（1〜2名生存・傷薬獲得）"},
+    ),
     "ch03_faction_switch": (
         "GRADO_FLAG_CH03_FACTION_SWITCH",
         {"zh-Hans": "动摇飞龙队触发倒戈/撤离", "en": "Wavering wyvern squad switches sides", "ja": "動揺飛竜隊が戦線離脱"},
@@ -425,12 +433,32 @@ def _guard_cond(guard_id: str) -> dict[str, Any]:
 
 
 LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
+    ("GradoCh00_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
+    ("GradoCh00_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
+    ("GradoCh00_CheckCortegeStatus", "nonzero"):  _flag_cond("GRADO_FLAG_CH00_CORTEGE_LOST", True),
+    ("GradoCh00_SlotCCortegeLost", "nonzero"):    _flag_cond("GRADO_FLAG_CH00_CORTEGE_LOST", True),
+    ("GradoCh00_SlotCCortegeLost", "zero"):       _flag_cond("GRADO_FLAG_CH00_CORTEGE_LOST", False),
+    ("GradoCh00_SlotCCortegeSurvivors", "==3"):   _guard_cond("ch00_cortege_all_intact"),
+    ("GradoCh00_SlotCCortegeSurvivors", "else"):  _guard_cond("ch00_cortege_partial"),
     ("GradoCh01_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
     ("GradoCh01_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
     ("GradoCh01_SlotCNatashaActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_NATASHA", False),
     ("GradoCh01_SlotCNatashaActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_NATASHA", True),
     ("GradoCh01_VisitVillage2Recruit", "nonzero"): _unit_cond("unit_match", "CHAR-AMELIA"),
     ("GradoCh01_VisitVillage2Recruit", "zero"):    _unit_cond("unit_match", "ANY_OTHER_ALLY"),
+    ("GradoCh02_SlotCDuesselActive", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
+    ("GradoCh02_SlotCDuesselActive", "zero"):     _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
+    ("GradoCh02_SlotCIngridAlive", "nonzero"):    _unit_cond("unit_alive", "NPC-CH02-INGRID"),
+    ("GradoCh02_SlotCIngridAlive", "zero"):       _unit_cond("unit_unavailable", "NPC-CH02-INGRID"),
+    ("GradoCh02_SlotCPendingLegitimacy", "==1"):  _state_cond("GRADO_STATE_LEGITIMACY", 1, "choice_option"),
+    ("GradoCh02_SlotCPendingLegitimacy", "==3"):  _state_cond("GRADO_STATE_LEGITIMACY", 3, "choice_option"),
+    ("GradoCh02_SlotCPendingLegitimacy", "else"): _state_cond("GRADO_STATE_LEGITIMACY", 2, "choice_option"),
+    ("GradoCh02_EnsureLegitimacyResolved", "==1"): _state_cond("GRADO_STATE_LEGITIMACY", 1),
+    ("GradoCh02_EnsureLegitimacyResolved", "==3"): _state_cond("GRADO_STATE_LEGITIMACY", 3),
+    ("GradoCh02_EnsureLegitimacyResolved", "else"): _state_cond("GRADO_STATE_LEGITIMACY", 2),
+    ("GradoCh02_SlotCLegitimacy", "==1"):         _state_cond("GRADO_STATE_LEGITIMACY", 1),
+    ("GradoCh02_SlotCLegitimacy", "==3"):         _state_cond("GRADO_STATE_LEGITIMACY", 3),
+    ("GradoCh02_SlotCLegitimacy", "else"):        _state_cond("GRADO_STATE_LEGITIMACY", 2),
     ("GradoCh03_SlotCIsLocal", "nonzero"):        _state_cond("GRADO_STATE_LEGITIMACY", 3),
     ("GradoCh03_ApplyFactionSwitch", "slot7_nonzero"): _guard_cond("ch03_faction_switch"),
     ("GradoCh03_ApplyFactionSwitch", "nonzero"):  _guard_cond("ch03_kahn_alive"),
@@ -874,14 +902,16 @@ def parse_fe8_script(
             tag = tok[1:-1]
             if expect_fid:
                 slot_key = active_slot or "__default__"
+                new_spk = _speaker_for_fid(tag)
+                if new_spk != cur_speaker_id:
+                    # Flush previous turn BEFORE replacing slot_faces[slot_key] so the previous
+                    # speaker's loaded portrait remains visible during inline-prefix attribution.
+                    _flush_turn()
+                    cur_speaker_id = new_spk
                 slot_faces[slot_key] = tag
                 if active_slot is None:
                     active_slot = slot_key
                 expect_fid = False
-                new_spk = _active_speaker()
-                if new_spk != cur_speaker_id:
-                    _flush_turn()
-                    cur_speaker_id = new_spk
                 continue
 
             if tag == "LoadFace":
@@ -897,9 +927,13 @@ def parse_fe8_script(
 
             if tag in MOVE_SLOT_TO_OPEN:
                 dest_slot = MOVE_SLOT_TO_OPEN[tag]
-                moved_face = slot_faces.pop(active_slot, None) if active_slot else None
                 _flush_turn()
-                slot_faces[dest_slot] = moved_face
+                if active_slot is not None and active_slot != dest_slot:
+                    # Mirror GBA FE8 TalkMoveFace: moving onto an occupied slot swaps portraits.
+                    src_face = slot_faces.get(active_slot)
+                    dst_face = slot_faces.get(dest_slot)
+                    slot_faces[dest_slot] = src_face
+                    slot_faces[active_slot] = dst_face
                 active_slot = dest_slot
                 cur_speaker_id = _active_speaker()
                 continue
@@ -1570,24 +1604,8 @@ def _classify_segment(
             return ("ending", (2, 5))
         return ("ending", (2, 2))
 
-    # Everything else is a mid-chapter event (talks, recruitments, visits, chests, omens, waves, etc.)
-    if "-RODERICH-CHALLENGE" in sid:
-        return ("mid_events", (0, 0))
-    if "-OMEN-" in sid or sid.endswith("-OMEN"):
-        return ("mid_events", (1, 0))
-    if "-RODERICH-WITHDRAW" in sid:
-        return ("mid_events", (2, 0))
-    if "-SHOP-" in sid or "ARMORY-OPEN" in sid:
-        return ("mid_events", (3, 0))
-    if "-TALK-" in sid or "-JOIN" in sid or "-TANA-JOIN" in sid or "-FACTION-" in sid:
-        return ("mid_events", (4, 0))
-    if "-VISIT-" in sid or "-VILLAGE" in sid or "-CHEST" in sid or "-LYONBOX" in sid or "-LETTER" in sid:
-        return ("mid_events", (5, 0))
-    if "-REINFORCE-" in sid or "-SUMMON-" in sid or "-WAVE-" in sid:
-        return ("mid_events", (6, 0))
-    if "-BOSS-AGGRO" in sid:
-        return ("mid_events", (6, 1))
-    return ("mid_events", (7, 0))
+    # All remaining in-chapter events follow their exact live C event-script order.
+    return ("mid_events", (0, 0))
 
 
 def _resolve_c_rank(

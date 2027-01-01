@@ -1325,13 +1325,16 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             )[1]
             self.assertLess(ch17_end_sec.index("`SCN-CH17-DUESSEL-STAND`"), ch17_end_sec.index("`SCN-CH17-END-01`"))
 
-            # 1f. Live C event-guard enrichment covers null-condition branches across chapters
+            # 1f. Live C event-guard enrichment covers null-condition and survivor-tiered branches across chapters
             cond_hdr = f"**{story_script.STORY_LABELS[loc]['cond_label']}{colon}**"
             for ch_slug_c, sid_c, expected_token in (
+                ("Ch00", "SCN-CH00-END-01.CORTEGE_INTACT", "GradoCh00_SlotCCortegeSurvivors == 3"),
+                ("Ch00", "SCN-CH00-END-01.CORTEGE_PARTIAL", "1 <= GradoCh00_SlotCCortegeSurvivors <= 2"),
                 ("Ch01", "SCN-CH01-OPEN-01.DUESSEL_ACTIVE", "GRADO_STATE_RETREAT_DUESSEL = 0"),
                 ("Ch01", "SCN-CH01-OPEN-01.NATASHA_ACTIVE", "GRADO_STATE_RETREAT_NATASHA = 0"),
                 ("Ch01", "SCN-CH01-END-01.DUESSEL_RETIRED", "GRADO_STATE_RETREAT_DUESSEL = 1"),
                 ("Ch01", "SCN-CH01-BATTLE-GARR.AMELIA", amelia_nm),
+                ("Ch02", "SCN-CH02-RETREAT-DUESSEL", self.game.resolver.text_segment("UI-NAME-NPC-CH02-INGRID", loc)),
                 ("Ch03", "SCN-CH03-OPEN-01.LOCAL", "GRADO_STATE_LEGITIMACY = 3"),
                 ("Ch04", "SCN-CH04-END-01.HIGH", "GRADO_FLAG_CH04_EVAC_COUNT >= 3"),
                 ("Ch05", "SCN-CH05-END-01.UNLOCKED", "GRADO_FLAG_CH05X_OPEN = 1"),
@@ -1402,6 +1405,18 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn(other_ally_lbl, ch07_fail_ret_blk)
             self.assertIn("GRADO_STATE_RETREAT_CORMAG = 1", ch07_fail_ret_blk)
 
+            # - Live-event ordering in mid_events has zero inversions vs C script order (spot-check Ch.05x, Ch.12, Ch.16, Ch.18x)
+            ch05x_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch05x-Story.md"]
+            self.assertLess(ch05x_story.index("`SCN-CH05X-LETTER-A`"), ch05x_story.index("`SCN-CH05X-LETTER-B`"))
+            self.assertLess(ch05x_story.index("`SCN-CH05X-LETTER-B`"), ch05x_story.index("`SCN-CH05X-OMEN-PERSUADE`"))
+
+            ch18x_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch18x-Story.md"]
+            self.assertLess(ch18x_story.index("`SCN-CH18X-RESP-AMELIA`"), ch18x_story.index("`SCN-CH18X-CHEST`"))
+
+            ch16_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch16-Story.md"]
+            self.assertLess(ch16_story.index("`SCN-CH16-QUAKE-WARN`"), ch16_story.index("`SCN-CH16-ARMORY`"))
+            self.assertLess(ch16_story.index("`SCN-CH16-ARMORY`"), ch16_story.index("`SCN-CH16-CHEST`"))
+
             # CH-11 Renais Courier speaker resolves to localized name (not raw NPC-RENAIS-COURIER)
             ch11_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch11-Story.md"]
             self.assertNotIn("NPC-RENAIS-COURIER", ch11_story)
@@ -1434,6 +1449,22 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         )
         self.assertEqual([(t.speaker_id, t.paragraphs) for t in print_turns], [
             ("CHAR-AMELIA", ("“Café #1”",)),
+        ])
+
+        # Moving onto an occupied slot swaps portraits (FE8 TalkMoveFace semantics)
+        swap_turns = story_script.parse_fe8_script(
+            "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Knoll]"
+            "[OpenMidLeft]Amelia left.[A][MoveMidRight]Amelia moved right.[A]"
+            "[OpenMidLeft]Knoll swapped left.[A][X]",
+            "en",
+            speakers,
+            ["CHAR-AMELIA", "CHAR-KNOLL"],
+            resolve_en,
+        )
+        self.assertEqual([(t.speaker_id, t.paragraphs) for t in swap_turns], [
+            ("CHAR-AMELIA", ("Amelia left.",)),
+            ("CHAR-AMELIA", ("Amelia moved right.",)),
+            ("CHAR-KNOLL", ("Knoll swapped left.",)),
         ])
 
         raw_double_load = (
