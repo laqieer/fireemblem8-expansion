@@ -3835,6 +3835,10 @@ expansion-modern-banim-package-runtime-check:
 		--elf "$(MODERN_BANIM_PACKAGE_RUNTIME_OUTPUT_DIR)/fireemblem8.elf" \
 		--map-combat-rom "$(call fe8_project_output_dir,$(MODERN_BUILD_ROOT),debug,aapcs)/fireemblem8.gba" \
 		--map-combat-elf "$(call fe8_project_output_dir,$(MODERN_BUILD_ROOT),debug,aapcs)/fireemblem8.elf"
+	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u MAKELEVEL \
+		-u GBA_PLAYTEST_HOST_ONLY \
+		"$(PYTHON)" -m unittest \
+		scripts.assets.tests.test_transporter_classes -v
 
 # Issue #6 starter-foundation runtime gate. The positive scenarios need a ROM
 # built with the starter features ON, so this gate builds ONE dedicated

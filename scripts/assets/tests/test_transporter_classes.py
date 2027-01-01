@@ -824,19 +824,100 @@ int main(void) {{
                         f"{png_rel} standing frame {frame_idx} has no visible pixels",
                     )
 
-            # Verify generated portrait_data[] table binds 1-based IDs 173 & 174 to Tent & Wagon class cards
+            # Compile the generated portrait_data[] table and exercise real production GetPortraitData()
+            # (src/face.c:281) for 1-based IDs 173 & 174, plus a swapped-entry negative control.
             from scripts.assets import manifest as asset_manifest
 
             records = asset_manifest.load_and_validate(str(REPO_ROOT / "assets/manifest.json"))
             rendered_portrait_c = asset_manifest.render_portrait_data(records)
-            self.assertIn(
-                "{0, 0, portrait_Tent_palette, 0, portrait_Tent_card, 0, 0, 0, 0, FACE_BLINK_NORMAL}, // 172",
-                rendered_portrait_c,
-            )
-            self.assertIn(
-                "{0, 0, portrait_Wagon_palette, 0, portrait_Wagon_card, 0, 0, 0, 0, FACE_BLINK_NORMAL}, // 173",
-                rendered_portrait_c,
-            )
+            portrait_gen_c = tmp_path / "generated_portrait_data.c"
+            portrait_gen_c.write_text(rendered_portrait_c, encoding="utf-8")
+            (tmp_path / "portrait_components.h").write_text("/* empty stub */\n", encoding="utf-8")
+
+            portrait_h = (REPO_ROOT / "include/portrait_pointer.h").read_text(encoding="utf-8")
+            portrait_sentinels = [
+                f"unsigned {ctype} {sym}[1];"
+                for ctype, sym in sorted(
+                    set(re.findall(r"extern\s+unsigned\s+(short|char)\s+([A-Za-z0-9_]+)\s*\[\s*\]\s*;", portrait_h))
+                )
+            ]
+            face_src = (REPO_ROOT / "src/face.c").read_text(encoding="utf-8")
+            prod_get_portrait = _extract_c_function(face_src, "const struct FaceData* GetPortraitData(")
+
+            portrait_driver = f"""
+#include <stdio.h>
+#include "global.h"
+#include "face.h"
+#include "portrait_pointer.h"
+
+{os.linesep.join(portrait_sentinels)}
+
+{prod_get_portrait}
+
+static int check_portrait_card(int fid, const void * expected_card, const void * expected_pal) {{
+    const struct FaceData * fd = GetPortraitData(fid);
+    if (fd->imgCard != expected_card) return 1;
+    if (fd->pal != expected_pal) return 2;
+    if (fd->img != NULL || fd->imgChibi != NULL || fd->imgMouth != NULL) return 3;
+    return 0;
+}}
+
+int main(void) {{
+    if (check_portrait_card(173, portrait_Tent_card, portrait_Tent_palette) != 0) {{
+        fprintf(stderr, "FAIL: GetPortraitData(173) did not resolve to portrait_Tent_card/palette\\n");
+        return 1;
+    }}
+    if (check_portrait_card(174, portrait_Wagon_card, portrait_Wagon_palette) != 0) {{
+        fprintf(stderr, "FAIL: GetPortraitData(174) did not resolve to portrait_Wagon_card/palette\\n");
+        return 1;
+    }}
+    return 0;
+}}
+"""
+            p_src = tmp_path / "portrait_driver.c"
+            p_exe = tmp_path / "portrait_driver"
+            p_src.write_text(portrait_driver, encoding="utf-8")
+            cc_base = [
+                "cc",
+                "-std=gnu99",
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",
+                f"-I{REPO_ROOT}",
+                f"-I{REPO_ROOT / 'include'}",
+                f"-I{tmp_path}",
+                str(p_src),
+            ]
+            p_cc = subprocess.run(cc_base + [str(portrait_gen_c), "-o", str(p_exe)], capture_output=True, text=True)
+            self.assertEqual(p_cc.returncode, 0, msg=f"portrait driver compile failed:\n{p_cc.stderr}")
+            p_run = subprocess.run([str(p_exe)], capture_output=True, text=True)
+            self.assertEqual(p_run.returncode, 0, msg=f"portrait driver failed:\n{p_run.stderr}")
+
+            # Negative control: swapping the Tent & Wagon initializers while keeping // 172 and // 173 comments
+            # must fail closed when compiled and queried through production GetPortraitData(173/174).
+            swapped_lines = []
+            for line in rendered_portrait_c.splitlines(keepends=True):
+                if "portrait_Tent_card" in line:
+                    swapped_lines.append(
+                        line.replace("portrait_Tent_palette", "portrait_Wagon_palette").replace(
+                            "portrait_Tent_card", "portrait_Wagon_card"
+                        )
+                    )
+                elif "portrait_Wagon_card" in line:
+                    swapped_lines.append(
+                        line.replace("portrait_Wagon_palette", "portrait_Tent_palette").replace(
+                            "portrait_Wagon_card", "portrait_Tent_card"
+                        )
+                    )
+                else:
+                    swapped_lines.append(line)
+            swapped_c = tmp_path / "swapped_portrait_data.c"
+            swapped_exe = tmp_path / "swapped_portrait_driver"
+            swapped_c.write_text("".join(swapped_lines), encoding="utf-8")
+            s_cc = subprocess.run(cc_base + [str(swapped_c), "-o", str(swapped_exe)], capture_output=True, text=True)
+            self.assertEqual(s_cc.returncode, 0, msg=f"swapped portrait driver compile failed:\n{s_cc.stderr}")
+            s_run = subprocess.run([str(swapped_exe)], capture_output=True, text=True)
+            self.assertNotEqual(s_run.returncode, 0, msg="Negative control failed: swapped portrait_data[172/173] passed")
 
 
 if __name__ == "__main__":
