@@ -933,6 +933,85 @@ int main(void) {{
             self.assertNotEqual(res.returncode, 0, msg=f"unpaired {extra} unexpectedly succeeded")
             self.assertIn("--map-combat-rom and --map-combat-elf must be provided together", res.stderr)
 
+    def test_transporter_runtime_negative_control_rejects_stalled_rom(self):
+        """A map-combat control ROM stalled on the title screen (animated ENTRY absent AND
+        Ch4 enemy alive/hit/kill never observed) must fail closed."""
+        import importlib.util
+        from unittest import mock
+
+        runner_path = REPO_ROOT / "tools/gba-playtest/run_transporter_runtime_checks.py"
+        spec = importlib.util.spec_from_file_location("run_transporter_runtime_checks", runner_path)
+        assert spec is not None and spec.loader is not None
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+
+        fake_syms = {
+            "gUnitArrayRed": 0x0202EB94,
+            "gBanimIdx": 0x02020FE0,
+            "gBanimIdx_bak": 0x02020FDC,
+            "gAnims": 0x02000524,
+            "gEkrGaugeHp": 0x02021000,
+            "gEkrBattleEndFlag": 0x0203E124,
+            "UnitDef_Ch4Enemy_0": 0x08000000,
+        }
+
+        def fake_capture(_rom, scenario):
+            if scenario.name.startswith("entry-"):
+                return {"terminal": {"reason": scenario.name}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3330, "probes": []}]}
+            if scenario.name.startswith("depleted-"):
+                return {"terminal": {"reason": scenario.name}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3761, "probes": []}]}
+            if scenario.name.startswith("exit-"):
+                return {"terminal": {"reason": scenario.name}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3943, "probes": []}]}
+            if scenario.name.startswith("neg-mapcombat-hit-"):
+                return {
+                    "checkpoints": [
+                        {
+                            "name": "enemy-alive-before-fight",
+                            "frame": 3285,
+                            "probes": [
+                                {"address": "0x0202eb94", "size": 4, "value": "0x00000000"},
+                                {"address": "0x0202eba6", "size": 1, "value": "0x00"},
+                                {"address": "0x0202eba7", "size": 1, "value": "0x00"},
+                            ],
+                        },
+                        {
+                            "name": "artur-scripted-fight-lethal-hit",
+                            "frame": 3296,
+                            "probes": [
+                                {"address": "0x0202eba6", "size": 1, "value": "0x00"},
+                                {"address": "0x0202eba7", "size": 1, "value": "0x00"},
+                            ],
+                        },
+                        {
+                            "name": "enemy-dead-removed-by-kill",
+                            "frame": 3305,
+                            "probes": [
+                                {"address": "0x0202eb94", "size": 4, "value": "0x00000000"},
+                                {"address": "0x0202eba7", "size": 1, "value": "0x00"},
+                            ],
+                        },
+                    ],
+                }
+            # Simulate stalled title screen on neg-mapcombat-<class> stop_condition run
+            return {
+                "terminal": {"reason": "max_frames"},
+                "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3499, "probes": []}],
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rom = Path(tmp) / "fake.gba"
+            elf = Path(tmp) / "fake.elf"
+            # Minimal fake ROM containing 0x5F at offset 1 (Mogall class byte at UnitDef_Ch4Enemy_0 + 1)
+            rom.write_bytes(b"\x00\x5f" + b"\x00" * 62)
+            elf.write_bytes(b"\x7fELF")
+            with (
+                mock.patch.object(runner, "_resolve_symbols", return_value=fake_syms),
+                mock.patch.object(runner.gba_playtest, "capture", side_effect=fake_capture),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    runner.verify_transporter_runtime(rom, elf, rom, elf)
+                self.assertIn("map-combat hit/kill did not resolve", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

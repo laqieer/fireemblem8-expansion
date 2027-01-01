@@ -201,19 +201,27 @@ def verify_transporter_runtime(
                 f"-> DEPLETED frame={cp_dep['frame']} (gAnims[0]!=0, gaugeHP=0, endFlag=0) -> EXIT frame={cp_exit['frame']} (endFlag=1)"
             )
 
-        # 4. NEGATIVE CONTROL: map-combat fallback (non-forced ROM where START@3250 skips animations) MUST NOT trigger ENTRY!
+        # 4. NEGATIVE CONTROL: map-combat fallback (non-forced ROM where START@3250 skips animations)
+        #    MUST resolve the real Ch4 map-combat hit (15/15 -> 15/0 -> removed) AND MUST NOT trigger animated ENTRY!
         if map_combat_rom is not None and map_combat_elf is not None:
             mc_syms = _resolve_symbols(map_combat_elf)
+            for req in ("UnitDef_Ch4Enemy_0", "gBanimIdx", "gAnims", "gEkrGaugeHp", "gUnitArrayRed"):
+                if req not in mc_syms:
+                    raise RuntimeError(f"missing required map-combat ELF symbol {req}")
             mc_off = mc_syms["UnitDef_Ch4Enemy_0"] - 0x08000000
             mc_banim = mc_syms["gBanimIdx"]
             mc_anims = mc_syms["gAnims"]
             mc_gauge = mc_syms["gEkrGaugeHp"]
             mc_red = mc_syms["gUnitArrayRed"]
+            mc_max_hp = mc_red + 0x12
+            mc_cur_hp = mc_red + 0x13
             mc_probes = [
                 {"address": f"0x{mc_banim:08x}", "size": 2},
                 {"address": f"0x{mc_anims:08x}", "size": 4},
                 {"address": f"0x{mc_gauge:08x}", "size": 2},
                 {"address": f"0x{mc_red:08x}", "size": 4},
+                {"address": f"0x{mc_max_hp:08x}", "size": 1},
+                {"address": f"0x{mc_cur_hp:08x}", "size": 1},
             ]
             for label, class_id, expected_banim in (
                 ("CLASS_TENT", 0x79, 0xC9),
@@ -238,8 +246,71 @@ def verify_transporter_runtime(
                     raise RuntimeError(
                         f"Negative control failed: map-combat {label} falsely satisfied animated ENTRY at frame {cp_neg['frame']}"
                     )
+
+                combat_sc = {
+                    "schema_version": 1,
+                    "name": f"neg-mapcombat-hit-{label.lower()}",
+                    "frames": frames,
+                    "checkpoints": [
+                        {
+                            "name": "enemy-alive-before-fight",
+                            "frame": 3285,
+                            "framebuffer": False,
+                            "probes": [
+                                {"address": f"0x{mc_red:08x}", "size": 4},
+                                {"address": f"0x{mc_max_hp:08x}", "size": 1},
+                                {"address": f"0x{mc_cur_hp:08x}", "size": 1},
+                            ],
+                        },
+                        {
+                            "name": "artur-scripted-fight-lethal-hit",
+                            "frame": 3296,
+                            "framebuffer": False,
+                            "probes": [
+                                {"address": f"0x{mc_max_hp:08x}", "size": 1},
+                                {"address": f"0x{mc_cur_hp:08x}", "size": 1},
+                            ],
+                        },
+                        {
+                            "name": "enemy-dead-removed-by-kill",
+                            "frame": 3305,
+                            "framebuffer": False,
+                            "probes": [
+                                {"address": f"0x{mc_red:08x}", "size": 4},
+                                {"address": f"0x{mc_cur_hp:08x}", "size": 1},
+                            ],
+                        },
+                    ],
+                }
+                combat_sc_path = tmp / f"neg-mapcombat-hit-{label.lower()}.json"
+                combat_sc_path.write_text(json.dumps(combat_sc), encoding="utf-8")
+                combat_res = gba_playtest.capture(mc_patched, gba_playtest.load_scenario(combat_sc_path))
+                cps_by_name = {cp["name"]: cp for cp in combat_res["checkpoints"]}
+
+                def _probe_map(cp_name: str) -> dict[str, int]:
+                    if cp_name not in cps_by_name:
+                        raise RuntimeError(f"Negative control stalled: missing checkpoint {cp_name} for {label}")
+                    return {p["address"].lower(): int(p["value"], 16) for p in cps_by_name[cp_name]["probes"]}
+
+                alive = _probe_map("enemy-alive-before-fight")
+                hit = _probe_map("artur-scripted-fight-lethal-hit")
+                killed = _probe_map("enemy-dead-removed-by-kill")
+                if (
+                    alive.get(f"0x{mc_red:08x}", 0) == 0
+                    or alive.get(f"0x{mc_max_hp:08x}") != 0x0F
+                    or alive.get(f"0x{mc_cur_hp:08x}") != 0x0F
+                    or hit.get(f"0x{mc_max_hp:08x}") != 0x0F
+                    or hit.get(f"0x{mc_cur_hp:08x}") != 0x00
+                    or killed.get(f"0x{mc_red:08x}") != 0
+                    or killed.get(f"0x{mc_cur_hp:08x}") != 0x00
+                ):
+                    raise RuntimeError(
+                        f"Negative control failed for {label}: map-combat hit/kill did not resolve "
+                        f"(alive={alive}, hit={hit}, killed={killed})"
+                    )
                 print(
-                    f"PASS NEGATIVE CONTROL {label} (map-combat fallback): animated ENTRY never triggered through frame {cp_neg['frame']}"
+                    f"PASS NEGATIVE CONTROL {label} (map-combat fallback): Ch4 combat resolved (HP 15->0 + removed) "
+                    f"and animated ENTRY never triggered through frame {cp_neg['frame']}"
                 )
 
 
