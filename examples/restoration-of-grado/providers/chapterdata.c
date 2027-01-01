@@ -120,92 +120,92 @@ static const struct MapChange sGradoCh05xMapChanges[] = {
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-06 (19x12, TC2 Town) north (5,2) and south (13,10) 3x2 village map changes. */
+/* CH-06 (24x16, TC2 Town) north (5,2) and south (16,14) 3x2 village map changes. */
 static const struct MapChange sGradoCh06MapChanges[] = {
     { .id = 0, .xOrigin = 4,  .yOrigin = 1,  .xSize = 3, .ySize = 2, .data = sGradoTc2VillageRuins3x2 },
-    { .id = 1, .xOrigin = 12, .yOrigin = 9,  .xSize = 3, .ySize = 2, .data = sGradoTc2VillageRuins3x2 },
+    { .id = 1, .xOrigin = 15, .yOrigin = 13,  .xSize = 3, .ySize = 2, .data = sGradoTc2VillageRuins3x2 },
     { .id = 2, .xOrigin = 5,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
-    { .id = 3, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
+    { .id = 3, .xOrigin = 16, .yOrigin = 14, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-08 (19x14, TC6 Desert) Salt Road 3x3 village (8,10) pillage & closure map changes. */
+/* CH-08 (24x18, TC6 Desert) Salt Road 3x3 village (10,12) pillage & closure map changes. */
 static const struct MapChange sGradoCh08MapChanges[] = {
-    { .id = 0, .xOrigin = 7,  .yOrigin = 8,  .xSize = 3, .ySize = 3, .data = sGradoTc6VillageRuins3x3 },
-    { .id = 1, .xOrigin = 8,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc6VillageClosed1x1 },
+    { .id = 0, .xOrigin = 9,  .yOrigin = 10,  .xSize = 3, .ySize = 3, .data = sGradoTc6VillageRuins3x3 },
+    { .id = 1, .xOrigin = 10,  .yOrigin = 12, .xSize = 1, .ySize = 1, .data = sGradoTc6VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-09 (16x12, TC2 Town) village (2,3) pillage 3x2 + visit-closure 1x1 map changes. */
+/* CH-09 (22x16, TC2 Town) village (2,3) pillage 3x2 + visit-closure 1x1 map changes. */
 static const struct MapChange sGradoCh09MapChanges[] = {
     { .id = 0, .xOrigin = 1, .yOrigin = 2, .xSize = 3, .ySize = 2, .data = sGradoTc2VillageRuins3x2 },
     { .id = 1, .xOrigin = 2, .yOrigin = 3, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-10 (17x12, TC3 Marble Palace) north archive vault chests. */
+/* CH-10 (22x16, TC3 Marble Palace) north archive vault chests. */
 static const struct MapChange sGradoCh10MapChanges[] = {
     { .id = 0, .xOrigin = 2,  .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
-    { .id = 1, .xOrigin = 14, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 1, .xOrigin = 16, .yOrigin = 1, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-12 (18x13, TC3 Dark Castle) sanctum chests. */
+/* CH-12 (24x17, TC3 Dark Castle) sanctum chests. */
 static const struct MapChange sGradoCh12MapChanges[] = {
     { .id = 0, .xOrigin = 2,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
-    { .id = 1, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
-    { .id = 2, .xOrigin = 15, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 1, .xOrigin = 21, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 2, .xOrigin = 21, .yOrigin = 14, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-13 (18x13, TC1 Sunset Mountain Pass) 3x3 village (2,2) map changes. */
+/* CH-13 (24x18, TC1 Sunset Mountain Pass) 3x3 village (2,2) map changes. */
 static const struct MapChange sGradoCh13MapChanges[] = {
     { .id = 0, .xOrigin = 1, .yOrigin = 0, .xSize = 3, .ySize = 3, .data = sGradoTc1VillageRuins3x3 },
     { .id = 1, .xOrigin = 2, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoTc1VillageClosed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-14 (19x13, TC2 Hometown) 3x2 village (2,10) and Ocean Seal chest (15,2). */
+/* CH-14 (25x17, TC2 Hometown) 3x2 village (2,15) and Ocean Seal chest (21,2). */
 static const struct MapChange sGradoCh14MapChanges[] = {
-    { .id = 0, .xOrigin = 1,  .yOrigin = 9,  .xSize = 3, .ySize = 2, .data = sGradoTc2VillageRuins3x2 },
-    { .id = 1, .xOrigin = 2,  .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
-    { .id = 2, .xOrigin = 15, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc2ChestEmpty1x1 },
+    { .id = 0, .xOrigin = 1,  .yOrigin = 14,  .xSize = 3, .ySize = 2, .data = sGradoTc2VillageRuins3x2 },
+    { .id = 1, .xOrigin = 2,  .yOrigin = 15, .xSize = 1, .ySize = 1, .data = sGradoTc2VillageClosed1x1 },
+    { .id = 2, .xOrigin = 21, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc2ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-15 (18x12, TC2 Night Town) Physic chest (14,2) open-chest map change. */
+/* CH-15 (24x16, TC2 Night Town) Physic chest (20,2) open-chest map change. */
 static const struct MapChange sGradoCh15MapChanges[] = {
-    { .id = 0, .xOrigin = 14, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoTc2ChestEmpty1x1 },
+    { .id = 0, .xOrigin = 20, .yOrigin = 2, .xSize = 1, .ySize = 1, .data = sGradoTc2ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-16 (20x14, TC1 Twilight Rift) Southern Fissure aftershock map changes (TC1 idx 23 << 2 = 0x005C, TERRAIN_CLIFF):
- * Twin fissures tearing open flanking the central (y=6) road at (8..9, 5) and (8..9, 7) on Turn 4 quake,
- * plus vault chest (16,10) open-chest tile change. */
+/* CH-16 (26x18, TC1 Twilight Rift) Southern Fissure aftershock map changes (TC1 idx 23 << 2 = 0x005C, TERRAIN_CLIFF):
+ * Twin fissures tearing open flanking the central (y=8) road at (11..12, 7) and (11..12, 9) on Turn 4 quake,
+ * plus vault chest (22,14) open-chest tile change. */
 static const u16 sGradoCh16NorthFissureTiles[] = { GRADO_TC1_TILE_CLIFF_FISSURE, GRADO_TC1_TILE_CLIFF_FISSURE };
 static const u16 sGradoCh16SouthFissureTiles[] = { GRADO_TC1_TILE_CLIFF_FISSURE, GRADO_TC1_TILE_CLIFF_FISSURE };
 
 static const struct MapChange sGradoCh16MapChanges[] = {
     {
         .id = 0,
-        .xOrigin = 8,
-        .yOrigin = 5,
+        .xOrigin = 11,
+        .yOrigin = 7,
         .xSize = 2,
         .ySize = 1,
         .data = sGradoCh16NorthFissureTiles,
     },
     {
         .id = 1,
-        .xOrigin = 8,
-        .yOrigin = 7,
+        .xOrigin = 11,
+        .yOrigin = 9,
         .xSize = 2,
         .ySize = 1,
         .data = sGradoCh16SouthFissureTiles,
     },
     {
         .id = 2,
-        .xOrigin = 16,
-        .yOrigin = 10,
+        .xOrigin = 22,
+        .yOrigin = 14,
         .xSize = 1,
         .ySize = 1,
         .data = sGradoTc1ChestEmpty1x1,
@@ -220,26 +220,26 @@ static const struct MapChange sGradoCh16MapChanges[] = {
     },
 };
 
-/* CH-17 (20x14, TC3 Crypt) prayer stele pillar (10,2) and relic chests (3,2), (16,2), (16,11). */
+/* CH-17 (26x18, TC3 Crypt) prayer stele pillar (13,2) and relic chests (3,2), (22,2), (22,15). */
 static const struct MapChange sGradoCh17MapChanges[] = {
-    { .id = 0, .xOrigin = 10, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch17Stele1x2 },
-    { .id = 1, .xOrigin = 10, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3Ch17Stele1x1 },
+    { .id = 0, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch17Stele1x2 },
+    { .id = 1, .xOrigin = 13, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3Ch17Stele1x1 },
     { .id = 2, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
-    { .id = 3, .xOrigin = 16, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
-    { .id = 4, .xOrigin = 16, .yOrigin = 11, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 3, .xOrigin = 22, .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 4, .xOrigin = 22, .yOrigin = 15, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-18 (20x14, TC3 Marble Palace) Elwin holding cell stairwell (16,10) visit-closure map changes. */
+/* CH-18 (26x18, TC3 Marble Palace) Elwin holding cell stairwell (22,14) visit-closure map changes. */
 static const struct MapChange sGradoCh18MapChanges[] = {
-    { .id = 0, .xOrigin = 16, .yOrigin = 9,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch18Closed1x2 },
-    { .id = 1, .xOrigin = 16, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3Ch18Closed1x1 },
+    { .id = 0, .xOrigin = 22, .yOrigin = 13,  .xSize = 1, .ySize = 2, .data = sGradoTc3Ch18Closed1x2 },
+    { .id = 1, .xOrigin = 22, .yOrigin = 14, .xSize = 1, .ySize = 1, .data = sGradoTc3Ch18Closed1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
-/* CH-18X (18x13, TC3 Memory Hall) chest (9,10) open-chest map change. */
+/* CH-18X (24x17, TC3 Memory Hall) chest (12,14) open-chest map change. */
 static const struct MapChange sGradoCh18xMapChanges[] = {
-    { .id = 0, .xOrigin = 9, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
+    { .id = 0, .xOrigin = 12, .yOrigin = 14, .xSize = 1, .ySize = 1, .data = sGradoTc3ChestEmpty1x1 },
     { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
 };
 
@@ -555,7 +555,7 @@ static const struct ROMChapterData sGradoCh06ChapterData = {
     .mapEventDataId = 36, .gmapEventId = 8,
     .prepScreenNumber = 12, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_06, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_06,
-    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 17, .destPosY = 6,
+    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 22, .destPosY = 8,
 };
 
 static const struct ROMChapterData sGradoCh07ChapterData = {
@@ -581,7 +581,7 @@ static const struct ROMChapterData sGradoCh08ChapterData = {
     .mapEventDataId = 42, .gmapEventId = 10,
     .prepScreenNumber = 16, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_08, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_08,
-    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 13, .destPosY = 4,
+    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 15, .destPosY = 6,
 };
 
 static const struct ROMChapterData sGradoCh09ChapterData = {
@@ -620,7 +620,7 @@ static const struct ROMChapterData sGradoCh11ChapterData = {
     .mapEventDataId = 55, .gmapEventId = 13,
     .prepScreenNumber = 22, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_11, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_11,
-    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 18, .destPosY = 6,
+    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 24, .destPosY = 8,
 };
 
 static const struct ROMChapterData sGradoCh12ChapterData = {
@@ -659,7 +659,7 @@ static const struct ROMChapterData sGradoCh14ChapterData = {
     .mapEventDataId = 71, .gmapEventId = 16,
     .prepScreenNumber = 28, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_14, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_14,
-    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 16, .destPosY = 2,
+    .goalWindowDataType = GOAL_TYPE_SEIZE, .destPosX = 22, .destPosY = 2,
 };
 
 static const struct ROMChapterData sGradoCh15ChapterData = {
@@ -672,7 +672,7 @@ static const struct ROMChapterData sGradoCh15ChapterData = {
     .mapEventDataId = 75, .gmapEventId = 17,
     .prepScreenNumber = 30, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_15, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_15,
-    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 15, .destPosY = 5,
+    .goalWindowDataType = GOAL_TYPE_DEFENSE, .goalWindowEndTurnNumber = 9, .destPosX = 21, .destPosY = 7,
 };
 
 static const struct ROMChapterData sGradoCh16ChapterData = {
@@ -685,7 +685,7 @@ static const struct ROMChapterData sGradoCh16ChapterData = {
     .mapEventDataId = 79, .gmapEventId = 18,
     .prepScreenNumber = 32, .merchantPosX = 0xFF, .merchantPosXInHectorStory = 0xFF,
     .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_16, .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_16,
-    .goalWindowDataType = GOAL_TYPE_SPECIAL, .destPosX = 1, .destPosY = 6,
+    .goalWindowDataType = GOAL_TYPE_SPECIAL, .destPosX = 1, .destPosY = 8,
 };
 
 static const struct ROMChapterData sGradoCh17ChapterData = {

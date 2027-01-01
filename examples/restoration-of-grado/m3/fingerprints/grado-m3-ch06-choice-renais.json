@@ -2,7 +2,6 @@
   "checkpoints": [
     {
       "frame": 1620,
-      "framebuffer_hash": "fnv1a64-rgb24:ef88057bcc2a3c17",
       "name": "ch06_resumed_on_station",
       "probes": [
         {
@@ -28,7 +27,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000c0013"
+          "value": "0x00100018"
         },
         {
           "address": "gPlaySt+0x08",
@@ -70,11 +69,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:593e284424b5c3b2"
     },
     {
       "frame": 2210,
-      "framebuffer_hash": "fnv1a64-rgb24:f4025672153ab6a2",
       "name": "ch06_held_a_start_no_commit",
       "probes": [
         {
@@ -100,7 +99,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000c0013"
+          "value": "0x00100018"
         },
         {
           "address": "gPlaySt+0x08",
@@ -142,11 +141,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:1719027719e0edcd"
     },
     {
       "frame": 2290,
-      "framebuffer_hash": "fnv1a64-rgb24:2a65164c825dc716",
       "name": "ch06_b_blocked_on_choice",
       "probes": [
         {
@@ -172,7 +171,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000c0013"
+          "value": "0x00100018"
         },
         {
           "address": "gPlaySt+0x08",
@@ -214,11 +213,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:a48cbe4e51260fae"
     },
     {
       "frame": 2890,
-      "framebuffer_hash": "fnv1a64-rgb24:14cb334c8a449f4a",
       "name": "ch06_pending_held_a_confirm_no_commit",
       "probes": [
         {
@@ -244,7 +243,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000c0013"
+          "value": "0x00100018"
         },
         {
           "address": "gPlaySt+0x08",
@@ -286,11 +285,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:377927322980f0fc"
     },
     {
       "frame": 3020,
-      "framebuffer_hash": "fnv1a64-rgb24:1786f4a899a6e771",
       "name": "ch06_after_b_cancel_back",
       "probes": [
         {
@@ -316,7 +315,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000c0013"
+          "value": "0x00100018"
         },
         {
           "address": "gPlaySt+0x08",
@@ -358,11 +357,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:eee7ba8fe8b9acab"
     },
     {
       "frame": 3200,
-      "framebuffer_hash": "fnv1a64-rgb24:316f18ab3470066c",
       "name": "ch06_pending_limited",
       "probes": [
         {
@@ -388,7 +387,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000c0013"
+          "value": "0x00100018"
         },
         {
           "address": "gPlaySt+0x08",
@@ -430,11 +429,11 @@
           "size": 1,
           "value": "0x00"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:84539cf65063fe3d"
     },
     {
       "frame": 5100,
-      "framebuffer_hash": "fnv1a64-rgb24:3c78c2918d026653",
       "name": "ch06_confirmed_limited_to_ch07",
       "probes": [
         {
@@ -460,7 +459,7 @@
         {
           "address": "gBmMapSize",
           "size": 4,
-          "value": "0x000d0011"
+          "value": "0x00110016"
         },
         {
           "address": "gPlaySt+0x08",
@@ -502,7 +501,8 @@
           "size": 1,
           "value": "0x01"
         }
-      ]
+      ],
+      "framebuffer_hash": "fnv1a64-rgb24:3c78c2918d026653"
     }
   ],
   "format_version": 2,

@@ -97,13 +97,13 @@ struct ActiveEventRegistry gActiveEventRegistry;
 
 static struct ClassData sTestClassData[0x100];
 static struct UnitUsageStats sHostBwlStats[0x100];
-static u8 sTestBmMapUnitRows[20][20];
-static u8 * sTestBmMapUnitPtrs[20];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
-static u8 sTestBmMapTerrainRows[20][20];
-static u8 * sTestBmMapTerrainPtrs[20];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
-struct Vec2 gBmMapSize = { 20, 15 };
+struct Vec2 gBmMapSize = { 26, 20 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static u16 sTestConvoyItems[200];
 static struct Trap sTestTraps[64];
@@ -430,10 +430,10 @@ static struct SMSHandle sTestSmsHandles[100];
 void RefreshEntityBmMaps(void)
 {
     int y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
@@ -598,7 +598,7 @@ static void ResetTestWorld(u8 chapterIndex)
     sMenuQueuePos = 0;
     sLastProcGotoLabel = -1;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
@@ -1748,8 +1748,8 @@ static int RunTestStatePairwise(int * outPairsCovered)
         chFinalRed = CountFactionUnits(FACTION_RED);
         EXPECT(chFinalRed == 3 + (truth == GRADO_TRUTH_SEALED) + (ration == GRADO_RATION_CAPITAL) + (data == GRADO_RAUSTEN_DATA_RETAIN));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON, 4, 2) == (truth == GRADO_TRUTH_SEALED));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT, 14, 5) == (ration == GRADO_RATION_CAPITAL));
-        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL, 10, 4) == (data == GRADO_RAUSTEN_DATA_RETAIN));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT, 20, 5) == (ration == GRADO_RATION_CAPITAL));
+        EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL, 14, 4) == (data == GRADO_RAUSTEN_DATA_RETAIN));
 
         /* Real CH-FINAL ending EventScr emits all 9 exact choice overlays! */
         memset(&tr, 0, sizeof(tr));

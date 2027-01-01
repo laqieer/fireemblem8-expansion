@@ -71,15 +71,15 @@ ChapTitle chap_title_data[0x50];
 
 static struct CharacterData sTestCharData[0x100];
 static struct ClassData sTestClassData[0x100];
-static u8 sTestBmMapUnitRows[20][20];
-static u8 * sTestBmMapUnitPtrs[20];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
-static u8 sTestBmMapTerrainRows[20][20];
-static u8 * sTestBmMapTerrainPtrs[20];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
-static u16 sTestBmMapBaseTileRows[20][20];
+static u16 sTestBmMapBaseTileRows[32][32];
 static int sTestTc3TerrainActive = 0;
-struct Vec2 gBmMapSize = { 19, 14 };
+struct Vec2 gBmMapSize = { 26, 20 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static int sTestGameClock = 4321;
 static u32 sTestEventSlotCounter = 0u;
@@ -219,7 +219,7 @@ static void ResetTestWorldRaw(u8 chapterIndex, u8 chapterStateBits, u8 controlle
     sExecGiveItemCount = 0;
     ResetMenuQueue();
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
@@ -253,13 +253,13 @@ static void ResetTestWorldRaw(u8 chapterIndex, u8 chapterStateBits, u8 controlle
 static void LoadRealTc3MarIntoTestWorld(const char * marPath, int expectW, int expectH)
 {
     FILE * fp = fopen(marPath, "rb");
-    u8 raw[20 * 20 * 2];
+    u8 raw[32 * 32 * 2];
     size_t wantBytes = (size_t)(expectW * expectH * 2);
     size_t got;
     int x, y;
 
     EXPECT(fp != NULL);
-    EXPECT(expectW > 0 && expectW <= 20 && expectH > 0 && expectH <= 20);
+    EXPECT(expectW > 0 && expectW <= 32 && expectH > 0 && expectH <= 32);
     got = fread(raw, 1, sizeof(raw), fp);
     fclose(fp);
     EXPECT(got == wantBytes);
@@ -508,10 +508,10 @@ static struct SMSHandle sTestSmsHandles[100];
 void RefreshEntityBmMaps(void)
 {
     int y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
@@ -1416,7 +1416,7 @@ static void RunTestCh06Main(void)
 
         /* South village (13,10) bytecode awards Mend staff via GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)! */
         gActiveUnit = amelia;
-        n = RunLocationScriptAt(13, 10, msgs, 24);
+        n = RunLocationScriptAt(16, 14, msgs, 24);
         EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_VILLAGE_SOUTH));
         EXPECT(TestUnitHasItemId(amelia, ITEM_STAFF_MEND));
 
@@ -1603,7 +1603,7 @@ static void RunTestCh07Main(void)
      * (zero duplicate traps on Hard), GetBallistaItemAt() returns non-zero ITEM_BALLISTA_REGULAR,
      * and both emplacement archers can ride and operate them! */
     {
-        static const int sEmplacements[2][2] = { { 5, 2 }, { 11, 2 } };
+        static const int sEmplacements[2][2] = { { 7, 2 }, { 13, 2 } };
         int hardMode;
         for (hardMode = 0; hardMode <= 1; hardMode++)
         {
@@ -1651,7 +1651,7 @@ static void RunTestCh07Main(void)
                 EXPECT(foundArcher == 1);
             }
             /* Negative control: Delvin's non-ballista fort (8,3) has no ballista trap. */
-            EXPECT(GetBallistaItemAt(8, 3) == 0);
+            EXPECT(GetBallistaItemAt(10, 3) == 0);
             gPlaySt.chapterStateBits = savedBits;
         }
     }
@@ -1775,9 +1775,9 @@ static void RunTestCh08Main(void)
 
         /* Desert Customs Side-House (16,3) + Salt Road Village (8,10) bytecode! */
         goldBefore = gPlaySt.partyGoldAmount;
-        n = RunLocationScriptAt(16, 3, msgs, 24);
+        n = RunLocationScriptAt(18, 5, msgs, 24);
         EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_CHEST));
-        n = RunLocationScriptAt(8, 10, msgs, 24);
+        n = RunLocationScriptAt(10, 12, msgs, 24);
         EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_VILLAGE));
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1800);
 
@@ -2459,8 +2459,8 @@ static void RunTestReview6403486787Regressions(void)
     } kM3Villages[4] = {
         { GRADO_CHAPTER_CH05, 3,  2,  3, 4, 3,  1, 1, 2, 1, 0x0B44u, 0x0B44u }, /* TC3 indoor stairwell 1x2 */
         { GRADO_CHAPTER_CH06, 5,  2,  0, 2, 4,  1, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
-        { GRADO_CHAPTER_CH06, 13, 10, 1, 3, 12, 9, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
-        { GRADO_CHAPTER_CH08, 8,  10, 0, 1, 7,  8, 3, 3, 7, 0x0FCCu, 0x0E50u }, /* TC6 desert village 3x3 */
+        { GRADO_CHAPTER_CH06, 16, 14, 1, 3, 15, 13, 3, 2, 4, 0x0C14u, 0x0080u }, /* TC2 town village 3x2 */
+        { GRADO_CHAPTER_CH08, 10, 12, 0, 1, 9,  10, 3, 3, 7, 0x0FCCu, 0x0E50u }, /* TC6 desert village 3x3 */
     };
     int i;
 
@@ -2505,11 +2505,11 @@ static void RunTestReview6403486787Regressions(void)
             s8 x1, y1, x2, y2;
             u16 expectItem;
         } kDesertTreasures[5] = {
-            { EVFLAG_TMP(26), 0,  0,  2,  2,  ITEM_SWORD_KILLER },
-            { EVFLAG_TMP(27), 6,  1,  8,  2,  ITEM_BOOSTER_SPD  },
-            { EVFLAG_TMP(28), 16, 0,  18, 2,  ITEM_ANIMA_ELFIRE },
-            { EVFLAG_TMP(29), 0,  5,  1,  7,  ITEM_BOOSTER_DEF  },
-            { EVFLAG_TMP(30), 16, 11, 18, 13, ITEM_STAFF_PHYSIC },
+            { EVFLAG_TMP(26), 2,  0,  4,  4,  ITEM_SWORD_KILLER },
+            { EVFLAG_TMP(27), 8,  3,  10, 4,  ITEM_BOOSTER_SPD  },
+            { EVFLAG_TMP(28), 18, 0,  20, 4,  ITEM_ANIMA_ELFIRE },
+            { EVFLAG_TMP(29), 2,  7,  3,  9,  ITEM_BOOSTER_DEF  },
+            { EVFLAG_TMP(30), 18, 13, 20, 15, ITEM_STAFF_PHYSIC },
         };
         const EventListScr * mev;
         int foundAreas = 0;
@@ -2638,12 +2638,12 @@ static void RunTestReview6403486787Regressions(void)
                     7, 8, TERRAIN_STAIRS, 0, -1, -1, 0u, TERRAIN_STAIRS, GRADO_FLAG_CH05X_LETTER_B
                 },
                 {
-                    GRADO_CHAPTER_CH17, "graphics/map/layout/grado/CH17.mar", 20, 14,
-                    10, 2, TERRAIN_PILLAR, 1, 1, 0, 0x0D38u, TERRAIN_PILLAR, GRADO_FLAG_CH18X_OPEN
+                    GRADO_CHAPTER_CH17, "graphics/map/layout/grado/CH17.mar", 26, 18,
+                    13, 2, TERRAIN_PILLAR, 1, 1, 0, 0x0D38u, TERRAIN_PILLAR, GRADO_FLAG_CH18X_OPEN
                 },
                 {
-                    GRADO_CHAPTER_CH18, "graphics/map/layout/grado/CH18.mar", 20, 14,
-                    16, 10, TERRAIN_STAIRS, 1, 1, 0, 0x0C44u, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH18_ELWIN_FREED
+                    GRADO_CHAPTER_CH18, "graphics/map/layout/grado/CH18.mar", 26, 18,
+                    22, 14, TERRAIN_STAIRS, 1, 1, 0, 0x0C44u, TERRAIN_FLOOR_REGULAR, GRADO_FLAG_CH18_ELWIN_FREED
                 },
             };
             int li;
@@ -2729,13 +2729,13 @@ static void RunTestReview6403486787Regressions(void)
             /* CH-18 negative control: when Elwin was NOT saved in CH-14, opening init pre-closes
              * EVFLAG_TMP(20) so VisitCommandUsability at (16,10) is immediately MENU_NOTSHOWN! */
             ResetTestWorld(GRADO_CHAPTER_CH18, 0, 1);
-            LoadRealTc3MarIntoTestWorld("graphics/map/layout/grado/CH18.mar", 20, 14);
+            LoadRealTc3MarIntoTestWorld("graphics/map/layout/grado/CH18.mar", 26, 18);
             GradoCh18_InitOpeningState();
             {
                 struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
                 EXPECT(am != NULL);
-                am->xPos = 16;
-                am->yPos = 10;
+                am->xPos = 22;
+                am->yPos = 14;
                 am->state &= ~US_HAS_MOVED;
                 gActiveUnit = am;
                 EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);

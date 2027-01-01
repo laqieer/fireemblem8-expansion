@@ -27,36 +27,36 @@ struct GradoEscortGoalSpec {
 };
 
 static const struct GradoEscortGoalSpec sGradoEscortGoals[] = {
-    /* CH-11: Grain Wagons march east to Ration Depot (17,5)..(19,7), primary (18,6),
-     * entering the depot cleanly via AI_ACTION_ESCAPE (facing 5) so (18,6) stays clear for Seize. */
+    /* CH-11: Grain Wagons march east to Ration Depot (23,7)..(25,9), primary (24,8),
+     * entering the depot cleanly via AI_ACTION_ESCAPE (facing 5) so (24,8) stays clear for Seize. */
     {
         .chapterIndex = GRADO_CHAPTER_CH11,
         .charId       = GRADO_CHAR_CH11_GRAIN_WAGON,
         .mode         = GRADO_ESCORT_MODE_ESCAPE_ZONE,
         .escapeFacing = 5,
-        .zoneX1 = 17, .zoneY1 = 5, .zoneX2 = 19, .zoneY2 = 7,
-        .goalX  = 18, .goalY  = 6,
+        .zoneX1 = 23, .zoneY1 = 7, .zoneX2 = 25, .zoneY2 = 9,
+        .goalX  = 24, .goalY  = 8,
         .avoidX = -1, .avoidY = -1,
     },
-    /* CH-15: Rausten Envoy marches to Temple Hall (14,4)..(16,6), primary (14,6),
-     * staying alive on the map while keeping throne (15,5) unobstructed for Amelia. */
+    /* CH-15: Rausten Envoy marches to Temple Hall (20,6)..(22,8), primary (20,8),
+     * staying alive on the map while keeping throne (21,7) unobstructed for Amelia. */
     {
         .chapterIndex = GRADO_CHAPTER_CH15,
         .charId       = GRADO_CHAR_CH15_ENVOY,
         .mode         = GRADO_ESCORT_MODE_ARRIVE_STAY,
         .escapeFacing = 5,
-        .zoneX1 = 14, .zoneY1 = 4, .zoneX2 = 16, .zoneY2 = 6,
-        .goalX  = 14, .goalY  = 6,
-        .avoidX = 15, .avoidY = 5,
+        .zoneX1 = 20, .zoneY1 = 6, .zoneX2 = 22, .zoneY2 = 8,
+        .goalX  = 20, .goalY  = 8,
+        .avoidX = 21, .avoidY = 7,
     },
-    /* CH-16: Evacuee squads march west to (1,4..8) and escape off the western edge. */
+    /* CH-16: Evacuee squads march west to (1,6..10) and escape off the western edge. */
     {
         .chapterIndex = GRADO_CHAPTER_CH16,
         .charId       = GRADO_CHAR_CH16_EVACUEE,
         .mode         = GRADO_ESCORT_MODE_ESCAPE_ZONE,
         .escapeFacing = FACING_LEFT,
-        .zoneX1 = 1, .zoneY1 = 4, .zoneX2 = 1, .zoneY2 = 8,
-        .goalX  = 1, .goalY  = 6,
+        .zoneX1 = 1, .zoneY1 = 6, .zoneX2 = 1, .zoneY2 = 10,
+        .goalX  = 1, .goalY  = 8,
         .avoidX = -1, .avoidY = -1,
     },
 };

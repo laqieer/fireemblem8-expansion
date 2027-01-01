@@ -1626,20 +1626,20 @@ in Python and host C; optional live target-ROM inspection on `CH-05X` and
 3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
    and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
 4. Optionally boot the rebuilt `primary` ROM and inspect `CH-02 (1,10)`,
-   `CH-06 (2,2)`, `CH-08 (3,11)`, `CH-09 (13,3)`, `CH-14 (5,10)`,
-   `CH-15 (4,2)`, `CH-16 (16,3)`, and `CH-16 (17,3)`.
+   `CH-06 (2,2)`, `CH-08 (5,13)`, `CH-09 (19,3)`, `CH-14 (5,15)`,
+   `CH-15 (4,2)`, `CH-16 (22,3)`, and `CH-16 (23,3)`.
 
 ### Expected result
 
 All 8 authored Restoration of Grado chapter shops (4 Armories + 4 Vendors) have
 exact 1:1 agreement across map terrain, location-event macro, action menu
 command, and item `weaponType`:
-- Every Armory (`CH-02 (1,10)`, `CH-08 (3,11)` TC6 `872`, `CH-14 (5,10)`,
-  `CH-16 (16,3)` TC1 `900`) sits on `TERRAIN_ARMORY`, uses `Armory(...)` /
+- Every Armory (`CH-02 (1,10)`, `CH-08 (5,13)` TC6 `872`, `CH-14 (5,15)`,
+  `CH-16 (22,3)` TC1 `900`) sits on `TERRAIN_ARMORY`, uses `Armory(...)` /
   `TILE_COMMAND_ARMORY`, exposes `Armory` (and not `Vendor`) in the action menu,
   and sells exclusively physical weapons (`ITYPE_SWORD`, `ITYPE_LANCE`,
   `ITYPE_AXE`, `ITYPE_BOW`).
-- Every Vendor (`CH-06 (2,2)`, `CH-09 (13,3)`, `CH-15 (4,2)`, `CH-16 (17,3)`
+- Every Vendor (`CH-06 (2,2)`, `CH-09 (19,3)`, `CH-15 (4,2)`, `CH-16 (23,3)`
   TC1 `836`) sits on `TERRAIN_VENDOR`, uses `Vendor(...)` /
   `TILE_COMMAND_VENDOR`, exposes `Vendor` (and not `Armory`) in the action menu,
   and sells exclusively magic tomes (`ITYPE_ANIMA`, `ITYPE_LIGHT`,
@@ -1681,6 +1681,88 @@ Temporary compile scratch directories are removed automatically on test exit.
 Automated checks deterministically verify all 22 chapters' shop map tiles,
 event types, item `weaponType` categories, live ARM7TDMI CH-08 Armory / CH-16
 Armory & Vendor menu execution, and trilingual wiki/text parity.
+
+---
+
+## TC-GRADO-MAP-EXPANSION-001: Expand mid-to-late Restoration of Grado maps while preserving landmarks, coordinates, and visual polish
+
+- **Feature ID:** `grado-native-visuals`
+- **Issue:** [#707](https://github.com/laqieer/fireemblem8-expansion/issues/707)
+- **Profiles:**
+  - `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (plus `en-backup`, `ja-backup`, `zh-Hans-backup`; `release`/`debug`; standard & EZ-FLASH OMEGA)
+  - Negative controls: `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+
+### Purpose
+
+Verify all 15 mid-to-late Restoration of Grado chapter maps (`CH06`–`CHFINAL`)
+are expanded from `16x12`–`20x15` (`192`–`300` tiles) to `22x16`–`26x20`
+(`352`–`520` tiles, with `CHFINAL` at `26x20 = 520` tiles) while keeping early
+chapters (`CH00`–`CH05X`) compact, passing `map_lint --grado-all --check --fail-on-warning`
+with 0 errors and 0 warnings, synchronizing all unit spawns, events, MapChanges,
+escort goals, `destPos`, shops, and trilingual Wiki maps, and clearing all 20
+mandatory chapters through M9 legal-turn and M10 continuous playthrough suites.
+
+### Prerequisites
+
+Clean repository checkout with Python 3, Pillow, a host C compiler (`gcc`/`cc`),
+the modern `arm-none-eabi` toolchain, and `libmGBA` for live ROM scenario checks.
+
+### Actions
+
+1. Run `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul -v`.
+2. Run `python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning`.
+3. Run `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-maps`,
+   `m4`, `m5`, `m6`, and `m1..m10` `check-native` suites plus
+   `scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy`.
+4. Run `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+   and visually inspect rendered expanded map PNGs.
+5. Build `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_CONFIG=release`
+   and execute M3/M5 headless `libmGBA` emulator scenarios to confirm `gBmMapSize`
+   matches expanded dimensions at runtime.
+
+### Expected result
+
+All 15 mid-to-late maps (`CH06` `24x16`, `CH07` `22x17`, `CH08` `24x18`,
+`CH09` `22x16`, `CH10` `22x16`, `CH11` `26x17`, `CH12` `24x17`, `CH13` `24x18`,
+`CH14` `25x18`, `CH15` `24x16`, `CH16` `26x18`, `CH17` `26x18`, `CH18` `26x18`,
+`CH18X` `24x17`, `CHFINAL` `26x20`) have matching `.mar`/`.json`/`manifest.json`
+dimensions, zero `map_lint` errors or warnings, zero TC1/TC2/TC3/TC4/TC5/TC6/TC8
+subtile/shadow/fringe seams, 100% reachable ground objectives and synchronized
+MapChanges/chests/villages/shops/escort AI/destPos markers, 20/20 M9 legal-turn
+clears, 22/22 M10 playthrough clears, and valid 112-page trilingual Wiki output.
+Early maps `CH00`–`CH05X` remain `<= 234` tiles.
+
+### Negative control
+
+Pre-#707 cramped mid-to-late dimensions (`CH09 16x12`, `CHFINAL 20x15`) fail
+`test_tc_grado_map_expansion_001_mid_to_late_maps_expanded_and_early_vanilla_preserved`
+closed. Vanilla FE8 stock maps (`graphics/map/layout/PrologueMap.{mar,json}` at
+`15x10`) and `FE8_PROJECT=default` remain untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `graphics/map/layout/grado/` and
+`examples/restoration-of-grado/`. Dependencies: `none`. Conflicts: `none`.
+Modest `.rodata` compressed map-data delta within the 32 MiB ROM budget; zero
+EWRAM/IWRAM static-layout delta, zero save-format or compatibility-epoch change
+(`EXPANSION_SAVE_COMPAT_EPOCH=256`), and zero archival-lane impact.
+
+### Automation
+
+- `python3 -B -m unittest scripts.assets.tests.test_grado_maps_overhaul.GradoMapsOverhaulTests.test_tc_grado_map_expansion_001_mid_to_late_maps_expanded_and_early_vanilla_preserved -v`
+- `python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning`
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary rendered map PNGs and scratch compile directories are removed
+automatically or before commit. Automated checks prove exact dimensions, tile
+adjacency, reachability, timed turn budgets, MapChanges, escort AI, 20/20
+legal-turn clearability, and live `libmGBA` runtime map loading; subjective
+tactical pacing feel on larger maps remains supplementary human playtesting.
+
 
 
 

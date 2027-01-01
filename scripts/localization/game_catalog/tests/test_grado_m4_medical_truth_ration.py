@@ -34,7 +34,7 @@ class TestGradoM4MedicalTruthRation(unittest.TestCase):
 
     def test_m4_maps_rejects_parenthesized_and_malformed_spawns(self) -> None:
         ch11_orig = (REPO_ROOT / "examples/restoration-of-grado/src/ch11_events.c").read_text(encoding="utf-8")
-        needle = ".xPosition = 2, .yPosition = 6"
+        needle = ".xPosition = 2, .yPosition = 8"
         self.assertIn(needle, ch11_orig)
 
         with tempfile.TemporaryDirectory(prefix="grado-m4-neg-map-") as td_str:

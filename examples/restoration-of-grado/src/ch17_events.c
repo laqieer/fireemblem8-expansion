@@ -22,34 +22,34 @@
 #include "../include/grado_roster.h"
 
 static const struct UnitDefinition sGradoCh17DeploySlots[] = {
-    { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 9,  .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_DUESSEL,  .classIndex = CLASS_GREAT_KNIGHT,  .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 10, .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_CORMAG,   .classIndex = CLASS_WYVERN_RIDER,  .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 8,  .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_KNOLL,    .classIndex = CLASS_SHAMAN,        .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 11, .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_NATASHA,  .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 9,  .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 10, .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 11, .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_SALEH,    .classIndex = CLASS_SAGE,          .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 9,  .yPosition = 10 },
-    { .charIndex = GRADO_CHAR_GERIK,    .classIndex = CLASS_MERCENARY,     .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 7,  .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_ELNA,     .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 13, .xPosition = 8,  .yPosition = 10 },
+    { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 12,  .yPosition = 15 },
+    { .charIndex = GRADO_CHAR_DUESSEL,  .classIndex = CLASS_GREAT_KNIGHT,  .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 13, .yPosition = 15 },
+    { .charIndex = GRADO_CHAR_CORMAG,   .classIndex = CLASS_WYVERN_RIDER,  .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 8,  .yPosition = 15 },
+    { .charIndex = GRADO_CHAR_KNOLL,    .classIndex = CLASS_SHAMAN,        .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 14, .yPosition = 15 },
+    { .charIndex = GRADO_CHAR_NATASHA,  .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 12,  .yPosition = 16 },
+    { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 13, .yPosition = 16 },
+    { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 16 },
+    { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 14, .yPosition = 16 },
+    { .charIndex = GRADO_CHAR_SALEH,    .classIndex = CLASS_SAGE,          .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 12,  .yPosition = 14 },
+    { .charIndex = GRADO_CHAR_GERIK,    .classIndex = CLASS_MERCENARY,     .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 7,  .yPosition = 15 },
+    { .charIndex = GRADO_CHAR_ELNA,     .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 13, .xPosition = 8,  .yPosition = 14 },
     { 0 },
 };
 
 static const struct UnitDefinition sGradoCh17FallbackPlayer[] = {
-    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 9,  .yPosition = 11, .items = { ITEM_LANCE_SILVER, ITEM_ELIXIR } },
-    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 10, .yPosition = 11, .items = { ITEM_AXE_SILVER, ITEM_LANCE_SILVER } },
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 12,  .yPosition = 15, .items = { ITEM_LANCE_SILVER, ITEM_ELIXIR } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 13, .yPosition = 15, .items = { ITEM_AXE_SILVER, ITEM_LANCE_SILVER } },
     { 0 },
 };
 
 /* Five fallen Imperial Generals' distorted phantoms + Roderich Lv12 (retreats wounded to CH-18). */
 static const struct UnitDefinition sGradoCh17Enemies[] = {
-    { .charIndex = GRADO_CHAR_PHANTOM_VALTER,   .classIndex = CLASS_WYVERN_KNIGHT, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 15, .yPosition = 5, .items = { ITEM_LANCE_KILLER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 16, .yPosition = 4, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_CAELLACH, .classIndex = CLASS_HERO,          .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 4,  .yPosition = 6, .items = { ITEM_AXE_SILVER },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_RIEV,     .classIndex = CLASS_BISHOP,        .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 15, .yPosition = 6, .items = { ITEM_LIGHT_AURA },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_GLEN,     .classIndex = CLASS_WYVERN_LORD,   .allegiance = FACTION_ID_RED, .level = 14, .xPosition = 10, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,       .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 9,  .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_VALTER,   .classIndex = CLASS_WYVERN_KNIGHT, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 21, .yPosition = 7, .items = { ITEM_LANCE_KILLER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 22, .yPosition = 4, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_CAELLACH, .classIndex = CLASS_HERO,          .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 4,  .yPosition = 8, .items = { ITEM_AXE_SILVER },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_RIEV,     .classIndex = CLASS_BISHOP,        .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 21, .yPosition = 8, .items = { ITEM_LIGHT_AURA },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_GLEN,     .classIndex = CLASS_WYVERN_LORD,   .allegiance = FACTION_ID_RED, .level = 14, .xPosition = 13, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,       .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 12,  .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -60,9 +60,9 @@ void GradoCh17_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_PHANTOM_GLEN) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh17Enemies, GRADO_CHAPTER_CH17);
 
-    gPlaySt.xCursor = 9;
-    gPlaySt.yCursor = 11;
-    SetCursorMapPosition(9, 11);
+    gPlaySt.xCursor = 12;
+    gPlaySt.yCursor = 15;
+    SetCursorMapPosition(12, 15);
     Grado_RefreshMapUnits();
 }
 
@@ -256,10 +256,10 @@ LABEL(0x1)
 
 static CONST_DATA EventListScr sGradoCh17Empty[] = { END_MAIN };
 static CONST_DATA EventListScr sGradoCh17LocationEvents[] = {
-    Village(EVFLAG_TMP(20), EventScr_GradoCh17_PrayerStele, 10, 2)
+    Village(EVFLAG_TMP(20), EventScr_GradoCh17_PrayerStele, 13, 2)
     LOCA(EVFLAG_TMP(21), EventScr_GradoCh17_ChestGarm,     3,  2, TILE_COMMAND_CHEST)
-    LOCA(EVFLAG_TMP(22), EventScr_GradoCh17_ChestGleipnir, 16, 2, TILE_COMMAND_CHEST)
-    LOCA(EVFLAG_TMP(23), EventScr_GradoCh17_ChestRelic,    16, 11, TILE_COMMAND_CHEST)
+    LOCA(EVFLAG_TMP(22), EventScr_GradoCh17_ChestGleipnir, 22, 2, TILE_COMMAND_CHEST)
+    LOCA(EVFLAG_TMP(23), EventScr_GradoCh17_ChestRelic,    22, 15, TILE_COMMAND_CHEST)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh17MiscEvents[] = {

@@ -41,10 +41,10 @@ M6_PORTRAIT_SPECS: dict[str, tuple[int, str]] = {
 }
 
 M6_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
-    ("CH17",    "ch17_events.c",    20, 14, [(10, 2), (3, 2), (16, 2), (16, 11), (10, 3)]),
-    ("CH18",    "ch18_events.c",    20, 14, [(10, 2), (5, 5), (14, 5), (16, 10), (10, 11), (17, 10), (18, 11), (18, 12)]),
-    ("CH18X",   "ch18x_events.c",   18, 13, [(9, 2), (4, 3), (13, 3), (4, 9), (13, 9), (9, 10)]),
-    ("CHFINAL", "chfinal_events.c", 20, 15, [(10, 2), (5, 5), (14, 5), (10, 4), (14, 9)]),
+    ("CH17",    "ch17_events.c",    26, 18, [(13, 2), (3, 2), (22, 2), (22, 15), (13, 3)]),
+    ("CH18",    "ch18_events.c",    26, 18, [(13, 2), (5, 7), (20, 7), (22, 14), (13, 15), (23, 14), (24, 15), (24, 16)]),
+    ("CH18X",   "ch18x_events.c",   24, 17, [(12, 2), (4, 3), (19, 3), (4, 13), (19, 13), (12, 14)]),
+    ("CHFINAL", "chfinal_events.c", 26, 20, [(14, 2), (5, 5), (20, 5), (14, 4), (20, 11)]),
 ]
 
 
@@ -746,7 +746,7 @@ def check_m6_emulator(
             c17_i["gplayst+0x0e"] != 18
             or c17_i["0x06005000"] != 0 or c17_i["0x06005110"] == 0
             or c17_t["gplayst+0x10"] != 1
-            or (c17_t["gbmmapsize"] & 0xFFFF, c17_t["gbmmapsize"] >> 16) != (20, 14)
+            or (c17_t["gbmmapsize"] & 0xFFFF, c17_t["gbmmapsize"] >> 16) != (26, 18)
             or c17_t["gunitarrayred+0x08"] != 13
             or c17_t["gunitarrayred+0x170"] != 12
         ):
@@ -783,7 +783,7 @@ def check_m6_emulator(
         sus_magic, sus_m16, sus_kind = struct.unpack_from("<IHB", s18_sus.read_bytes(), 0x64 + 3 * 0x10)
         if (
             c18_t1["gplayst+0x0e"] != 19 or c18_t1["gplayst+0x10"] != 1
-            or (c18_t1["gbmmapsize"] & 0xFFFF, c18_t1["gbmmapsize"] >> 16) != (20, 14)
+            or (c18_t1["gbmmapsize"] & 0xFFFF, c18_t1["gbmmapsize"] >> 16) != (26, 18)
             or c18_t1["gunitarraygreen+0x08"] != 1 or c18_t1["gunitarrayred+0x08"] != 11
             or (c18_t1["0x03005262"] & 0x04) != 0x04
             or (sus_magic, sus_m16, sus_kind) != (0x00040624, 0x200A, 1)
@@ -865,7 +865,7 @@ def check_m6_emulator(
         blk_procs = {r_blk[f"sprocarray+0x{i * 0x6c:x}"] for i in range(8)}
         if (
             r_res["gplayst+0x0e"] != 19 or r_res["gplayst+0x10"] != 1
-            or (r_res["gbmst+0x14"], r_res["gbmst+0x16"]) != (9, 3)
+            or (r_res["gbmst+0x14"], r_res["gbmst+0x16"]) != (12, 3)
             or (r_res["0x03005262"] & 0x04) != 0x04
             or r_blk["sgradoch18pendingdir"] != 0 or (r_blk["0x03005258"] & 0x1E) != 0
             or menu_item_addr not in blk_procs
@@ -877,7 +877,7 @@ def check_m6_emulator(
             or (r_rec["0x03005259"] & 0x07) != 0x02  # LUND_ESCAPED(0x02)
             or (r_rec["0x0300525e"] & 0x80) != 0x80  # GRADO_FLAG_CH18_CLEAR
             or r_18x["gplayst+0x0e"] != 20
-            or (r_18x["gbmmapsize"] & 0xFFFF, r_18x["gbmmapsize"] >> 16) != (18, 13)
+            or (r_18x["gbmmapsize"] & 0xFFFF, r_18x["gbmmapsize"] >> 16) != (24, 17)
         ):
             raise M6VerificationError(f"CH-18 Suspend/Resume + CHOICE-CONSTITUTION -> CH-18X failed: {cp2b}")
 
@@ -907,7 +907,7 @@ def check_m6_emulator(
         cfo_i, cfo_a = cp_fo["chfinal_intro"], cp_fo["chfinal_active"]
         if (
             cfo_i["gplayst+0x0e"] != 21
-            or (cfo_i["gbmmapsize"] & 0xFFFF, cfo_i["gbmmapsize"] >> 16) != (20, 15)
+            or (cfo_i["gbmmapsize"] & 0xFFFF, cfo_i["gbmmapsize"] >> 16) != (26, 20)
             or cfo_i["0x06005000"] != 0 or cfo_i["0x06005150"] == 0
             or cfo_a["gplayst+0x10"] != 1
             or cfo_a["gunitarrayred+0x98"] != 20
@@ -915,7 +915,7 @@ def check_m6_emulator(
             or cfo_a["gunitarrayred+0xa4"] != 0x16121418  # pow=24, skl=20, spd=18, def=22
             or cfo_a["gunitarrayred+0xa8"] != 0x0016      # res=22, lck=0
             or cfo_a["gunitarrayred+0xe0"] != 13          # Witness Gorgon Lv 13
-            or cfo_a["gunitarrayred+0xe8"] != 0x0505      # Witness Gorgon at (5,5)
+            or cfo_a["gunitarrayred+0xe8"] != 0x0204      # Witness Gorgon at (4,2)
             or (cfo_a["0x03005270"] & 0x03C0) != 0x0040   # WITNESS=1, ABANDON/DATA/MARTYR=0
             or cfo_a["gunitarraygreen+0x08"] != 0         # MED_REFUSE cancels med NPC
         ):
@@ -981,16 +981,16 @@ def check_m6_emulator(
         return {
             "status": "ok",
             "rom": str(rom_p.relative_to(repo_root)) if rom_p.is_relative_to(repo_root) else str(rom_p),
-            "ch17": {"chapter": 18, "map_size": [20, 14], "title_vram": f"0x{c17_i['0x06005110']:08X}", "enemies_loaded": 6},
+            "ch17": {"chapter": 18, "map_size": [26, 18], "title_vram": f"0x{c17_i['0x06005110']:08X}", "enemies_loaded": 6},
             "ch18": {
-                "chapter": 19, "map_size": [20, 14], "target_suspend_resume_preserved": True,
+                "chapter": 19, "map_size": [26, 18], "target_suspend_resume_preserved": True,
                 "start_skip_and_held_a_blocked": True, "b_cancel_cleared_pending": True,
-                "committed_direction": "RECKONING", "mnc2_next_chapter": 20, "ch18x_map_size": [18, 13],
+                "committed_direction": "RECKONING", "mnc2_next_chapter": 20, "ch18x_map_size": [24, 17],
             },
             "chfinal": {
-                "chapter": 21, "map_size": [20, 15], "title_vram": f"0x{cfo_i['0x06005150']:08X}",
+                "chapter": 21, "map_size": [26, 20], "title_vram": f"0x{cfo_i['0x06005150']:08X}",
                 "boss_dream_stats": {"hp": 72, "pow": 24, "skl": 20, "spd": 18, "lck": 0, "def": 22, "res": 22},
-                "witness_gorgon_pos": [5, 5], "med_npc_absent_on_refuse": True,
+                "witness_gorgon_pos": [4, 2], "med_npc_absent_on_refuse": True,
                 "mnc4_play_flag_complete": True, "ending_credits_proc_active": True,
                 "credits_scroll_progress": [f"0x{scroll_early:X}", f"0x{scroll_later:X}"],
             },

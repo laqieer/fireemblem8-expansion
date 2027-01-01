@@ -342,7 +342,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("GRADO_FLAG_CH05X_OPEN", ch05_md)
 
             ch17_md = self.pages[f"Restoration-of-Grado-{slug}-Ch17.md"]
-            self.assertIn("(10, 2)", ch17_md)
+            self.assertIn("(13, 2)", ch17_md)
             self.assertIn("GRADO_FLAG_CH18X_OPEN", ch17_md)
 
             choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
@@ -384,25 +384,25 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             ch00_p_sec = ch00_md.split("###")[1] if "###" in ch00_md else ch00_md
             self.assertIn(self.game.playable_by_slug["DUESSEL"].names[loc], ch00_md)
 
-            # Ch.08 documents all 5 Desert Hidden Treasures (Areas A..E) and Ch.09 documents playable Arena (13, 10)
+            # Ch.08 documents all 5 Desert Hidden Treasures (Areas A..E) and Ch.09 documents playable Arena (19, 14)
             ch08_md = self.pages[f"Restoration-of-Grado-{slug}-Ch08.md"]
             for area_lbl in ("**`A`**", "**`B`**", "**`C`**", "**`D`**", "**`E`**"):
                 self.assertIn(area_lbl, ch08_md)
-            self.assertIn("(0, 0)–(2, 2)", ch08_md)
-            self.assertIn("(16, 11)–(18, 13)", ch08_md)
+            self.assertIn("(2, 0)–(4, 4)", ch08_md)
+            self.assertIn("(18, 13)–(20, 15)", ch08_md)
 
             ch09_md = self.pages[f"Restoration-of-Grado-{slug}-Ch09.md"]
-            self.assertIn("(13, 10)", ch09_md)
+            self.assertIn("(19, 14)", ch09_md)
             ch09_rows = {
                 int(ln.split("|")[0].strip()): ln.split("|")[1]
                 for ln in ch09_md.splitlines()
                 if "|" in ln and ln.split("|")[0].strip().isdigit()
             }
-            self.assertEqual(ch09_rows[10][13], "@")
-            self.assertEqual(ch09_rows[9][12:15], "###")
+            self.assertEqual(ch09_rows[14][19], "@")
+            self.assertEqual(ch09_rows[13][18:21], "###")
 
             # Indoor stairwell/stele Visit/House overlays render at exact map cells too
-            for ch_tag, vx, vy, exp_ch in (("Ch05", 3, 2, "V"), ("Ch05x", 7, 8, "H"), ("Ch17", 10, 2, "V"), ("Ch18", 16, 10, "V")):
+            for ch_tag, vx, vy, exp_ch in (("Ch05", 3, 2, "V"), ("Ch05x", 7, 8, "H"), ("Ch17", 13, 2, "V"), ("Ch18", 22, 14, "V")):
                 in_md = self.pages[f"Restoration-of-Grado-{slug}-{ch_tag}.md"]
                 in_rows = {
                     int(ln.split("|")[0].strip()): ln.split("|")[1]
@@ -433,7 +433,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
 
             # Ch.11 resolves GRADO_CH11_DELIVERY_X1..Y2 -> Area A (17, 5)–(19, 7)
             ch11_md = self.pages[f"Restoration-of-Grado-{slug}-Ch11.md"]
-            self.assertIn("(17, 5)–(19, 7)", ch11_md)
+            self.assertIn("(23, 7)–(25, 9)", ch11_md)
 
             # Bosses page must NOT list cutscene-only Ch.02 as a Roderich combat appearance
             bosses_md = self.pages[f"Restoration-of-Grado-{slug}-Bosses.md"]
@@ -493,8 +493,8 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 for ln in mutated_md.splitlines()
                 if "|" in ln and ln.split("|")[0].strip().isdigit()
             }
-            self.assertNotEqual(rows[10][13], "@")
-            self.assertEqual(rows[10][13], ".")
+            self.assertNotEqual(rows[14][19], "@")
+            self.assertEqual(rows[14][19], ".")
         finally:
             if orig is not None:
                 generate_wiki.TERRAIN_CHAR["TERRAIN_ARENA_REGULAR"] = orig
@@ -581,8 +581,8 @@ class TestGradoTrilingualWiki(unittest.TestCase):
 
         # Ch.11 Area A (17, 5)-(19, 7) must render crimson rectangle border (220, 20, 60) on top-left & bottom-right tiles
         arr11 = np.asarray(renderer.render_chapter_image(ch11))
-        self.assertTrue(has_color(tile_patch(arr11, 17, 5), (220, 20, 60)))
-        self.assertTrue(has_color(tile_patch(arr11, 19, 7), (220, 20, 60)))
+        self.assertTrue(has_color(tile_patch(arr11, 23, 7), (220, 20, 60)))
+        self.assertTrue(has_color(tile_patch(arr11, 25, 9), (220, 20, 60)))
 
         # Ch.02 Turn-1 enemies include Roderich + 2 guards (9 total: E1 Roderich at (13,2) & E9 Drus at (14,1) render Boss gold rings),
         # Civic Hall area (9,5)-(15,8) renders crimson border, and R1 renders amber (217, 119, 6).
@@ -601,7 +601,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         # (a) Stripping all units/areas removes crimson border & blue badge pixels
         ch11_bare = replace(ch11, area_events=[], player_start_units=[], npc_units=[], initial_enemies_normal=[], reinforcement_waves=[])
         arr11_bare = np.asarray(renderer.render_chapter_image(ch11_bare))
-        self.assertFalse(has_color(tile_patch(arr11_bare, 17, 5), (220, 20, 60)))
+        self.assertFalse(has_color(tile_patch(arr11_bare, 23, 7), (220, 20, 60)))
         # (b) Swapping palette/tileset changes underlying GBA map pixels measurably
         ch00_alt_pal = replace(ch00, palette_id=ch11.palette_id)
         arr00_alt = np.asarray(renderer.render_chapter_image(ch00_alt_pal))
@@ -630,13 +630,13 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             mech_md = self.pages[f"Restoration-of-Grado-{slug}-Mechanics.md"]
             self.assertNotIn("×1.5", mech_md)
 
-            # Ch.17: 3,000G belongs to Master Seal chest (16, 11), not Garm chest (3, 2); Gleipnir has no monster eff
+            # Ch.17: 3,000G belongs to Master Seal chest (22, 15), not Garm chest (3, 2); Gleipnir has no monster eff
             ch17_md = self.pages[f"Restoration-of-Grado-{slug}-Ch17.md"]
-            self.assertIn("(16, 11)", ch17_md)
+            self.assertIn("(22, 15)", ch17_md)
             for line in ch17_md.splitlines():
                 if "`(3, 2)`" in line:
                     self.assertNotIn("3,000G", line)
-                if "`(16, 11)`" in line:
+                if "`(22, 15)`" in line:
                     self.assertIn("3,000G", line)
                 if "Gleipnir" in line or "格雷普尼尔" in line or "グレイプニル" in line:
                     self.assertNotIn("Monster-effective", line)
@@ -653,9 +653,9 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("| 25 | +15 | 4 / 10 / 16 |", sup_md)
             self.assertNotIn("| 25 | +15 | 4 / 9 / 15 |", sup_md)
 
-            # Ch.16 retained research spawns Shadowshot Gorgon at (16, 8)
+            # Ch.16 retained research spawns Shadowshot Gorgon at (22, 10)
             ch16_md = self.pages[f"Restoration-of-Grado-{slug}-Ch16.md"]
-            self.assertIn("(16, 8)", ch16_md)
+            self.assertIn("(22, 10)", ch16_md)
 
             # Choices-Endings CH-FINAL consequence coordinates match live chfinal_events.c spawns
             choices_md = self.pages[f"Restoration-of-Grado-{slug}-Choices-Endings.md"]
@@ -682,7 +682,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             self.assertIn("(9, 7)", self.pages[f"Restoration-of-Grado-{slug}-Ch02.md"])
             self.assertIn("(4, 4)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
             self.assertIn("(4, 2)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
-            self.assertIn("(15, 5)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
+            self.assertIn("(21, 5)", self.pages[f"Restoration-of-Grado-{slug}-ChFinal.md"])
 
     def test_chfinal_consequence_coords_sync_dynamically_when_source_units_move(self) -> None:
         import copy
@@ -720,7 +720,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 )
                 self.assertIn(f"`{coord}`", row, f"{loc} `{flag_token}` row did not sync to `{coord}`")
             self.assertNotIn("`(4, 2)`", rendered)
-            self.assertNotIn("`(15, 5)`", rendered)
+            self.assertNotIn("`(21, 5)`", rendered)
 
     def test_negative_controls_fail_loudly(self) -> None:
         # 1. Broken internal wiki links AND broken same-page / cross-page fragment links
@@ -774,11 +774,11 @@ class TestGradoTrilingualWiki(unittest.TestCase):
 
         mut_swapped = dict(self.pages)
         swapped_body = mut_swapped["Restoration-of-Grado-EN-Choices-Endings.md"]
-        swapped_body = swapped_body.replace("`(4, 2)`", "`__TMP_COORD__`").replace("`(15, 5)`", "`(4, 2)`").replace("`__TMP_COORD__`", "`(15, 5)`")
+        swapped_body = swapped_body.replace("`(4, 2)`", "`__TMP_COORD__`").replace("`(21, 5)`", "`(4, 2)`").replace("`__TMP_COORD__`", "`(21, 5)`")
         mut_swapped["Restoration-of-Grado-EN-Choices-Endings.md"] = swapped_body
         errs = generate_wiki.validate_pages(mut_swapped, self.game)
         self.assertTrue(any("TRUTH = SEALED" in e and "`(4, 2)`" in e for e in errs), errs)
-        self.assertTrue(any("RODERICH = KILLED" in e and "`(15, 5)`" in e for e in errs), errs)
+        self.assertTrue(any("RODERICH = KILLED" in e and "`(21, 5)`" in e for e in errs), errs)
 
         # 5. Unexpected / missing map or portrait image link fails validation
         mut_img = dict(self.pages)
