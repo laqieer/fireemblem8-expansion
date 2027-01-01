@@ -379,7 +379,7 @@ void PlayerPhase_MainIdle(ProcPtr proc)
                         ShowUnitSprite(unit);
                     }
 
-#if FE8_EXPANSION_DANGER_OVERLAY_MENU || FE8_EXPANSION_BLUE_PHASE_DELEGATE
+#if FE8_EXPANSION_MAP_MENU_CUSTOM_ITEMS
 #if defined(FE8_MAP_MENU_GEOMETRY_RUNTIME_TEST)
                     ExpansionMapMenu_PrepareGeometryRuntimeTest();
 #endif

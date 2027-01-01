@@ -813,7 +813,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/584",
         "https://github.com/laqieer/fireemblem8-expansion/issues/599",
         "https://github.com/laqieer/fireemblem8-expansion/issues/610",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/635"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/635",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/714"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
@@ -826,7 +827,8 @@
         "TC-DEBUGTOOLS-UI-CLEAN-001",
         "TC-DEBUGTOOLS-USABILITY-001",
         "TC-DEBUGTOOLS-DIAGNOSTICS-REFRESH-001",
-        "TC-DEBUGTOOLS-FACE-VIEWER-001"
+        "TC-DEBUGTOOLS-FACE-VIEWER-001",
+        "TC-DEBUGTOOLS-WIN-CHAPTER-001"
       ]
     },
     {
@@ -5877,6 +5879,43 @@
         {
           "command": "make expansion-modern-debugtools-face-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/run_debugtools_face_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-WIN-CHAPTER-001",
+      "title": "One-click chapter victory from Map Menu and Debug Tools Hub",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/714"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-win-chapter-001-one-click-chapter-victory-from-map-menu-and-debug-tools-hub",
+      "profiles": [
+        "Modern AAPCS debug source build (default and Restoration of Grado primary unified debug)",
+        "Modern AAPCS release source build (compiled-out negative control)"
+      ],
+      "purpose": "Prove one-click debug chapter victory from both the Map Menu (Clear) and Debug Tools Hub Built-in Action #13 (Clear Chapter) sets EVFLAG_WIN, runs real endingSceneEvents via CallEndEvent(), respects the 9-row GBA Map Menu screen bound, invokes weak DebugTools_PrepareChapterVictory for project escort preconditions, rejects non-battle contexts, and is physically omitted from release builds.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host C compiler, and libmGBA; start from blank or deterministic SRAM.",
+      "actions": "Enter an active battle map Player Phase, open Map Menu on an empty tile, highlight Clear above End, open/close its R Help Box, and press A to enter the real ending event and post-chapter transition; repeat from a fresh map via SELECT+R -> Page 2 -> Clear Chapter (#13); confirm Title/Prep disable Action #13 and release omits all symbols.",
+      "expected_result": "Both entry points set EVFLAG_WIN, invoke DebugTools_PrepareChapterVictory, execute the chapter's real endingSceneEvents via CallEndEvent(), and transition cleanly out of the chapter while preserving the 9-row Map Menu cap.",
+      "negative_control": "Rejected/disabled on Title, Prep, Link Arena, non-blue phases, active events, and missing endingSceneEvents; yields on 9-row Skirmish/Dungeon Map Menus; physically compiled out of MODERN_CONFIG=release and archival builds with 0-byte impact.",
+      "interactions": "Depends on src/debugtools_registry.c, src/debugtools_diagnostics.c, src/bmmenu.c, src/menu_def.c, src/eventinfo.c (CallEndEvent), and #634 unified debug builds; compatible with Danger Overlay, Charge delegation, and Restoration of Grado primary unified debug (+220 B free EWRAM).",
+      "save_compatibility": "Zero save-format, compatibility-epoch, configuration-fingerprint, or release-ROM impact.",
+      "cleanup": "Reset or close emulator after verifying the ending sequence and discard temporary artifacts under build/.",
+      "limitations": "On 9-row Skirmish/Dungeon Map Menus with both Danger and Charge visible, use Debug Hub Page 2 Action #13 (SELECT+R).",
+      "automation": [
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_debugtools_win -v",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_win.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-win-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_win_checks.py"
+        },
+        {
+          "command": "make expansion-modern-debugtools-win-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_debugtools_win_checks.py"
         }
       ]
     },

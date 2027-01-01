@@ -1229,11 +1229,11 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
             {"address": bg2cnt_addr, "size": 2},
             {"address": "gDefaultFont+0x12", "size": 2},  # chr_counter
             {"address": "gDebugToolsProbe+0x00", "size": 4},  # hubOpenCount
-            # Left AtMenu panel cell (x=4, y=8) & lower Page-2 cell (x=4, y=15)
+            # Left AtMenu panel cell (x=4, y=8) & lower Page-2 cell below 7-row menu (x=4, y=18)
             {"address": f"gBG0TilemapBuffer+0x{(8 * 32 + 4) * 2:x}", "size": 2},
             {"address": f"gBG1TilemapBuffer+0x{(8 * 32 + 4) * 2:x}", "size": 2},
-            {"address": f"gBG0TilemapBuffer+0x{(16 * 32 + 4) * 2:x}", "size": 2},
-            {"address": f"gBG1TilemapBuffer+0x{(16 * 32 + 4) * 2:x}", "size": 2},
+            {"address": f"gBG0TilemapBuffer+0x{(18 * 32 + 4) * 2:x}", "size": 2},
+            {"address": f"gBG1TilemapBuffer+0x{(18 * 32 + 4) * 2:x}", "size": 2},
             # Right AtMenu Information panel cell (x=22, y=10)
             {"address": f"gBG0TilemapBuffer+0x{(10 * 32 + 22) * 2:x}", "size": 2},
             {"address": f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}", "size": 2},
@@ -1315,11 +1315,11 @@ class DebugToolsUiCleanRuntimeTests(unittest.TestCase):
         self.assertEqual(p_at_p1[f"gBG0TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
         self.assertEqual(p_at_p1[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
 
-        # AtMenu Page 2 (6 rows: y=2..15): lower rows (row 16+) & right half remain strictly 0x0000, still 1 OAM sprite.
+        # AtMenu Page 2 (7 rows: y=2..17): lower rows (row 18+) & right half remain strictly 0x0000, still 1 OAM sprite.
         self.assertEqual(_bg_state(p_at_p2), (0, 0, 1, 2))
         self.assertEqual(len(_visible_oam(p_at_p2)), 1)
-        self.assertEqual(p_at_p2[f"gBG0TilemapBuffer+0x{(16 * 32 + 4) * 2:x}"], "0x0000")
-        self.assertEqual(p_at_p2[f"gBG1TilemapBuffer+0x{(16 * 32 + 4) * 2:x}"], "0x0000")
+        self.assertEqual(p_at_p2[f"gBG0TilemapBuffer+0x{(18 * 32 + 4) * 2:x}"], "0x0000")
+        self.assertEqual(p_at_p2[f"gBG1TilemapBuffer+0x{(18 * 32 + 4) * 2:x}"], "0x0000")
         self.assertEqual(p_at_p2[f"gBG1TilemapBuffer+0x{(10 * 32 + 22) * 2:x}"], "0x0000")
 
         # AtMenu Close: BG2 & prio (0,2,1), font counter, Prep sprites, and panels all restored!

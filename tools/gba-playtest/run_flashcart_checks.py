@@ -216,16 +216,24 @@ def _build_scenario_data(config: str) -> dict[str, Any]:
     for fr in range(6200, 7700, 150):
         frames.append({"start": fr, "end": fr + 6, "keys": ["START"]})
 
-    # Turn 3: move DOWN to empty tile (4,6), open Map Menu, UP x2 to Suspend, Yes -> quit.
+    # Turn 3: move DOWN to empty tile (4,6), open Map Menu, navigate UP to Suspend, Yes -> quit.
+    # Debug builds include one-click Clear between Suspend and End, requiring 3 UP presses.
+    suspend_up_frames = [
+        {"start": 8000, "end": 8006, "keys": ["UP"]},
+        {"start": 8070, "end": 8076, "keys": ["UP"]},
+    ]
+    confirm_base = 8140
+    if config == "debug":
+        suspend_up_frames.append({"start": 8140, "end": 8146, "keys": ["UP"]})
+        confirm_base = 8210
     frames.extend(
         [
             {"start": 7850, "end": 7856, "keys": ["DOWN"]},
             {"start": 7920, "end": 7926, "keys": ["A"]},
-            {"start": 8000, "end": 8006, "keys": ["UP"]},
-            {"start": 8070, "end": 8076, "keys": ["UP"]},
-            {"start": 8140, "end": 8146, "keys": ["A"]},
-            {"start": 8270, "end": 8276, "keys": ["A"]},
-            {"start": 8400, "end": 8406, "keys": ["A"]},
+            *suspend_up_frames,
+            {"start": confirm_base, "end": confirm_base + 6, "keys": ["A"]},
+            {"start": confirm_base + 130, "end": confirm_base + 136, "keys": ["A"]},
+            {"start": confirm_base + 260, "end": confirm_base + 266, "keys": ["A"]},
             # Soft reset -> Title -> Save Menu -> Resume Chapter.
             {"start": 8700, "end": 8760, "keys": ["A", "B", "SELECT", "START"]},
             {"start": 8850, "end": 8855, "keys": ["A"]},

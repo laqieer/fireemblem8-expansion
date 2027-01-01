@@ -85,6 +85,7 @@ The hub always keeps built-in action positions stable and grays out
 | 10. `Music Preview` / `BGM查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
 | 11. `Unit Stat Editor` / `能力编辑器` | `2/2` | Disabled (gray) | Disabled (gray) | Disabled (gray) | Enabled (or press `SELECT + A` directly on Map) | Unavailable (hub does not open) |
 | 12. `Face Viewer` / `头像查看` | `2/2` | Enabled | Enabled | Enabled | Enabled | Unavailable (hub does not open) |
+| 13. `Clear Chapter` / `直接过关` | `2/2` | Disabled (gray) | Disabled (gray) | Disabled (gray) | Enabled (also `Clear` / `过关` directly in Map Menu above `End`) | Unavailable (hub does not open) |
 | `State` / `状态` & `Engine` / `系统` | `L` / `R` | Enabled (common + RNG fields; map/unit show `<Field> N/A`) | Enabled (map fields; unit shows `<Field> N/A` on empty tile) | Enabled (full map + cursor unit) | Enabled (full map + cursor unit) | Unavailable (hub does not open) |
 
 ### 4. Built-in tool reference
@@ -315,6 +316,37 @@ The hub always keeps built-in action positions stable and grays out
   `MODERN_CONFIG=debug` build (compiled out completely in `MODERN_CONFIG=release`
   and archival builds; zero SRAM impact).
 
+#### 13. `Clear Chapter` (`直接过关` / `章クリア`) & Map Menu `Clear` (`过关` / `クリア`)
+- **What it does:** Immediately satisfies chapter victory (`EVFLAG_WIN` +
+  `EVFLAG_HIDE_BLINKING_ICON`) and invokes the chapter's real ending event via
+  `CallEndEvent()` (`endingSceneEvents` for story/dungeon chapters, or
+  `EventScr_SkirmishCommonEnd` for skirmishes) so manual testers can play
+  through chapter ending scenes, post-chapter choices, and campaign story
+  transitions without manually clearing each battle map
+  ([`TC-DEBUGTOOLS-WIN-CHAPTER-001`](test-cases/debugtools.md#tc-debugtools-win-chapter-001-one-click-chapter-victory-from-map-menu-and-debug-tools-hub)).
+- **Entry points & controls:**
+  - **Map Menu (`A` on an empty tile or turn-ended unit during Player Phase):**
+    highlight **`Clear`** (`过关` / `クリア`, positioned directly above `End`),
+    press **`R`** for the localized Help Box, or press **`A`** to trigger
+    chapter victory immediately. On maps where other visible Map Menu rows
+    already occupy the full 9-row / 20-tile GBA screen cap (e.g., Skirmish or
+    Dungeon with Danger + Charge + Guide all visible), the Map Menu entry
+    automatically yields to avoid vertical clipping; use the Debug Hub entry
+    below on those maps.
+  - **Debug Tools Hub (`SELECT + R` → Page 2 → row 6):** highlight
+    **`Clear Chapter`** (`直接过关` / `章クリア`) and press **`A`** to close
+    the hub cleanly and trigger the same victory sequence.
+- **Project extensibility:** Core exposes weak hook
+  `int DebugTools_PrepareChapterVictory(int chapterIndex)` called right before
+  `SetFlag(EVFLAG_WIN)` / `CallEndEvent()`. Downstream campaigns with custom
+  ending-script preconditions (such as Restoration of Grado's CH-11 grain
+  delivery and CH-15 envoy escort checks) override it to satisfy those
+  preconditions before the ending event executes.
+- **Availability:** Active blue-faction Map Player Phase only (disabled/grayed
+  out on Title Screen, Prep Screen, Link Arena, enemy/NPC phases, or active
+  events). Compiled out completely in `MODERN_CONFIG=release` and archival
+  builds (`0` bytes release/archival impact; no save-format change).
+
 ### 5. Diagnostics views: `State` (`状态`) and `Engine` (`系统`)
 
 Press **`L`** or **`R`** inside the Debug Hub root menu to switch to the
@@ -451,8 +483,8 @@ Fits the existing `MenuProc`/`MenuItemDef` engine (`include/uimenu.h`,
   `DEBUGTOOLS_HUB_PAGE_ACTION_MAX` (7) actions plus Back/Exit (8 live rows ->
   18 tiles, rows `2..19`), guaranteeing zero header overlap and zero vertical
   overflow while leaving 3 of the 11 live slots as a safety margin. Built-ins
-  1-7 occupy page one and built-ins 8-10 (plus contributors when present)
-  occupy pages two and three; pressing `R` (next) or `L` (previous) cycles
+  1-7 occupy page one, built-ins 8-13 occupy page two, and contributors (when
+  present) occupy pages three and four; pressing `R` (next) or `L` (previous) cycles
   across action pages and compact 6-row State/Engine diagnostics pages.
   `ProcessMenuSelectInput()` intentionally ignores `onRPress`'s return
   value, and `Menu_OnIdle()` continues using the current `MenuProc` after
@@ -469,29 +501,30 @@ Fits the existing `MenuProc`/`MenuItemDef` engine (`include/uimenu.h`,
   every time the hub opens. Built-in actions, Back/Confirm rows,
   transfer progress, and status diagnostics resolve stable expansion message
   IDs for `en`/`ja`/`zh-Hans`; CJK diagnostics use the UTF-8-aware system text
-  renderer. IDs 1-12 are reserved built-in identities and can only enter
+  renderer. IDs 1-13 are reserved built-in identities and can only enter
   through the private built-in registration path, so localized label lookup
   cannot be selected by a contributor-controlled ID. Contributor IDs are
-  explicitly limited to 13-65535 and keep the original raw-string
+  explicitly limited to 14-65535 and keep the original raw-string
   ABI/rendering path.
 - The array is fully zeroed before every rebuild, so the first unused slot
   (and everything after it) reads as an all-zero `MenuItemsEnd` -- exactly
   what stops `StartMenuCore`'s scan loop. The reserved Back entry is always
   written immediately after the last action visible on that page; the
   terminator is the slot after Back.
-- Storage is two fixed-size EWRAM arrays: twelve immutable-identity built-in
+- Storage is two fixed-size EWRAM arrays: thirteen immutable-identity built-in
   slots (`DEBUGTOOLS_BUILTIN_ACTION_MAX`) and nine public contributor slots
   (`DEBUGTOOLS_CONTRIBUTOR_ACTION_MAX`). `DEBUGTOOLS_ACTION_MAX` is their
-  combined introspection capacity (21). The added contributor/page state is
+  combined introspection capacity (22). The added contributor/page state is
   linked at the end of the existing EWRAM layout so public probes and later
   runtime state keep their established addresses. There is no heap allocation.
 - Built-in storage is ID-indexed: ID `N` always occupies slot `N-1`.
   Introspection scans sparse slots in ascending ID order, so built-ins stay in
-  ID/menu order 1-12 even when any public built-in initializer
+  ID/menu order 1-13 even when any public built-in initializer
   (`DebugTools_RegisterBuiltinActions`, `DebugTools_RegisterWeatherFogActions`,
   `DebugTools_RegisterChapter4PrepAction`, `DebugTools_RegisterExtendedToolActions`,
-  `DebugTools_RegisterMusicPreviewAction`, or
-  `DebugTools_RegisterFaceViewerAction`) is called first. Weather and Fog
+  `DebugTools_RegisterMusicPreviewAction`,
+  `DebugTools_RegisterFaceViewerAction`, or
+  `DebugTools_RegisterWinChapterAction`) is called first. Weather and Fog
   therefore remain hub row indices 1 and 2. Repeating any initializer is a
   successful no-op that preserves the current count, result, labels, and
   callbacks. Contributors follow in append-only registration order on their
@@ -510,9 +543,9 @@ a registration failure is never silently dropped:
 | `DEBUGTOOLS_ERR_DUPLICATE` | `id` or `label` already registered |
 | `DEBUGTOOLS_ERR_CAPACITY_FULL` | The nine-slot contributor storage (or private built-in storage) is already full |
 | `DEBUGTOOLS_ERR_ALREADY_ACTIVE` | `DebugTools_OpenHub()` called while the hub is already open |
-| `DEBUGTOOLS_ERR_ID_INVALID` (closure) | `action->id == 0` (reserved/uninitialized-looking sentinel; every shipped action uses ids 1-12) |
+| `DEBUGTOOLS_ERR_ID_INVALID` (closure) | `action->id == 0` (reserved/uninitialized-looking sentinel; every shipped action uses ids 1-13) |
 | `DEBUGTOOLS_ERR_LABEL_INVALID` (closure) | `label` is empty (`""`) or longer than `DEBUGTOOLS_LABEL_MAX_LENGTH` (24) |
-| `DEBUGTOOLS_ERR_ID_RESERVED` | Public contributor attempted to claim built-in ID 1-12; valid contributor IDs are 13-65535 |
+| `DEBUGTOOLS_ERR_ID_RESERVED` | Public contributor attempted to claim built-in ID 1-13; valid contributor IDs are 14-65535 |
 | `DEBUGTOOLS_ERR_TEXT_CAPACITY` | The active font cannot fit one maximum hub/status allocation |
 
 All added closure codes are appended at the **end** of `enum DebugToolsResult` so
@@ -535,12 +568,12 @@ accepted, one character over is rejected).
 `gDebugToolsProbe.lastRegisterResult` mirrors the same value for playtest
 probes.
 
-Built-ins are initialized exactly once, in menu/ID order 1-12, before a
+Built-ins are initialized exactly once, in menu/ID order 1-13, before a
 valid public contributor registration is admitted. A contributor call made
 before the first hub open therefore cannot occupy a built-in slot and later
 acquire that built-in's localized label while retaining a different
-callback. The first valid contributor ID (13 or greater) succeeds, all nine
-documented contributor slots can coexist with all twelve built-ins, and only
+callback. The first valid contributor ID (14 or greater) succeeds, all nine
+documented contributor slots can coexist with all thirteen built-ins, and only
 the tenth contributor receives `DEBUGTOOLS_ERR_CAPACITY_FULL`.
 
 ## Text allocator lifecycle
@@ -1964,7 +1997,7 @@ part of the shipped feature.
 ## Safety boundaries / extension rules
 
 - Contributors add debug actions **exclusively** through
-  `DebugTools_RegisterAction()` using IDs 13-65535; IDs 1-12 are reserved
+  `DebugTools_RegisterAction()` using IDs 14-65535; IDs 1-13 are reserved
   built-ins and return `DEBUGTOOLS_ERR_ID_RESERVED`. Never edit
   `gDebugToolsHubMenuDef` or
   `sHubMenuItemDefs` directly, and never add a second title-screen (or any
