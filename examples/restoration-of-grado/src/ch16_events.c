@@ -9,6 +9,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -386,9 +387,15 @@ void GradoCh16_RecordClear(void)
 static CONST_DATA EventScr EventScr_GradoCh16_Opening[] = {
     MUSC(SONG_TENSION)
     ASMC(GradoCh16_InitOpeningUnits)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_2_NIGHT)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh16_ClaimOpeningBonus)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_WYVERN_BONUS) TEXTEND REMA
@@ -412,7 +419,7 @@ static CONST_DATA EventScr EventScr_GradoCh16_Turn3Warn[] = {
  *   - EARTHQUAKE_START(0, 1) plays native quake SE (SONG_26A) + camera shake
  *   - TILECHANGE(0x0) & TILECHANGE(0x1) tear open fissure cliff tiles at (11..12,7) & (11..12,9)
  *   - Non-lethal rockfall damage + GRADO_FLAG_CH16_CITY_REVEALED / GRADO_FLAG_CH16_OMEN
- *   - White flash -> GRADO_BG_IMPERIAL_TOMB Phantom City silhouette reveal -> CLEAN map restore */
+ *   - White flash -> GRADO_CG_PHANTOM_CITY Phantom Imperial Capital CG reveal -> CLEAN map restore */
 CONST_DATA EventScr EventScr_GradoCh16_Turn4Quake[] = {
     CAMERA2(12, 8)
     EARTHQUAKE_START(0, 1)
@@ -423,8 +430,8 @@ CONST_DATA EventScr EventScr_GradoCh16_Turn4Quake[] = {
     STAL(30)
     EARTHQUAKE_END
     FAWI(16)
-    REMOVEPORTRAITS
-    BACG(GRADO_BG_IMPERIAL_TOMB)
+    EvtTextStartType2
+    BACG(GRADO_CG_PHANTOM_CITY)
     FAWU(16)
     STAL(20)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_CITY_REVEALED) TEXTEND REMA
@@ -464,7 +471,15 @@ static CONST_DATA EventScr EventScr_GradoCh16_Ending[] = {
     CALL(EventScr_GradoCh16_Turn4Quake)
 LABEL(0x1)
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_PHANTOM_RIFT)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh16_RecordClearForEvent)
     BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

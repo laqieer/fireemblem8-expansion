@@ -395,8 +395,16 @@ class GradoVisualAssetTests(unittest.TestCase):
         carriers = {
             "graphics/bg/grado_imperial_tomb.png": 6,
             "graphics/bg/grado_council_hall.png": 6,
+            "graphics/bg/grado_lyon_library.png": 6,
+            "graphics/bg/grado_white_tents.png": 6,
+            "graphics/bg/grado_winter_road.png": 6,
+            "graphics/bg/grado_phantom_rift.png": 6,
             "graphics/cg/grado_funeral_omen.png": 6,
             "graphics/cg/grado_title.png": 6,
+            "graphics/cg/grado_council_decree.png": 6,
+            "graphics/cg/grado_lyon_letters.png": 6,
+            "graphics/cg/grado_phantom_city.png": 6,
+            "graphics/cg/grado_dream_sealed.png": 6,
         }
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-static-carriers-", dir=ROOT / "build") as directory:
@@ -470,24 +478,54 @@ class GradoVisualAssetTests(unittest.TestCase):
                 for y in range(160) for x in range(240)
             ])
             image.save(source)
-            for banks in (6, 8):
-                with self.subTest(banks=banks):
-                    target = output / f"banks-{banks}.png"
-                    result = subprocess.run(
-                        [sys.executable, "-B", str(ASSETS / "static/derive_visuals.py"),
-                         "derive", str(source), str(target), "--banks", str(banks)],
-                        cwd=ROOT, capture_output=True, text=True, timeout=30,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    with Image.open(target) as derived:
-                        pixels = derived.tobytes()
-                    self.assertEqual({value // 16 for value in pixels}, set(range(banks)))
-                    self.assertTrue(all(value & 15 for value in pixels))
+            for mode in ("strip", "tile-cluster"):
+                for banks in (6, 8):
+                    with self.subTest(mode=mode, banks=banks):
+                        target = output / f"{mode}-banks-{banks}.png"
+                        result = subprocess.run(
+                            [sys.executable, "-B", str(ASSETS / "static/derive_visuals.py"),
+                             "derive", str(source), str(target), "--banks", str(banks), "--mode", mode],
+                            cwd=ROOT, capture_output=True, text=True, timeout=30,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        with Image.open(target) as derived:
+                            pixels = derived.tobytes()
+                            pal = derived.getpalette()[:banks * 16 * 3]
+                        self.assertEqual({value // 16 for value in pixels}, set(range(banks)))
+                        self.assertTrue(all(value & 15 for value in pixels))
+                        if mode == "tile-cluster":
+                            self.assertTrue(all(c % 8 == 0 for c in pal))
+            # Low-color / flat-letterboxed regression: tile-cluster must not crash when clusters have < 15 colors
+            # and must keep all 6 banks populated with opaque RGB555 indices.
+            low_color = output / "low-color.png"
+            lc_img = Image.new("RGB", (240, 160), (0, 0, 0))
+            for y in range(40, 120):
+                for x in range(240):
+                    lc_img.putpixel((x, y), (64, 96, 128) if x < 120 else (160, 128, 96))
+            lc_img.save(low_color)
+            lc_out = output / "low-color-out.png"
+            lc_res = subprocess.run(
+                [sys.executable, "-B", str(ASSETS / "static/derive_visuals.py"),
+                 "derive", str(low_color), str(lc_out), "--banks", "6", "--mode", "tile-cluster"],
+                cwd=ROOT, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(lc_res.returncode, 0, lc_res.stdout + lc_res.stderr)
+            with Image.open(lc_out) as lc_derived:
+                lc_pixels = lc_derived.tobytes()
+                lc_pal = lc_derived.getpalette()[: 6 * 16 * 3]
+            self.assertEqual({value // 16 for value in lc_pixels}, set(range(6)))
+            self.assertTrue(all(value & 15 for value in lc_pixels))
+            self.assertTrue(all(c % 8 == 0 for c in lc_pal))
 
     def test_generated_cg_partitions_are_ignored_and_owned_by_both_clean_targets(self):
         partitions = {
             f"graphics/cg/{carrier}_part_{index}.bin"
-            for carrier in ("grado_funeral_omen", "grado_title") for index in range(10)
+            for carrier in (
+                "grado_funeral_omen", "grado_title",
+                "grado_council_decree", "grado_lyon_letters",
+                "grado_phantom_city", "grado_dream_sealed",
+            )
+            for index in range(10)
         }
         ignored = subprocess.run(
             ["git", "check-ignore", "--stdin"], input="\n".join(sorted(partitions)) + "\n",
@@ -511,7 +549,11 @@ class GradoVisualAssetTests(unittest.TestCase):
     def test_carrier_rules_retain_png_input_with_native_sibling_ordering(self):
         for prefix in (
             "graphics/bg/grado_imperial_tomb", "graphics/bg/grado_council_hall",
+            "graphics/bg/grado_lyon_library", "graphics/bg/grado_white_tents",
+            "graphics/bg/grado_winter_road", "graphics/bg/grado_phantom_rift",
             "graphics/cg/grado_funeral_omen", "graphics/cg/grado_title",
+            "graphics/cg/grado_council_decree", "graphics/cg/grado_lyon_letters",
+            "graphics/cg/grado_phantom_city", "graphics/cg/grado_dream_sealed",
         ):
             for changed in (
                 prefix + ".png", "scripts/gfxtools/tsa_generator.py", "scripts/gfxtools/tsa2.py",
@@ -541,7 +583,11 @@ class GradoVisualAssetTests(unittest.TestCase):
             (work / script).parent.mkdir(parents=True)
             shutil.copyfile(ROOT / script, work / script)
             (work / "graphics/cg").mkdir(parents=True)
-            for carrier in ("grado_funeral_omen", "grado_title"):
+            for carrier in (
+                "grado_funeral_omen", "grado_title",
+                "grado_council_decree", "grado_lyon_letters",
+                "grado_phantom_city", "grado_dream_sealed",
+            ):
                 with self.subTest(carrier=carrier):
                     raw = f"graphics/cg/{carrier}.feimg2.bin"
                     prefix = f"graphics/cg/{carrier}_part"

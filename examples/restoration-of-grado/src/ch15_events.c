@@ -11,6 +11,7 @@
 #include "eventscript.h"
 #include "uimenu.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -574,8 +575,13 @@ CONST_DATA EventScr EventScr_GradoCh15_GameOverEnvoy[] = {
 static CONST_DATA EventScr EventScr_GradoCh15_Opening[] = {
     MUSC(SONG_SOLVE_THE_RIDDLE)
     ASMC(GradoCh15_InitOpeningBase)
+    REMOVEPORTRAITS
+    BACG(BG_WHITE_CHAMBER)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_OPEN_01_NARRATION) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     MUSC(SONG_COMRADES)
     LOAD1(0x0, sGradoCh15RaustenJoin)
     ENUN
@@ -761,7 +767,15 @@ static CONST_DATA EventScr EventScr_GradoCh15_Ending[] = {
 LABEL(0x1)
     MUSC(SONG_VICTORY)
     CALL(EventScr_GradoCh15_DualChoice)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_WHITE_CHAMBER)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh15_RecordClearForEvent)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

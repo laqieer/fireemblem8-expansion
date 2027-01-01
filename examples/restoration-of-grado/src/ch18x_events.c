@@ -9,6 +9,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -20,6 +21,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static const struct UnitDefinition sGradoCh18xDeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 19, .xPosition = 12,  .yPosition = 8 },
@@ -260,9 +262,13 @@ static void GradoCh18x_Commit4(void) { GradoCh18x_CommitResponse(4); }
 static CONST_DATA EventScr EventScr_GradoCh18x_Opening[] = {
     MUSC(SONG_LYON)
     ASMC(GradoCh18x_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_PHANTOM_RIFT)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh18x_InitOpeningState)
     FADU(16)
@@ -272,7 +278,13 @@ static CONST_DATA EventScr EventScr_GradoCh18x_Opening[] = {
 static CONST_DATA EventScr EventScr_GradoCh18x_Ending[] = {
     MUSC(SONG_SORROW)
     ASMC(GradoCh18x_RecordClear)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_BLACK_TEMPLE_OUTSIDE)
+    FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CHFINAL)
     ENDA
 };

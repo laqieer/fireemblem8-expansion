@@ -306,10 +306,17 @@ static void RunEventScript(const EventScr * scr)
 
         if (cmd == EV_CMD_FADE)
         {
-            if (sub == EVSUBCMD_FADU)
+            if ((sEvStateBits & EV_STATE_SKIPPING) == 0)
             {
-                sEvStateBits &= (u16)~EV_STATE_FADEDIN;
-                sFaduCount++;
+                if (sub == EVSUBCMD_FADU)
+                {
+                    sEvStateBits &= (u16)~EV_STATE_FADEDIN;
+                    sFaduCount++;
+                }
+                else if (sub == EVSUBCMD_FADI)
+                {
+                    sEvStateBits |= EV_STATE_FADEDIN;
+                }
             }
             pc += stride;
             continue;
@@ -834,6 +841,8 @@ struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
     {
         EXPECT((sEvStateBits & EV_STATE_NOSKIP) != 0);
         EXPECT((sEvStateBits & EV_STATE_SKIPPING) == 0);
+        EXPECT((sEvStateBits & EV_STATE_FADEDIN) == 0);
+        EXPECT(sFaduCount >= 1);
     }
     while (1)
     {
@@ -1425,7 +1434,7 @@ static void RunTestCh10PublicTruth(void)
         EXPECT(sMenuQueueHead == sMenuQueueTail);
         EXPECT(sMenuBlockedBCount == 1);
         EXPECT(sMenuOpenCount == 4); /* 2x Truth menu + 2x Confirm menu */
-        EXPECT(sFaduCount == 1);     /* START skip triggered FADU(16) recovery */
+        EXPECT(sFaduCount >= 1);     /* START skip triggered FADU(16) recovery */
         EXPECT(sEvBitModifyCount == 2 && sEvBitModifyTrace[0] == 0x1 && sEvBitModifyTrace[1] == 0x0);
         EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == 0); /* restored AFTER commit */
         EXPECT(FindTextShowIndex(GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM, &confirmEvBits) >= 0);
@@ -1769,7 +1778,7 @@ static void RunTestCh11FamineRationing(void)
         EXPECT(sMenuQueueHead == sMenuQueueTail);
         EXPECT(sMenuBlockedBCount == 1);
         EXPECT(sMenuOpenCount == 4);
-        EXPECT(sFaduCount == 1);
+        EXPECT(sFaduCount >= 1);
         EXPECT(sEvBitModifyCount == 2 && sEvBitModifyTrace[0] == 0x1 && sEvBitModifyTrace[1] == 0x0);
         EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == 0);
         EXPECT(FindTextShowIndex(GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM, &confirmEvBits) >= 0);

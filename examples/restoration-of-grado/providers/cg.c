@@ -29,8 +29,58 @@ GRADO_CG_EXTERN(cg_grado_title_part_9_tiles)
 GRADO_CG_EXTERN(cg_grado_funeral_omen_map)
 GRADO_CG_EXTERN(cg_grado_title_map)
 #undef GRADO_CG_EXTERN
+#define GRADO_CG_CONST_EXTERN(name) extern const u8 name[];
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_0_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_1_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_2_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_3_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_4_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_5_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_6_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_7_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_8_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_part_9_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_0_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_1_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_2_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_3_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_4_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_5_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_6_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_7_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_8_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_part_9_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_0_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_1_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_2_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_3_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_4_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_5_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_6_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_7_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_8_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_part_9_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_0_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_1_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_2_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_3_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_4_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_5_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_6_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_7_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_8_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_part_9_tiles)
+GRADO_CG_CONST_EXTERN(cg_grado_council_decree_map)
+GRADO_CG_CONST_EXTERN(cg_grado_lyon_letters_map)
+GRADO_CG_CONST_EXTERN(cg_grado_phantom_city_map)
+GRADO_CG_CONST_EXTERN(cg_grado_dream_sealed_map)
+#undef GRADO_CG_CONST_EXTERN
 extern u16 cg_grado_funeral_omen_palette[];
 extern u16 cg_grado_title_palette[];
+extern const u16 cg_grado_council_decree_palette[];
+extern const u16 cg_grado_lyon_letters_palette[];
+extern const u16 cg_grado_phantom_city_palette[];
+extern const u16 cg_grado_dream_sealed_palette[];
 
 u8* CONST_DATA cg_0_tiles[] = {
     cg_0_part_0_tiles,
@@ -188,6 +238,58 @@ u8* CONST_DATA cg_grado_title_tiles[] = {
     cg_grado_title_part_9_tiles,
 };
 
+u8* CONST_DATA cg_grado_council_decree_tiles[] = {
+    (u8 *)cg_grado_council_decree_part_0_tiles,
+    (u8 *)cg_grado_council_decree_part_1_tiles,
+    (u8 *)cg_grado_council_decree_part_2_tiles,
+    (u8 *)cg_grado_council_decree_part_3_tiles,
+    (u8 *)cg_grado_council_decree_part_4_tiles,
+    (u8 *)cg_grado_council_decree_part_5_tiles,
+    (u8 *)cg_grado_council_decree_part_6_tiles,
+    (u8 *)cg_grado_council_decree_part_7_tiles,
+    (u8 *)cg_grado_council_decree_part_8_tiles,
+    (u8 *)cg_grado_council_decree_part_9_tiles,
+};
+
+u8* CONST_DATA cg_grado_lyon_letters_tiles[] = {
+    (u8 *)cg_grado_lyon_letters_part_0_tiles,
+    (u8 *)cg_grado_lyon_letters_part_1_tiles,
+    (u8 *)cg_grado_lyon_letters_part_2_tiles,
+    (u8 *)cg_grado_lyon_letters_part_3_tiles,
+    (u8 *)cg_grado_lyon_letters_part_4_tiles,
+    (u8 *)cg_grado_lyon_letters_part_5_tiles,
+    (u8 *)cg_grado_lyon_letters_part_6_tiles,
+    (u8 *)cg_grado_lyon_letters_part_7_tiles,
+    (u8 *)cg_grado_lyon_letters_part_8_tiles,
+    (u8 *)cg_grado_lyon_letters_part_9_tiles,
+};
+
+u8* CONST_DATA cg_grado_phantom_city_tiles[] = {
+    (u8 *)cg_grado_phantom_city_part_0_tiles,
+    (u8 *)cg_grado_phantom_city_part_1_tiles,
+    (u8 *)cg_grado_phantom_city_part_2_tiles,
+    (u8 *)cg_grado_phantom_city_part_3_tiles,
+    (u8 *)cg_grado_phantom_city_part_4_tiles,
+    (u8 *)cg_grado_phantom_city_part_5_tiles,
+    (u8 *)cg_grado_phantom_city_part_6_tiles,
+    (u8 *)cg_grado_phantom_city_part_7_tiles,
+    (u8 *)cg_grado_phantom_city_part_8_tiles,
+    (u8 *)cg_grado_phantom_city_part_9_tiles,
+};
+
+u8* CONST_DATA cg_grado_dream_sealed_tiles[] = {
+    (u8 *)cg_grado_dream_sealed_part_0_tiles,
+    (u8 *)cg_grado_dream_sealed_part_1_tiles,
+    (u8 *)cg_grado_dream_sealed_part_2_tiles,
+    (u8 *)cg_grado_dream_sealed_part_3_tiles,
+    (u8 *)cg_grado_dream_sealed_part_4_tiles,
+    (u8 *)cg_grado_dream_sealed_part_5_tiles,
+    (u8 *)cg_grado_dream_sealed_part_6_tiles,
+    (u8 *)cg_grado_dream_sealed_part_7_tiles,
+    (u8 *)cg_grado_dream_sealed_part_8_tiles,
+    (u8 *)cg_grado_dream_sealed_part_9_tiles,
+};
+
 struct CGDataEnt {
     u8** img; // CG images have 10 parts
     u8* tsa;
@@ -231,6 +333,14 @@ struct CGDataEnt CONST_DATA gCGDataTable[] = {
         { cg_grado_funeral_omen_tiles, cg_grado_funeral_omen_map, cg_grado_funeral_omen_palette, },
     [GRADO_CG_TITLE] =
         { cg_grado_title_tiles, cg_grado_title_map, cg_grado_title_palette, },
+    [GRADO_CG_COUNCIL_DECREE] =
+        { cg_grado_council_decree_tiles, (u8 *)cg_grado_council_decree_map, (u16 *)cg_grado_council_decree_palette, },
+    [GRADO_CG_LYON_LETTERS] =
+        { cg_grado_lyon_letters_tiles, (u8 *)cg_grado_lyon_letters_map, (u16 *)cg_grado_lyon_letters_palette, },
+    [GRADO_CG_PHANTOM_CITY] =
+        { cg_grado_phantom_city_tiles, (u8 *)cg_grado_phantom_city_map, (u16 *)cg_grado_phantom_city_palette, },
+    [GRADO_CG_DREAM_SEALED] =
+        { cg_grado_dream_sealed_tiles, (u8 *)cg_grado_dream_sealed_map, (u16 *)cg_grado_dream_sealed_palette, },
 };
 
 //! FE8U = 0x080B65EC

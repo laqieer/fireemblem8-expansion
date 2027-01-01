@@ -14,6 +14,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -762,6 +763,8 @@ static void GradoCh03_SpawnTurn7(void) { GradoCh03_SpawnReinforceWave(7); }
 static CONST_DATA EventScr EventScr_GradoCh03_Opening[] = {
     MUSC(SONG_INDIGNATION)
     ASMC(GradoCh03_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(BG_FORT)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -782,6 +785,8 @@ static CONST_DATA EventScr EventScr_GradoCh03_Opening[] = {
     TEXTEND
     REMA
 LABEL(0x1)
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh03_InitOpeningState)
     FADU(16)
@@ -936,6 +941,10 @@ LABEL(0x0)
 
 static CONST_DATA EventScr EventScr_GradoCh03_Ending[] = {
     MUSC(SONG_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_FORT_SUNSET)
+    FADU(16)
     ASMC(GradoCh03_SlotCWyvernsHigh)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
@@ -951,14 +960,24 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh03_RecordClearForEvent)
     BEQ(0x3, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)
 LABEL(0x3)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_PLAIN_1_SUNSET)
+    FADU(16)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_END_01_CLOSE)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(CHAPTER_L_4)
     ENDA
 };

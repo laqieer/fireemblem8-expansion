@@ -850,7 +850,7 @@ def check_m6_emulator(
                 ("after_b_cancel", 12520),
                 ("pending_reckoning", 12680),
                 ("committed_reckoning", 12860),
-                ("ch18_recorded", 13080),
+                ("ch18_recorded", 13160),
                 ("ch18x_entered", 13750),
             )
         ], s18_sus)

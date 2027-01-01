@@ -152,7 +152,7 @@
           "value": "0x00"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:182369b6bd23dcea"
+      "framebuffer_hash": "fnv1a64-rgb24:02a6e7d90877d008"
     },
     {
       "frame": 2410,
@@ -229,7 +229,7 @@
           "value": "0x00"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:430ca1274af59721"
+      "framebuffer_hash": "fnv1a64-rgb24:02a6e7d90877d008"
     },
     {
       "frame": 3060,
@@ -306,7 +306,7 @@
           "value": "0x00"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:b00e0a045742ba25"
+      "framebuffer_hash": "fnv1a64-rgb24:3c8d0e21c0978ad6"
     },
     {
       "frame": 3190,
@@ -383,7 +383,7 @@
           "value": "0x00"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:9e4adb70dab52172"
+      "framebuffer_hash": "fnv1a64-rgb24:d962068a73eaf3a1"
     },
     {
       "frame": 3390,
@@ -460,7 +460,7 @@
           "value": "0x00"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:d0ab56dfba224902"
+      "framebuffer_hash": "fnv1a64-rgb24:b829c241aaf653b2"
     },
     {
       "frame": 5150,
@@ -537,7 +537,7 @@
           "value": "0x80"
         }
       ],
-      "framebuffer_hash": "fnv1a64-rgb24:9e28bbda305386c7"
+      "framebuffer_hash": "fnv1a64-rgb24:db7d317c49f38b1b"
     }
   ],
   "format_version": 2,
