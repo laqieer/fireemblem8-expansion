@@ -5,10 +5,10 @@
       "name": "ewram",
       "origin": 33554432,
       "capacity_bytes": 262144,
-      "occupied_bytes": 258656,
-      "physical_free_bytes": 3488,
-      "free_bytes": 3488,
-      "utilization_percent": 98.67,
+      "occupied_bytes": 258684,
+      "physical_free_bytes": 3460,
+      "free_bytes": 3460,
+      "utilization_percent": 98.68,
       "overflow": false
     },
     {
@@ -111,13 +111,13 @@
     {
       "name": "ewram_data",
       "address": 33685896,
-      "size_bytes": 126448,
+      "size_bytes": 126476,
       "is_overlay": false,
       "region": "ewram"
     },
     {
       "name": ".bss",
-      "address": 33812344,
+      "address": 33812372,
       "size_bytes": 744,
       "is_overlay": false,
       "region": "ewram"
@@ -290,19 +290,19 @@
     },
     {
       "name": "__debugtools_diagnostics_data_end",
-      "address": 33812344,
+      "address": 33812372,
       "expression": ".",
       "region": "ewram"
     },
     {
       "name": "__debugtools_diagnostics_data_start",
-      "address": 33812344,
+      "address": 33812372,
       "expression": ".",
       "region": "ewram"
     },
     {
       "name": "__ewram_used_end",
-      "address": 33813088,
+      "address": 33813116,
       "expression": ".",
       "region": "ewram"
     },
@@ -1077,7 +1077,7 @@
     },
     {
       "name": "__floating_end",
-      "address": 145975388,
+      "address": 145980188,
       "expression": ".",
       "region": "rom"
     },
@@ -1177,13 +1177,13 @@
         "name": "ewram_data",
         "type": "NOBITS",
         "address": 33685896,
-        "size_bytes": 126448,
+        "size_bytes": 126476,
         "flags": "WA"
       },
       {
         "name": ".bss",
         "type": "NOBITS",
-        "address": 33812344,
+        "address": 33812372,
         "size_bytes": 744,
         "flags": "WA"
       },
