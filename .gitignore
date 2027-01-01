@@ -100,6 +100,10 @@ graphics/map/grado/*TileConfiguration*.bin
 graphics/statscreen/*.bin
 graphics/cg/grado_funeral_omen_part_[0-9].bin
 graphics/cg/grado_title_part_[0-9].bin
+graphics/cg/grado_council_decree_part_[0-9].bin
+graphics/cg/grado_lyon_letters_part_[0-9].bin
+graphics/cg/grado_phantom_city_part_[0-9].bin
+graphics/cg/grado_dream_sealed_part_[0-9].bin
 
 *.feimg*.bin
 *.fetsa*.bin

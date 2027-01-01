@@ -13,6 +13,7 @@
 #include "rng.h"
 #include "uimenu.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -663,6 +664,8 @@ static void GradoCh08_CheckDesertTreasure5(void) { GradoCh08_TryFindDesertTreasu
 static CONST_DATA EventScr EventScr_GradoCh08_Opening[] = {
     MUSC(SONG_TENSION)
     ASMC(GradoCh08_InitOpeningBase)
+    REMOVEPORTRAITS
+    BACG(BG_STREAM)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -673,6 +676,9 @@ static CONST_DATA EventScr EventScr_GradoCh08_Opening[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_01_TALK)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     MUSS(SONG_COMRADES)
     STAL(33)
     LOAD1(0x0, sGradoCh08MercJoin)
@@ -798,6 +804,10 @@ static CONST_DATA EventScr EventScr_GradoCh08_Ending[] = {
     SVAL(EVT_SLOT_3, ITEM_MASTERSEAL)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
 LABEL(0x10)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_TOWN)
+    FADU(16)
     ASMC(GradoCh08_SlotCHalricAlive)
     BEQ(0x11, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
@@ -882,6 +892,8 @@ LABEL(0x3)
     TEXTSHOW(GRADO_MSG_SCN_CH08_END_01)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(CHAPTER_E_9)
     ENDA
 };

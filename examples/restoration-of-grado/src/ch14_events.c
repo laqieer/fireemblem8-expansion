@@ -11,6 +11,7 @@
 #include "eventscript.h"
 #include "uimenu.h"
 #include "worldmap.h"
+#include "constants/backgrounds.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -232,9 +233,13 @@ static void GradoCh14_ReadCommitted(void) { u16 v = GRADO_VILLAGE_MEDIATE; Grado
 static CONST_DATA EventScr EventScr_GradoCh14_Opening[] = {
     MUSC(SONG_LOST_HEART)
     ASMC(GradoCh14_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(BG_NORMAL_VILLAGE)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_OPEN_01_NARRATION) TEXTEND REMA
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH14_OPEN_01_TALK) TEXTEND REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh14_InitOpeningState)
     FADU(16)
@@ -261,6 +266,10 @@ CONST_DATA EventScr EventScr_GradoCh14_ChestOceanSeal[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh14_Ending[] = {
     MUSC(SONG_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(BG_VILLAGE_CLEAR)
+    FADU(16)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_PROMPT) TEXTEND REMA
     EVBIT_MODIFY(0x1)
     EVBIT_F(2)
@@ -298,6 +307,10 @@ LABEL(0x2)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_CHOICE_VILLAGE_MEDIATE) TEXTEND REMA
 LABEL(0x3)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH14_END_01) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    EVBIT_F(2)
+    FADU(16)
     ASMC(GradoCh14_RecordClearForEvent)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     GIVEITEMTOMAIN(GRADO_CHAR_AMELIA)

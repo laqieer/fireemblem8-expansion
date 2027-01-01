@@ -21,6 +21,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 /* Shared difficulty-aware enemy loader for M3 initial squads and reinforcements:
  * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
@@ -412,6 +413,8 @@ static void GradoCh05_SpawnT6(void) { GradoCh05_SpawnReinforceWave(6); }
 static CONST_DATA EventScr EventScr_GradoCh05_Opening[] = {
     MUSC(SONG_LYON)
     ASMC(GradoCh05_InitOpeningState)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_LYON_LIBRARY)
     FADU(16)
     SVAL(EVT_SLOT_B, 0xFFFFFFFF)
     TUTORIALTEXTBOXSTART
@@ -422,6 +425,8 @@ static CONST_DATA EventScr EventScr_GradoCh05_Opening[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH05_OPEN_01_TALK)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh05_InitOpeningState)
     FADU(16)
@@ -531,12 +536,18 @@ LABEL(0x1)
 
 static CONST_DATA EventScr EventScr_GradoCh05_Ending[] = {
     MUSC(SONG_INTO_THE_SHADOW_OF_VICTORY)
+    FADI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_LYON_LIBRARY)
+    FADU(16)
     ASMC(GradoCh05_RecordClear)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH05_END_01_UNLOCKED)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH05X)
     GOTO(0x2)
 LABEL(0x1)
@@ -544,6 +555,8 @@ LABEL(0x1)
     TEXTSHOW(GRADO_MSG_SCN_CH05_END_01_LOCKED)
     TEXTEND
     REMA
+    FADI(16)
+    CLEAN
     MNC2(GRADO_CHAPTER_CH06)
 LABEL(0x2)
     ENDA

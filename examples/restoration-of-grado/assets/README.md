@@ -210,10 +210,28 @@ opaque artwork. The source PNG and referenced native TSA tiles must contain
 no transparent pixels.
 The committed project PNGs are:
 
-* `grado_imperial_tomb.png` and `grado_council_hall.png`: dialogue BG
+* `grado_imperial_tomb.png`, `grado_council_hall.png`,
+  `grado_lyon_library.png`, `grado_white_tents.png`,
+  `grado_winter_road.png`, and `grado_phantom_rift.png`: dialogue BG
   carriers, at most six 16-color banks for direct and crossfade loading;
-* `grado_funeral_omen.png`: CH00 event CG/carrier for a six-bank crossfade;
-* `grado_title.png`: title-master carrier for a six-bank special transition.
+* `grado_funeral_omen.png`, `grado_title.png`,
+  `grado_council_decree.png`, `grado_lyon_letters.png`,
+  `grado_phantom_city.png`, and `grado_dream_sealed.png`: 10-part event CG
+  carriers for six-bank loading and crossfade transitions.
+
+The project header `../include/grado_visuals.h` supplies named designated
+entries: `GRADO_BG_IMPERIAL_TOMB` (`0x38`), `GRADO_BG_COUNCIL_HALL` (`0x39`),
+`GRADO_BG_LYON_LIBRARY` (`0x3A`), `GRADO_BG_WHITE_TENTS` (`0x3B`),
+`GRADO_BG_WINTER_ROAD` (`0x3C`), `GRADO_BG_PHANTOM_RIFT` (`0x3D`),
+`GRADO_CG_FUNERAL_OMEN` (`10`), `GRADO_CG_TITLE` (`11`),
+`GRADO_CG_COUNCIL_DECREE` (`12`), `GRADO_CG_LYON_LETTERS` (`13`),
+`GRADO_CG_PHANTOM_CITY` (`14`), and `GRADO_CG_DREAM_SEALED` (`15`).
+The eight `#711` custom BG/CG payloads link in `SECTION(".locale_data.grado_visuals")`
+inside the 32 MiB upper ROM bank (`>= 0x09000000`) to preserve lower floating ROM
+headroom below `0x08C00000`. Stock BG entries `0x00` through `0x35`, stock CG
+entries `0` through `9`, and the `BG_RANDOM` sentinel `0x37` are unchanged. The
+unused BG hole `0x36` is not a public project ID. CG IDs retain the original
+save-index bookkeeping.
 
 The existing `tsa_generator.py` remains the tile/TSA converter. The selected
 carriers declare their paired outputs explicitly so native sibling-ordering
@@ -233,15 +251,7 @@ the native-state providers instead, and does not select these visual assets.
 Additional ordinary C sources do not provide that preprocessing, so these raw
 owners cannot be moved to `FE8_PROJECT_C_SOURCES`.
 
-The project header `../include/grado_visuals.h` supplies named designated
-entries: `GRADO_BG_IMPERIAL_TOMB` is `0x38`, `GRADO_BG_COUNCIL_HALL` is `0x39`,
-`GRADO_CG_FUNERAL_OMEN` is `10`, and `GRADO_CG_TITLE` is `11`. Stock BG
-entries `0x00` through `0x35`, stock CG entries `0` through `9`, and
-the `BG_RANDOM` sentinel `0x37` are unchanged. The unused BG hole `0x36`
-is not a public project ID. The title carrier is not boot-title integration.
-CG IDs retain the original save-index bookkeeping.
-
-All four carriers use at most six banks: direct BG loading copies eight
+All twelve carriers use at most six banks: direct BG loading copies eight
 banks, but both fade loaders and both outgoing palette copies use only six.
 There is no project-only rendering path or enlarged palette copy.
 Its ordinary

@@ -219,8 +219,16 @@ endef
 
 $(eval $(call grado_static_carrier,graphics/bg/grado_imperial_tomb))
 $(eval $(call grado_static_carrier,graphics/bg/grado_council_hall))
+$(eval $(call grado_static_carrier,graphics/bg/grado_lyon_library))
+$(eval $(call grado_static_carrier,graphics/bg/grado_white_tents))
+$(eval $(call grado_static_carrier,graphics/bg/grado_winter_road))
+$(eval $(call grado_static_carrier,graphics/bg/grado_phantom_rift))
 $(eval $(call grado_static_carrier,graphics/cg/grado_funeral_omen))
 $(eval $(call grado_static_carrier,graphics/cg/grado_title))
+$(eval $(call grado_static_carrier,graphics/cg/grado_council_decree))
+$(eval $(call grado_static_carrier,graphics/cg/grado_lyon_letters))
+$(eval $(call grado_static_carrier,graphics/cg/grado_phantom_city))
+$(eval $(call grado_static_carrier,graphics/cg/grado_dream_sealed))
 
 define grado_cg_parts
 CLEAN_FILES += $(foreach part,0 1 2 3 4 5 6 7 8 9,graphics/cg/$(1)_part_$(part).bin)
@@ -236,3 +244,7 @@ endef
 
 $(eval $(call grado_cg_parts,grado_funeral_omen))
 $(eval $(call grado_cg_parts,grado_title))
+$(eval $(call grado_cg_parts,grado_council_decree))
+$(eval $(call grado_cg_parts,grado_lyon_letters))
+$(eval $(call grado_cg_parts,grado_phantom_city))
+$(eval $(call grado_cg_parts,grado_dream_sealed))
