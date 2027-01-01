@@ -1336,15 +1336,68 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 ("Ch11", "SCN-CH11-RENAIS-SUBSIDY", "GRADO_STATE_RENAIS = 1"),
                 ("Ch15", "SCN-CH15-CHOICE-DATA-RETAIN", "GRADO_STATE_RAUSTEN_DATA = 3"),
                 ("Ch16", "SCN-CH16-WYVERN-BONUS", "GRADO_STATE_WYVERN = 1"),
-                ("Ch18x", "SCN-CH18X-RESP-DUESSEL-ABSENT", "GRADO_STATE_RETREAT_DUESSEL = 1"),
+                ("Ch18x", "SCN-CH18X-RESP-DUESSEL", "GradoCh18x_IsCompanionPresent(GRADO_CHAR_DUESSEL) == 1"),
+                ("Ch18x", "SCN-CH18X-RESP-DUESSEL-ABSENT", "GradoCh18x_IsCompanionPresent(GRADO_CHAR_DUESSEL) == 0"),
+                ("Ch18x", "SCN-CH18X-RESP-KNOLL-ABSENT", "GradoCh18x_IsCompanionPresent(GRADO_CHAR_KNOLL) == 0"),
+                ("Ch18x", "SCN-CH18X-RESP-CORMAG-ABSENT", "GradoCh18x_IsCompanionPresent(GRADO_CHAR_CORMAG) == 0"),
+                ("Ch18x", "SCN-CH18X-RESP-NATASHA-ABSENT", "GradoCh18x_IsCompanionPresent(GRADO_CHAR_NATASHA) == 0"),
                 ("ChFinal", "SCN-ENDING-CENTRAL-TRANSITION-SMOOTH", "GRADO_FLAG_CH18_TRANSITION_SMOOTH == 1"),
                 ("ChFinal", "SCN-ENDING-CENTRAL-RODERICH-CAPTURED", "GRADO_STATE_RODERICH == 2"),
                 ("ChFinal", "SCN-ENDING-LUND-EXPOSED", "GRADO_STATE_LUND == 1"),
+                ("ChFinal", "SCN-ENDING-LUND-RESCUED", "GRADO_STATE_LUND == 2"),
             ):
                 blk_md = self.pages[f"Restoration-of-Grado-{loc_slug}-{ch_slug_c}-Story.md"]
                 seg_blk = blk_md.split(f"`{sid_c}`")[1].split("\n### ")[0].split("\n#### ")[0]
                 self.assertIn(cond_hdr, seg_blk, f"{sid_c} missing condition line in {loc_slug}")
                 self.assertIn(expected_token, seg_blk, f"{sid_c} missing live guard {expected_token} in {loc_slug}")
+
+            # 1g. Verify round-2 accuracy invariants:
+            # - Ch.18x absence uses companion presence (never false retirement-only GRADO_STATE_RETREAT_* = 1)
+            ch18x_absent_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch18x-Story.md"].split(
+                "`SCN-CH18X-RESP-DUESSEL-ABSENT`"
+            )[1].split("\n### ")[0]
+            self.assertNotIn("GRADO_STATE_RETREAT_DUESSEL = 1", ch18x_absent_blk)
+
+            # - Ch.Final GRADO_STATE_LUND == 2 describes Lund escaping (not Elwin rescued)
+            lund2_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-ChFinal-Story.md"].split(
+                "`SCN-ENDING-LUND-RESCUED`"
+            )[1].split("\n#### ")[0]
+            self.assertNotIn("Elwin rescued", lund2_blk)
+            self.assertNotIn("埃尔文获救", lund2_blk)
+            self.assertNotIn("エルウィン救出", lund2_blk)
+
+            # - Alternative trigger paths: Ch.03 Baldric withdraw and Ch.02 armory notice omit incomplete global guards;
+            #   Ch.10 SEALED preserves BOTH paths with OR
+            ch03_baldric_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch03-Story.md"].split(
+                "`SCN-CH03-BALDRIC-WITHDRAW`"
+            )[1].split("\n### ")[0]
+            self.assertNotIn(cond_hdr, ch03_baldric_blk)
+
+            ch02_armory_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch02-Story.md"].split(
+                "`UI-NOTICE-CH02-ARMORY-OPEN`"
+            )[1].split("\n### ")[0]
+            self.assertNotIn(cond_hdr, ch02_armory_blk)
+
+            ch10_sealed_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch10-Story.md"].split(
+                "`SCN-CH10-CHOICE-TRUTH.SEALED`"
+            )[1].split("\n### ")[0]
+            self.assertIn("GradoCh10_SlotCAliveWitnesses == 0", ch10_sealed_blk)
+            self.assertIn("GRADO_STATE_TRUTH = 3", ch10_sealed_blk)
+            self.assertIn(story_script.STORY_LABELS[loc]["or_join"], ch10_sealed_blk)
+
+            # - Enclosing guard conjunction: Ch.07 TalkFalk fail branches require non-Cormag visitor AND Cormag state
+            other_ally_lbl = story_script.GENERIC_SPEAKER_NAMES["ANY_OTHER_ALLY"][loc]
+            ch07_fail_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch07-Story.md"].split(
+                "`SCN-CH07-TALK-FALK-FAIL`"
+            )[1].split("\n### ")[0]
+            self.assertIn(other_ally_lbl, ch07_fail_blk)
+            self.assertIn("GRADO_STATE_RETREAT_CORMAG = 0", ch07_fail_blk)
+
+            ch07_fail_ret_blk = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch07-Story.md"].split(
+                "`SCN-CH07-TALK-FALK-FAIL.CORMAG_RETIRED`"
+            )[1].split("\n### ")[0]
+            self.assertIn(other_ally_lbl, ch07_fail_ret_blk)
+            self.assertIn("GRADO_STATE_RETREAT_CORMAG = 1", ch07_fail_ret_blk)
 
             # CH-11 Renais Courier speaker resolves to localized name (not raw NPC-RENAIS-COURIER)
             ch11_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch11-Story.md"]
@@ -1387,6 +1440,25 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         self.assertEqual(t_merch[0].speaker_id, "NPC-MERCHANT")
         self.assertEqual(t_cit[0].speaker_id, "NPC-CITIZEN")
 
+        # 2b. Zero contradictory all_of predicates across all 22 chapters
+        bq_guards = story_script._extract_battle_quote_guards(self.game)
+        for ch in self.game.chapters:
+            ctx_ch = story_script._analyze_chapter_c_scripts(self.game, ch, bq_guards)
+            for seg in story_script.chapter_story_segments(self.game, ch.key):
+                eff = story_script.effective_condition(seg, ctx_ch)
+                if not eff:
+                    continue
+                paths = eff["predicates"] if eff.get("kind") == "any_of" else [eff]
+                for path in paths:
+                    seen_fields: dict[str, tuple[object, object]] = {}
+                    for p in story_script._flatten_predicates(path):
+                        fld = p.get("field")
+                        if fld:
+                            val = (p.get("kind"), p.get("value"))
+                            if fld in seen_fields:
+                                self.assertEqual(seen_fields[fld], val, f"Contradictory guard on {ch.key} {seg['segment_id']}")
+                            seen_fields[fld] = val
+
         # 3. Dynamic source sync: mutating catalog text propagates directly into rendered story pages
         mut_game = copy.deepcopy(self.game)
         ch00 = mut_game.chapters_by_key["CH00"]
@@ -1419,10 +1491,11 @@ class TestGradoTrilingualWiki(unittest.TestCase):
         errs = generate_wiki.validate_pages(mut_drop_seg, self.game)
         self.assertTrue(any("missing source segment SCN-CH00-OMEN-FLAG" in e for e in errs), errs)
 
-        mut_raw_tag = dict(self.pages)
-        mut_raw_tag["Restoration-of-Grado-EN-Ch01-Story.md"] += "\n[LoadFace][FID_Amelia]oops[NL][X]\n"
-        errs = generate_wiki.validate_pages(mut_raw_tag, self.game)
-        self.assertTrue(any("leaked raw FE8 control tag" in e for e in errs), errs)
+        for bad_tok in ("[LoadFace][FID_Amelia]oops[NL][X]", "[ToggleSmile]", "[SendToBack]", "[FastPrint]", "[0x80]"):
+            mut_raw_tag = dict(self.pages)
+            mut_raw_tag["Restoration-of-Grado-EN-Ch01-Story.md"] += f"\n{bad_tok}\n"
+            errs = generate_wiki.validate_pages(mut_raw_tag, self.game)
+            self.assertTrue(any("leaked raw FE8 control tag" in e for e in errs), (bad_tok, errs))
 
         mut_no_backlink = dict(self.pages)
         mut_no_backlink["Restoration-of-Grado-EN-Ch01-Story.md"] = mut_no_backlink[

@@ -24,8 +24,23 @@ STORY_EXCLUDED_KINDS: frozenset[str] = frozenset({
     "ui_objective",
 })
 
+# Complete FE8 control-token vocabulary (from examples/restoration-of-grado/text/textdefs.txt
+# and scripts/texttools/textdeparser.py) used to reject any raw control-tag leakage in story pages.
 RAW_CONTROL_TAG_RE = re.compile(
-    r"\[(?:LoadFace|ClearFace|BreakTalk|NL2?|A|X|Open[A-Za-z]+|Move[A-Za-z]+|FID_[A-Za-z0-9_]+|\.{4,7})\]"
+    r"\[(?:"
+    r"X|NL2?|LF|CR|A|\.|"
+    r"\.{4,7}|"
+    r"Open(?:FarFarLeft|FarFarRight|FarLeft|MidLeft|Left|Right|MidRight|FarRight)|"
+    r"Move(?:FarFarLeft|FarFarRight|FarLeft|MidLeft|Left|Right|MidRight|FarRight)|"
+    r"LoadFace|ClearFace|LoadOverworldFaces|BreakTalk|"
+    r"NormalPrint|FastPrint|CloseSpeechFast|CloseSpeechSlow|"
+    r"ToggleMouthMove|ToggleSmile|Yes|No|BuySell|ShopContinue|SendToBack|"
+    r"HASH|DashedLine|G|TAB|LQuote|RQuote|AccentedE|"
+    r"EnableBlinking|Unknown8017|DelayBlinking|PauseBlinking|DisableBlinking|"
+    r"OpenEyes|CloseEyes|HalfCloseEyes|Wink|Tact|ToggleRed|Item|SetName|ToggleColorInvert|"
+    r"Unused800\d|Unknown8006|"
+    r"FID_[A-Za-z0-9_]+|0x[0-9A-Fa-f]+"
+    r")\](?!\()"
 )
 
 GENERIC_SPEAKER_NAMES: dict[str, dict[str, str]] = {
@@ -206,9 +221,13 @@ FLAG_LABELS: dict[str, dict[bool, dict[str, str]]] = {
 
 # Structured descriptions for live C event-guard predicates that test numeric counters or sub-states
 EVENT_GUARD_LABELS: dict[str, tuple[str, dict[str, str]]] = {
+    "ch03_faction_switch": (
+        "GRADO_FLAG_CH03_FACTION_SWITCH",
+        {"zh-Hans": "动摇飞龙队触发倒戈/撤离", "en": "Wavering wyvern squad switches sides", "ja": "動揺飛竜隊が戦線離脱"},
+    ),
     "ch03_kahn_alive": (
         "GRADO_FLAG_CH03_KAHN_ALIVE",
-        {"zh-Hans": "卡恩存活并停战倒戈", "en": "Kahn alive when faction switches", "ja": "カーン生存で動揺隊が離脱"},
+        {"zh-Hans": "卡恩存活", "en": "Kahn alive", "ja": "カーン生存"},
     ),
     "ch03_kahn_fallen": (
         "GRADO_FLAG_CH03_KAHN_FALLEN",
@@ -241,6 +260,10 @@ EVENT_GUARD_LABELS: dict[str, tuple[str, dict[str, str]]] = {
     "ch07_guard_low": (
         "GRADO_FLAG_CH07_GUARD_KEPT != 1",
         {"zh-Hans": "未能保住动摇守军", "en": "Wavering garrison not preserved", "ja": "動揺守備隊を温存できず"},
+    ),
+    "ch10_witnesses_alive": (
+        "GradoCh10_SlotCAliveWitnesses > 0",
+        {"zh-Hans": "至少 1 名证人生还", "en": "At least 1 witness alive", "ja": "証人が1名以上生存"},
     ),
     "ch10_witnesses_lost": (
         "GradoCh10_SlotCAliveWitnesses == 0",
@@ -288,15 +311,47 @@ EVENT_GUARD_LABELS: dict[str, tuple[str, dict[str, str]]] = {
     ),
     "chfinal_lund_exposed": (
         "GRADO_STATE_LUND == 1",
-        {"zh-Hans": "伦德阴谋败露受审", "en": "Count Lund exposed", "ja": "ルンド伯の陰謀が露見"},
+        {"zh-Hans": "第18章捕缚伦德（阴谋败露受审）", "en": "Count Lund captured in Ch.18 (stood trial)", "ja": "第18章でルンド伯を捕縛（裁かれる）"},
     ),
-    "chfinal_lund_rescued": (
+    "chfinal_lund_escaped": (
         "GRADO_STATE_LUND == 2",
-        {"zh-Hans": "伦德被击破 / 埃尔文获救线", "en": "Count Lund dealt with (Elwin rescued)", "ja": "ルンド伯決着（エルウィン救出）"},
+        {"zh-Hans": "第18章伦德逃脱", "en": "Count Lund escaped in Ch.18", "ja": "第18章でルンド伯が逃亡"},
     ),
     "chfinal_lund_abandoned": (
         "GRADO_STATE_LUND == 3",
-        {"zh-Hans": "伦德失援失势 / 逃亡线", "en": "Count Lund abandoned / escaped", "ja": "ルンド伯失脚・逃亡"},
+        {"zh-Hans": "第18章伦德失援失势", "en": "Count Lund abandoned in Ch.18", "ja": "第18章でルンド伯が孤立・失脚"},
+    ),
+    "ch18x_duessel_present": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_DUESSEL) == 1",
+        {"zh-Hans": "杜塞尔参战在场（未隐退且已出击）", "en": "Duessel present on Ch.18x map (active, deployed blue unit)", "ja": "デュッセルが第18章外伝に出撃中（未離脱・出撃中）"},
+    ),
+    "ch18x_duessel_absent": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_DUESSEL) == 0",
+        {"zh-Hans": "杜塞尔未参战/不在场（已隐退、未出击或不在队中）", "en": "Duessel absent from Ch.18x map (retired, benched, or unavailable)", "ja": "デュッセルが第18章外伝に不在（離脱・未出撃・不在）"},
+    ),
+    "ch18x_knoll_present": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_KNOLL) == 1",
+        {"zh-Hans": "克诺鲁参战在场（未隐退且已出击）", "en": "Knoll present on Ch.18x map (active, deployed blue unit)", "ja": "ノールが第18章外伝に出撃中（未離脱・出撃中）"},
+    ),
+    "ch18x_knoll_absent": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_KNOLL) == 0",
+        {"zh-Hans": "克诺鲁未参战/不在场（已隐退、未出击或不在队中）", "en": "Knoll absent from Ch.18x map (retired, benched, or unavailable)", "ja": "ノールが第18章外伝に不在（離脱・未出撃・不在）"},
+    ),
+    "ch18x_cormag_present": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_CORMAG) == 1",
+        {"zh-Hans": "科玛古参战在场（未隐退且已出击）", "en": "Cormag present on Ch.18x map (active, deployed blue unit)", "ja": "クーガーが第18章外伝に出撃中（未離脱・出撃中）"},
+    ),
+    "ch18x_cormag_absent": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_CORMAG) == 0",
+        {"zh-Hans": "科玛古未参战/不在场（已隐退、未出击或不在队中）", "en": "Cormag absent from Ch.18x map (retired, benched, or unavailable)", "ja": "クーガーが第18章外伝に不在（離脱・未出撃・不在）"},
+    ),
+    "ch18x_natasha_present": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_NATASHA) == 1",
+        {"zh-Hans": "娜塔莎参战在场（未隐退且已出击）", "en": "Natasha present on Ch.18x map (active, deployed blue unit)", "ja": "ナターシャが第18章外伝に出撃中（未離脱・出撃中）"},
+    ),
+    "ch18x_natasha_absent": (
+        "GradoCh18x_IsCompanionPresent(GRADO_CHAR_NATASHA) == 0",
+        {"zh-Hans": "娜塔莎未参战/不在场（已隐退、未出击或不在队中）", "en": "Natasha absent from Ch.18x map (retired, benched, or unavailable)", "ja": "ナターシャが第18章外伝に不在（離脱・未出撃・不在）"},
     ),
 }
 
@@ -311,6 +366,14 @@ _VISUAL_ASMC_HELPERS: frozenset[str] = frozenset({
     "GradoCh14_EnsureVisible",
     "GradoCh15_EnsureVisible",
     "GradoCh18_EnsureVisible",
+    # Pure area/trigger/idempotency eligibility checks (not narrative branch predicates)
+    "GradoCh00_CanTriggerOmenAltar",
+    "GradoCh02_CanTriggerCivicArea",
+    "GradoCh03_CanActiveBlueCaptureBanner",
+    "GradoCh05x_CanActiveBlueReadDesk",
+    "GradoCh09_CanActiveBlueRetakeDepot",
+    "GradoCh15_CheckMedCommitted",
+    "GradoCh15_CheckDataCommitted",
 })
 
 
@@ -338,7 +401,7 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh01_VisitVillage2Recruit", "nonzero"): _unit_cond("unit_match", "CHAR-AMELIA"),
     ("GradoCh01_VisitVillage2Recruit", "zero"):    _unit_cond("unit_match", "ANY_OTHER_ALLY"),
     ("GradoCh03_SlotCIsLocal", "nonzero"):        _state_cond("GRADO_STATE_LEGITIMACY", 3),
-    ("GradoCh03_ApplyFactionSwitch", "slot7_nonzero"): _guard_cond("ch03_kahn_alive"),
+    ("GradoCh03_ApplyFactionSwitch", "slot7_nonzero"): _guard_cond("ch03_faction_switch"),
     ("GradoCh03_ApplyFactionSwitch", "nonzero"):  _guard_cond("ch03_kahn_alive"),
     ("GradoCh03_ApplyFactionSwitch", "zero"):     _guard_cond("ch03_kahn_fallen"),
     ("GradoCh03_SlotCWyvernsHigh", "nonzero"):    _guard_cond("ch03_wyverns_high"),
@@ -372,6 +435,7 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh08_EnsureSaltroadResolved", "==1"):  _state_cond("GRADO_STATE_SALTROAD", 1),
     ("GradoCh08_EnsureSaltroadResolved", "==3"):  _state_cond("GRADO_STATE_SALTROAD", 3),
     ("GradoCh08_EnsureSaltroadResolved", "else"): _state_cond("GRADO_STATE_SALTROAD", 2),
+    ("GradoCh10_SlotCAliveWitnesses", "nonzero"): _guard_cond("ch10_witnesses_alive"),
     ("GradoCh10_SlotCAliveWitnesses", "zero"):    _guard_cond("ch10_witnesses_lost"),
     ("GradoCh10_SlotCPendingTruth", "==1"):       _state_cond("GRADO_STATE_TRUTH", 1, "choice_option"),
     ("GradoCh10_SlotCPendingTruth", "==3"):       _state_cond("GRADO_STATE_TRUTH", 3, "choice_option"),
@@ -386,6 +450,8 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh11_ReadCommittedRation", "==1"):     _state_cond("GRADO_STATE_RATION", 1),
     ("GradoCh11_ReadCommittedRation", "==2"):     _state_cond("GRADO_STATE_RATION", 2),
     ("GradoCh11_ReadCommittedRation", "else"):    _state_cond("GRADO_STATE_RATION", 3),
+    ("GradoCh13_CheckCormagRetired", "zero"):     _flag_cond("GRADO_STATE_RETREAT_CORMAG", False),
+    ("GradoCh13_CheckCormagRetired", "nonzero"):  _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
     ("GradoCh13_ReadPending", "==1"):             _state_cond("GRADO_STATE_WYVERN", 1, "choice_option"),
     ("GradoCh13_ReadPending", "==2"):             _state_cond("GRADO_STATE_WYVERN", 2, "choice_option"),
     ("GradoCh13_ReadPending", "else"):            _state_cond("GRADO_STATE_WYVERN", 3, "choice_option"),
@@ -398,12 +464,16 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh14_ReadCommitted", "==1"):           _state_cond("GRADO_STATE_VILLAGE", 1),
     ("GradoCh14_ReadCommitted", "==2"):           _state_cond("GRADO_STATE_VILLAGE", 2),
     ("GradoCh14_ReadCommitted", "else"):          _state_cond("GRADO_STATE_VILLAGE", 3),
+    ("GradoCh15_CheckNatRet", "zero"):            _flag_cond("GRADO_STATE_RETREAT_NATASHA", False),
+    ("GradoCh15_CheckNatRet", "nonzero"):         _flag_cond("GRADO_STATE_RETREAT_NATASHA", True),
     ("GradoCh15_ReadPendingMed", "==1"):          _state_cond("GRADO_STATE_RAUSTEN_MED", 1, "choice_option"),
     ("GradoCh15_ReadPendingMed", "==3"):          _state_cond("GRADO_STATE_RAUSTEN_MED", 3, "choice_option"),
     ("GradoCh15_ReadPendingMed", "else"):         _state_cond("GRADO_STATE_RAUSTEN_MED", 2, "choice_option"),
     ("GradoCh15_ReadCommittedMed", "==1"):        _state_cond("GRADO_STATE_RAUSTEN_MED", 1),
     ("GradoCh15_ReadCommittedMed", "==3"):        _state_cond("GRADO_STATE_RAUSTEN_MED", 3),
     ("GradoCh15_ReadCommittedMed", "else"):       _state_cond("GRADO_STATE_RAUSTEN_MED", 2),
+    ("GradoCh15_CheckKnollRet", "zero"):          _flag_cond("GRADO_STATE_RETREAT_KNOLL", False),
+    ("GradoCh15_CheckKnollRet", "nonzero"):       _flag_cond("GRADO_STATE_RETREAT_KNOLL", True),
     ("GradoCh15_ReadPendingData", "==1"):         _state_cond("GRADO_STATE_RAUSTEN_DATA", 1, "choice_option"),
     ("GradoCh15_ReadPendingData", "==3"):         _state_cond("GRADO_STATE_RAUSTEN_DATA", 3, "choice_option"),
     ("GradoCh15_ReadPendingData", "else"):        _state_cond("GRADO_STATE_RAUSTEN_DATA", 2, "choice_option"),
@@ -413,6 +483,7 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh16_ClaimOpeningBonus", "nonzero"):   _state_cond("GRADO_STATE_WYVERN", 1),
     ("GradoCh18_StartCaptureMenu", "nonzero"):    _guard_cond("ch18_roderich_captured"),
     ("GradoCh18_StartCaptureMenu", "zero"):       _guard_cond("ch18_roderich_continue"),
+    ("GradoCh18_ShouldLundFailEscape", "nonzero"): _guard_cond("ch18_lund_abandoned"),
     ("GradoCh18_LundAreaHook", "==1"):            _guard_cond("ch18_lund_abandoned"),
     ("GradoCh18_LundAreaHook", "else"):           _guard_cond("ch18_lund_escaped"),
     ("GradoCh18_ReadPending", "==1"):             _state_cond("GRADO_STATE_DIRECTION", 1, "choice_option"),
@@ -423,14 +494,14 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoCh18_ReadCommitted", "==2"):           _state_cond("GRADO_STATE_DIRECTION", 2),
     ("GradoCh18_ReadCommitted", "==3"):           _state_cond("GRADO_STATE_DIRECTION", 3),
     ("GradoCh18_ReadCommitted", "else"):          _state_cond("GRADO_STATE_DIRECTION", 4),
-    ("GradoCh18x_Prep1", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_DUESSEL", False),
-    ("GradoCh18x_Prep1", "else"):                 _flag_cond("GRADO_STATE_RETREAT_DUESSEL", True),
-    ("GradoCh18x_Prep2", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_KNOLL", False),
-    ("GradoCh18x_Prep2", "else"):                 _flag_cond("GRADO_STATE_RETREAT_KNOLL", True),
-    ("GradoCh18x_Prep3", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_CORMAG", False),
-    ("GradoCh18x_Prep3", "else"):                 _flag_cond("GRADO_STATE_RETREAT_CORMAG", True),
-    ("GradoCh18x_Prep4", "==1"):                  _flag_cond("GRADO_STATE_RETREAT_NATASHA", False),
-    ("GradoCh18x_Prep4", "else"):                 _flag_cond("GRADO_STATE_RETREAT_NATASHA", True),
+    ("GradoCh18x_Prep1", "==1"):                  _guard_cond("ch18x_duessel_present"),
+    ("GradoCh18x_Prep1", "else"):                 _guard_cond("ch18x_duessel_absent"),
+    ("GradoCh18x_Prep2", "==1"):                  _guard_cond("ch18x_knoll_present"),
+    ("GradoCh18x_Prep2", "else"):                 _guard_cond("ch18x_knoll_absent"),
+    ("GradoCh18x_Prep3", "==1"):                  _guard_cond("ch18x_cormag_present"),
+    ("GradoCh18x_Prep3", "else"):                 _guard_cond("ch18x_cormag_absent"),
+    ("GradoCh18x_Prep4", "==1"):                  _guard_cond("ch18x_natasha_present"),
+    ("GradoCh18x_Prep4", "else"):                 _guard_cond("ch18x_natasha_absent"),
     ("GradoChFinal_ReadTransition", "==1"):       _guard_cond("chfinal_transition_smooth"),
     ("GradoChFinal_ReadTransition", "==2"):       _guard_cond("chfinal_transition_mixed"),
     ("GradoChFinal_ReadTransition", "==3"):       _guard_cond("chfinal_transition_conflict"),
@@ -438,7 +509,7 @@ LIVE_C_GUARD_MAP: dict[tuple[str, str], dict[str, Any]] = {
     ("GradoChFinal_ReadRoderich", "==2"):         _guard_cond("chfinal_roderich_captured"),
     ("GradoChFinal_ReadRoderich", "==3"):         _guard_cond("chfinal_roderich_exiled"),
     ("GradoChFinal_ReadLund", "==1"):             _guard_cond("chfinal_lund_exposed"),
-    ("GradoChFinal_ReadLund", "==2"):             _guard_cond("chfinal_lund_rescued"),
+    ("GradoChFinal_ReadLund", "==2"):             _guard_cond("chfinal_lund_escaped"),
     ("GradoChFinal_ReadLund", "==3"):             _guard_cond("chfinal_lund_abandoned"),
 }
 
@@ -539,6 +610,7 @@ STORY_LABELS: dict[str, dict[str, str]] = {
         "stats_bar": "共 **{total}** 段源码文本（含主线与条件分支）",
         "cond_label": "条件",
         "and_join": " 且 ",
+        "or_join": " 或 ",
         "unit_match": "交战/触发角色：{name}",
         "unit_alive": "{name} 存活",
         "unit_defeated": "{name} 阵亡时",
@@ -553,6 +625,7 @@ STORY_LABELS: dict[str, dict[str, str]] = {
         "stats_bar": "**{total}** source script segments (including conditional branches)",
         "cond_label": "Condition",
         "and_join": " AND ",
+        "or_join": " OR ",
         "unit_match": "Triggered by {name}",
         "unit_alive": "{name} alive",
         "unit_defeated": "When {name} is defeated",
@@ -567,6 +640,7 @@ STORY_LABELS: dict[str, dict[str, str]] = {
         "stats_bar": "全 **{total}** 件のソース収録テキスト（条件分岐を含む）",
         "cond_label": "条件",
         "and_join": " かつ ",
+        "or_join": " または ",
         "unit_match": "交戦・発生ユニット：{name}",
         "unit_alive": "{name}が生存",
         "unit_defeated": "{name}撃破時",
@@ -587,11 +661,17 @@ class ScriptTurn:
 
 
 @dataclass(frozen=True)
+class OccurrenceGuard:
+    conjunction: tuple[dict[str, Any], ...]
+    complete: bool
+
+
+@dataclass(frozen=True)
 class ChapterCContext:
     opening_order: dict[str, int]
     ending_order: dict[str, int]
     c_line_order: dict[str, int]
-    live_guards: dict[str, list[dict[str, Any]]]
+    live_guards: dict[str, list[OccurrenceGuard]]
 
 
 def chapter_key_to_binding_chapter(ch_key: str) -> str:
@@ -865,6 +945,17 @@ def format_condition(
         parts = [p for p in parts if p]
         return lbl["and_join"].join(parts) if parts else None
 
+    if kind == "any_of":
+        parts = []
+        for p in cond.get("predicates", []):
+            rendered = format_condition(g, p, locale)
+            if not rendered:
+                continue
+            if p.get("kind") == "all_of":
+                rendered = f"({rendered})"
+            parts.append(rendered)
+        return lbl["or_join"].join(parts) if parts else None
+
     if kind in ("state_equals", "choice_option"):
         field = cond.get("field", "")
         value = cond.get("value")
@@ -904,7 +995,7 @@ def format_condition(
     return f"`{kind}`"
 
 
-def _extract_battle_quote_guards(g: data_loader.GradoGameData) -> dict[str, list[dict[str, Any]]]:
+def _extract_battle_quote_guards(g: data_loader.GradoGameData) -> dict[str, list[OccurrenceGuard]]:
     """Parse ``providers/data_battlequotes.c`` to derive live attacker guards for boss battle quotes."""
     bq_path = g.repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c"
     if not bq_path.is_file():
@@ -938,13 +1029,13 @@ def _extract_battle_quote_guards(g: data_loader.GradoGameData) -> dict[str, list
         else:
             single_side.add(mac)
 
-    guards: dict[str, list[dict[str, Any]]] = {}
+    guards: dict[str, list[OccurrenceGuard]] = {}
     for mac, allies in pair_allies.items():
         if allies:
-            guards[mac] = [_unit_cond("unit_match", allies[0])]
+            guards[mac] = [OccurrenceGuard((_unit_cond("unit_match", allies[0]),), True)]
     for mac in single_side:
         if mac not in guards:
-            guards[mac] = [_unit_cond("unit_match", "ANY_OTHER_ALLY")]
+            guards[mac] = [OccurrenceGuard((_unit_cond("unit_match", "ANY_OTHER_ALLY"),), True)]
     return guards
 
 
@@ -972,18 +1063,25 @@ def _parse_grado_state_enum_constants(repo_root: Any) -> dict[str, int]:
 
 def _extract_event_script_guards_from_body(
     body: str,
-    out: dict[str, list[dict[str, Any]]],
+    out: dict[str, list[OccurrenceGuard]],
     enum_consts: dict[str, int],
 ) -> None:
-    """Walk one GBA FE8 EventScr body and record live ``ASMC`` + ``BEQ/BNE`` guards for each ``TEXTSHOW``."""
+    """Walk one GBA FE8 EventScr body and record ALL enclosing guards per ``TEXTSHOW`` occurrence.
+
+    Records every ``TEXTSHOW`` occurrence (including unconditional or partially-unmapped paths)
+    so alternative trigger paths are combined faithfully with OR rather than falsely treating
+    one call site's guard as a global prerequisite.
+    """
     cmd_pat = re.compile(
-        r"\b(ASMC|SVAL|BEQ|BNE|GOTO|LABEL|TEXTSHOW|GRADO_END_3WAY)\s*\(([^)]*)\)"
+        r"\b(ASMC|CHECK_EVBIT|SVAL|BEQ|BNE|GOTO|LABEL|TEXTSHOW|GRADO_END_3WAY)\s*\(([^)]*)\)"
     )
 
     last_asmc: str | None = None
     last_slot1: int | None = None
+    # Active guard stack entries: (end_label, asmc_fn, sense)
     active_guards: list[tuple[int, str, str]] = []
     pending_else: dict[int, tuple[str, str]] = {}
+    seen_labels: set[int] = set()
     just_goto_label: int | None = None
 
     def _parse_int(tok: str) -> int | None:
@@ -995,14 +1093,6 @@ def _extract_event_script_guards_from_body(
         except ValueError:
             return None
 
-    def _record(mac: str, asmc_fn: str, sense: str) -> None:
-        cond = LIVE_C_GUARD_MAP.get((asmc_fn, sense))
-        if cond is None:
-            return
-        bucket = out.setdefault(mac, [])
-        if cond not in bucket:
-            bucket.append(cond)
-
     for m in cmd_pat.finditer(body):
         op = m.group(1)
         args = [a.strip() for a in m.group(2).split(",")]
@@ -1011,15 +1101,28 @@ def _extract_event_script_guards_from_body(
             fn_name = args[0]
             for val_idx, mac in enumerate(args[1:4], 1):
                 if mac.startswith("GRADO_MSG_"):
-                    _record(mac, fn_name, f"=={val_idx}")
+                    cond = LIVE_C_GUARD_MAP.get((fn_name, f"=={val_idx}"))
+                    if cond is not None:
+                        out.setdefault(mac, []).append(OccurrenceGuard((cond,), True))
+                    else:
+                        out.setdefault(mac, []).append(OccurrenceGuard((), False))
             just_goto_label = None
             continue
 
         if op == "ASMC" and args:
             fn_name = args[0]
-            if fn_name not in _VISUAL_ASMC_HELPERS:
+            if fn_name in _VISUAL_ASMC_HELPERS:
+                last_asmc = None
+                last_slot1 = None
+            else:
                 last_asmc = fn_name
                 last_slot1 = None
+            just_goto_label = None
+            continue
+
+        if op == "CHECK_EVBIT":
+            last_asmc = None
+            last_slot1 = None
             just_goto_label = None
             continue
 
@@ -1029,24 +1132,34 @@ def _extract_event_script_guards_from_body(
             just_goto_label = None
             continue
 
-        if op in ("BEQ", "BNE") and len(args) >= 3 and last_asmc:
+        if op in ("BEQ", "BNE") and len(args) >= 3:
             lbl = _parse_int(args[0])
             lhs, rhs = args[1], args[2]
-            if lbl is not None:
+            # Ignore backward jumps (e.g. Yes/No confirmation retry loops back to an earlier LABEL).
+            if lbl is not None and lbl not in seen_labels:
                 if lhs == "EVT_SLOT_C" and rhs == "EVT_SLOT_0":
-                    sense = "nonzero" if op == "BEQ" else "zero"
-                    else_sense = "zero" if op == "BEQ" else "nonzero"
-                    active_guards.append((lbl, last_asmc, sense))
-                    pending_else[lbl] = (last_asmc, else_sense)
+                    if last_asmc is not None:
+                        sense = "nonzero" if op == "BEQ" else "zero"
+                        else_sense = "zero" if op == "BEQ" else "nonzero"
+                        active_guards.append((lbl, last_asmc, sense))
+                        pending_else[lbl] = (last_asmc, else_sense)
                 elif lhs == "EVT_SLOT_7" and rhs == "EVT_SLOT_0" and op == "BEQ":
-                    active_guards.append((lbl, last_asmc, "slot7_nonzero"))
+                    if last_asmc is not None:
+                        active_guards.append((lbl, last_asmc, "slot7_nonzero"))
+                elif lhs == "EVT_SLOT_8" and rhs == "EVT_SLOT_0":
+                    active_guards.append((lbl, last_asmc or "__slot8__", "slot8_guard"))
                 elif lhs == "EVT_SLOT_C" and rhs == "EVT_SLOT_1" and last_slot1 is not None:
-                    if op == "BNE":
-                        active_guards.append((lbl, last_asmc, f"=={last_slot1}"))
-                        pending_else[lbl] = (last_asmc, "else")
-                    else:
-                        active_guards.append((lbl, last_asmc, "else"))
-                        pending_else[lbl] = (last_asmc, f"=={last_slot1}")
+                    if last_asmc is not None:
+                        # In an `else if (x == k)` chain for the same ASMC, replace the temporary
+                        # outer `(fn, "else")` guard with the specific `==k` comparison.
+                        if active_guards and active_guards[-1][1] == last_asmc and active_guards[-1][2] == "else":
+                            active_guards.pop()
+                        if op == "BNE":
+                            active_guards.append((lbl, last_asmc, f"=={last_slot1}"))
+                            pending_else[lbl] = (last_asmc, "else")
+                        else:
+                            active_guards.append((lbl, last_asmc, "else"))
+                            pending_else[lbl] = (last_asmc, f"=={last_slot1}")
             just_goto_label = None
             continue
 
@@ -1059,8 +1172,9 @@ def _extract_event_script_guards_from_body(
         if op == "LABEL" and args:
             lbl = _parse_int(args[0])
             if lbl is not None:
+                seen_labels.add(lbl)
                 active_guards = [g for g in active_guards if g[0] != lbl]
-                if lbl in pending_else and just_goto_label is not None:
+                if lbl in pending_else and just_goto_label is not None and just_goto_label not in seen_labels:
                     fn_name, else_sense = pending_else.pop(lbl)
                     active_guards.append((just_goto_label, fn_name, else_sense))
                 else:
@@ -1070,15 +1184,36 @@ def _extract_event_script_guards_from_body(
 
         if op == "TEXTSHOW" and args:
             mac = args[0]
-            if mac.startswith("GRADO_MSG_") and active_guards:
-                _end_lbl, fn_name, sense = active_guards[-1]
-                _record(mac, fn_name, sense)
+            if mac.startswith("GRADO_MSG_"):
+                # If an outer `(fn, "nonzero")` guard is refined by an inner value-comparison guard
+                # for the exact same `fn` (e.g. Prep1..4 / LundAreaHook returning 0 to skip, 1/2 to branch),
+                # the inner guard strictly implies `nonzero`.
+                refined_fns = {
+                    fn_name
+                    for _end_lbl, fn_name, sense in active_guards
+                    if sense != "nonzero"
+                }
+                conj: list[dict[str, Any]] = []
+                seen_keys: set[tuple[Any, ...]] = set()
+                complete = True
+                for _end_lbl, fn_name, sense in active_guards:
+                    if sense == "nonzero" and fn_name in refined_fns:
+                        continue
+                    cond = LIVE_C_GUARD_MAP.get((fn_name, sense))
+                    if cond is None:
+                        complete = False
+                    else:
+                        pkey = _predicate_key(cond)
+                        if pkey not in seen_keys:
+                            seen_keys.add(pkey)
+                            conj.append(cond)
+                out.setdefault(mac, []).append(OccurrenceGuard(tuple(conj), complete))
             just_goto_label = None
 
 
 def _extract_chfinal_direction_macro_guards(
     clean_c: str,
-    out: dict[str, list[dict[str, Any]]],
+    out: dict[str, list[OccurrenceGuard]],
     enum_consts: dict[str, int],
 ) -> None:
     """Expand ``GRADO_DEFINE_NATIONAL_ENDING_SCRIPT(fnName, DIR)`` in ``chfinal_events.c`` for live 3-way guards."""
@@ -1104,12 +1239,12 @@ def _extract_chfinal_direction_macro_guards(
 def _analyze_chapter_c_scripts(
     g: data_loader.GradoGameData,
     ch: data_loader.ChapterData,
-    battle_guards: dict[str, list[dict[str, Any]]],
+    battle_guards: dict[str, list[OccurrenceGuard]],
 ) -> ChapterCContext:
     """Parse ``src/<ch.event_file>`` for live Opening/Ending playback order and event guards."""
     c_path = g.repo_root / "examples/restoration-of-grado/src" / ch.event_file
     if not c_path.is_file():
-        return ChapterCContext({}, {}, {}, dict(battle_guards))
+        return ChapterCContext({}, {}, {}, {k: list(v) for k, v in battle_guards.items()})
 
     raw_c = c_path.read_text(encoding="utf-8")
     clean_c = _strip_c_comments_preserve_lines(raw_c)
@@ -1123,8 +1258,6 @@ def _analyze_chapter_c_scripts(
             if mac not in c_line_order:
                 c_line_order[mac] = lineno
             c_last_line[mac] = lineno
-    # For shared recruitment wrap-ups (e.g. TALK-ODO.PART3 / TALK-PERRIN.PART3 reused across both
-    # Duessel and Amelia talk scripts), anchor at their last talk script line so both talkers appear first.
     for mac, last_ln in c_last_line.items():
         if mac.endswith("_PART3") and "_TALK_" in mac:
             c_line_order[mac] = last_ln
@@ -1174,7 +1307,7 @@ def _analyze_chapter_c_scripts(
     opening_order = _collect_script_macros(beg_sym)
     ending_order = _collect_script_macros(end_sym)
 
-    live_guards: dict[str, list[dict[str, Any]]] = {k: list(v) for k, v in battle_guards.items()}
+    live_guards: dict[str, list[OccurrenceGuard]] = {k: list(v) for k, v in battle_guards.items()}
     for body in scripts_by_name.values():
         _extract_event_script_guards_from_body(body, live_guards, enum_consts)
     if ch.key == "CHFINAL":
@@ -1209,43 +1342,61 @@ def _predicate_key(pred: dict[str, Any]) -> tuple[Any, ...]:
         return (kind, pred.get("unit"))
     if kind == "event_guard":
         return (kind, pred.get("guard"))
+    if kind in ("all_of", "any_of"):
+        return (kind, tuple(_predicate_key(p) for p in pred.get("predicates", [])))
     return (kind, pred.get("field"), pred.get("value"), pred.get("unit"))
+
+
+def _make_conjunction(preds: list[dict[str, Any]]) -> dict[str, Any] | None:
+    deduped: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for p in preds:
+        key = _predicate_key(p)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(p)
+    if not deduped:
+        return None
+    if len(deduped) == 1:
+        return deduped[0]
+    return {"kind": "all_of", "predicates": deduped}
 
 
 def effective_condition(
     seg: dict[str, Any],
     ctx: ChapterCContext,
 ) -> dict[str, Any] | None:
-    """Return the combined condition for ``seg`` from ``bindings.json`` plus live C event/battle guards."""
-    preds: list[dict[str, Any]] = []
-    seen: set[tuple[Any, ...]] = set()
+    """Return the combined condition for ``seg`` from ``bindings.json`` plus live C event/battle guards.
 
-    def _add(p: dict[str, Any]) -> None:
-        key = _predicate_key(p)
-        if key not in seen:
-            seen.add(key)
-            preds.append(p)
-
-    for p in _flatten_predicates(seg.get("condition")):
-        _add(p)
-
+    Preserves all enclosing predicates for every occurrence as a conjunction, and combines
+    distinct completely-mapped trigger paths with ``any_of`` (OR). If any live occurrence is
+    unconditional or guarded by an unmapped condition, incomplete inferred C guards are omitted
+    rather than publishing one call site's prerequisite as a false global requirement.
+    """
+    base_preds = _flatten_predicates(seg.get("condition"))
     sid = seg["segment_id"]
-    if not preds and sid in CHOICE_LABEL_TO_STATE:
+    if not base_preds and sid in CHOICE_LABEL_TO_STATE:
         field, val = CHOICE_LABEL_TO_STATE[sid]
-        _add(_state_cond(field, val, "choice_option"))
+        base_preds = [_state_cond(field, val, "choice_option")]
 
-    c_guards = ctx.live_guards.get(seg["macro"], [])
-    if len(c_guards) == 1:
-        _add(c_guards[0])
-    elif len(c_guards) > 1 and not preds:
-        preferred = [p for p in c_guards if p.get("kind") in ("state_equals", "choice_option")]
-        _add(preferred[0] if preferred else c_guards[0])
+    occurrences = ctx.live_guards.get(seg["macro"], [])
+    if occurrences and all(occ.complete and occ.conjunction for occ in occurrences):
+        unique_paths: list[dict[str, Any]] = []
+        seen_paths: set[tuple[Any, ...]] = set()
+        for occ in occurrences:
+            merged = _make_conjunction(list(base_preds) + list(occ.conjunction))
+            if merged is None:
+                continue
+            pkey = _predicate_key(merged)
+            if pkey not in seen_paths:
+                seen_paths.add(pkey)
+                unique_paths.append(merged)
+        if len(unique_paths) == 1:
+            return unique_paths[0]
+        if len(unique_paths) > 1:
+            return {"kind": "any_of", "predicates": unique_paths}
 
-    if not preds:
-        return None
-    if len(preds) == 1:
-        return preds[0]
-    return {"kind": "all_of", "predicates": preds}
+    return _make_conjunction(base_preds)
 
 
 def _is_choice_segment(seg: dict[str, Any]) -> bool:
