@@ -122,7 +122,7 @@ enum {
     CLASS_QUEEN               = 0x74,
     CLASS_PRINCE              = 0x75,
     CLASS_QUEEN_2             = 0x76,
-    CLASS_UNK77               = 0x77, // TODO: figure out
+    CLASS_TRANSPORTER_WAGON   = 0x77,
     CLASS_FALLEN_PRINCE       = 0x78,
     CLASS_TENT                = 0x79,
     CLASS_PONTIFEX            = 0x7A,
@@ -132,8 +132,10 @@ enum {
     CLASS_JOURNEYMAN_T1       = 0x7E,
     CLASS_PUPIL_T1            = 0x7F,
 
-    // Hiding the game's misery
-    CLASS_OBSTACLE = CLASS_EPHRAIM_LORD,
+    // Aliases
+    CLASS_OBSTACLE            = CLASS_EPHRAIM_LORD,
+    CLASS_TRANSPORTER_TENT    = CLASS_TENT,
+    CLASS_UNK77               = CLASS_TRANSPORTER_WAGON,
 };
 
 #endif // GUARD_CONSTANTS_CLASSES_H

@@ -3819,7 +3819,7 @@
     {
       "characterId": 151,
       "nameTextId": 3745,
-      "defaultClass": "CLASS_CIVILIAN_M1",
+      "defaultClass": "CLASS_TRANSPORTER_WAGON",
       "miniPortrait": 5,
       "growth": {
         "hp": 0,
@@ -3899,7 +3899,7 @@
     {
       "characterId": 156,
       "nameTextId": 3822,
-      "defaultClass": "CLASS_CIVILIAN_M1",
+      "defaultClass": "CLASS_TRANSPORTER_WAGON",
       "miniPortrait": 5,
       "growth": {
         "hp": 0,
@@ -3910,7 +3910,10 @@
         "res": 0,
         "lck": 0
       },
-      "descTextId": 4462
+      "descTextId": 4462,
+      "base": {
+        "con": -15
+      }
     },
     {
       "characterId": 157,

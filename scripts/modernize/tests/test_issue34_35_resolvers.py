@@ -155,6 +155,12 @@ class PortraitResolverContractTests(unittest.TestCase):
                 "ExpansionPortrait_Resolve",
             )
         )
+        full_id_max_match = re.search(
+            r"#define\s+EXPANSION_PORTRAIT_FULL_ID_MAX\s+(0x[0-9A-Fa-f]+|\d+)",
+            header,
+        )
+        self.assertIsNotNone(full_id_max_match)
+        full_id_max = full_id_max_match.group(1)
         probe = f"""
 #include <stdint.h>
 
@@ -164,7 +170,7 @@ typedef uint32_t u32;
 #define NULL ((void *)0)
 #define EXPANSION_PORTRAIT_MATCH_ANY 0xFFFF
 #define EXPANSION_PORTRAIT_CHAPTER_ANY 0xFF
-#define EXPANSION_PORTRAIT_FULL_ID_MAX 0x00AC
+#define EXPANSION_PORTRAIT_FULL_ID_MAX {full_id_max}
 #define EXPANSION_PORTRAIT_MINIMUG_ID_MIN 0x7F00
 #define EXPANSION_PORTRAIT_MINIMUG_ID_MAX 0x7F07
 enum ExpansionPortraitKind {{
@@ -219,10 +225,16 @@ int main(void)
     gExpansionPortraitRuleCount = 3;
     context.chapter_id = 7;
     gExpansionPortraitRules[0].full_portrait_id = 0xAD;
-    if (ExpansionPortrait_ValidateRegistry() != 0)
+    if (ExpansionPortrait_ValidateRegistry() != 1)
         return 6;
-    if (ExpansionPortrait_Resolve(&context, EXPANSION_PORTRAIT_KIND_MINIMUG) != 0x7F02)
+    gExpansionPortraitRules[0].full_portrait_id = 0xAE;
+    if (ExpansionPortrait_ValidateRegistry() != 1)
         return 7;
+    gExpansionPortraitRules[0].full_portrait_id = 0xAF;
+    if (ExpansionPortrait_ValidateRegistry() != 0)
+        return 8;
+    if (ExpansionPortrait_Resolve(&context, EXPANSION_PORTRAIT_KIND_MINIMUG) != 0x7F02)
+        return 9;
     return 0;
 }}
 """

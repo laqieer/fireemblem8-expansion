@@ -2465,4 +2465,89 @@ CI checks deterministically verify `EvCheck06_VILL`, `SearchAvailableEvent`,
 `arm-none-eabi-gcc`; optional live target-ROM inspection on `CH-06` is a
 separate post-build / manual check.
 
+---
+
+## TC-CLASS-TRANSPORTER-001: Port FE7/FE6 Transporter Tent and Wagon classes with full assets and Grado convoy/grain wagon NPCs
+
+- **Feature / originating issue:** `transporter-tent-wagon-classes` /
+  [issue #716](https://github.com/laqieer/fireemblem8-expansion/issues/716).
+- **Supported configuration or artifact:** All modern `arm-none-eabi-gcc`
+  profiles (`FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado`,
+  `MODERN_CONFIG=release` and `debug`, all localization profiles, standard &
+  EZ-FLASH OMEGA) and archival `make legacy`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3, host C compiler (`cc`/`gcc`), `arm-none-eabi` toolchain, and
+  optional headless `libmGBA` for live animated battle verification.
+
+### Actions
+
+1. Run `python3 -m unittest scripts/assets/tests/test_transporter_classes.py -v`.
+2. Run `make generated-data-check` and `python3 -m unittest scripts/generated_data/tests/test_classes_roundtrip.py scripts/assets/tests/test_manifest.py scripts/modernize/tests/test_issue34_35_resolvers.py -v`.
+3. Run `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v` and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Run `make expansion-modern-banim-package-runtime-check` (which executes `tools/gba-playtest/run_transporter_runtime_checks.py` in headless `libmGBA` for `CLASS_TENT` `0xC9`, `CLASS_TRANSPORTER_WAGON` `0xCA`, and the map-combat negative control).
+
+### Expected result
+
+- `CLASS_TENT` (`0x79`, alias `CLASS_TRANSPORTER_TENT`) and
+  `CLASS_TRANSPORTER_WAGON` (`0x77`, alias `CLASS_UNK77`) both reside within
+  the 7-bit `GameSavePackedUnit.jid` cap (`0x01..0x7F`), preserving save/load
+  round-trips without save-format migration.
+- Both classes bind localized FE8U text IDs `0x0308` (`Supply` / `輸送隊` /
+  `运输队` / EU equivalents) and `0x06D5`, leaving the 3,414-message base
+  catalog and Huffman tree untouched.
+- Standing/moving map sprites (`SMSId=104/107`, `unit_icon_move_table[120/118]`),
+  80x72 4bpp class cards (`portrait_Tent_card` ID `173`, `portrait_Wagon_card`
+  ID `174`), promotion link (`gPromoJidLut[CLASS_TENT] = {CLASS_TRANSPORTER_WAGON}`),
+  and FE7 `yuso_no1` battle animations (`AnimConf_101` -> `0xC9`, `AnimConf_102`
+  -> `0xCA`, 4-faction palettes, C01 blocking) all validate and execute cleanly.
+- Restoration of Grado CH-08 `GRADO_CHAR_CH08_CONVOY_WAGON` (`0x97`) and
+  CH-11 `GRADO_CHAR_CH11_GRAIN_WAGON` (`0x9C`, `UNIT_CON = 10` via personal
+  `base.con = -15`) spawn as `CLASS_TRANSPORTER_WAGON` while preserving CH-11
+  high-Aid rescueability and autonomous escort AI; CH-09 Doctors (`0x98`)
+  remain `CLASS_CIVILIAN_M1`/`F1`.
+
+### Negative control
+
+- Storing `0x80` in `GameSavePackedUnit.jid` truncates to `0x00` (proving why
+  `CLASS_TRANSPORTER_WAGON` uses slot `0x77` within `0x01..0x7F`).
+- Passing a non-unarmed weapon type (`ITYPE_SWORD`) to `AnimConf_101` /
+  `AnimConf_102` returns `-1`; stock `CLASS_TRANSPORTER_WAGON` (`baseCon=25`)
+  is unrescuable while low-Aid allies (`Aid < 10`) cannot rescue CH-11's
+  `GRADO_CHAR_CH11_GRAIN_WAGON`.
+
+### Interactions and save compatibility
+
+Dependencies: `none`. Conflicts: `none`. Zero save-format/epoch changes
+(`0x77` and `0x79` fit existing 7-bit `GameSavePackedUnit.jid`). Keeps all
+127 contiguous `gClassData[]` records and all 3,414 FE8U base messages intact.
+
+### Automation
+
+- `python3 -m unittest scripts/assets/tests/test_transporter_classes.py -v` —
+  `scripts/assets/tests/test_transporter_classes.py`.
+- `make generated-data-check` — `src/data/classes.json`, `src/data_classes.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v` —
+  `scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py`.
+- `make expansion-modern-banim-package-runtime-check` (also invoked from debug
+  `expansion-modern-linker-check` in Build CI) —
+  `tools/gba-playtest/run_transporter_runtime_checks.py`.
+
+### Cleanup and limitations
+
+Temporary compile and scratch directories are removed automatically on test
+exit. CI-automated host C production-function tests (`GetBattleAnimationId`,
+`GetUnitAid`, `CanUnitRescue`, `GetMuImg`, `GetMuAnimForJid`, and `AP_*`
+four-direction movement frame stepping with `Unk77` negative control, plus
+`unit_icon_wait_table`, `banim_data`, `portrait_data`, and Grado
+`gPromoJidLut`), decoded PNG/palette asset checks, ARM per-mode bytecode
+verification, Grado escort/narrative suites, and the debug-CI headless `libmGBA`
+target-ROM gate (`expansion-modern-linker-check` ->
+`expansion-modern-banim-package-runtime-check` ->
+`run_transporter_runtime_checks.py`) verify full-screen animation entry
+(`gAnims[0] != 0`, `gEkrGaugeHp[0] == 15`), in-battle HP depletion
+(`gEkrGaugeHp[0] == 0`), clean exit (`gEkrBattleEndFlag == 1`), and a map-combat
+negative control; dodge-miss animation frames remain verified structurally by
+the ARM per-mode bytecode check.
+
+
 

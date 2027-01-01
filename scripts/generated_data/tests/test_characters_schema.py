@@ -240,7 +240,7 @@ class CharactersSchemaRangeTests(unittest.TestCase):
         _, diagnostics = _validate("bad_portrait.json")
         self.assertFalse(diagnostics.ok)
         messages = [str(e) for e in diagnostics.errors]
-        self.assertTrue(any("portrait 99999 out of range [0, 171]" in m for m in messages), messages)
+        self.assertTrue(any("portrait 99999 out of range [0, 174]" in m for m in messages), messages)
 
     def test_bad_mini_portrait_detected(self):
         _, diagnostics = _validate("bad_mini_portrait.json")
