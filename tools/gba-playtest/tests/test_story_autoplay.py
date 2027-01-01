@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import json
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
-
-from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INCLUDE_DIRS = [REPO_ROOT / "include", REPO_ROOT / "include" / "generated"]
@@ -284,22 +284,81 @@ int must_not_exist = GAME_OPTION_STORY_AUTOPLAY;
                     self.assertIn("FE8_EXPANSION_STORY_AUTOPLAY", res.stderr + res.stdout)
 
 
+def _read_grayscale_png(path: Path) -> tuple[int, int, list[bytes]]:
+    """Minimal stdlib PNG reader for 8-bit grayscale (color type 0) icon sheets."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise AssertionError(f"{path} is not a valid PNG")
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        chunk_type = data[pos + 4 : pos + 8]
+        payload = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if chunk_type == b"IHDR":
+            width, height, bit_depth, color_type = struct.unpack(">IIBB", payload[:10])
+        elif chunk_type == b"IDAT":
+            idat.extend(payload)
+        elif chunk_type == b"IEND":
+            break
+    if bit_depth != 8 or color_type != 0:
+        raise AssertionError(f"expected 8-bit grayscale PNG, got depth={bit_depth} type={color_type}")
+    raw = zlib.decompress(bytes(idat))
+    stride = width + 1
+    rows: list[bytes] = []
+    prev = bytearray(width)
+    for y in range(height):
+        filt = raw[y * stride]
+        src = raw[y * stride + 1 : (y + 1) * stride]
+        row = bytearray(width)
+        for x in range(width):
+            a = row[x - 1] if x > 0 else 0
+            b = prev[x]
+            c = prev[x - 1] if x > 0 else 0
+            if filt == 0:
+                val = src[x]
+            elif filt == 1:
+                val = (src[x] + a) & 0xFF
+            elif filt == 2:
+                val = (src[x] + b) & 0xFF
+            elif filt == 3:
+                val = (src[x] + ((a + b) >> 1)) & 0xFF
+            elif filt == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                val = (src[x] + pr) & 0xFF
+            else:
+                raise AssertionError(f"unsupported PNG filter {filt}")
+            row[x] = val
+        rows.append(bytes(row))
+        prev = row
+    return width, height, rows
+
+
+def _read_png_dimensions(path: Path) -> tuple[int, int]:
+    """Read (width, height) from PNG IHDR using stdlib only."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise AssertionError(f"{path} is not a valid PNG")
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height
+
+
 class StoryAutoPlayAssetsAndCatalogTests(unittest.TestCase):
     """Verify dedicated 0x24 icon sheet and 7-locale expansion catalog entries."""
 
     def test_dedicated_icon_slot_0x24_present_and_legacy_sheet_untouched(self):
-        with Image.open(ICON_PNG) as modern_im:
-            self.assertEqual(modern_im.size, (16, 408))
-            self.assertEqual(modern_im.mode, "L")
-            top_half = modern_im.crop((0, 272, 16, 280))
-            bot_half = modern_im.crop((0, 400, 16, 408))
-            top_vals = set(top_half.tobytes())
-            bot_vals = set(bot_half.tobytes())
-            self.assertGreater(len(top_vals), 3, "icon 0x24 top tiles (0x44/0x45) must contain artwork")
-            self.assertGreater(len(bot_vals), 3, "icon 0x24 bottom tiles (0x64/0x65) must contain artwork")
+        width, height, rows = _read_grayscale_png(ICON_PNG)
+        self.assertEqual((width, height), (16, 408))
+        top_vals = set(b"".join(rows[272:280]))
+        bot_vals = set(b"".join(rows[400:408]))
+        self.assertGreater(len(top_vals), 3, "icon 0x24 top tiles (0x44/0x45) must contain artwork")
+        self.assertGreater(len(bot_vals), 3, "icon 0x24 bottom tiles (0x64/0x65) must contain artwork")
 
-        with Image.open(LEGACY_ICON_PNG) as legacy_im:
-            self.assertEqual(legacy_im.size, (16, 392))
+        self.assertEqual(_read_png_dimensions(LEGACY_ICON_PNG), (16, 392))
 
     def test_all_seven_authored_expansion_catalogs_define_story_autoplay_strings(self):
         registry = json.loads(

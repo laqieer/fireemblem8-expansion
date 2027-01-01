@@ -4807,6 +4807,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
             ezflash = self._identity(tmp, ezflash_omega="1")
             unit_stat = self._identity(tmp, unit_stat_debug_menu="1")
             muzaipixel_off = self._identity(tmp, muzaipixel_fallback="0")
+            story_autoplay_off = self._identity(tmp, story_autoplay="0")
 
         expected = {
             key.removeprefix("EXPANSION_").lower()
@@ -4818,6 +4819,7 @@ class LoadIdentityFeatureFlagTests(unittest.TestCase):
             | set(ezflash.fingerprint_fields()["features"])
             | set(unit_stat.fingerprint_fields()["features"])
             | set(muzaipixel_off.fingerprint_fields()["features"])
+            | set(story_autoplay_off.fingerprint_fields()["features"])
             | {"bgm_continuation_policy"}
         )
         self.assertEqual(actual, expected)
