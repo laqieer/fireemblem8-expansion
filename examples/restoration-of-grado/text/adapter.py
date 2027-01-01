@@ -2389,7 +2389,7 @@ def _build_speaker_prefix_patterns(
                     names.add(clean)
         escaped = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
         colon = r":" if locale == "en" else r"[：:]"
-        patterns[locale] = re.compile(rf"(?:^|\])(?:{escaped}){colon}")
+        patterns[locale] = re.compile(rf"(?:^|\])\s*(?:{escaped})\s*{colon}")
     return patterns
 
 
