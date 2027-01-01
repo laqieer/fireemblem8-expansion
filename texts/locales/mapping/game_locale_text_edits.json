@@ -873,6 +873,21 @@
         "zh-Hans": "头像查看"
       },
       {
+        "ja": "章クリア",
+        "key": "debug.action.clear_chapter",
+        "zh-Hans": "直接过关"
+      },
+      {
+        "ja": "クリア",
+        "key": "debug.map_menu.clear_chapter_label",
+        "zh-Hans": "过关"
+      },
+      {
+        "ja": "勝利条件を達成し\nクリアイベントへ進む",
+        "key": "debug.map_menu.clear_chapter_help",
+        "zh-Hans": "直接达成胜利条件\n并进入胜利事件。"
+      },
+      {
         "ja": "自動送り",
         "key": "story_autoplay.settings_label",
         "zh-Hans": "自动推进"

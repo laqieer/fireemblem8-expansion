@@ -1278,3 +1278,94 @@ No manual-only visual, audio, or UX criterion remains unresolved.
 Close Face Viewer and the Debug-Tools hub with `B`; discard temporary check
 artifacts under `build/`. Class cards without full 96×80 portrait sheets are
 intentionally skipped.
+
+## TC-DEBUGTOOLS-WIN-CHAPTER-001: One-click chapter victory from Map Menu and Debug Tools Hub
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #714](https://github.com/laqieer/fireemblem8-expansion/issues/714).
+- **Supported configuration or artifact:** modern AAPCS debug source build
+  (`MODERN_CONFIG=debug`, `MODERN_ABI=aapcs`, both default and project builds
+  such as Restoration of Grado `primary` unified debug); matching modern AAPCS
+  release build (`MODERN_CONFIG=release`) is the compiled-out negative control.
+- **Prerequisites and clean starting state:** clean checkout with the modern
+  `arm-none-eabi` toolchain, host C compiler, and libmGBA; start from blank or
+  deterministic SRAM and reset between runs.
+
+### Actions
+
+1. Boot the modern debug ROM into an active battle map Player Phase (e.g.,
+   Chapter 2 via Fast Boot).
+2. Move the cursor to an empty tile, press **`A`** to open the Map Menu, step
+   down past `Suspend` to highlight **`Clear`** (`过关` / `クリア`, directly
+   above `End`), press **`R`** to open its localized Help Box, press **`B`**
+   to close the Help Box, then press **`A`** on `Clear`.
+3. Observe the Map Menu close cleanly, `EVFLAG_WIN` become set, and the
+   chapter's real `endingSceneEvents` play out through `CallEndEvent()` into
+   the post-chapter transition.
+4. From a fresh battle map Player Phase, press **`SELECT + R`** to open the
+   Debug Tools Hub, press **`R`** to switch to Page 2, highlight Built-in
+   Action #13 (**`Clear Chapter`** / `直接过关` / `章クリア`), and press **`A`**
+   to close the hub cleanly and trigger the same real ending event.
+5. On Title Screen and Prep Screen (`AtMenu` and View-Map), open the Debug
+   Tools Hub Page 2 and confirm Action #13 is grayed out (`MENU_DISABLED`) and
+   rejects **`A`** without setting `EVFLAG_WIN` or calling `CallEndEvent()`.
+6. Run the matching `MODERN_CONFIG=release` check to confirm zero
+   `WinChapter` / `ChapterVictory` / `gDebugToolsWinChapterProbe` symbols and
+   vanilla 324-byte `gMapMenuItems`.
+
+### Expected result
+
+- Both the Map Menu `Clear` entry and Debug Hub Action #13 set `EVFLAG_WIN`
+  and `EVFLAG_HIDE_BLINKING_ICON`, invoke optional weak project hook
+  `DebugTools_PrepareChapterVictory(chapterIndex)` (which prepares Restoration
+  of Grado CH-11/CH-15 escort preconditions), call `CallEndEvent()`, and
+  transition cleanly out of the battle map through the chapter's real ending
+  cutscene.
+- `gDebugToolsWinChapterProbe` records exact `triggerCount`,
+  `lastChapterIndex`, `lastBattleMapKind`, and `lastTriggerOrigin`
+  (`MAP_MENU=1`, `HUB=2`).
+- Map Menu `Clear` automatically yields (`MENU_NOTSHOWN`) when other visible
+  Map Menu rows already fill the 9-row / 20-tile GBA vertical cap (e.g.,
+  Skirmish or Dungeon with Danger + Charge + Guide all visible), preserving
+  `TC-MAP-MENU-168` vertical bounds while leaving Hub Action #13 accessible.
+
+### Negative control
+
+- Disabled/rejected on Title Screen, Prep Screen (`BM_FLAG_PREPSCREEN`), Link
+  Arena (`BM_FLAG_LINKARENA`), non-blue phases, active events
+  (`EventEngineExists()`), missing `gProc_BMapMain`/`gProcScr_PlayerPhase`, or
+  non-skirmish chapters lacking `endingSceneEvents`.
+- `MODERN_CONFIG=release` (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`) and
+  `FE8_ARCHIVAL_BUILD` physically omit `src/debugtools_win.c`, Map Menu debug
+  callbacks, and `debug_only` message IDs 175–177 with zero release/archival
+  byte impact.
+
+### Interactions and save compatibility
+
+Depends on `src/debugtools_registry.c`, `src/debugtools_diagnostics.c`,
+`src/bmmenu.c`, `src/menu_def.c`, `src/eventinfo.c` (`CallEndEvent`), and
+`#634`'s unified debug build. Compatible with `EXPANSION_DANGER_OVERLAY_MENU`,
+`EXPANSION_BLUE_PHASE_DELEGATE`, and Restoration of Grado `primary` 3-locale
+unified debug (+220 B free EWRAM). Conflicts: none. Zero save-format,
+compatibility-epoch, or release-ROM impact.
+
+### Automation
+
+- `python3 -m unittest tools.gba-playtest.tests.test_debugtools_win -v` — host
+  C verification of eligibility/rejection guards, `EVFLAG_WIN` +
+  `CallEndEvent()`, strong `DebugTools_PrepareChapterVictory` override,
+  9-row Map Menu cap yield, Hub Action #13 registration, and release omission.
+- `make expansion-modern-debugtools-win-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  — live headless libmGBA target-ROM proof of Map Menu `Clear` (with `R` Help
+  Box), Title Screen and Prep Screen (`AtMenu` + View-Map) disabled controls,
+  and Hub Action #13 clearing Chapter 2 through its real `EventScr_Ch2_EndingScene`.
+- `make expansion-modern-debugtools-win-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — compiled-out release negative control.
+
+No manual-only visual, audio, or UX criterion remains unresolved.
+
+### Cleanup and limitations
+
+Reset or close the emulator after verifying the ending sequence and discard
+temporary artifacts under `build/`. On 9-row Skirmish/Dungeon Map Menus with
+both Danger and Charge active, use Debug Hub Page 2 Action #13 (`SELECT+R`).

@@ -21,6 +21,7 @@ MODERN_GOALS := \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -381,7 +382,8 @@ MODERN_COHORT_SOURCES ?= \
 	src/debugtools_diagnostics.c \
 	src/debugtools_tools.c \
 	src/debugtools_music.c \
-	src/debugtools_face.c
+	src/debugtools_face.c \
+	src/debugtools_win.c
 
 # Handwritten assembly that must not be decompiled (see CONTRIBUTING.md).
 # libagbsyscall.s is a self-contained set of BIOS SWI trampolines; arm.s and
@@ -917,6 +919,7 @@ MODERN_ALL_SOURCE_GOALS := \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -1802,6 +1805,7 @@ MODERN_LINKED_GOALS := \
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \
@@ -3357,6 +3361,22 @@ expansion-modern-debugtools-face-check: expansion-modern-boot-preflight expansio
 		--expected-portrait-count "$(MODERN_DEBUGTOOLS_FACE_EXPECTED_PORTRAIT_COUNT)" \
 		--out-dir "$(MODERN_OUTPUT_DIR)/debugtools-face-check"
 	@printf 'Modern ROM debugtools-face-check passed: %s (config=%s abi=%s)\n' \
+		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
+
+# Issue #714: proves one-click debug chapter victory from both the Map Menu
+# ("Clear") and Debug Tools Hub Built-in Action #13 ("Clear Chapter") sets
+# EVFLAG_WIN, runs the chapter's real endingSceneEvents through CallEndEvent(),
+# transitions cleanly out of the battle map, stays disabled on Title/Prep
+# screens, and is physically omitted from release builds.
+expansion-modern-debugtools-win-check: expansion-modern-boot-preflight expansion-modern-rom
+	@mkdir -p "$(MODERN_OUTPUT_DIR)/debugtools-win-check"
+	"$(PYTHON)" tools/gba-playtest/run_debugtools_win_checks.py \
+		--rom "$(MODERN_ROM)" \
+		--elf "$(MODERN_ELF)" \
+		--nm "$(MODERN_NM)" \
+		--config "$(MODERN_CONFIG)" \
+		--out-dir "$(MODERN_OUTPUT_DIR)/debugtools-win-check"
+	@printf 'Modern ROM debugtools-win-check passed: %s (config=%s abi=%s)\n' \
 		"$(MODERN_ROM)" '$(MODERN_CONFIG)' '$(MODERN_ABI)'
 
 # Issues #11/#125: proves all five shipped bounded tools (Unit Inspect/Edit,
@@ -5525,6 +5545,7 @@ expansion-modern-linker-check: expansion-modern-review-arm-check \
 		expansion-modern-debugtools-map-check \
 		expansion-modern-debugtools-music-check \
 		expansion-modern-debugtools-face-check \
+		expansion-modern-debugtools-win-check \
 		expansion-modern-debugtools-tools-check \
 		expansion-modern-debug-save-fixture-check \
 		expansion-modern-debugtools-phase-control-check \
@@ -5599,6 +5620,7 @@ endif
 	expansion-modern-debugtools-map-check \
 	expansion-modern-debugtools-music-check \
 	expansion-modern-debugtools-face-check \
+	expansion-modern-debugtools-win-check \
 	expansion-modern-debugtools-tools-check \
 	expansion-modern-debug-save-fixture-check \
 	expansion-modern-debugtools-phase-control-check \

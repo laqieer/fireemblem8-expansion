@@ -168,6 +168,10 @@ static const struct DebugToolsAction sFaceViewerStub = {
     12, "Face Viewer", StubContribSelected
 };
 
+static const struct DebugToolsAction sWinChapterStub = {
+    13, "Clear Chapter", StubContribSelected
+};
+
 void DebugTools_RegisterBuiltinActions(void)
 {
     DebugTools_RegisterBuiltinAction(&sLauncherStub);
@@ -185,6 +189,22 @@ void DebugTools_RegisterFaceViewerAction(void)
 
 void DebugTools_CleanupFaceViewer(void)
 {
+}
+
+void DebugTools_RegisterWinChapterAction(void)
+{
+    DebugTools_RegisterBuiltinAction(&sWinChapterStub);
+}
+
+int DebugTools_CanTriggerChapterVictory(void)
+{
+    return 1;
+}
+
+int DebugTools_TriggerChapterVictoryFromOrigin(enum DebugToolsWinOrigin origin)
+{
+    (void)origin;
+    return 1;
 }
 
 const struct ROMChapterData* GetROMChapterStruct(unsigned chIndex)
@@ -731,15 +751,15 @@ int main(void)
     CHECK(DebugTools_OpenHub() == DEBUGTOOLS_OK, "owned map hub must open");
 
     /* === Finding 9: verify ALL 16 real MenuDefs with derived live heights === */
-    /* 1. gDebugToolsHubMenuDef across all 5 views (Pages 1, 2, 3, State, Engine) */
-    for (page = 0; page < 5; ++page)
+    /* 1. gDebugToolsHubMenuDef across all views (Pages 1..4, State, Engine) */
+    for (page = 0; page < DEBUGTOOLS_HUB_VIEW_MAX; ++page)
     {
         CHECK(CheckMenuFitsScreen(
                   "gDebugToolsHubMenuDef",
                   &gDebugToolsHubMenuDef,
                   page == 0) == 0,
               "Hub page must fit <= 20 tiles from live item count");
-        if (page < 4)
+        if (page < DEBUGTOOLS_HUB_VIEW_MAX - 1)
         {
             gDebugToolsHubMenuDef.onRPress(&sActiveMenu);
             RunTransition();

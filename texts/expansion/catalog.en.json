@@ -176,6 +176,9 @@
     "debug.help.music": "Left/Right: choose track.\nA: preview / B: restore BGM.",
     "debug.action.unit_stat_editor": "Unit Stat Editor",
     "debug.action.face_viewer": "Face Viewer",
+    "debug.action.clear_chapter": "Clear Chapter",
+    "debug.map_menu.clear_chapter_label": "Clear",
+    "debug.map_menu.clear_chapter_help": "Trigger chapter victory\nand run ending event.",
     "story_autoplay.settings_label": "Auto-Play",
     "story_autoplay.settings_help": "Auto-advance dialogue (L)"
   }

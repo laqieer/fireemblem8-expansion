@@ -176,6 +176,9 @@
     "debug.help.music": "Sin/Des: scegli brano.\nA: ascolta / B: ripristina.",
     "debug.action.unit_stat_editor": "Editor stat.",
     "debug.action.face_viewer": "Ritratti",
+    "debug.action.clear_chapter": "Vinci cap.",
+    "debug.map_menu.clear_chapter_label": "Vinci",
+    "debug.map_menu.clear_chapter_help": "Attiva la vittoria\ne avvia la scena finale.",
     "story_autoplay.settings_label": "Testo auto",
     "story_autoplay.settings_help": "Avanza dialoghi in auto (L)"
   }

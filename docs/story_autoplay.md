@@ -32,8 +32,8 @@ behavior at every `[A]` input prompt (`TalkWaitForInput_OnIdle` in
 - Dedicated 16×16 medallion icon at `.icon = 0x24` in
   `graphics/misc/Img_ConfigUiIcons.png` (`Img_ConfigUiIcons.legacy.png` is
   untouched for the archival lane).
-- Localized expansion-catalog label (`story_autoplay.settings_label`, ID `175`)
-  and help text (`story_autoplay.settings_help`, ID `176`) across all 7
+- Localized expansion-catalog label (`story_autoplay.settings_label`, ID `178`)
+  and help text (`story_autoplay.settings_help`, ID `179`) across all 7
   authored locales (`en`, `ja`, `zh-Hans`, `fr`, `de`, `es`, `it`), reusing
   localized vanilla selector strings `MSG_0BE` (`OFF`), `MSG_0C3` (`Slow`),
   `MSG_0C4` (`Norm`), and `MSG_0C5` (`Fast`).

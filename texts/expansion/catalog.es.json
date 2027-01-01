@@ -176,6 +176,9 @@
     "debug.help.music": "Izq/Der: elegir pista.\nA: oír / B: restaurar BGM.",
     "debug.action.unit_stat_editor": "Editor estad.",
     "debug.action.face_viewer": "Retratos",
+    "debug.action.clear_chapter": "Ganar cap.",
+    "debug.map_menu.clear_chapter_label": "Ganar",
+    "debug.map_menu.clear_chapter_help": "Activa la victoria\ny ejecuta el evento final.",
     "story_autoplay.settings_label": "Autoavance",
     "story_autoplay.settings_help": "Avanzar diálogos auto (L)"
   }

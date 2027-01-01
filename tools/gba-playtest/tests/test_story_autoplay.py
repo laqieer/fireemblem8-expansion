@@ -365,8 +365,8 @@ class StoryAutoPlayAssetsAndCatalogTests(unittest.TestCase):
             (REPO_ROOT / "texts" / "expansion" / "registry.json").read_text(encoding="utf-8")
         )
         by_key = {entry["key"]: entry for entry in registry["messages"]}
-        self.assertEqual(by_key["story_autoplay.settings_label"]["id"], 175)
-        self.assertEqual(by_key["story_autoplay.settings_help"]["id"], 176)
+        self.assertEqual(by_key["story_autoplay.settings_label"]["id"], 178)
+        self.assertEqual(by_key["story_autoplay.settings_help"]["id"], 179)
 
         for loc in ("en", "ja", "zh-Hans", "fr", "de", "es", "it"):
             with self.subTest(locale=loc):

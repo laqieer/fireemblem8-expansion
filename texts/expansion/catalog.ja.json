@@ -176,6 +176,9 @@
     "debug.help.music": "左右: BGMを選択\nA: 再生 / B: 元に戻す",
     "debug.action.unit_stat_editor": "能力エディタ",
     "debug.action.face_viewer": "顔グラ表示",
+    "debug.action.clear_chapter": "章クリア",
+    "debug.map_menu.clear_chapter_label": "クリア",
+    "debug.map_menu.clear_chapter_help": "勝利条件を達成し\nクリアイベントへ進む",
     "story_autoplay.settings_label": "自動送り",
     "story_autoplay.settings_help": "会話を自動で進める (Lで切替)"
   }

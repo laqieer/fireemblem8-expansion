@@ -541,6 +541,13 @@ u8 DebugToolsLifecycle_Builtin12Selected(struct MenuProc* menu, struct MenuItemP
     return 12;
 }
 
+u8 DebugToolsLifecycle_Builtin13Selected(struct MenuProc* menu, struct MenuItemProc* item)
+{
+    (void)menu;
+    (void)item;
+    return 13;
+}
+
 static const struct DebugToolsAction sBuiltinActions[] =
 {
     {1, "Fast Boot: Chapter 2", DebugToolsLifecycle_Builtin1Selected},
@@ -555,6 +562,7 @@ static const struct DebugToolsAction sBuiltinActions[] =
     {10, "Music Preview", DebugToolsLifecycle_Builtin10Selected},
     {11, "Unit Stat Editor", DebugToolsLifecycle_Builtin11Selected},
     {12, "Face Viewer", DebugToolsLifecycle_Builtin12Selected},
+    {13, "Clear Chapter", DebugToolsLifecycle_Builtin13Selected},
 };
 
 void DebugTools_RegisterBuiltinActions(void)
@@ -718,4 +726,20 @@ void DebugTools_RegisterFaceViewerAction(void)
 
 void DebugTools_CleanupFaceViewer(void)
 {
+}
+
+void DebugTools_RegisterWinChapterAction(void)
+{
+    DebugTools_RegisterBuiltinAction(&sBuiltinActions[12]);
+}
+
+int DebugTools_CanTriggerChapterVictory(void)
+{
+    return 1;
+}
+
+int DebugTools_TriggerChapterVictoryFromOrigin(enum DebugToolsWinOrigin origin)
+{
+    (void)origin;
+    return 1;
 }
