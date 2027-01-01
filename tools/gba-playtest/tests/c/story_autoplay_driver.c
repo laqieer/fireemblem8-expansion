@@ -145,11 +145,41 @@ static void TestPlayStBitfieldIsolation(void)
 }
 
 #if FE8_EXPANSION_STORY_AUTOPLAY
+static void TestSaveLoadConfigOffRecall(void)
+{
+    /* Fresh zeroed runtime state simulating a loaded save with Slow already set
+     * directly into gPlaySt.config.storyAutoPlay before SetMode or GetMode runs. */
+    ResetHostState();
+    gPlaySt.config.storyAutoPlay = EXPANSION_STORY_AUTOPLAY_SLOW;
+
+    /* Switching Slow -> OFF in Config must preserve Slow as remembered pace. */
+    ExpansionStoryAutoPlay_SetMode(EXPANSION_STORY_AUTOPLAY_OFF);
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_OFF);
+    assert(gExpansionStoryAutoPlayProbe.lastActiveMode == EXPANSION_STORY_AUTOPLAY_SLOW);
+
+    /* Next dialogue L press must restore Slow (not default Norm). */
+    sKeyStatus.newKeys = L_BUTTON;
+    sKeyStatus.heldKeys = L_BUTTON;
+    sFakeClock = 50;
+    assert(ExpansionStoryAutoPlay_PollToggleHotkey(TRUE) == TRUE);
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_SLOW);
+    assert(gPlaySt.config.storyAutoPlay == EXPANSION_STORY_AUTOPLAY_SLOW);
+
+    /* Repeat for Fast restored directly via save load -> Config OFF -> L. */
+    gPlaySt.config.storyAutoPlay = EXPANSION_STORY_AUTOPLAY_FAST;
+    ExpansionStoryAutoPlay_SetMode(EXPANSION_STORY_AUTOPLAY_OFF);
+    assert(gExpansionStoryAutoPlayProbe.lastActiveMode == EXPANSION_STORY_AUTOPLAY_FAST);
+    sFakeClock = 51;
+    assert(ExpansionStoryAutoPlay_PollToggleHotkey(TRUE) == TRUE);
+    assert(ExpansionStoryAutoPlay_GetMode() == EXPANSION_STORY_AUTOPLAY_FAST);
+}
+
 static void TestEnabledRuntime(void)
 {
     short waitFrames = 0;
     int i;
 
+    TestSaveLoadConfigOffRecall();
     ResetHostState();
 
     /* Default OFF: never auto-advances across 500 frames and emits 0 sprites. */
@@ -228,6 +258,12 @@ static void TestEnabledRuntime(void)
     sFakeClock = 301;
     ExpansionStoryAutoPlay_DrawIndicator(FALSE);
     assert(sSpriteCallCount == 2);
+    assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 0);
+    /* Re-show indicator, then OnDialogueEnd must clear indicatorVisible to 0. */
+    sFakeClock = 302;
+    ExpansionStoryAutoPlay_DrawIndicator(TRUE);
+    assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 1);
+    ExpansionStoryAutoPlay_OnDialogueEnd();
     assert(gExpansionStoryAutoPlayProbe.indicatorVisible == 0);
 
     /* Context exclusions: Shop, ArenaMain, ArenaResults, Link Arena all block toggle/tick/draw. */

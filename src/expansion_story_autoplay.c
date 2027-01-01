@@ -105,6 +105,9 @@ u8 ExpansionStoryAutoPlay_GetMode(void)
 {
     u8 mode = ExpansionStoryAutoPlay_SanitizeMode((u8)gPlaySt.config.storyAutoPlay);
 
+    if (mode != EXPANSION_STORY_AUTOPLAY_OFF)
+        sStoryAutoPlayRuntime.lastActiveMode = mode;
+
     gExpansionStoryAutoPlayProbe.featureEnabled = 1;
     gExpansionStoryAutoPlayProbe.activeMode = mode;
     gExpansionStoryAutoPlayProbe.lastActiveMode = GetRememberedActiveMode();
@@ -113,12 +116,15 @@ u8 ExpansionStoryAutoPlay_GetMode(void)
 
 void ExpansionStoryAutoPlay_SetMode(u8 mode)
 {
+    u8 previous = ExpansionStoryAutoPlay_SanitizeMode((u8)gPlaySt.config.storyAutoPlay);
     u8 sanitized = ExpansionStoryAutoPlay_SanitizeMode(mode);
 
-    gPlaySt.config.storyAutoPlay = sanitized;
     if (sanitized != EXPANSION_STORY_AUTOPLAY_OFF)
         sStoryAutoPlayRuntime.lastActiveMode = sanitized;
+    else if (previous != EXPANSION_STORY_AUTOPLAY_OFF)
+        sStoryAutoPlayRuntime.lastActiveMode = previous;
 
+    gPlaySt.config.storyAutoPlay = sanitized;
     gExpansionStoryAutoPlayProbe.featureEnabled = 1;
     gExpansionStoryAutoPlayProbe.activeMode = sanitized;
     gExpansionStoryAutoPlayProbe.lastActiveMode = GetRememberedActiveMode();
@@ -279,6 +285,11 @@ void ExpansionStoryAutoPlay_DrawIndicator(bool8 allowVisual)
     }
 }
 
+void ExpansionStoryAutoPlay_OnDialogueEnd(void)
+{
+    gExpansionStoryAutoPlayProbe.indicatorVisible = 0;
+}
+
 #else
 
 u8 ExpansionStoryAutoPlay_GetMode(void)
@@ -316,6 +327,10 @@ void ExpansionStoryAutoPlay_RecordManualAdvance(void)
 void ExpansionStoryAutoPlay_DrawIndicator(bool8 allowVisual)
 {
     (void)allowVisual;
+}
+
+void ExpansionStoryAutoPlay_OnDialogueEnd(void)
+{
 }
 
 #endif

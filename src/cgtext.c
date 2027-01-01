@@ -541,6 +541,9 @@ void CgText_OnEnd(struct CgTextMainProc * proc)
     SetFaceDisplayBitsById(0, GetFaceDisplayBitsById(0) & ~FACE_DISP_TALK_1);
     CgText_1(proc);
     SetSecondaryHBlankHandler(NULL);
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ExpansionStoryAutoPlay_OnDialogueEnd();
+#endif
     return;
 }
 

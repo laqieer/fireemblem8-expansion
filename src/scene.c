@@ -1942,6 +1942,9 @@ void Talk_OnEnd(void) {
 #endif
     Proc_EndEach(gProcScr_TalkSkipListener);
     Proc_EndEach(gProcScr_TalkShiftClearAll);
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ExpansionStoryAutoPlay_OnDialogueEnd();
+#endif
     return;
 }
 

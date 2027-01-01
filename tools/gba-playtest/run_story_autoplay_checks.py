@@ -169,7 +169,7 @@ def _run_scenario(
     scenario: dict[str, Any],
     work_dir: Path,
     tag: str,
-) -> dict[str, dict[str, int]]:
+) -> dict[str, dict[str, Any]]:
     scen_path = work_dir / f"{tag}-scenario.json"
     scen_path.write_text(json.dumps(scenario, indent=2) + "\n", encoding="utf-8")
     nm = _resolve_nm()
@@ -191,16 +191,19 @@ def _run_scenario(
         text=True,
     )
     fp = json.loads(raw)
-    result: dict[str, dict[str, int]] = {}
+    result: dict[str, dict[str, Any]] = {}
     for cp in fp["checkpoints"]:
-        result[cp["name"]] = {
+        entry: dict[str, Any] = {
             probe["address"]: int(probe["value"], 16) for probe in cp.get("probes", [])
         }
+        if "framebuffer_hash" in cp:
+            entry["__framebuffer_hash__"] = cp["framebuffer_hash"]
+        result[cp["name"]] = entry
     return result
 
 
-def _story_autoplay_probes() -> list[dict[str, Any]]:
-    return [
+def _story_autoplay_probes(talk_state_addr: int | None = None) -> list[dict[str, Any]]:
+    probes = [
         {"address": "gExpansionStoryAutoPlayProbe+0x00", "size": 1},  # featureEnabled
         {"address": "gExpansionStoryAutoPlayProbe+0x01", "size": 1},  # activeMode
         {"address": "gExpansionStoryAutoPlayProbe+0x02", "size": 1},  # lastActiveMode
@@ -212,9 +215,16 @@ def _story_autoplay_probes() -> list[dict[str, Any]]:
         {"address": "gExpansionStoryAutoPlayProbe+0x0e", "size": 2},  # lastAdvanceDelay
         {"address": "gPlaySt+0x43", "size": 1},                       # storyAutoPlay bits 3..4
     ]
+    if talk_state_addr is not None:
+        probes.append({"address": f"0x{talk_state_addr:08x}", "size": 4})  # sTalkStateCore.str
+    return probes
 
 
-def _prologue_cutscene_scenario() -> dict[str, Any]:
+def _prologue_cutscene_scenario(
+    talk_state_addr: int,
+    *,
+    include_start_skip: bool = True,
+) -> dict[str, Any]:
     frames = [
         {"start": 90, "end": 95, "keys": ["A"]},
         {"start": 155, "end": 160, "keys": ["START"]},
@@ -237,28 +247,38 @@ def _prologue_cutscene_scenario() -> dict[str, Any]:
         # Hold OFF through frame 3020 (>170 idle frames), then toggle ON at 3040!
         {"start": 3040, "end": 3046, "keys": ["L"]},
         # Let hands-free Norm auto-play advance multiple pages through frame 3600!
-        # Toggle OFF at frame 3620, then hold idle 250 frames through frame 3870!
+        # Toggle OFF at frame 3620, then hold idle through frame 3870!
         {"start": 3620, "end": 3626, "keys": ["L"]},
         # Manual A advance at frame 3890!
         {"start": 3890, "end": 3896, "keys": ["A"]},
-        # Toggle ON again at frame 3940, then START skip at frame 3970!
+        # Toggle ON again at frame 3940!
         {"start": 3940, "end": 3946, "keys": ["L"]},
-        {"start": 3970, "end": 3976, "keys": ["START"]},
     ]
-    probes = _story_autoplay_probes()
+    if include_start_skip:
+        frames.append({"start": 3970, "end": 3976, "keys": ["START"]})
+
+    probes = _story_autoplay_probes(talk_state_addr)
     return {
         "schema_version": 1,
-        "name": "story-autoplay-prologue-cutscene",
+        "name": (
+            "story-autoplay-prologue-cutscene"
+            if include_start_skip
+            else "story-autoplay-prologue-cutscene-no-start"
+        ),
         "description": "Prologue opening cutscene live Story Auto-Play runtime proof.",
         "frames": frames,
         "checkpoints": [
-            {"name": "off-default-held", "frame": 3020, "framebuffer": False, "probes": probes},
-            {"name": "toggled-on-indicator", "frame": 3070, "framebuffer": False, "probes": probes},
-            {"name": "auto-advanced-multi-page", "frame": 3600, "framebuffer": False, "probes": probes},
+            {"name": "off-default-entry", "frame": 2880, "framebuffer": True, "probes": probes},
+            {"name": "off-default-held", "frame": 3020, "framebuffer": True, "probes": probes},
+            {"name": "toggled-on-indicator", "frame": 3070, "framebuffer": True, "probes": probes},
+            {"name": "auto-advanced-page2", "frame": 3200, "framebuffer": True, "probes": probes},
+            {"name": "auto-advanced-multi-page", "frame": 3600, "framebuffer": True, "probes": probes},
             {"name": "toggled-off-mid-cutscene", "frame": 3650, "framebuffer": False, "probes": probes},
+            {"name": "off-settled-at-wait", "frame": 3760, "framebuffer": False, "probes": probes},
             {"name": "off-remains-paused", "frame": 3870, "framebuffer": False, "probes": probes},
             {"name": "manual-a-advanced", "frame": 3920, "framebuffer": False, "probes": probes},
-            {"name": "start-skip-clean", "frame": 4150, "framebuffer": False, "probes": probes},
+            {"name": "post-start-skip", "frame": 4060, "framebuffer": True, "probes": probes},
+            {"name": "post-start-skip-settled", "frame": 4250, "framebuffer": True, "probes": probes},
         ],
     }
 
@@ -343,9 +363,24 @@ def _assert_eq(label: str, actual: int, expected: int) -> None:
 
 
 def _verify_enabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
-    cut = _run_scenario(rom, elf, _prologue_cutscene_scenario(), work_dir, "enabled-cutscene")
+    syms = _elf_symbols(elf)
+    talk_state_addr = syms["sTalkStateCore"]
+    str_key = f"0x{talk_state_addr:08x}"
 
+    cut = _run_scenario(
+        rom, elf, _prologue_cutscene_scenario(talk_state_addr, include_start_skip=True),
+        work_dir, "enabled-cutscene",
+    )
+    cut_no_start = _run_scenario(
+        rom, elf, _prologue_cutscene_scenario(talk_state_addr, include_start_skip=False),
+        work_dir, "enabled-cutscene-no-start",
+    )
+
+    c_entry = cut["off-default-entry"]
     c0 = cut["off-default-held"]
+    if c_entry[str_key] == 0:
+        raise StoryAutoPlayCheckError("sTalkStateCore.str unexpectedly NULL at off-default-entry")
+    _assert_eq("enabled.cutscene.off.strUnchangedAcross140Frames", c0[str_key], c_entry[str_key])
     _assert_eq("enabled.cutscene.off.featureEnabled", c0["gExpansionStoryAutoPlayProbe+0x00"], 1)
     _assert_eq("enabled.cutscene.off.storyBits", _story_bits(c0), 0)
     _assert_eq("enabled.cutscene.off.activeMode", c0["gExpansionStoryAutoPlayProbe+0x01"], 0)
@@ -358,6 +393,21 @@ def _verify_enabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
     _assert_eq("enabled.cutscene.on.indicatorVisible", c1["gExpansionStoryAutoPlayProbe+0x03"], 1)
     _assert_eq("enabled.cutscene.on.toggleOnCount", c1["gExpansionStoryAutoPlayProbe+0x04"], 1)
     _assert_eq("enabled.cutscene.on.toggleOffCount", c1["gExpansionStoryAutoPlayProbe+0x06"], 0)
+    _assert_eq("enabled.cutscene.on.stillOnPage1BeforeDelay", c1[str_key], c0[str_key])
+
+    c_p2 = cut["auto-advanced-page2"]
+    if c_p2["gExpansionStoryAutoPlayProbe+0x08"] < 1:
+        raise StoryAutoPlayCheckError(
+            f"expected >= 1 auto-advance by frame 3200, got {c_p2['gExpansionStoryAutoPlayProbe+0x08']}"
+        )
+    if c_p2[str_key] == c0[str_key]:
+        raise StoryAutoPlayCheckError(
+            "sTalkStateCore.str did not advance from page 1 to page 2 during auto-play"
+        )
+    if c_p2["__framebuffer_hash__"] == c0["__framebuffer_hash__"]:
+        raise StoryAutoPlayCheckError(
+            "framebuffer did not change from page 1 to page 2 during auto-play"
+        )
 
     c2 = cut["auto-advanced-multi-page"]
     if c2["gExpansionStoryAutoPlayProbe+0x08"] < 2:
@@ -365,6 +415,14 @@ def _verify_enabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
             f"expected >= 2 hands-free auto-advances by frame 3600, got {c2['gExpansionStoryAutoPlayProbe+0x08']}"
         )
     _assert_eq("enabled.cutscene.auto.lastAdvanceDelay", c2["gExpansionStoryAutoPlayProbe+0x0e"], 75)
+    if c2[str_key] == c_p2[str_key] or c2[str_key] == c0[str_key]:
+        raise StoryAutoPlayCheckError(
+            "sTalkStateCore.str did not advance across multiple distinct dialogue pages"
+        )
+    if c2["__framebuffer_hash__"] == c_p2["__framebuffer_hash__"]:
+        raise StoryAutoPlayCheckError(
+            "framebuffer did not advance past page 2 during multi-page auto-play"
+        )
 
     c3 = cut["toggled-off-mid-cutscene"]
     _assert_eq("enabled.cutscene.off2.storyBits", _story_bits(c3), 0)
@@ -372,23 +430,50 @@ def _verify_enabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
     _assert_eq("enabled.cutscene.off2.indicatorVisible", c3["gExpansionStoryAutoPlayProbe+0x03"], 0)
     _assert_eq("enabled.cutscene.off2.toggleOffCount", c3["gExpansionStoryAutoPlayProbe+0x06"], 1)
 
+    c_wait = cut["off-settled-at-wait"]
     c4 = cut["off-remains-paused"]
     _assert_eq(
         "enabled.cutscene.off2.noExtraAutoAdvance",
         c4["gExpansionStoryAutoPlayProbe+0x08"],
         c3["gExpansionStoryAutoPlayProbe+0x08"],
     )
+    _assert_eq("enabled.cutscene.off2.strPaused", c4[str_key], c_wait[str_key])
 
     c5 = cut["manual-a-advanced"]
     if c5["gExpansionStoryAutoPlayProbe+0x0a"] < 1:
         raise StoryAutoPlayCheckError(
             f"expected manualAdvanceCount >= 1 after A press, got {c5['gExpansionStoryAutoPlayProbe+0x0a']}"
         )
+    if c5[str_key] == c4[str_key]:
+        raise StoryAutoPlayCheckError(
+            "manual A press did not advance sTalkStateCore.str"
+        )
 
-    c6 = cut["start-skip-clean"]
-    _assert_eq("enabled.cutscene.skip.toggleOnCount", c6["gExpansionStoryAutoPlayProbe+0x04"], 2)
+    # Verify START actually terminated dialogue/cutscene compared to the no-START control.
+    c_skip = cut["post-start-skip"]
+    c_skip2 = cut["post-start-skip-settled"]
+    c_noskip = cut_no_start["post-start-skip"]
+    c_noskip2 = cut_no_start["post-start-skip-settled"]
 
-    generic_buf = _elf_symbols(elf)["gGenericBuffer"]
+    _assert_eq("enabled.cutscene.skip.toggleOnCount", c_skip["gExpansionStoryAutoPlayProbe+0x04"], 2)
+    _assert_eq("enabled.cutscene.skip.indicatorClearedOnTalkEnd", c_skip["gExpansionStoryAutoPlayProbe+0x03"], 0)
+    _assert_eq(
+        "enabled.cutscene.skip.noAutoAdvanceAfterSkip",
+        c_skip2["gExpansionStoryAutoPlayProbe+0x08"],
+        c_skip["gExpansionStoryAutoPlayProbe+0x08"],
+    )
+    if c_noskip2["gExpansionStoryAutoPlayProbe+0x08"] <= c_skip2["gExpansionStoryAutoPlayProbe+0x08"]:
+        raise StoryAutoPlayCheckError(
+            "no-START control did not continue auto-advancing past START-skipped run "
+            f"(no_start={c_noskip2['gExpansionStoryAutoPlayProbe+0x08']}, "
+            f"with_start={c_skip2['gExpansionStoryAutoPlayProbe+0x08']})"
+        )
+    if c_skip["__framebuffer_hash__"] == c_noskip["__framebuffer_hash__"]:
+        raise StoryAutoPlayCheckError(
+            "START skip framebuffer matched no-START control; START did not skip the cutscene"
+        )
+
+    generic_buf = syms["gGenericBuffer"]
     sel_addr = f"0x{generic_buf + 0x2a:08x}"
     max_addr = f"0x{generic_buf + 0x34:08x}"
     cfg = _run_scenario(rom, elf, _prologue_config_scenario(generic_buf), work_dir, "enabled-config")
@@ -404,7 +489,13 @@ def _verify_enabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
 
 
 def _verify_disabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
-    cut = _run_scenario(rom, elf, _prologue_cutscene_scenario(), work_dir, "disabled-cutscene")
+    syms = _elf_symbols(elf)
+    talk_state_addr = syms["sTalkStateCore"]
+    str_key = f"0x{talk_state_addr:08x}"
+    cut = _run_scenario(
+        rom, elf, _prologue_cutscene_scenario(talk_state_addr, include_start_skip=True),
+        work_dir, "disabled-cutscene",
+    )
     for cp_name, cp in cut.items():
         _assert_eq(f"disabled.cutscene.{cp_name}.featureEnabled", cp["gExpansionStoryAutoPlayProbe+0x00"], 0)
         _assert_eq(f"disabled.cutscene.{cp_name}.activeMode", cp["gExpansionStoryAutoPlayProbe+0x01"], 0)
@@ -413,8 +504,10 @@ def _verify_disabled_runtime(rom: Path, elf: Path, work_dir: Path) -> None:
         _assert_eq(f"disabled.cutscene.{cp_name}.toggleOffCount", cp["gExpansionStoryAutoPlayProbe+0x06"], 0)
         _assert_eq(f"disabled.cutscene.{cp_name}.autoAdvanceCount", cp["gExpansionStoryAutoPlayProbe+0x08"], 0)
         _assert_eq(f"disabled.cutscene.{cp_name}.storyBits", _story_bits(cp), 0)
+    # Pressing L on the disabled ROM must leave dialogue frozen on page 1 through frame 3600.
+    _assert_eq("disabled.cutscene.lNoOpStrUnchanged", cut["auto-advanced-multi-page"][str_key], cut["off-default-entry"][str_key])
 
-    generic_buf = _elf_symbols(elf)["gGenericBuffer"]
+    generic_buf = syms["gGenericBuffer"]
     sel_addr = f"0x{generic_buf + 0x2a:08x}"
     max_addr = f"0x{generic_buf + 0x34:08x}"
     cfg = _run_scenario(rom, elf, _prologue_config_scenario(generic_buf), work_dir, "disabled-config")

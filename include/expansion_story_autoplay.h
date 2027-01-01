@@ -68,5 +68,6 @@ bool8 ExpansionStoryAutoPlay_PollToggleHotkey(bool8 playSfx);
 bool8 ExpansionStoryAutoPlay_TickWait(short *waitFrames);
 void ExpansionStoryAutoPlay_RecordManualAdvance(void);
 void ExpansionStoryAutoPlay_DrawIndicator(bool8 allowVisual);
+void ExpansionStoryAutoPlay_OnDialogueEnd(void);
 
 #endif /* GUARD_EXPANSION_STORY_AUTOPLAY_H */

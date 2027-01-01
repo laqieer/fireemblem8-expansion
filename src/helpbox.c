@@ -1160,6 +1160,9 @@ void BoxDialogue_OnClose(void) {
 
     SetTextFontGlyphs(0);
     EndBoxDialogueMerge();
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ExpansionStoryAutoPlay_OnDialogueEnd();
+#endif
 
     return;
 }
