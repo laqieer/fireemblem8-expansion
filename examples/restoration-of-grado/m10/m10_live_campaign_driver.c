@@ -2217,7 +2217,7 @@ struct EnemyThreat {
     uint8_t sub_hit[50][6][MAX_MAP_DIM][MAX_MAP_DIM];
     uint8_t sub_hit_strict[50][6][MAX_MAP_DIM][MAX_MAP_DIM];
     uint8_t hit[50][MAX_MAP_DIM][MAX_MAP_DIM];
-    uint8_t hit_strict[50][MAX_MAP_DIM][MAX_MAP_DIM]; /* respects ai2==3 stationary */
+    uint8_t hit_strict[50][MAX_MAP_DIM][MAX_MAP_DIM]; /* respects ai1==3 no-move attack */
 };
 
 static struct EnemyThreat gThreat;
@@ -5226,6 +5226,49 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
                                  30, 30, 9, ae_broke.orko, ae_broke.score, -2000000000);
     }
 
+    /* Live CH-00 compute_enemy_danger_map regression (#724, zero RAM writes):
+     *   - Range Guard { AI_A_00, AI_B_03 } (CH-00 Archer at (13,7), Iron Bow range 2, MOV 5):
+     *     dm.stationary == 1 (AI2==3) AND movement-required tile (10,9) (dist 5 > range 2) MUST be
+     *     marked in hit_strict (fails if no_move_attack reverts to reading AI2 at +0x44!).
+     *   - Stationary Boss { AI_A_03, AI_B_03 } (CH-00 Boss at (14,5), Iron Axe range 1, MOV 5):
+     *     dm.stationary == 1, standing adjacent tile (13,5) MUST be marked in hit_strict, and
+     *     movement-required tile (12,5) (dist 2 > range 1) MUST be excluded from hit_strict! */
+    bool live_ai_pair_ok = false;
+    {
+        static struct EnemyThreat sLiveDm;
+        int mw = (int)rd16(core, gSym.gBmMapSize);
+        int mh = (int)rd16(core, gSym.gBmMapSize + 2u);
+        if (mw > 0 && mh > 0 && mw <= MAX_MAP_DIM && mh <= MAX_MAP_DIM) {
+            compute_enemy_danger_map(core, mw, mh, &sLiveDm);
+            bool saw_range_guard_ok = false;
+            bool saw_stationary_ok = false;
+            for (int k = 0; k < sLiveDm.count; ++k) {
+                uint8_t ai1 = rd8(core, sLiveDm.unit_addr[k] + 0x42u);
+                uint8_t ai2 = rd8(core, sLiveDm.unit_addr[k] + 0x44u);
+                int beyond_standing = 0;
+                if (ai1 == 0u && ai2 == 3u && sLiveDm.x[k] == 13 && sLiveDm.y[k] == 7) {
+                    for (int yy = 0; yy < mh; ++yy)
+                        for (int xx = 0; xx < mw; ++xx)
+                            if (sLiveDm.hit_strict[k][yy][xx] != 0
+                                && abs(xx - 13) + abs(yy - 7) > 2)
+                                ++beyond_standing;
+                    if (sLiveDm.stationary[k] == 1 && beyond_standing > 0)
+                        saw_range_guard_ok = true;
+                } else if (ai1 == 3u && ai2 == 3u && sLiveDm.x[k] == 14 && sLiveDm.y[k] == 5) {
+                    for (int yy = 0; yy < mh; ++yy)
+                        for (int xx = 0; xx < mw; ++xx)
+                            if (sLiveDm.hit_strict[k][yy][xx] != 0
+                                && abs(xx - 14) + abs(yy - 5) > 1)
+                                ++beyond_standing;
+                    if (sLiveDm.stationary[k] == 1 && sLiveDm.hit_strict[k][5][13] != 0
+                        && beyond_standing == 0)
+                        saw_stationary_ok = true;
+                }
+            }
+            live_ai_pair_ok = saw_range_guard_ok && saw_stationary_ok;
+        }
+    }
+
     bool danger_ok = (tot_strict_cnt == 2 && tot_cons_cnt == 2 && rem_strict_cnt == 1
                       && non_orko_cnt == 2 && non_orko_ep == tot_strict
                       && tot_cons > tot_strict
@@ -5235,7 +5278,7 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
                       && fin_reject_ok && fin_accept_ok && uses_and_drain_ok
                       && med_fin_reject_ok && med_fin_healthy_ok
                       && comp_target_reject_ok && comp_target_accept_ok && shared_fin_reject_ok
-                      && rem_nonpos_reject_ok && last_use_backup_ok);
+                      && rem_nonpos_reject_ok && last_use_backup_ok && live_ai_pair_ok);
     if (!danger_ok)
         all_ok = false;
 

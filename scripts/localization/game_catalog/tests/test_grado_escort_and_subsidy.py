@@ -385,6 +385,7 @@ s8 AiTryGetNearestHealPoint(struct Vec2 * out)
         {
             if (gBmMapTerrain[y][x] == TERRAIN_FORT)
             {
+                sHealHijackCount++;
                 out->x = (s16)x;
                 out->y = (s16)y;
                 return 1;
@@ -392,14 +393,6 @@ s8 AiTryGetNearestHealPoint(struct Vec2 * out)
         }
     }
     return 0;
-}
-
-void AiTryMoveTowards(s16 x, s16 y, u8 a, u8 d, u8 u)
-{
-    (void)d;
-    (void)u;
-    sHealHijackCount++;
-    AiSetDecision(x, y, a, 0, 0, 0, 0);
 }
 
 void AiTryActionAfterMove(void) {}
@@ -422,18 +415,26 @@ s8 IsChapterPlayable(void) { return 1; }
 struct ProcCmd gProcScr_E_PHASE[1];
 struct Trap * GetRiddenBallistaAt(int x, int y) { (void)x;(void)y; return NULL; }
 
-s8 AiCompare(const u8 * a, u8 b, u32 c) { (void)a;(void)b;(void)c; return 0; }
 s8 AiTryDoStaff(s8(*f)(struct Unit*)) { (void)f; return 0; }
-/* Real production src/cp_battle.c is linked directly below; provide only its unrelated
- * battle-sim / ballista / steal dependencies so AiAttemptOffensiveAction executes unmodified. */
+s8 AiTryMoveTowardsEscape(void) { return 0; }
+void GenerateExtendedMovementMapOnRangeNeglectWall(int x, int y, const s8 * movCosts) { (void)x;(void)y;(void)movCosts; }
+void GenerateUnitExtendedMovementMapOnRangeNeglectWall(int x, int y, struct Unit * u) { (void)x;(void)y;(void)u; }
+/* Real production src/cp_battle.c AND src/cp_utility.c are linked directly below; provide only
+ * unrelated battle-sim / ballista / phase / item helpers so AiAttemptOffensiveAction and
+ * AiTryMoveTowards execute unmodified production FE8 code. */
 struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
+static u8 sHiddenBuf[32][32];
+static u8 * sHiddenRows[32];
+u8 ** gBmMapHidden = sHiddenRows;
 int Div(int a, int b) { return b ? (a / b) : 0; }
-s8 AiReachesByBirdsEyeDistance(struct Unit * unit, struct Unit * other, u16 item)
-{
-    int distance = RECT_DISTANCE(unit->xPos, unit->yPos, other->xPos, other->yPos);
-    return (distance <= UNIT_MOV(unit) + GetItemMaxRange(item)) ? 1 : 0;
-}
+int GetCurrentPhase(void) { return gPlaySt.faction; }
+s8 AiCheckDangerAt(int x, int y, u8 maxDanger) { (void)x;(void)y;(void)maxDanger; return 1; }
+s8 CanUnitUseStaff(struct Unit * u, int item) { (void)u;(void)item; return 0; }
+int GetItemUseEffect(int item) { (void)item; return 0; }
+int GetItemIndex(int item) { return item & 0xFF; }
+int GetItemAttributes(int item) { (void)item; return IA_WEAPON; }
+int GetUnitPower(struct Unit * u) { return u ? u->pow : 5; }
 void BattleGenerateSimulation(struct Unit * actor, struct Unit * target, int x, int y, int itemSlot)
 {
     memset(&gBattleActor, 0, sizeof(gBattleActor));
@@ -466,50 +467,8 @@ int GetUnitItemCount(struct Unit * u)
     return n;
 }
 u16 GetUnitEquippedWeapon(struct Unit * u) { return u ? u->items[0] : 0; }
-u8 AiGetClassRank(u8 classId) { (void)classId; return 1; }
-int AiGetItemStealRank(u16 item) { (void)item; return 0; }
-s8 AiGetUnitStealItemSlot(struct Unit * u) { (void)u; return -1; }
-s8 AiFindBestAdjacentPositionByFunc(int x, int y, u8 (*f)(int, int), struct Vec2 * out)
-{
-    (void)x;(void)y;(void)f;(void)out;
-    return 0;
-}
-s8 AiUnitWithCharIdExists(u16 id) { (void)id; return 0; }
-s8 AiIsInShortList(const u16 * l, u16 v) { (void)l;(void)v; return 0; }
-s8 AiIsInByteList(const u8 * l, u8 v) { (void)l;(void)v; return 0; }
-s8 AiFindTargetInReachByCharId(int id, struct Vec2 * out) { (void)id;(void)out; return 0; }
-s8 AiIsWithinRectDistance(s16 a, s16 b, u8 c, u8 d, u8 e) { (void)a;(void)b;(void)c;(void)d;(void)e; return 0; }
-s8 AiFindTargetInReachByClassId(int id, struct Vec2 * out) { (void)id;(void)out; return 0; }
-s8 AiFindPillageLocation(struct Vec2 * out, u8 * s) { (void)out;(void)s; return 0; }
-s8 AiLocationIsPillageTarget(u8 x, u8 y) { (void)x;(void)y; return 0; }
-s8 AiFindSafestReachableLocation(struct Unit * u, struct Vec2 * out) { (void)u;(void)out; return 0; }
-s8 AiFindTargetInReachByFunc(s8(*f)(struct Unit*), struct Vec2 * out)
-{
-    int i;
-    for (i = 1; i < 0xC0; i++)
-    {
-        struct Unit * target = GetUnit(i);
-        if (!UNIT_IS_VALID(target) || (target->state & (US_DEAD | US_RESCUED | US_HIDDEN)) != 0)
-            continue;
-        if (f != NULL && !f(target))
-            continue;
-        if (out != NULL)
-        {
-            out->x = target->xPos;
-            out->y = target->yPos;
-        }
-        return 1;
-    }
-    return 0;
-}
-s8 AiFindTargetInReachNeglectWallByFunc(s8(*f)(struct Unit*), struct Vec2 * out) { (void)f;(void)out; return 0; }
-void AiTryMoveTowardsNeglectWall(s16 x, s16 y, u8 a, u8 d, u8 u) { (void)x;(void)y;(void)a;(void)d;(void)u; }
-void AiRandomMove(void) {}
-s8 AiTryMoveTowardsEscape(void) { return 0; }
 int NextRN_N(int max) { (void)max; return 0; }
 int GetItemMight(int item) { (void)item; return 5; }
-int AiCountNearbyEnemyUnits(s16 x, s16 y) { (void)x;(void)y; return 0; }
-s8 AiFindClosestTerrainPosition(const u8 * l, int f, struct Vec2 * out) { (void)l;(void)f;(void)out; return 0; }
 s8 AiTryUseNightmareStaff(const void * p) { (void)p; return 0; }
 s8 AiDecideNightmareStaff(const void * p) { (void)p; return 0; }
 s8 AiTryDKSummon(const void * p) { (void)p; return 0; }
@@ -665,7 +624,9 @@ static void InitTablesAndMap(u8 chapter, int w, int h, const u8 * flatTerrain)
         sRangeRows[i] = sRangeBuf[i];
         sOtherRows[i] = sOtherBuf[i];
         sFogRows[i] = sFogBuf[i];
+        sHiddenRows[i] = sHiddenBuf[i];
     }
+    memset(sHiddenBuf, 0, sizeof(sHiddenBuf));
     static const s8 sZeroTerrainBonus[65] = { 0 };
     for (i = 0; i < 256; i++)
     {
@@ -1284,7 +1245,14 @@ static void TestRangeGuardVsStationaryAi(void)
     StepRedUnitThroughRealAi(foe);
     EXPECT((gAiState.flags & AI_FLAG_STAY) == 0);
     EXPECT(gAiDecision.actionPerformed == 1);
-    EXPECT(gAiDecision.xMove < foe->xPos);
+    {
+        int disp = abs(gAiDecision.xMove - foe->xPos) + abs(gAiDecision.yMove - foe->yPos);
+        EXPECT(disp >= 1 && disp <= UNIT_MOV(foe));
+        EXPECT(gBmMapMovement[gAiDecision.yMove][gAiDecision.xMove] <= UNIT_MOV(foe));
+        EXPECT(gAiDecision.xMove < foe->xPos);
+        EXPECT(abs(gAiDecision.xMove - amelia->xPos) + abs(gAiDecision.yMove - amelia->yPos)
+               < abs(foe->xPos - amelia->xPos) + abs(foe->yPos - amelia->yPos));
+    }
     foe->ai1 = AI_A_00;
     foe->ai2 = AI_B_03;
 
@@ -1519,6 +1487,7 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                 cp_data_host,
                 cp_decide_host,
                 ROOT / "src/cp_battle.c",
+                ROOT / "src/cp_utility.c",
                 ROOT / "src/bmidoten.c",
                 gen_data / "data_movecost.c",
                 GRADO / "src/ch11_events.c",
