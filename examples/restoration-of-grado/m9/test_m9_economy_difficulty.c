@@ -6752,6 +6752,8 @@ static int LegalEstimateEnemyThreatAt(
                 hits = (fBu.battleSpeed >= uBu.battleSpeed + BATTLE_FOLLOWUP_SPEED_THRESHOLD) ? 2 : 1;
                 if (fBu.battleEffectiveCritRate > 0 && isVip)
                     slotThreat = dmg * hits * 3;
+                else if (fBu.battleEffectiveCritRate >= 6 && gPlaySt.chapterIndex != GRADO_CHAPTER_CHFINAL)
+                    slotThreat = dmg * (hits + 2);
                 else if (fBu.battleEffectiveCritRate >= 10)
                     slotThreat = dmg * (hits + 1);
                 else
@@ -7878,6 +7880,52 @@ static int LegalExecuteBoundHeal(
     return 1;
 }
 
+static int LegalFindFirstAreaBounds(
+    const struct ChapterEventGroup * grp, int * outX1, int * outY1, int * outX2, int * outY2)
+{
+    const EventListScr * mev = (grp != NULL) ? grp->miscBasedEvents : NULL;
+    while (mev != NULL && (mev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        if ((mev[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+        {
+            u32 p = (u32)mev[2];
+            *outX1 = (int)(p & 0xFFu);
+            *outY1 = (int)((p >> 8) & 0xFFu);
+            *outX2 = (int)((p >> 16) & 0xFFu);
+            *outY2 = (int)((p >> 24) & 0xFFu);
+            return 1;
+        }
+        mev += 3;
+    }
+    return 0;
+}
+
+static int LegalDispatchAreaEventAt(const struct ChapterEventGroup * grp, int x, int y)
+{
+    const EventListScr * mev = (grp != NULL) ? grp->miscBasedEvents : NULL;
+    while (mev != NULL && (mev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        if ((mev[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+        {
+            u32 p = (u32)mev[2];
+            int x1 = (int)(p & 0xFFu);
+            int y1 = (int)((p >> 8) & 0xFFu);
+            int x2 = (int)((p >> 16) & 0xFFu);
+            int y2 = (int)((p >> 24) & 0xFFu);
+            if (x >= x1 && x <= x2 && y >= y1 && y <= y2)
+            {
+                const EventScr * ascr = (const EventScr *)(uintptr_t)mev[1];
+                struct ExecTrace atr;
+                memset(&atr, 0, sizeof(atr));
+                RunEventScr(ascr, &atr);
+                return 1;
+            }
+        }
+        mev += 3;
+    }
+    return 0;
+}
+
 static int LegalActBlueUnit(
     struct Unit * u, u8 ch, const struct ChapterEventGroup * grp,
     const struct ROMChapterData * rom, int turn,
@@ -7991,7 +8039,7 @@ static int LegalActBlueUnit(
         }
     }
 
-    /* CH-09 legal Talk to Elna (C-rank Cleric) and RetakeDepot AREA (8,2) -> ITEM_STAFF_RESTORE! */
+    /* CH-09 legal Talk to Elna (C-rank Cleric) and RetakeDepot AREA (derived from miscBasedEvents) -> ITEM_STAFF_RESTORE! */
     if (ch == GRADO_CHAPTER_CH09)
     {
         struct Unit * elna = GetUnitFromCharId(GRADO_CHAR_ELNA);
@@ -8023,30 +8071,39 @@ static int LegalActBlueUnit(
         if (GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotDone) != GRADO_STATE_VALUE_VALID
             || depotDone == 0)
         {
-            if (moveDist[2][8] <= UNIT_MOV(u) && LegalCanStopOn(u, 8, 2)
-                && LegalEstimateEnemyThreatAt(u, 8, 2, NULL) < u->curHP)
+            int ax1, ay1, ax2, ay2;
+            if (LegalFindFirstAreaBounds(grp, &ax1, &ay1, &ax2, &ay2))
             {
-                const EventListScr * mev = (grp != NULL) ? grp->miscBasedEvents : NULL;
-                if (!LegalVerifyMoveStep(u, oldX, oldY, 8, 2, rep))
-                    return 0;
-                u->xPos = 8;
-                u->yPos = 2;
-                gActiveUnit = u;
-                while (mev != NULL && (mev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+                int tx = -1, ty = -1, bestTh = 999999;
+                int rx, ry;
+                for (ry = ay1; ry <= ay2; ry++)
                 {
-                    if ((mev[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+                    for (rx = ax1; rx <= ax2; rx++)
                     {
-                        const EventScr * ascr = (const EventScr *)(uintptr_t)mev[1];
-                        struct ExecTrace atr;
-                        memset(&atr, 0, sizeof(atr));
-                        RunEventScr(ascr, &atr);
-                        break;
+                        int th;
+                        if (!LegalInBounds(rx, ry) || moveDist[ry][rx] > UNIT_MOV(u) || !LegalCanStopOn(u, rx, ry))
+                            continue;
+                        th = LegalEstimateEnemyThreatAt(u, rx, ry, NULL);
+                        if (th < u->curHP && th < bestTh)
+                        {
+                            bestTh = th;
+                            tx = rx;
+                            ty = ry;
+                        }
                     }
-                    mev += 3;
                 }
-                u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
-                rep->playerPhaseActions++;
-                return 1;
+                if (tx >= 0 && ty >= 0)
+                {
+                    if (!LegalVerifyMoveStep(u, oldX, oldY, tx, ty, rep))
+                        return 0;
+                    u->xPos = (s8)tx;
+                    u->yPos = (s8)ty;
+                    gActiveUnit = u;
+                    EXPECT(LegalDispatchAreaEventAt(grp, tx, ty) == 1);
+                    u->state |= (US_UNSELECTABLE | US_HAS_MOVED);
+                    rep->playerPhaseActions++;
+                    return 1;
+                }
             }
         }
     }
@@ -8095,7 +8152,7 @@ static int LegalActBlueUnit(
 
     if (ch == GRADO_CHAPTER_CH16 && isAmelia && turn >= 4 && rep->ch16FissuresOpened)
     {
-        for (y = 4; y <= 8; y++)
+        for (y = 6; y <= 10; y++)
         {
             if (moveDist[y][1] <= UNIT_MOV(u) && LegalCanStopOn(u, 1, y))
             {
@@ -8119,8 +8176,8 @@ static int LegalActBlueUnit(
     {
         if ((u->state & US_RESCUING) != 0 && u->rescue != 0)
         {
-            /* Already carrying wagon: move legally into real delivery zone (17..19, 5..7),
-             * avoiding the Seize tile (18,6) so Amelia can step on it! */
+            /* Already carrying wagon: move legally into real delivery zone (23..25, 7..9),
+             * avoiding the Seize tile (24,8) so Amelia can step on it! */
             u8 zoneMask[32][32];
             int gDist[32][32];
             int bestX = oldX, bestY = oldY, bestD = 9999;
@@ -11989,6 +12046,27 @@ static void RunLegalTurnClearabilitySuite(void)
                 }
             }
         }
+    }
+
+    /* Out-of-bounds AREA dispatch negative control (#707): CH-09 RetakeDepot AREA is (10,1)-(17,2);
+     * pre-expansion (8,2) MUST be rejected without setting GRADO_FLAG_CH09_DEPOT or awarding Restore,
+     * while in-bounds (11,2) dispatches cleanly! */
+    {
+        const struct ChapterEventGroup * ch09Grp = GetChapterEventDataPointer(GRADO_CHAPTER_CH09);
+        struct Unit * am;
+        u16 depotVal = 0;
+        int ax1 = -1, ay1 = -1, ax2 = -1, ay2 = -1;
+        ResetWorld(GRADO_CHAPTER_CH09, 0, 1);
+        GradoCh09_InitOpeningState();
+        am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(am != NULL && ch09Grp != NULL);
+        EXPECT(LegalFindFirstAreaBounds(ch09Grp, &ax1, &ay1, &ax2, &ay2) == 1);
+        EXPECT(ax1 == 10 && ay1 == 1 && ax2 == 17 && ay2 == 2);
+        gActiveUnit = am;
+        EXPECT(LegalDispatchAreaEventAt(ch09Grp, 8, 2) == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotVal) != GRADO_STATE_VALUE_VALID || depotVal == 0);
+        EXPECT(LegalDispatchAreaEventAt(ch09Grp, 11, 2) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotVal) == GRADO_STATE_VALUE_VALID && depotVal == 1);
     }
 
     sUseControlledRn = 1;
