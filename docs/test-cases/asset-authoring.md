@@ -1729,7 +1729,7 @@ All 15 mid-to-late maps (`CH06` `24x16`, `CH07` `22x17`, `CH08` `24x18`,
 dimensions, zero `map_lint` errors or warnings, zero TC1/TC2/TC3/TC4/TC5/TC6/TC8
 subtile/shadow/fringe seams, 100% reachable ground objectives and synchronized
 MapChanges/chests/villages/shops/escort AI/destPos markers, 20/20 M9 legal-turn
-clears, 22/22 M10 playthrough clears, and valid 112-page trilingual Wiki output.
+clears, 22/22 M10 playthrough clears, and valid 178-page trilingual Wiki output.
 Early maps `CH00`–`CH05X` remain `<= 234` tiles.
 
 ### Negative control
