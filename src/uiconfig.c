@@ -32,6 +32,9 @@
  * include/expansion_language_menu.h. */
 #include "expansion_language_menu.h"
 #include "expansion_msg_ids.h"
+#if FE8_EXPANSION_STORY_AUTOPLAY
+#include "expansion_story_autoplay.h"
+#endif
 #endif
 
 struct ConfigScreen * CONST_DATA gConfigUiState = (struct ConfigScreen *)gGenericBuffer;
@@ -53,6 +56,9 @@ u8 CONST_DATA gGameOptionsUiOrder[] =
     [12] = GAME_OPTION_WINDOW_COLOR,
 #ifdef MODERN
     [13] = GAME_OPTION_LANGUAGE,
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    [14] = GAME_OPTION_STORY_AUTOPLAY,
+#endif
 #endif
 };
 
@@ -665,6 +671,23 @@ struct GameOption CONST_DATA gGameOptions[] =
         .func = LanguageOptionEntryHandler,
     }
 #endif
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ,
+
+    [GAME_OPTION_STORY_AUTOPLAY] =
+    {
+        .msgId = MSG_000,
+        .selectors =
+        {
+            { MSG_000, MSG_0BE, 112, 2 }, // "OFF[.]"
+            { MSG_000, MSG_0C3, 138, 3 }, // "Slow"
+            { MSG_000, MSG_0C4, 166, 3 }, // "Norm"
+            { MSG_000, MSG_0C5, 200, 3 }, // "Fast"
+        },
+        .icon = 0x24, // dedicated story auto-play icon slot in Img_ConfigUiIcons
+        .func = GenericOptionChangeHandler,
+    }
+#endif
 };
 
 struct ProcCmd CONST_DATA gProcScr_RedrawConfigHelpText[] =
@@ -948,6 +971,19 @@ void DrawGameOptionHelpText(void)
 
         return;
     }
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    if (optionIdx == GAME_OPTION_STORY_AUTOPLAY)
+    {
+        str = ExpansionLocale_ResolveCurrent(EXP_MSG_STORY_AUTOPLAY_SETTINGS_HELP);
+
+        Text_SetCursor(&gConfigUiState->optionHelpText, 0);
+        Text_SetColor(&gConfigUiState->optionHelpText, TEXT_COLOR_SYSTEM_WHITE);
+        Text_DrawString(&gConfigUiState->optionHelpText, str);
+        PutText(&gConfigUiState->optionHelpText, TILEMAP_LOCATED(gBG0TilemapBuffer, 4, 18));
+
+        return;
+    }
+#endif
 #endif
 
     str = GetStringFromIndex(gGameOptions[optionIdx].selectors[GetSelectedOptionValue()].helpTextId);
@@ -983,6 +1019,19 @@ void DrawGameOptionText(int selectedIdx, int textIdx, int y)
 
         return;
     }
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    if (optionIdx == GAME_OPTION_STORY_AUTOPLAY)
+    {
+        str = ExpansionLocale_ResolveCurrent(EXP_MSG_STORY_AUTOPLAY_SETTINGS_LABEL);
+
+        Text_SetCursor(&gConfigUiState->optionTexts[textIdx], 0);
+        Text_SetColor(&gConfigUiState->optionTexts[textIdx], TEXT_COLOR_SYSTEM_WHITE);
+        Text_DrawString(&gConfigUiState->optionTexts[textIdx], str);
+        PutConfigTextWrapped(&gConfigUiState->optionTexts[textIdx], 4, y);
+
+        return;
+    }
+#endif
 #endif
 
     str = GetStringFromIndex(gGameOptions[optionIdx].msgId);
@@ -1027,7 +1076,11 @@ void DrawOptionValueTexts(int selectedIdx, int textIdx, int y)
             GetStringFromIndex(gGameOptions[optionIdx].selectors[i].optionTextId));
     }
 
+#ifdef MODERN
+    PutConfigTextWrapped(&gConfigUiState->valueTexts[textIdx], x, y);
+#else
     PutText(&gConfigUiState->valueTexts[textIdx], TILEMAP_LOCATED(gBG1TilemapBuffer, x, y));
+#endif
 
     return;
 }
@@ -1238,6 +1291,15 @@ bool GenericOptionChangeHandler(ProcPtr proc)
         }
         else // if (gKeyStatusPtr->repeatedKeys & (DPAD_RIGHT))
         {
+#ifndef FE8_ARCHIVAL_BUILD
+            if (selectedValue < 3 && gGameOptions[optionIdx].selectors[selectedValue + 1].optionTextId != 0)
+            {
+                selectedValue++;
+                SetGameOption(optionIdx, selectedValue);
+
+                valueChanged = true;
+            }
+#else
             if (gGameOptions[optionIdx].selectors[selectedValue + 1].optionTextId != 0)
             {
                 if (selectedValue < 3)
@@ -1248,12 +1310,17 @@ bool GenericOptionChangeHandler(ProcPtr proc)
                     valueChanged = true;
                 }
             }
+#endif
         }
 
         if (valueChanged)
         {
             Proc_Start(gProcScr_RedrawConfigHelpText, proc);
+#ifndef FE8_ARCHIVAL_BUILD
+            DrawOptionValueTexts(selectedIdx, selectedIdx % 7, ((selectedIdx * 2) + 5) & 0x1F);
+#else
             DrawOptionValueTexts(selectedIdx, selectedIdx % 7, selectedIdx * 2 + 5);
+#endif
             BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
             PlaySoundEffect(SONG_SE_SYS_CURSOR_LR1);
         }
@@ -1292,7 +1359,7 @@ bool LanguageOptionEntryHandler(ProcPtr proc)
     selectedIdx = gConfigUiState->selectedOptionIdx;
 
     Proc_Start(gProcScr_RedrawConfigHelpText, proc);
-    DrawOptionValueTexts(selectedIdx, selectedIdx % 7, selectedIdx * 2 + 5);
+    DrawOptionValueTexts(selectedIdx, selectedIdx % 7, ((selectedIdx * 2) + 5) & 0x1F);
     BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT);
     PlaySoundEffect(SONG_SE_SYS_CURSOR_LR1);
 
@@ -1402,6 +1469,12 @@ u8 GetGameOption(u8 index)
         value = GetLanguageInlineSelectedIndex();
 
         break;
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    case GAME_OPTION_STORY_AUTOPLAY:
+        value = ExpansionStoryAutoPlay_GetMode();
+
+        break;
+#endif
 #endif
     }
 
@@ -1521,6 +1594,12 @@ void SetGameOption(u8 index, u8 newValue)
         gPlaySt.config.rankDisplay = newValue;
 
         break;
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    case GAME_OPTION_STORY_AUTOPLAY:
+        ExpansionStoryAutoPlay_SetMode(newValue);
+
+        break;
+#endif
     }
 
     return;

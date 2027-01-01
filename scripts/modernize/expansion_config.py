@@ -155,6 +155,7 @@ CONFIG_MK_FEATURE_KEYS = (
     "EXPANSION_EZFLASH_OMEGA",
     "EXPANSION_UNIT_STAT_DEBUG_MENU",
     "EXPANSION_MUZAIPIXEL_FALLBACK",
+    "EXPANSION_STORY_AUTOPLAY",
     "EXPANSION_BGM_CONTINUATION_POLICY",
 )
 
@@ -843,6 +844,7 @@ class ExpansionIdentity:
         self.ezflash_omega: int = 0
         self.unit_stat_debug_menu: int = 0
         self.muzaipixel_fallback: int = 1
+        self.story_autoplay: int = 1
 
     @property
     def version_string(self) -> str:
@@ -895,6 +897,8 @@ class ExpansionIdentity:
             features["unit_stat_debug_menu"] = self.unit_stat_debug_menu
         if not self.muzaipixel_fallback:
             features["muzaipixel_fallback"] = 0
+        if not self.story_autoplay:
+            features["story_autoplay"] = 0
         fields = {
             "version": [self.version_major, self.version_minor, self.version_patch],
             "abi": self.abi,
@@ -934,6 +938,7 @@ class ExpansionIdentity:
         data["ezflash_omega"] = self.ezflash_omega
         data["unit_stat_debug_menu"] = self.unit_stat_debug_menu
         data["muzaipixel_fallback"] = self.muzaipixel_fallback
+        data["story_autoplay"] = self.story_autoplay
         data["enabled_locales"] = list(self.enabled_locales)
         data["version_string"] = self.version_string
         data["version_packed"] = self.version_packed
@@ -1009,6 +1014,7 @@ def load_identity(
     ezflash_omega=None,
     unit_stat_debug_menu=None,
     muzaipixel_fallback=None,
+    story_autoplay=None,
     explicit_rom_title=None,
     explicit_rom_game_code=None,
     explicit_disable_autosave=None,
@@ -1306,6 +1312,12 @@ def load_identity(
         if muzaipixel_fallback not in (None, "")
         else cfg.get("EXPANSION_MUZAIPIXEL_FALLBACK", "1"),
     )
+    resolved_story_autoplay = validate_feature_flag(
+        "EXPANSION_STORY_AUTOPLAY",
+        story_autoplay
+        if story_autoplay not in (None, "")
+        else cfg.get("EXPANSION_STORY_AUTOPLAY", "1"),
+    )
     resolved_bgm_continuation_policy = validate_bgm_continuation_policy(
         bgm_continuation_policy
         if bgm_continuation_policy not in (None, "")
@@ -1381,6 +1393,7 @@ def load_identity(
     identity.ezflash_omega = resolved_ezflash_omega
     identity.unit_stat_debug_menu = resolved_unit_stat_debug_menu
     identity.muzaipixel_fallback = resolved_muzaipixel_fallback
+    identity.story_autoplay = resolved_story_autoplay
     validate_project_requirements(identity, project_settings)
     identity.config_fingerprint = compute_fingerprint(identity.fingerprint_fields())
     return identity
@@ -1441,6 +1454,7 @@ def generate_metadata_files(output_dir: Path, identity: ExpansionIdentity) -> Di
         f"MODERN_EXPANSION_EZFLASH_OMEGA := {identity.ezflash_omega}",
         f"MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU := {identity.unit_stat_debug_menu}",
         f"MODERN_EXPANSION_MUZAIPIXEL_FALLBACK := {identity.muzaipixel_fallback}",
+        f"MODERN_EXPANSION_STORY_AUTOPLAY := {identity.story_autoplay}",
         f"MODERN_EXPANSION_BGM_CONTINUATION_POLICY := {identity.bgm_continuation_policy}",
         "",
     ]
@@ -1588,6 +1602,11 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         help="override EXPANSION_MUZAIPIXEL_FALLBACK (0 or 1)",
     )
     parser.add_argument(
+        "--story-autoplay",
+        default=None,
+        help="override EXPANSION_STORY_AUTOPLAY (0 or 1)",
+    )
+    parser.add_argument(
         "--explicit-rom-title",
         default=None,
         choices=("0", "1"),
@@ -1643,6 +1662,7 @@ def _resolve_tokens(identity: ExpansionIdentity) -> str:
         f" MODERN_EXPANSION_EZFLASH_OMEGA={identity.ezflash_omega}"
         f" MODERN_EXPANSION_UNIT_STAT_DEBUG_MENU={identity.unit_stat_debug_menu}"
         f" MODERN_EXPANSION_MUZAIPIXEL_FALLBACK={identity.muzaipixel_fallback}"
+        f" MODERN_EXPANSION_STORY_AUTOPLAY={identity.story_autoplay}"
         f" MODERN_EXPANSION_ROM_TITLE_MASKED={int(identity.rom_title_masked)}"
         f" MODERN_EXPANSION_ROM_GAME_CODE_MASKED={int(identity.rom_game_code_masked)}"
         f" MODERN_EXPANSION_AOE_REFERENCE={identity.aoe_reference}"
@@ -1723,6 +1743,7 @@ def main(argv=None) -> int:
             ezflash_omega=args.ezflash_omega,
             unit_stat_debug_menu=args.unit_stat_debug_menu,
             muzaipixel_fallback=args.muzaipixel_fallback,
+            story_autoplay=args.story_autoplay,
             explicit_rom_title=args.explicit_rom_title,
             explicit_rom_game_code=args.explicit_rom_game_code,
             explicit_disable_autosave=args.explicit_disable_autosave,

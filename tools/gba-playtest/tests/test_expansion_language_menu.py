@@ -1259,19 +1259,19 @@ class CjkSettingsFingerprintContractTests(unittest.TestCase):
         fingerprint = json.loads(CJK_SETTINGS_FINGERPRINT.read_text(encoding="utf-8"))
 
         expected_framebuffer_hashes = [
-            "fnv1a64-rgb24:9995888dd9db25cb",
-            "fnv1a64-rgb24:c09b54be7f4497ac",
-            "fnv1a64-rgb24:f72f30067ef23674",
+            "fnv1a64-rgb24:066eaa663eaf154e",
+            "fnv1a64-rgb24:de40ce854e70b4b5",
+            "fnv1a64-rgb24:d9ff69291174a74c",
         ]
         expected_region_hashes = [
-            "fnv1a64-region:c6a3e45929fb9ee0",
-            "fnv1a64-region:f2f1700ad46cc8cb",
-            "fnv1a64-region:7ec5a6117001fcc8",
+            "fnv1a64-region:52d307c6834dc2bb",
+            "fnv1a64-region:c1d7c9e4c56179cc",
+            "fnv1a64-region:dee72c45e5979231",
         ]
         expected_region = {
             "name": "language-globe-icon",
             "x": 16,
-            "y": 120,
+            "y": 104,
             "width": 16,
             "height": 16,
         }

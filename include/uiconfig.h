@@ -72,6 +72,10 @@ enum
      * never referenced by the legacy/agbcc build (no selectors[4]
      * expansion; struct GameOption's layout/size is unchanged). */
     GAME_OPTION_LANGUAGE       = 17,
+#if FE8_EXPANSION_STORY_AUTOPLAY
+    /* Issue #710: Story Auto-Play pace option (OFF / Slow / Norm / Fast). */
+    GAME_OPTION_STORY_AUTOPLAY = 18,
+#endif
 #endif
 };
 

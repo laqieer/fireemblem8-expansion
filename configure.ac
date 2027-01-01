@@ -254,6 +254,18 @@ AC_ARG_ENABLE(
         [AC_MSG_ERROR([--enable-muzaipixel-fallback accepts only yes or no])])],
     [fe8_muzaipixel_fallback=])
 
+AC_ARG_ENABLE(
+    [story-autoplay],
+    [AS_HELP_STRING(
+        [--disable-story-autoplay],
+        [compile out the in-game Story Auto-Play Config option and dialogue L-button toggle])],
+    [AS_CASE(
+        [$enableval],
+        [yes], [fe8_story_autoplay=1],
+        [no], [fe8_story_autoplay=0],
+        [AC_MSG_ERROR([--enable-story-autoplay accepts only yes or no])])],
+    [fe8_story_autoplay=])
+
 AC_ARG_WITH(
     [bgm-continuation-policy],
     [AS_HELP_STRING(
@@ -420,6 +432,11 @@ AS_IF(
     [FE8_CFG_MUZAIPIXEL_FALLBACK="EXPANSION_MUZAIPIXEL_FALLBACK := $fe8_muzaipixel_fallback
 FE8_AUTOTOOLS_MUZAIPIXEL_FALLBACK_EXPLICIT := 1"],
     [FE8_CFG_MUZAIPIXEL_FALLBACK=])
+AS_IF(
+    [test -n "$fe8_story_autoplay"],
+    [FE8_CFG_STORY_AUTOPLAY="EXPANSION_STORY_AUTOPLAY := $fe8_story_autoplay
+FE8_AUTOTOOLS_STORY_AUTOPLAY_EXPLICIT := 1"],
+    [FE8_CFG_STORY_AUTOPLAY=])
 FE8_CFG_MODERN_CONFIG=
 FE8_AUTOTOOLS_DEFAULT_GOAL=all
 AS_IF(
@@ -471,6 +488,7 @@ AC_SUBST([FE8_CFG_FLASHCART_SAFE_HEADER])
 AC_SUBST([FE8_CFG_EZFLASH_OMEGA])
 AC_SUBST([FE8_CFG_UNIT_STAT_DEBUG_MENU])
 AC_SUBST([FE8_CFG_MUZAIPIXEL_FALLBACK])
+AC_SUBST([FE8_CFG_STORY_AUTOPLAY])
 AC_SUBST([FE8_CFG_MODERN_CONFIG])
 AC_SUBST([FE8_AUTOTOOLS_DEFAULT_GOAL])
 AC_SUBST([FE8_CFG_BGM_CONTINUATION_POLICY])
@@ -546,6 +564,7 @@ fe8_config_output=`PYTHONPATH="$fe8_abs_srcdir${PYTHONPATH:+:$PYTHONPATH}" \
     --ezflash-omega "$fe8_ezflash_omega" \
     --unit-stat-debug-menu "$fe8_unit_stat_debug_menu" \
     --muzaipixel-fallback "$fe8_muzaipixel_fallback" \
+    --story-autoplay "$fe8_story_autoplay" \
     --bgm-continuation-policy "$fe8_bgm_continuation_policy" \
     --item-id-cap "$fe8_item_id_cap" 2>&1`
 fe8_config_status=$?

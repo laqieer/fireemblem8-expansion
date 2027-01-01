@@ -178,6 +178,8 @@
     "debug.action.face_viewer": "Portraits",
     "debug.action.clear_chapter": "Finir chap.",
     "debug.map_menu.clear_chapter_label": "Finir",
-    "debug.map_menu.clear_chapter_help": "Déclenche la victoire\net lance la fin du chap."
+    "debug.map_menu.clear_chapter_help": "Déclenche la victoire\net lance la fin du chap.",
+    "story_autoplay.settings_label": "Auto-texte",
+    "story_autoplay.settings_help": "Avance auto des dialogues (L)"
   }
 }

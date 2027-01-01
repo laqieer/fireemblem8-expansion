@@ -83,6 +83,7 @@
       "map-unit-stat-debug-menu",
       "muzaipixel-missing-glyphs",
       "grado-wiki-chapter-story",
+      "story-autoplay",
       "transporter-tent-wagon-classes"
     ],
     "deferred_issues": []
@@ -1296,6 +1297,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-WIKI-STORY-001"
+      ]
+    },
+    {
+      "id": "story-autoplay",
+      "title": "Default-enabled Story Auto-Play Config option and live in-dialogue L toggle",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/710"
+      ],
+      "reference": "docs/story_autoplay.md",
+      "status": "current",
+      "required_cases": [
+        "TC-UI-STORY-AUTOPLAY-001"
       ]
     },
     {
@@ -9195,6 +9208,50 @@
         {
           "command": "python3 scripts/check_docs.py --check --check-examples",
           "evidence": "scripts/check_docs.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-UI-STORY-AUTOPLAY-001",
+      "title": "Configure and live-toggle Story Auto-Play across story dialogue while preserving default-OFF pause",
+      "feature_id": "story-autoplay",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/710"
+      ],
+      "document": "docs/test-cases/story-autoplay.md",
+      "anchor": "tc-ui-story-autoplay-001-configure-and-live-toggle-story-auto-play-across-story-dialogue-while-preserving-default-off-pause",
+      "profiles": [
+        "Modern AAPCS debug/release source builds (16M default, 32M multilingual, and downstream projects such as Restoration of Grado) with EXPANSION_STORY_AUTOPLAY=1 vs 0"
+      ],
+      "purpose": "Verify EXPANSION_STORY_AUTOPLAY defaults to 1 with in-game default OFF (0), adds localized Config row 14 (OFF/Slow/Norm/Fast) persisted in PlaySt_OptionBits without save-epoch bumps, supports live in-dialogue L toggling with visual feedback and safe auto-advance across Talk/CgText/BoxDialogue while preserving manual A/START skip and Yes/No choices and excluding Shop/Arena/Link Arena, and compiles out completely at 0.",
+      "prerequisites": "Clean repository checkout with Python 3, host C compiler, modern arm-none-eabi toolchain, and libmGBA.",
+      "actions": "Run test_story_autoplay (story_autoplay_driver.c + real scene.c/cgtext.c/helpbox.c story_autoplay_integrations_driver.c + ARM ABI/icon/catalog checks), StoryAutoPlayFlagTests, and make expansion-modern-story-autoplay-check for both MODERN_CONFIG=debug and MODERN_CONFIG=release.",
+      "expected_result": "Enabled builds expose 15 Config rows with GAME_OPTION_STORY_AUTOPLAY=18 and dedicated 0x24 icon, cycle OFF/Slow/Norm/Fast with clamping at 3 and PlaySt persistence, preserve saved pace across save-load -> Config OFF -> L, toggle live via L during both printing and [A] wait across Talk, CgText, and BoxDialogue with animated pulsing Slow/Norm/Fast indicator (cleared on Talk_OnEnd/CgText_OnEnd/BoxDialogue_OnClose/EndAllBoxDialogue), advance multi-page cutscenes hands-free (verified via sTalkStateCore.str + framebuffer progression), and preserve manual A advance and START skip (verified against a no-START control).",
+      "negative_control": "Default in-game OFF holds indefinitely at TalkWaitForInput_OnIdle (>170 idle frames in libmGBA, 500 frames on host) with 0 auto-advances and 0 indicator sprites; Shop/Arena/Link Arena and L+R/SELECT/START chords reject toggle/auto-advance; Yes/No choices never auto-confirm; EXPANSION_STORY_AUTOPLAY=0 omits the Config row (maxOption=14), keeps gExpansionStoryAutoPlayProbe all-zero, changes config_fingerprint, and archival make legacy EXPANSION_STORY_AUTOPLAY=1 fails closed.",
+      "interactions": "Independent of starter gameplay flags, localization profiles, flashcart safety, debug tools, and autoplay; L toggle guards R|SELECT|START chords.",
+      "save_compatibility": "No save layout or EXPANSION_SAVE_COMPAT_EPOCH change (PlaySt_OptionBits stays 8 bytes, PlaySt stays 0x4C bytes; epoch stays 2 default / 256 Grado); existing saves default cleanly to OFF.",
+      "cleanup": "Temporary test sandboxes are removed automatically; make clean_fast removes auxiliary build roots.",
+      "limitations": "GBA FE has no voice acting, so reading pauses use deterministic frame counts per pace.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_story_autoplay.StoryAutoPlayHostRuntimeTests.test_enabled_and_disabled_runtime_behavior -v",
+          "evidence": "tools/gba-playtest/tests/c/story_autoplay_driver.c"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_story_autoplay.StoryAutoPlayHostRuntimeTests.test_scene_cgtext_helpbox_real_integrations_enabled_and_disabled -v",
+          "evidence": "tools/gba-playtest/tests/c/story_autoplay_integrations_driver.c"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest tools.gba-playtest.tests.test_story_autoplay -v",
+          "evidence": "tools/gba-playtest/tests/test_story_autoplay.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_expansion_config.StoryAutoPlayFlagTests -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        },
+        {
+          "command": "make expansion-modern-story-autoplay-check MODERN_CONFIG=debug && make expansion-modern-story-autoplay-check MODERN_CONFIG=release",
+          "evidence": "tools/gba-playtest/run_story_autoplay_checks.py"
         }
       ]
     },

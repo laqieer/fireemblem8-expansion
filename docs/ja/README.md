@@ -201,6 +201,8 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | [`../unit_stat_debug_menu.md`](../unit_stat_debug_menu.md) | Current | 青／赤／緑／第4勢力の RAM 能力調整用マップデバッグメニュー (issue #578) |
 | [`../test-cases/unit-stat-debug-menu.md`](../test-cases/unit-stat-debug-menu.md) | Current | マップユニット能力デバッグメニュー手順 `TC-UNITSTAT-001` (issue #578) |
 | [`../test-cases/muzaipixel-fallback.md`](../test-cases/muzaipixel-fallback.md) | Current | MuzaiPixel CJK 欠字フォールバック手順 `TC-FONTS-MUZAIPIXEL-001` (issue #655) |
+| [`../story_autoplay.md`](../story_autoplay.md) | Current | デフォルト有効のストーリー自動送り設定項目および会話中 `L` 切替機能 (issue #710) |
+| [`../test-cases/story-autoplay.md`](../test-cases/story-autoplay.md) | Current | ストーリー自動送りテスター手順 `TC-UI-STORY-AUTOPLAY-001` (issue #710) |
 | [`../game_localization_catalog.md`](../game_localization_catalog.md) | Current | FE8U 索引 CJK フルゲームカタログ生成、有界ランタイム、合成リンクゲート |
 | [`../documentation-inventory.md`](../documentation-inventory.md) | Current | 認識対象 Markdown 完全網羅台帳 |
 | [`../external-link-registry.md`](../external-link-registry.md) | Current | オフライン URL 所有・ステータス網羅台帳 |
