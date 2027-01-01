@@ -283,6 +283,174 @@ def _run_map_menu_check(
         )
 
 
+def _disabled_hub_probes(chapter_flags_addr: int) -> list[dict[str, Any]]:
+    row5_off = 5 * 0x24
+    return [
+        *_win_probes(chapter_flags_addr),
+        {"address": "gPlaySt+0x14", "size": 1},
+        {"address": "sRegistryState+0x00", "size": 4},
+        {"address": "sHubPage+0x00", "size": 4},
+        {"address": "sDiagnosticsState+0x04", "size": 1},
+        {"address": f"gDebugToolsMenuItemDefs+0x{row5_off + 0x06:x}", "size": 2},
+        {"address": f"gDebugToolsMenuItemDefs+0x{row5_off + 0x0c:x}", "size": 4},
+        {"address": f"gDebugToolsMenuItemDefs+0x{row5_off + 0x14:x}", "size": 4},
+    ]
+
+
+def _assert_disabled_clear_row(
+    before: dict[str, int],
+    after: dict[str, int],
+    *,
+    label: str,
+    expected_context: int,
+    expected_reject_before: int,
+    flags_key: str,
+    menu_disabled_fn: int,
+    win_action_fn: int,
+    require_prepscreen: bool = False,
+) -> None:
+    row5_off = 5 * 0x24
+    help_key = f"gDebugToolsMenuItemDefs+0x{row5_off + 0x06:x}"
+    avail_key = f"gDebugToolsMenuItemDefs+0x{row5_off + 0x0c:x}"
+    sel_key = f"gDebugToolsMenuItemDefs+0x{row5_off + 0x14:x}"
+
+    for tag, snap in (("before-A", before), ("after-A", after)):
+        if snap["sRegistryState+0x00"] != 1:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected hubActive == 1, got {snap['sRegistryState+0x00']}"
+            )
+        if snap["sHubPage+0x00"] != 1:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected sHubPage == 1 (Page 2), got {snap['sHubPage+0x00']}"
+            )
+        if snap["sDiagnosticsState+0x04"] != expected_context:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected context == {expected_context}, "
+                f"got {snap['sDiagnosticsState+0x04']}"
+            )
+        if require_prepscreen and (snap["gPlaySt+0x14"] & 0x10) == 0:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected PLAY_FLAG_PREPSCREEN set in gPlaySt+0x14, "
+                f"got 0x{snap['gPlaySt+0x14']:02x}"
+            )
+        if snap[help_key] != 175:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected row 5 helpMsgId == 175 (EXP_MSG_DEBUG_ACTION_CLEAR_CHAPTER), "
+                f"got {snap[help_key]}"
+            )
+        if (snap[avail_key] & ~1) != (menu_disabled_fn & ~1):
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected row 5 isAvailable == MenuAlwaysDisabled "
+                f"(0x{menu_disabled_fn:08x}), got 0x{snap[avail_key]:08x}"
+            )
+        if (snap[sel_key] & ~1) != (win_action_fn & ~1):
+            raise WinChapterCheckError(
+                f"{label} ({tag}): expected row 5 onSelected == DebugToolsWin_ActionSelected "
+                f"(0x{win_action_fn:08x}), got 0x{snap[sel_key]:08x}"
+            )
+        if snap["gDebugToolsWinChapterProbe+0x00"] != 0:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): Clear Chapter unexpectedly triggered: {snap}"
+            )
+        if (snap[flags_key] & (1 << 2)) != 0:
+            raise WinChapterCheckError(
+                f"{label} ({tag}): EVFLAG_WIN unexpectedly set"
+            )
+
+    if before["gDebugToolsWinChapterProbe+0x04"] != expected_reject_before:
+        raise WinChapterCheckError(
+            f"{label} (before-A): expected rejectCount == {expected_reject_before}, "
+            f"got {before['gDebugToolsWinChapterProbe+0x04']}"
+        )
+    if after["gDebugToolsWinChapterProbe+0x04"] != expected_reject_before + 1:
+        raise WinChapterCheckError(
+            f"{label} (after-A): pressing A on highlighted Clear Chapter did not increment "
+            f"rejectCount ({expected_reject_before} -> {expected_reject_before + 1}), "
+            f"got {after['gDebugToolsWinChapterProbe+0x04']} (wrong row selected?)"
+        )
+
+
+def _run_prep_disabled_check(
+    rom_path: Path,
+    elf_path: Path,
+    nm_path: str,
+    out_dir: Path,
+) -> None:
+    flags_addr = _nm_symbol_addr(elf_path, nm_path, "gChapterFlagBits")
+    flags_key = f"0x{flags_addr:08x}"
+    menu_disabled_fn = _nm_symbol_addr(elf_path, nm_path, "MenuAlwaysDisabled")
+    win_action_fn = _nm_symbol_addr(elf_path, nm_path, "DebugToolsWin_ActionSelected")
+    probes = _disabled_hub_probes(flags_addr)
+
+    prep_base = json.loads(
+        (PLAYTEST_DIR / "scenarios" / "debugtools-ch4-prep-positive-modern-debug.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    prefix = [copy.deepcopy(f) for f in prep_base["frames"] if f["start"] < 3520]
+    frames = [
+        *prefix,
+        # Part 1: Prep AtMenu -> SELECT+R -> Page 2 -> 5x DOWN onto row 5 (#13 Clear Chapter) -> A.
+        {"start": 3550, "end": 3556, "keys": ["SELECT", "R"]},
+        {"start": 3620, "end": 3626, "keys": ["R"]},
+        {"start": 3690, "end": 3695, "keys": ["DOWN"]},
+        {"start": 3730, "end": 3735, "keys": ["DOWN"]},
+        {"start": 3770, "end": 3775, "keys": ["DOWN"]},
+        {"start": 3810, "end": 3815, "keys": ["DOWN"]},
+        {"start": 3850, "end": 3855, "keys": ["DOWN"]},
+        {"start": 3930, "end": 3936, "keys": ["A"]},
+        # Close Hub on AtMenu, exit AtMenu via B -> enter Prep View-Map via A.
+        {"start": 4010, "end": 4016, "keys": ["B"]},
+        {"start": 4130, "end": 4136, "keys": ["B"]},
+        {"start": 4950, "end": 4952, "keys": ["A"]},
+        # Part 2: Prep View-Map -> SELECT+R -> Page 2 -> 5x DOWN onto row 5 (#13 Clear Chapter) -> A.
+        {"start": 5150, "end": 5156, "keys": ["SELECT", "R"]},
+        {"start": 5220, "end": 5226, "keys": ["R"]},
+        {"start": 5290, "end": 5295, "keys": ["DOWN"]},
+        {"start": 5330, "end": 5335, "keys": ["DOWN"]},
+        {"start": 5370, "end": 5375, "keys": ["DOWN"]},
+        {"start": 5410, "end": 5415, "keys": ["DOWN"]},
+        {"start": 5450, "end": 5455, "keys": ["DOWN"]},
+        {"start": 5530, "end": 5536, "keys": ["A"]},
+    ]
+    scenario = {
+        "schema_version": 1,
+        "name": "debugtools-win-prep-negative-modern-debug",
+        "description": "TC-DEBUGTOOLS-WIN-CHAPTER-001 Prep AtMenu and View-Map disabled controls.",
+        "frames": frames,
+        "checkpoints": [
+            {"name": "prep-atmenu-before-a", "frame": 3890, "framebuffer": False, "probes": probes},
+            {"name": "prep-atmenu-after-a", "frame": 3980, "framebuffer": False, "probes": probes},
+            {"name": "prep-viewmap-before-a", "frame": 5490, "framebuffer": False, "probes": probes},
+            {"name": "prep-viewmap-after-a", "frame": 5590, "framebuffer": False, "probes": probes},
+        ],
+    }
+    cap = _run_scenario(rom_path, elf_path, scenario, out_dir)
+    by_name = {cp["name"]: _probe_map(cp) for cp in cap["checkpoints"]}
+    _assert_disabled_clear_row(
+        by_name["prep-atmenu-before-a"],
+        by_name["prep-atmenu-after-a"],
+        label="Prep AtMenu Clear Chapter",
+        expected_context=3,  # DEBUGTOOLS_DIAG_CONTEXT_PREP
+        expected_reject_before=0,
+        flags_key=flags_key,
+        menu_disabled_fn=menu_disabled_fn,
+        win_action_fn=win_action_fn,
+        require_prepscreen=True,
+    )
+    _assert_disabled_clear_row(
+        by_name["prep-viewmap-before-a"],
+        by_name["prep-viewmap-after-a"],
+        label="Prep View-Map Clear Chapter",
+        expected_context=3,  # DEBUGTOOLS_DIAG_CONTEXT_PREP
+        expected_reject_before=1,
+        flags_key=flags_key,
+        menu_disabled_fn=menu_disabled_fn,
+        win_action_fn=win_action_fn,
+        require_prepscreen=True,
+    )
+
+
 def _run_hub_check(
     rom_path: Path,
     elf_path: Path,
@@ -291,9 +459,12 @@ def _run_hub_check(
 ) -> None:
     flags_addr = _nm_symbol_addr(elf_path, nm_path, "gChapterFlagBits")
     flags_key = f"0x{flags_addr:08x}"
+    menu_disabled_fn = _nm_symbol_addr(elf_path, nm_path, "MenuAlwaysDisabled")
+    win_action_fn = _nm_symbol_addr(elf_path, nm_path, "DebugToolsWin_ActionSelected")
+    disabled_probes = _disabled_hub_probes(flags_addr)
     prefix = _ch2_prefix_frames()
-    # First test Title Screen negative control (action #13 disabled) before launching Ch2,
-    # then open Hub on Ch2 map -> Page 2 -> Action #13 (Clear Chapter).
+    # First test Title Screen negative control (action #13 highlighted & disabled on Page 2)
+    # before verifying Prep Screen disabled controls and live Map Player Phase Hub Action #13.
     title_only_frames = [
         {"start": 90, "end": 95, "keys": ["A"]},
         {"start": 150, "end": 155, "keys": ["START"]},
@@ -304,11 +475,14 @@ def _run_hub_check(
         {"start": 450, "end": 455, "keys": ["A"]},
         {"start": 600, "end": 606, "keys": ["SELECT", "R"]},
         {"start": 660, "end": 666, "keys": ["R"]},
-        # Page 2 has 6 actions (8..13) + Back = 7 rows; UP wraps to Back, UP -> row 5 (#13).
-        {"start": 720, "end": 726, "keys": ["UP"]},
-        {"start": 780, "end": 786, "keys": ["UP"]},
-        # Attempt to select disabled Clear Chapter on Title Screen -> must reject.
-        {"start": 840, "end": 846, "keys": ["A"]},
+        # Step DOWN 5 times past RNG(0), Save(1), Music(2), UnitStat(3), Face(4) -> Clear Chapter(5).
+        {"start": 720, "end": 725, "keys": ["DOWN"]},
+        {"start": 760, "end": 765, "keys": ["DOWN"]},
+        {"start": 800, "end": 805, "keys": ["DOWN"]},
+        {"start": 840, "end": 845, "keys": ["DOWN"]},
+        {"start": 880, "end": 885, "keys": ["DOWN"]},
+        # Attempt to select disabled Clear Chapter on Title Screen -> must reject and keep hub open.
+        {"start": 960, "end": 966, "keys": ["A"]},
     ]
     title_scenario = {
         "schema_version": 1,
@@ -317,19 +491,33 @@ def _run_hub_check(
         "frames": title_only_frames,
         "checkpoints": [
             {
-                "name": "title-clear-rejected",
-                "frame": 900,
+                "name": "title-clear-before-a",
+                "frame": 920,
                 "framebuffer": False,
-                "probes": _win_probes(flags_addr),
+                "probes": disabled_probes,
+            },
+            {
+                "name": "title-clear-after-a",
+                "frame": 1020,
+                "framebuffer": False,
+                "probes": disabled_probes,
             },
         ],
     }
     title_cap = _run_scenario(rom_path, elf_path, title_scenario, out_dir)
-    title_vals = _probe_map(title_cap["checkpoints"][0])
-    if title_vals["gDebugToolsWinChapterProbe+0x00"] != 0:
-        raise WinChapterCheckError(
-            f"Title Screen Clear Chapter unexpectedly triggered: {title_vals}"
-        )
+    title_by_name = {cp["name"]: _probe_map(cp) for cp in title_cap["checkpoints"]}
+    _assert_disabled_clear_row(
+        title_by_name["title-clear-before-a"],
+        title_by_name["title-clear-after-a"],
+        label="Title Screen Clear Chapter",
+        expected_context=1,  # DEBUGTOOLS_DIAG_CONTEXT_TITLE
+        expected_reject_before=0,
+        flags_key=flags_key,
+        menu_disabled_fn=menu_disabled_fn,
+        win_action_fn=win_action_fn,
+    )
+
+    _run_prep_disabled_check(rom_path, elf_path, nm_path, out_dir)
 
     hub_frames = [
         *prefix,
