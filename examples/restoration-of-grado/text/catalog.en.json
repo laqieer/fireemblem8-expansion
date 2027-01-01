@@ -311,7 +311,7 @@
     "SCN-CH07-BATTLE-DELVIN.OTHER": "[OpenMidLeft][LoadFace][FID_GradoDelvin]You want this sky?[NL]Take it from my lance![A][X]",
     "SCN-CH07-BATTLE-DELVIN.DEFEAT": "[OpenMidLeft][LoadFace][FID_GradoDelvin]Ghh... Even the sky[NL]turns from our banner...[A][X]",
     "SCN-CH07-END-01.KEPT": "Lances lowered across the ridge.[NL]Glen's old guard laid down their[A][NL2]grudge and joined Grado's renewal.[A][X]",
-    "SCN-CH07-END-01.LOW": "The ridge fell after bitter fighting.[NL]Cold winds swept the broken camp,[A][NL2]and few riders lived to return.[A][X]",
+    "SCN-CH07-END-01.LOW": "The ridge fell after bitter fighting.[NL]Cold winds swept the broken camp,[A][NL2]and few riders returned to the ranks.[A][X]",
     "SCN-CH08-OPEN-01.NARRATION": "Former quartermaster Krahl's rebels[NL]have barred the Salt Road customs,[A][NL2]trapping supply wagons by the river.[A][X]",
     "SCN-CH08-OPEN-01.TALK": "[OpenMidLeft][LoadFace][FID_Amelia]General Duessel, look across the[NL]river! Rebels hold all three forts,[A][NL2]and Krahl sits right on the gate.[NL]The carters are afraid to budge.[A][OpenMidRight][LoadFace][FID_Duessel]Hmph. I knew his sort in the old[NL]army--sharp with a ledger, quick to[A][NL2]play king the moment order slips.[NL]Anchor the bridges and guard the carts![A][OpenMidLeft]Right! Once we break his customs[NL]gate, the inland towns can breathe![A][X]",
     "SCN-CH08-TALK-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]Oi! You folks really here to kick[NL]Krahl's toll-thieves off the road?[A][NL2]He's bled every salt-hand dry![NL]Name's Halric--count my axe in![A][OpenMidRight][LoadFace][FID_Amelia]Gladly, Halric! Nobody knows this[NL]river like the folk who work it.[A][NL2]Let's open the Salt Road together![A][X]",

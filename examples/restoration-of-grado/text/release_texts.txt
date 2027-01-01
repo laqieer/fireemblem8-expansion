@@ -921,7 +921,7 @@ Shadows sweep off the northern[NL]peaks--reserve wyvern riders are[A][NL2]diving
 Lances lowered across the ridge.[NL]Glen's old guard laid down their[A][NL2]grudge and joined Grado's renewal.[A][X]
 
 ## GRADO_MSG_SCN_CH07_END_01_LOW
-The ridge fell after bitter fighting.[NL]Cold winds swept the broken camp,[A][NL2]and few riders lived to return.[A][X]
+The ridge fell after bitter fighting.[NL]Cold winds swept the broken camp,[A][NL2]and few riders returned to the ranks.[A][X]
 
 ## GRADO_MSG_SCN_CH08_OPEN_01_NARRATION
 Former quartermaster Krahl's rebels[NL]have barred the Salt Road customs,[A][NL2]trapping supply wagons by the river.[A][X]
