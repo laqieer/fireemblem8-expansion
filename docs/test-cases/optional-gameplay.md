@@ -857,7 +857,7 @@ Clean repository checkout with Python 3, host C compiler (`gcc`/`cc`), modern
 
 ### Expected result
 
-- In compiled real FE8 `cp_script.c` + `cp_data.c` + `cp_decide.c` + `bmidoten.c`,
+- In compiled real FE8 `cp_script.c` + `cp_data.c` + `cp_decide.c` + `cp_battle.c` + `bmidoten.c`,
   `{ AI_A_00, AI_B_03 }` holds its tile when targets are beyond `mov + range`,
   moves and attacks when a target enters `mov + range` (not adjacent), and is
   treated as mobile by `providers/cp_script.c::GradoAi_IsEnemyStrictlyImmobile`,
