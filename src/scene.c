@@ -20,6 +20,9 @@
 #include "localized_game_text.h"
 #include "text_utf8.h"
 #include "constants/songs.h"
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+#include "expansion_story_autoplay.h"
+#endif
 
 // various bits of the box opening animation
 extern u8 CONST_DATA Img_TalkBubbleOpening_A[];
@@ -782,14 +785,30 @@ void SetTalkPrintColor(int color) {
     return;
 }
 
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+static void Talk_UpdateStoryAutoPlay(void) {
+    ExpansionStoryAutoPlay_PollToggleHotkey(TRUE);
+    ExpansionStoryAutoPlay_DrawIndicator(
+        !CheckTalkFlag(TALK_FLAG_SPRITE)
+        && !CheckTalkFlag(TALK_FLAG_7)
+        && !(s8)IsBattleDeamonActive());
+}
+#endif
+
 //! FE8U = 0x08006B4C
 void TalkSkipListener_OnIdle(ProcPtr proc) {
 
     if (Proc_Find(gProcScr_TalkShiftClearAll) != NULL) {
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+        Talk_UpdateStoryAutoPlay();
+#endif
         return;
     }
 
     if (Proc_Find(gProcScr_TalkShiftClear) != NULL) {
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+        Talk_UpdateStoryAutoPlay();
+#endif
         return;
     }
 
@@ -806,6 +825,10 @@ void TalkSkipListener_OnIdle(ProcPtr proc) {
 
         return;
     }
+
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    Talk_UpdateStoryAutoPlay();
+#endif
 
     if (Proc_Find(gProcScr_TalkWaitForInput) != 0) {
         return;
@@ -1919,6 +1942,9 @@ void Talk_OnEnd(void) {
 #endif
     Proc_EndEach(gProcScr_TalkSkipListener);
     Proc_EndEach(gProcScr_TalkShiftClearAll);
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    ExpansionStoryAutoPlay_OnDialogueEnd();
+#endif
     return;
 }
 
@@ -1945,9 +1971,24 @@ void TalkWaitForInput_OnIdle(struct Proc* proc) {
         PutSprite(0, proc->unk64, proc->unk66, gPressKeyArrowSpriteLut[frame], 0x0000B2BF);
     }
 
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    Talk_UpdateStoryAutoPlay();
+#endif
+
     if (gKeyStatusPtr->newKeys & (DPAD_ANY | A_BUTTON | B_BUTTON)) {
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+        ExpansionStoryAutoPlay_RecordManualAdvance();
+#endif
         Proc_Break(proc);
+        return;
     }
+
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    if (ExpansionStoryAutoPlay_TickWait(&proc->unk6A)) {
+        Proc_Break(proc);
+        return;
+    }
+#endif
 
     return;
 }
@@ -1964,6 +2005,9 @@ void StartTalkWaitForInput(ProcPtr parent, int x, int y) {
     proc->unk64 = x;
     proc->unk66 = y;
     proc->unk68 = 0;
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    proc->unk6A = 0;
+#endif
 
     return;
 }
@@ -1975,6 +2019,9 @@ void StartTalkWaitForInputUnk(ProcPtr parent, int x, int y, int unk) {
     proc->unk64 = x;
     proc->unk66 = y;
     proc->unk68 = unk;
+#if defined(MODERN) && FE8_EXPANSION_STORY_AUTOPLAY
+    proc->unk6A = 0;
+#endif
 
     return;
 }

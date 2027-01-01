@@ -886,6 +886,16 @@
         "ja": "勝利条件を達成し\nクリアイベントへ進む",
         "key": "debug.map_menu.clear_chapter_help",
         "zh-Hans": "直接达成胜利条件\n并进入胜利事件。"
+      },
+      {
+        "ja": "自動送り",
+        "key": "story_autoplay.settings_label",
+        "zh-Hans": "自动推进"
+      },
+      {
+        "ja": "会話を自動で進める (Lで切替)",
+        "key": "story_autoplay.settings_help",
+        "zh-Hans": "自动推进剧情对话 (L键切换)"
       }
     ],
     "reason": "Expansion registry keys have no original FE8J/FE8CN indexed source."

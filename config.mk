@@ -240,6 +240,18 @@ EXPANSION_UNIT_STAT_DEBUG_MENU  ?= 0
 #   EXPANSION_SAVE_COMPAT_EPOCH.
 EXPANSION_MUZAIPIXEL_FALLBACK   ?= 1
 
+# --- Story Auto-Play config option & dialogue toggle (issue #710) -----------
+# EXPANSION_STORY_AUTOPLAY -- permanent project choice (0 or 1, default 1)
+#   enabling the localized in-game Options/Config Story Auto-Play row
+#   (OFF / Slow / Norm / Fast, persisted in PlaySt_OptionBits with default
+#   OFF so vanilla dialogue pause is unchanged until opted in) and the live
+#   in-dialogue L-button toggle hotkey across Talk, CgText, and BoxDialogue
+#   cutscenes. Setting 0 (--disable-story-autoplay) compiles the row, hotkey,
+#   and auto-advance timer out completely and participates in config identity
+#   without touching save layout or EXPANSION_SAVE_COMPAT_EPOCH. Rejected by
+#   the archival agbcc lane.
+EXPANSION_STORY_AUTOPLAY        ?= 1
+
 # Scenario/build contract namespace used by the planner START provenance.
 # Downstream planner scenarios may override this stable 32-bit value; the
 # runtime also binds the current chapter and map dimensions.

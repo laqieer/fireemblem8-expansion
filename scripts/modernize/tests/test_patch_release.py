@@ -55,6 +55,7 @@ def profile_metadata(commit: str) -> dict:
         "aoe_reference": 1,
         "localized_text_auto_wrap": 1,
         "muzaipixel_fallback": 1,
+        "story_autoplay": 1,
         "casual_mode": 1,
         "bgm_continuation_policy": "preserve",
         "item_id_cap": 0xCE,

@@ -204,6 +204,8 @@ and
 | [`unit_stat_debug_menu.md`](unit_stat_debug_menu.md) | Current | Feature-gated map unit stat debug menu for tweaking Blue/Red/Green/4P stats in RAM (issue #578) |
 | [`test-cases/unit-stat-debug-menu.md`](test-cases/unit-stat-debug-menu.md) | Current | Indexed map unit stat debug menu tester procedure `TC-UNITSTAT-001` (issue #578) |
 | [`test-cases/muzaipixel-fallback.md`](test-cases/muzaipixel-fallback.md) | Current | Indexed MuzaiPixel CJK missing-glyph fallback tester procedure `TC-FONTS-MUZAIPIXEL-001` (issue #655) |
+| [`story_autoplay.md`](story_autoplay.md) | Current | Default-enabled Story Auto-Play Config option and live in-dialogue `L` toggle (issue #710) |
+| [`test-cases/story-autoplay.md`](test-cases/story-autoplay.md) | Current | Indexed Story Auto-Play tester procedure `TC-UI-STORY-AUTOPLAY-001` (issue #710) |
 | [`game_localization_catalog.md`](game_localization_catalog.md) | Current | Full-game FE8U-indexed CJK catalog generation, runtime bounds, and synthetic link gate |
 | [`documentation-inventory.md`](documentation-inventory.md) | Current | Exact recognized-Markdown inventory |
 | [`external-link-registry.md`](external-link-registry.md) | Current | Offline URL ownership/status coverage |
