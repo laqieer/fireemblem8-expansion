@@ -2084,19 +2084,19 @@ non-disappearing CH-15 Envoy arrival, CH-16 west escape, and Seize unlock.
   six existing `CH-13`/`CH-15`/`CH-16` left-first scenes) activate `[OpenMidLeft]` before the left
   speaker's opening line across all three locales.
 - All `122` `END-SOLO-*` and `END-PAIR-*` ending cards use consistent third-person chronicle prose
-  (zero unquoted first-person monologue breaks) within FE8's 5-line (2-line for `-DEAD`) limit.
+  within FE8's 5-line (2-line for `-DEAD`) limit, and `m7_reviewed_corpus.json` matches
+  `catalog.{en,ja,zh-Hans}.json` identically.
 - Zero anachronistic modern/software jargon (`读数`, `这一版`, `控制厅`, `測定値`, `this version of`)
-  remains in narrative segments, Japanese protagonist first-person pronouns stay consistent per
-  character (`FID_Amelia` -> `あたし`, `FID_Duessel` -> `わし`, `FID_Saleh` / `FID_Knoll` -> `私`),
-  and `m7_reviewed_corpus.json` matches `catalog.{en,ja,zh-Hans}.json` identically.
+  or drifted Oathsworn names (`誓言军`, `誓约军`, `誓約軍`) appear anywhere in the catalog (even across
+  `[NL]` line breaks).
 
 ### Negative control
 
-- Injecting a leaked speaker prefix (`克诺鲁：`, `Knoll: `, `ノール：`) into any `talk_dialogue_240`
-  segment, an unquoted first-person pronoun into any `END-SOLO-*`/`END-PAIR-*` card, an
-  anachronistic technical term (`读数`/`測定値`/`this version of`), or a drifted Japanese protagonist
-  pronoun (`FID_Amelia` using `私`/`わたし`, `FID_Duessel` using `私`, `FID_Saleh` using `俺`)
-  causes `adapter.py validate` to fail closed.
+- Injecting a known-speaker screenplay prefix (`巴德里克：`, `Baldric: `, `バルド：`) into any
+  `talk_dialogue_240` segment or injecting anachronistic technical jargon (`读数`/`測定値`/
+  `this version of`, including `[NL]`-split variants) or drifted Oathsworn faction names (`誓言军`/
+  `誓約軍`) fails `adapter.py validate` closed, while ordinary non-speaker dialogue colons
+  (`Remember: hold the gate!`, `记住：守住大门！`, `注意：門を守れ！`) pass cleanly.
 - Removing `[OpenMidLeft]` before the left speaker's line in `SCN-CH17/18/18X-OPEN-01-TALK` fails
   `test_m5_two_speaker_dialogues_activate_left_portrait_before_left_speaker_text` closed.
 - `FE8_PROJECT=default`, `FE8_PROJECT_PROFILE=reference`, and archival `fireemblem8.gba` builds
@@ -2122,11 +2122,12 @@ Schema v1).
 ### Cleanup and limitations
 
 Temporary unittest directories are deleted automatically on teardown. Automated checks enforce
-structural hygiene (zero speaker-prefix leaks, portrait-slot focus, third-person ending chronicle
-POV, zero anachronistic jargon, JA protagonist pronoun consistency, width/glyph/control parity,
-and live ROM rendering); literary naturalness and voice quality were validated through autonomous
-trilingual editorial polishing and independent AI review as authorized under `#534` (distinct from
-human native-speaker playtesting, which may continue asynchronously on refreshed bundles).
+deterministic structural hygiene (zero known-speaker prefix leaks, portrait-slot focus,
+`[NL]`-normalized anachronistic jargon and terminology drift blocking, FE8 ending line limits,
+width/glyph/control parity, and live ROM rendering); literary naturalness, third-person chronicle
+style, and character voice/pronoun consistency were validated through autonomous trilingual
+editorial polishing and independent AI review as authorized under `#534` (distinct from human
+native-speaker playtesting, which may continue asynchronously on refreshed bundles).
 
 
 

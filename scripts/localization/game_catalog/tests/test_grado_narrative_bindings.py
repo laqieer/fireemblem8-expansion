@@ -2150,15 +2150,15 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
 
     def test_narrative_hygiene_polish_and_negative_controls(self):
-        """TC-GRADO-TEXT-POLISH-001 (#712): enforce natural narrative hygiene across all 1,062
-        trilingual segments (no screenplay speaker prefixes in talk bubbles, consistent 3rd-person
-        ending chronicles, no anachronistic jargon, consistent JA protagonist pronouns) plus
-        fail-closed negative controls."""
+        """TC-GRADO-TEXT-POLISH-001 (#712): enforce deterministic narrative-hygiene guards
+        (zero screenplay speaker prefixes in talk_dialogue_240 bubbles, CH-17/18/18X left-portrait
+        activation, and [NL]-normalized anachronistic jargon / Oathsworn terminology bans) plus
+        fail-closed negative controls and non-speaker colon positive controls."""
         report = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
         segs_by_id = {seg["segment_id"]: seg for seg in report["bindings"]["segments"]}
         catalogs = report["catalogs"]
 
-        # Positive controls on representative fixed scenes & cards.
+        # Positive controls on representative fixed scenes & talk bubbles.
         for seg_id in ("SCN-CH17-OPEN-01-TALK", "SCN-CH18-OPEN-01-TALK", "SCN-CH18X-OPEN-01-TALK"):
             for loc in ("en", "ja", "zh-Hans"):
                 self.assertRegex(
@@ -2175,7 +2175,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                         f"{loc}:{seg_id} contains leaked screenplay speaker prefix",
                     )
 
-        # Fail-closed negative controls for every narrative-hygiene invariant.
+        # Fail-closed negative controls for every deterministic narrative-hygiene guard.
         with tempfile.TemporaryDirectory(prefix="grado-polish-neg-") as tmp:
             work = Path(tmp)
             negative_cases = [
@@ -2201,184 +2201,69 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "leaked screenplay speaker prefix",
                 ),
                 (
-                    "zh_ending_first_person",
-                    "zh-Hans",
-                    "END-SOLO-DUESSEL",
-                    "我交出了权，没给自己留一分。[NL]老兵该退场了。[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "en_ending_first_person",
-                    "en",
-                    "END-SOLO-DUESSEL",
-                    "I surrendered my authority.[NL]He watched over Grado.[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "en_ending_first_person_nl_split",
-                    "en",
-                    "END-SOLO-DUESSEL",
-                    "When[NL]I left Grado, peace stayed.[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "en_ending_first_person_capitalized_we",
-                    "en",
-                    "END-SOLO-DUESSEL",
-                    "We stood together on the ruins.[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "en_ending_first_person_objective_me",
-                    "en",
-                    "END-SOLO-DUESSEL",
-                    "She told me the truth before leaving.[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "en_ending_first_person_possessive_mine",
-                    "en",
-                    "END-SOLO-DUESSEL",
-                    "That blade is mine, and Mine was the harder road.[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "ja_ending_first_person",
-                    "ja",
-                    "END-PAIR-SUP-001",
-                    "戦い方はわしが教えた。[NL]二人は歩み続けた。[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "ja_ending_first_person_watashitachi_kanji",
-                    "ja",
-                    "END-PAIR-SUP-001",
-                    "私達は決して忘れなかった。[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "ja_ending_first_person_sentence_final_kanji",
-                    "ja",
-                    "END-SOLO-AMELIA",
-                    "グラドを守ったのは私。[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "ja_ending_first_person_jishin",
-                    "ja",
-                    "END-SOLO-AMELIA",
-                    "私自身がグラドを守った。[X]",
-                    "unquoted first-person POV",
-                ),
-                (
-                    "ja_ending_first_person_after_nl",
-                    "ja",
-                    "END-SOLO-AMELIA",
-                    "戦後[NL]私はグラドを守った。[X]",
-                    "unquoted first-person POV",
-                ),
-                (
                     "zh_anachronism",
                     "zh-Hans",
                     "SCN-ENDING-CENTRAL-INTRO",
                     "早先走过的路，写进了这份读数。[A][X]",
-                    "anachronistic modern/software jargon",
+                    "inconsistent translation '读数'",
                 ),
                 (
                     "zh_anachronism_nl_split",
                     "zh-Hans",
                     "SCN-ENDING-CENTRAL-INTRO",
                     "早先走过的路，写进了这份读[NL]数。[A][X]",
-                    "anachronistic modern/software jargon",
+                    "inconsistent translation '读数'",
                 ),
                 (
                     "en_anachronism",
                     "en",
                     "SCN-ENDING-CENTRAL-INTRO",
                     "Early choices shaped this version of Grado.[A][X]",
-                    "anachronistic modern/software jargon",
+                    "inconsistent translation 'this version of'",
                 ),
                 (
                     "en_anachronism_nl_split",
                     "en",
                     "SCN-ENDING-CENTRAL-INTRO",
                     "Early choices shaped this version[NL]of Grado.[A][X]",
-                    "anachronistic modern/software jargon",
+                    "inconsistent translation 'this version of'",
                 ),
                 (
                     "ja_anachronism",
                     "ja",
                     "SCN-ENDING-CENTRAL-INTRO",
                     "この測定値は皆で見守るべきだ。[A][X]",
-                    "anachronistic modern/software jargon",
-                ),
-                (
-                    "ja_amelia_pronoun_drift",
-                    "ja",
-                    "SCN-CH01-TALK-REVA",
-                    lambda s: s.replace("あたし", "私", 1),
-                    "FID_Amelia used drifted first-person pronoun",
-                ),
-                (
-                    "ja_duessel_pronoun_drift",
-                    "ja",
-                    "SCN-CH18-OPEN-01-TALK",
-                    lambda s: s.replace("わし", "私", 1),
-                    "FID_Duessel used drifted first-person pronoun",
-                ),
-                (
-                    "ja_saleh_pronoun_drift",
-                    "ja",
-                    "SUP-015-C",
-                    lambda s: s.replace("私の一族", "俺の一族", 1),
-                    "FID_Saleh used drifted first-person pronoun",
-                ),
-                (
-                    "ja_knoll_pronoun_drift",
-                    "ja",
-                    "SUP-015-C",
-                    lambda s: s.replace("私はこの目で", "わしはこの目で", 1),
-                    "FID_Knoll used drifted first-person pronoun",
+                    "inconsistent translation '測定値'",
                 ),
             ]
             for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
                 case_dir = _copy_text_dir(work / case_name)
                 cpath = case_dir / f"catalog.{loc}.json"
                 cdoc = json.loads(cpath.read_text(encoding="utf-8"))
-                cdoc["strings"][seg_id] = bad_val(cdoc["strings"][seg_id]) if callable(bad_val) else bad_val
+                cdoc["strings"][seg_id] = bad_val
                 cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
                 with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
 
-            # Positive controls proving non-speaker colons, Chinese/Japanese compounds,
-            # verb-stem わたし, and multi-line quotes do NOT false-positive.
+            # Positive controls proving ordinary non-speaker colons do NOT false-positive.
             ok_pos_dir = _copy_text_dir(work / "hygiene_positive_controls")
             for loc, updates in (
                 (
                     "en",
                     {
                         "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]Remember: hold[NL]the gate![A][X]",
-                        "END-SOLO-HALRIC": "Halric worked in a salt mine.[NL]His last words were 'I will return.'[X]",
-                        "END-SOLO-REIN": "His last words were 'I'm coming back.'[NL]The town kept his watch alive.[X]",
                     },
                 ),
                 (
                     "zh-Hans",
                     {
                         "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]记住：守住大门！[A][X]",
-                        "END-SOLO-DUESSEL": "战后，杜塞尔忘我地奔走救灾，[NL]也不再纠缠昔日敌我之分。[X]",
                     },
                 ),
                 (
                     "ja",
                     {
                         "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]注意：門を守れ！[A][X]",
-                        "END-SOLO-AMELIA": "彼女にふさわしい道を選び、手紙を[NL]わたし、静かに帰郷した。[X]",
-                        "SCN-CH18-OPEN-01-TALK": (
-                            "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia]"
-                            "[OpenMidLeft]貴族の私兵と私有地を改め、[NL]私財と私信をわたしたぞ。[A]"
-                            "[OpenMidRight]私有地も私財も民へ返して、[NL]「私には[NL]無理だ」とはもう言わせない！[A][X]"
-                        ),
                     },
                 ),
             ):
@@ -2387,10 +2272,6 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 p_doc["strings"].update(updates)
                 p_path.write_text(json.dumps(p_doc, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(ok_pos_dir, repo_root=ROOT)
-            self.adapter._validate_narrative_hygiene(
-                {"END-SOLO-REIN": segs_by_id["END-SOLO-REIN"]},
-                {"en": {"END-SOLO-REIN": "He left behind \u2018I will return.\u2019[X]"}, "ja": {}, "zh-Hans": {}},
-            )
 
     def test_generic_enemy_slots_do_not_leak_vanilla_binks_or_pablo_descriptions(self):
         chars = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]

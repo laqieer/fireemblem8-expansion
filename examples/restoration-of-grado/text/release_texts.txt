@@ -2202,7 +2202,7 @@ The library's survivor and the apprentice[NL]who once copied its perilous scroll
 Knoll and Saleh set strict rules for the[NL]lore of echoes. Knowledge has harmed[NL]people. It can save them too, when guided[NL]by discipline. Their shared vigilance linked[NL]Grado and Caer Pelyn.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_016
-Sent to watch Grado's dark scholar,[NL]L'Arachel began their task with sharp[NL]suspicion. Yet as neither overstepped[NL]during the sealing, her scrutiny softened[NL]into a cautious, workable trust.[X]
+Sent to watch Grado's dark scholar[NL]Knoll, L'Arachel began their task with[NL]sharp suspicion. Yet as neither[NL]overstepped during the sealing, her[NL]scrutiny softened into cautious trust.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_017
 Won back from the lure of past glory,[NL]Falk joined Cormag on a new road. Vowing[NL]never to forget those below their wings,[NL]the two rode on as brothers, turning[NL]spears into shields.[X]
@@ -2235,7 +2235,7 @@ Franz held the roads below while Vanessa[NL]swept the skies above, shielding con
 Young riders of Renais and Grado, Franz[NL]and Perrin differed on stern border order,[NL]yet shielded each other without hesitation[NL]in battle. Both kept a knight's word and[NL]parted with respect.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_030
-Renais's quick lockpick and Grado's Salt[NL]Road scout traded boasts before finding[NL]a shared rule: never touch relief grain.[NL]Recognizing restraint in a fellow[NL]craftsman, both parted with respect.[X]
+Renais's quick thief Colm and Grado's[NL]Salt Road rogue Rein traded boasts[NL]before finding a shared rule: never[NL]touch relief grain. Honoring each[NL]other's restraint, both parted friends.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_031
 Odo had once dismissed laborers, and[NL]Halric despised official airs, yet clearing[NL]rubble side by side broke the ice. Agreeing[NL]that food and shelter mattered most,[NL]both built homes together.[X]

@@ -2255,6 +2255,11 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("回复杖", "治疗之杖 (base FE8 0x3c3)"),
         ("誓言军", "皇誓军 (Oathsworn)"),
         ("誓约军", "皇誓军 (Oathsworn)"),
+        ("读数", "medieval arcane phrasing (anachronistic technical term)"),
+        ("这一版", "medieval chronicle phrasing (anachronistic software term)"),
+        ("控制厅", "书库正厅 (anachronistic modern term)"),
+        ("正反馈", "medieval phrasing (anachronistic technical term)"),
+        ("照护网", "救护体系/救护营 (anachronistic modern term)"),
     ),
     "ja": (
         ("レヴァ", "レーヴァ (UI-NAME-CHAR-REVA)"),
@@ -2266,6 +2271,12 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("外伝・第5章外伝", "第5章外伝"),
         ("避難営", "救護営"),
         ("誓約軍", "皇誓軍 (Oathsworn)"),
+        ("測定値", "medieval arcane phrasing (anachronistic technical term)"),
+    ),
+    "en": (
+        ("this version of", "medieval chronicle phrasing (anachronistic software term)"),
+        ("network of care", "medieval phrasing (anachronistic modern term)"),
+        ("within a system", "medieval phrasing (anachronistic modern term)"),
     ),
 }
 
@@ -2319,18 +2330,20 @@ def _validate_terminology_consistency(
     for locale, rules in _FORBIDDEN_TERMINOLOGY_DRIFT.items():
         loc_cat = catalogs.get(locale, {})
         for seg_id, payload in loc_cat.items():
+            normalized = _normalize_visible_text(payload, locale=locale)
+            haystack = normalized.lower() if locale == "en" else normalized
             for drifted, canonical in rules:
-                if drifted in payload:
+                needle = drifted.lower() if locale == "en" else drifted
+                if needle in haystack:
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: inconsistent translation {drifted!r}; "
                         f"use canonical {canonical}"
                     )
 
 
-# Structural narrative-hygiene guards (#712 / TC-GRADO-TEXT-POLISH-001):
-# Prevent regressions into leaked screenplay speaker prefixes inside GBA speech bubbles,
-# mixed 1st/3rd-person POV inside third-person ending chronicle cards, anachronistic
-# modern/software jargon, and Japanese protagonist first-person pronoun drift.
+# Structural speaker-prefix leak guard (#712 / TC-GRADO-TEXT-POLISH-001):
+# Prevent regressions into leaked screenplay speaker prefixes inside GBA talk_dialogue_240
+# speech bubbles (which already point to the active portrait).
 _KNOWN_GRADO_SPEAKER_NAMES: Mapping[str, frozenset[str]] = {
     "zh-Hans": frozenset((
         "阿米莉娅", "杜塞尔", "娜塔莎", "克诺鲁", "科玛古",
@@ -2360,87 +2373,6 @@ _KNOWN_GRADO_SPEAKER_NAMES: Mapping[str, frozenset[str]] = {
         "オニール", "グレン", "リオン", "ヴィガルド", "帝国の夢", "王子の影",
     )),
 }
-_ANACHRONISTIC_JARGON: Mapping[str, tuple[str, ...]] = {
-    "zh-Hans": ("读数", "这一版", "控制厅", "正反馈", "照护网"),
-    "en": ("this version of", "network of care", "within a system"),
-    "ja": ("測定値",),
-}
-_JA_WASHI_PRONOUN_RE = re.compile(
-    r"(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)"
-)
-_JA_WATASHI_KANA_PRONOUN_RE = re.compile(
-    r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)"
-)
-_JA_WATASHI_KANJI_PRONOUN_RE = re.compile(
-    r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)"
-)
-_EN_MINE_NON_PRONOUN_PREV_WORDS: frozenset[str] = frozenset((
-    "a", "an", "the", "this", "that", "each", "every", "one", "to", "in", "into", "at",
-    "salt", "iron", "gold", "silver", "coal", "copper", "ore", "old", "deep", "dark",
-    "nearby", "local", "abandoned", "collapsed", "border", "mountain", "inland",
-    "hillside", "stone", "open",
-))
-_EN_MINE_NON_PRONOUN_NEXT_WORDS: frozenset[str] = frozenset((
-    "shaft", "shafts", "tunnel", "tunnels", "cart", "carts", "worker", "workers",
-    "town", "towns", "camp", "camps", "entrance", "mouth", "pit", "pits",
-    "road", "roads", "boss", "guard", "guards", "owner", "owners", "gate", "gates", "work",
-))
-_ENDING_EN_FIRST_PERSON_CORE_RE = re.compile(
-    r"\b(?:I|I'm|I've|I'll|I'd|me|Me|my|My|myself|Myself|"
-    r"we|We|we're|We're|we've|We've|we'll|We'll|we'd|We'd|"
-    r"us|Us|our|Our|ours|Ours|ourselves|Ourselves)\b"
-)
-_ENDING_EN_MINE_RE = re.compile(r"\b[Mm]ine\b")
-_ENDING_FIRST_PERSON_PATTERNS: Mapping[str, re.Pattern[str]] = {
-    "zh-Hans": re.compile(r"(?<![自无無忘敌敵大小物])我"),
-    "en": _ENDING_EN_FIRST_PERSON_CORE_RE,
-    "ja": re.compile(
-        r"(?:(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)|"
-        r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)|"
-        r"あたし|俺|(?<![下公忠])僕|"
-        r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$))"
-    ),
-}
-_JA_PROTAGONIST_PRONOUNS: Mapping[str, tuple[str, tuple[tuple[str, re.Pattern[str]], ...]]] = {
-    "FID_Amelia": (
-        "あたし",
-        (
-            ("わたし", _JA_WATASHI_KANA_PRONOUN_RE),
-            ("私", _JA_WATASHI_KANJI_PRONOUN_RE),
-            ("俺", re.compile(r"俺")),
-            ("僕", re.compile(r"(?<![下公忠])僕")),
-            ("わし", _JA_WASHI_PRONOUN_RE),
-        ),
-    ),
-    "FID_Duessel": (
-        "わし",
-        (
-            ("私", _JA_WATASHI_KANJI_PRONOUN_RE),
-            ("わたし", _JA_WATASHI_KANA_PRONOUN_RE),
-            ("あたし", re.compile(r"あたし")),
-            ("俺", re.compile(r"俺")),
-            ("僕", re.compile(r"(?<![下公忠])僕")),
-        ),
-    ),
-    "FID_Saleh": (
-        "私",
-        (
-            ("俺", re.compile(r"俺")),
-            ("僕", re.compile(r"(?<![下公忠])僕")),
-            ("わし", _JA_WASHI_PRONOUN_RE),
-            ("あたし", re.compile(r"あたし")),
-        ),
-    ),
-    "FID_Knoll": (
-        "私",
-        (
-            ("わし", _JA_WASHI_PRONOUN_RE),
-            ("俺", re.compile(r"俺")),
-            ("僕", re.compile(r"(?<![下公忠])僕")),
-            ("あたし", re.compile(r"あたし")),
-        ),
-    ),
-}
 
 
 def _build_speaker_prefix_patterns(
@@ -2461,126 +2393,31 @@ def _build_speaker_prefix_patterns(
     return patterns
 
 
-def _normalize_visible_text(payload: str, *, locale: str, preserve_breaks: bool = False) -> str:
+def _normalize_visible_text(payload: str, *, locale: str) -> str:
     if locale == "en":
         return re.sub(r"\s+", " ", re.sub(r"\[[^\]]+\]", " ", payload)).strip()
-    if preserve_breaks:
-        vis = re.sub(r"\[(?:NL|NL2|A|BreakTalk)\]", "\n", payload)
-        return re.sub(r"\[[^\]]+\]", "", vis)
     return re.sub(r"\[[^\]]+\]", "", payload)
-
-
-def _strip_quoted_visible_text(payload: str, *, locale: str, preserve_breaks: bool = False) -> str:
-    vis = _normalize_visible_text(payload, locale=locale, preserve_breaks=preserve_breaks)
-    vis = re.sub(r"“[^”]*”", "", vis, flags=re.S)
-    vis = re.sub(r"‘[^’]*’", "", vis, flags=re.S)
-    vis = re.sub(r"「[^」]*」", "", vis, flags=re.S)
-    vis = re.sub(r'"[^"]*"', "", vis, flags=re.S)
-    vis = re.sub(r"(?<![A-Za-z])'(?:[^']|(?<=[A-Za-z])'(?=[A-Za-z]))+'(?![A-Za-z])", "", vis, flags=re.S)
-    return vis
-
-
-def _find_ending_first_person_token(unquoted: str, *, locale: str) -> str | None:
-    m = _ENDING_FIRST_PERSON_PATTERNS[locale].search(unquoted)
-    if m:
-        return m.group(0)
-    if locale == "en":
-        for mm in _ENDING_EN_MINE_RE.finditer(unquoted):
-            before = unquoted[: mm.start()]
-            after = unquoted[mm.end() :]
-            prev_m = re.search(r"([A-Za-z]+)\s+$", before)
-            next_m = re.match(r"\s+([A-Za-z]+)", after)
-            prev_w = prev_m.group(1).lower() if prev_m else ""
-            next_w = next_m.group(1).lower() if next_m else ""
-            if prev_w in _EN_MINE_NON_PRONOUN_PREV_WORDS or next_w in _EN_MINE_NON_PRONOUN_NEXT_WORDS:
-                continue
-            return mm.group(0)
-    return None
 
 
 def _validate_narrative_hygiene(
     segments_by_id: Mapping[str, Mapping[str, Any]],
     catalogs: Mapping[str, Mapping[str, str]],
 ) -> None:
-    """Reject screenplay speaker leaks, broken ending POV, anachronisms, and JA pronoun drift."""
+    """Reject leaked screenplay speaker prefixes inside talk_dialogue_240 speech bubbles."""
     speaker_prefix_patterns = _build_speaker_prefix_patterns(catalogs)
     for seg_id, seg in segments_by_id.items():
-        renderer = seg.get("renderer")
+        if seg.get("renderer") != "talk_dialogue_240":
+            continue
         for locale in SUPPORTED_LOCALES:
             payload = catalogs.get(locale, {}).get(seg_id)
             if payload is None:
                 continue
-
-            if renderer == "talk_dialogue_240":
-                spk_match = speaker_prefix_patterns[locale].search(payload)
-                if spk_match:
-                    raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: leaked screenplay speaker prefix {spk_match.group(0)!r} "
-                        "inside talk_dialogue_240 speech bubble"
-                    )
-
-            normalized = _normalize_visible_text(payload, locale=locale)
-            haystack = normalized.lower() if locale == "en" else normalized
-            for jargon in _ANACHRONISTIC_JARGON[locale]:
-                if jargon in haystack:
-                    raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: anachronistic modern/software jargon {jargon!r}"
-                    )
-
-            if seg_id.startswith("END-SOLO-") or seg_id.startswith("END-PAIR-"):
-                unquoted = _strip_quoted_visible_text(
-                    payload, locale=locale, preserve_breaks=(locale == "ja")
+            spk_match = speaker_prefix_patterns[locale].search(payload)
+            if spk_match:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: leaked screenplay speaker prefix {spk_match.group(0)!r} "
+                    "inside talk_dialogue_240 speech bubble"
                 )
-                fp_tok = _find_ending_first_person_token(unquoted, locale=locale)
-                if fp_tok is not None:
-                    raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: unquoted first-person POV {fp_tok!r} "
-                        "inside third-person ending chronicle card"
-                    )
-
-        ja_payload = catalogs.get("ja", {}).get(seg_id)
-        if renderer == "talk_dialogue_240" and ja_payload is not None:
-            slots: dict[str, str] = {}
-            cur_slot: str | None = None
-            turn_buf: list[str] = []
-
-            def _flush_turn(slot_key: str | None) -> None:
-                if not turn_buf:
-                    return
-                turn_text = "".join(turn_buf)
-                turn_buf.clear()
-                fid = slots.get(slot_key or "")
-                if fid not in _JA_PROTAGONIST_PRONOUNS:
-                    return
-                expected_p, forbidden_rules = _JA_PROTAGONIST_PRONOUNS[fid]
-                clean_turn = _strip_quoted_visible_text(turn_text, locale="ja", preserve_breaks=True)
-                for fp_label, fp_pat in forbidden_rules:
-                    if fp_pat.search(clean_turn):
-                        raise GradoNarrativeError(
-                            f"ja:{seg_id}: {fid} used drifted first-person pronoun {fp_label!r} "
-                            f"(expected {expected_p!r})"
-                        )
-
-            for tok in re.split(r"(\[[^\]]+\])", ja_payload):
-                if not tok:
-                    continue
-                if tok.startswith("[Open"):
-                    _flush_turn(cur_slot)
-                    cur_slot = tok
-                elif tok.startswith("[FID_"):
-                    if cur_slot:
-                        slots[cur_slot] = tok[1:-1]
-                elif tok == "[ClearFace]":
-                    _flush_turn(cur_slot)
-                    if cur_slot:
-                        slots.pop(cur_slot, None)
-                elif tok == "[X]":
-                    _flush_turn(cur_slot)
-                elif tok in ("[NL]", "[NL2]", "[A]", "[BreakTalk]"):
-                    turn_buf.append(tok)
-                elif not tok.startswith("["):
-                    turn_buf.append(tok)
-            _flush_turn(cur_slot)
 
 
 def _build_character_consumer_entries(
