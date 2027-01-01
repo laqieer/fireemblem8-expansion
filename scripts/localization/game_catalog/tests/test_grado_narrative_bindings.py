@@ -2134,6 +2134,8 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("ja_roderich_drift", "ja", "SCN-CH17-END-01", "五将の幻影は霧散した。[NL]ロデリヒは制憲議場へ向かう。[A][X]", "inconsistent translation 'ロデリヒ'"),
                 ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリックは降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
                 ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", None, "inconsistent translation 'サレハ'"),
+                ("zh_oathsworn_drift", "zh-Hans", "END-PAIR-SUP-047", "为了挽回誓言军毁坏的古拉德军誉。[X]", "inconsistent translation '誓言军'"),
+                ("ja_oathsworn_drift", "ja", "END-PAIR-SUP-047", "誓約軍が傷つけた軍の名誉を取り戻した。[X]", "inconsistent translation '誓約軍'"),
             ]
             for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
                 case_dir = _copy_text_dir(work / case_name)
@@ -2234,6 +2236,13 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "unquoted first-person POV",
                 ),
                 (
+                    "en_ending_first_person_possessive_mine",
+                    "en",
+                    "END-SOLO-DUESSEL",
+                    "That blade is mine, and Mine was the harder road.[X]",
+                    "unquoted first-person POV",
+                ),
+                (
                     "ja_ending_first_person",
                     "ja",
                     "END-PAIR-SUP-001",
@@ -2252,6 +2261,20 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "ja",
                     "END-SOLO-AMELIA",
                     "グラドを守ったのは私。[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "ja_ending_first_person_jishin",
+                    "ja",
+                    "END-SOLO-AMELIA",
+                    "私自身がグラドを守った。[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "ja_ending_first_person_after_nl",
+                    "ja",
+                    "END-SOLO-AMELIA",
+                    "戦後[NL]私はグラドを守った。[X]",
                     "unquoted first-person POV",
                 ),
                 (
@@ -2335,6 +2358,8 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     "en",
                     {
                         "SCN-CH13-BATTLE-BALDRIC-OTHER": "[OpenMidLeft][LoadFace][FID_GradoBaldric]Remember: hold[NL]the gate![A][X]",
+                        "END-SOLO-HALRIC": "Halric worked in a salt mine.[NL]His last words were 'I will return.'[X]",
+                        "END-SOLO-REIN": "His last words were 'I'm coming back.'[NL]The town kept his watch alive.[X]",
                     },
                 ),
                 (
@@ -2362,6 +2387,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 p_doc["strings"].update(updates)
                 p_path.write_text(json.dumps(p_doc, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(ok_pos_dir, repo_root=ROOT)
+            self.adapter._validate_narrative_hygiene(
+                {"END-SOLO-REIN": segs_by_id["END-SOLO-REIN"]},
+                {"en": {"END-SOLO-REIN": "He left behind \u2018I will return.\u2019[X]"}, "ja": {}, "zh-Hans": {}},
+            )
 
     def test_generic_enemy_slots_do_not_leak_vanilla_binks_or_pablo_descriptions(self):
         chars = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]

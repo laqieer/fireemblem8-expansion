@@ -2253,6 +2253,8 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("远愈之杖", "治愈之杖 (base FE8 0x3c5)"),
         ("大治疗杖", "治疗之杖 (base FE8 0x3c3)"),
         ("回复杖", "治疗之杖 (base FE8 0x3c3)"),
+        ("誓言军", "皇誓军 (Oathsworn)"),
+        ("誓约军", "皇誓军 (Oathsworn)"),
     ),
     "ja": (
         ("レヴァ", "レーヴァ (UI-NAME-CHAR-REVA)"),
@@ -2263,6 +2265,7 @@ _FORBIDDEN_TERMINOLOGY_DRIFT: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("シルヴァ", "シルバ"),
         ("外伝・第5章外伝", "第5章外伝"),
         ("避難営", "救護営"),
+        ("誓約軍", "皇誓軍 (Oathsworn)"),
     ),
 }
 
@@ -2363,26 +2366,39 @@ _ANACHRONISTIC_JARGON: Mapping[str, tuple[str, ...]] = {
     "ja": ("測定値",),
 }
 _JA_WASHI_PRONOUN_RE = re.compile(
-    r"(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|。|！|？|$)"
+    r"(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)"
 )
 _JA_WATASHI_KANA_PRONOUN_RE = re.compile(
-    r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$)"
+    r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)"
 )
 _JA_WATASHI_KANJI_PRONOUN_RE = re.compile(
-    r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$)"
+    r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)"
 )
+_EN_MINE_NON_PRONOUN_PREV_WORDS: frozenset[str] = frozenset((
+    "a", "an", "the", "this", "that", "each", "every", "one", "to", "in", "into", "at",
+    "salt", "iron", "gold", "silver", "coal", "copper", "ore", "old", "deep", "dark",
+    "nearby", "local", "abandoned", "collapsed", "border", "mountain", "inland",
+    "hillside", "stone", "open",
+))
+_EN_MINE_NON_PRONOUN_NEXT_WORDS: frozenset[str] = frozenset((
+    "shaft", "shafts", "tunnel", "tunnels", "cart", "carts", "worker", "workers",
+    "town", "towns", "camp", "camps", "entrance", "mouth", "pit", "pits",
+    "road", "roads", "boss", "guard", "guards", "owner", "owners", "gate", "gates", "work",
+))
+_ENDING_EN_FIRST_PERSON_CORE_RE = re.compile(
+    r"\b(?:I|I'm|I've|I'll|I'd|me|Me|my|My|myself|Myself|"
+    r"we|We|we're|We're|we've|We've|we'll|We'll|we'd|We'd|"
+    r"us|Us|our|Our|ours|Ours|ourselves|Ourselves)\b"
+)
+_ENDING_EN_MINE_RE = re.compile(r"\b[Mm]ine\b")
 _ENDING_FIRST_PERSON_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "zh-Hans": re.compile(r"(?<![自无無忘敌敵大小物])我"),
-    "en": re.compile(
-        r"\b(?:I|I'm|I've|I'll|I'd|me|Me|my|My|mine|Mine|myself|Myself|"
-        r"we|We|we're|We're|we've|We've|we'll|We'll|we'd|We'd|"
-        r"us|Us|our|Our|ours|Ours|ourselves|Ourselves)\b"
-    ),
+    "en": _ENDING_EN_FIRST_PERSON_CORE_RE,
     "ja": re.compile(
-        r"(?:(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|だ|じゃ|こそ|なら|。|！|？|$)|"
-        r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$)|"
+        r"(?:(?:^|[。！？「])わし、|わし(?:は|が|も|の|を|に|へ|と|で|ら|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)|"
+        r"(?:^|[。！？「])わたし、|(?<!を)わたし(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$)|"
         r"あたし|俺|(?<![下公忠])僕|"
-        r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|だ|じゃ|こそ|なら|。|！|？|$))"
+        r"(?:^|[。！？「])私、|(?<![\u4e00-\u9fff])私(?:は|が|も|の|を|に|へ|と|で|たち|達|自身|自ら|だ|じゃ|こそ|なら|。|！|？|\n|$))"
     ),
 }
 _JA_PROTAGONIST_PRONOUNS: Mapping[str, tuple[str, tuple[tuple[str, re.Pattern[str]], ...]]] = {
@@ -2445,18 +2461,41 @@ def _build_speaker_prefix_patterns(
     return patterns
 
 
-def _normalize_visible_text(payload: str, *, locale: str) -> str:
+def _normalize_visible_text(payload: str, *, locale: str, preserve_breaks: bool = False) -> str:
     if locale == "en":
         return re.sub(r"\s+", " ", re.sub(r"\[[^\]]+\]", " ", payload)).strip()
+    if preserve_breaks:
+        vis = re.sub(r"\[(?:NL|NL2|A|BreakTalk)\]", "\n", payload)
+        return re.sub(r"\[[^\]]+\]", "", vis)
     return re.sub(r"\[[^\]]+\]", "", payload)
 
 
-def _strip_quoted_visible_text(payload: str, *, locale: str) -> str:
-    vis = _normalize_visible_text(payload, locale=locale)
-    vis = re.sub(r"“[^”]*”", "", vis)
-    vis = re.sub(r"「[^」]*」", "", vis)
-    vis = re.sub(r'"[^"]*"', "", vis)
+def _strip_quoted_visible_text(payload: str, *, locale: str, preserve_breaks: bool = False) -> str:
+    vis = _normalize_visible_text(payload, locale=locale, preserve_breaks=preserve_breaks)
+    vis = re.sub(r"“[^”]*”", "", vis, flags=re.S)
+    vis = re.sub(r"‘[^’]*’", "", vis, flags=re.S)
+    vis = re.sub(r"「[^」]*」", "", vis, flags=re.S)
+    vis = re.sub(r'"[^"]*"', "", vis, flags=re.S)
+    vis = re.sub(r"(?<![A-Za-z])'(?:[^']|(?<=[A-Za-z])'(?=[A-Za-z]))+'(?![A-Za-z])", "", vis, flags=re.S)
     return vis
+
+
+def _find_ending_first_person_token(unquoted: str, *, locale: str) -> str | None:
+    m = _ENDING_FIRST_PERSON_PATTERNS[locale].search(unquoted)
+    if m:
+        return m.group(0)
+    if locale == "en":
+        for mm in _ENDING_EN_MINE_RE.finditer(unquoted):
+            before = unquoted[: mm.start()]
+            after = unquoted[mm.end() :]
+            prev_m = re.search(r"([A-Za-z]+)\s+$", before)
+            next_m = re.match(r"\s+([A-Za-z]+)", after)
+            prev_w = prev_m.group(1).lower() if prev_m else ""
+            next_w = next_m.group(1).lower() if next_m else ""
+            if prev_w in _EN_MINE_NON_PRONOUN_PREV_WORDS or next_w in _EN_MINE_NON_PRONOUN_NEXT_WORDS:
+                continue
+            return mm.group(0)
+    return None
 
 
 def _validate_narrative_hygiene(
@@ -2489,11 +2528,13 @@ def _validate_narrative_hygiene(
                     )
 
             if seg_id.startswith("END-SOLO-") or seg_id.startswith("END-PAIR-"):
-                unquoted = _strip_quoted_visible_text(payload, locale=locale)
-                fp_match = _ENDING_FIRST_PERSON_PATTERNS[locale].search(unquoted)
-                if fp_match:
+                unquoted = _strip_quoted_visible_text(
+                    payload, locale=locale, preserve_breaks=(locale == "ja")
+                )
+                fp_tok = _find_ending_first_person_token(unquoted, locale=locale)
+                if fp_tok is not None:
                     raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: unquoted first-person POV {fp_match.group(0)!r} "
+                        f"{locale}:{seg_id}: unquoted first-person POV {fp_tok!r} "
                         "inside third-person ending chronicle card"
                     )
 
@@ -2512,7 +2553,7 @@ def _validate_narrative_hygiene(
                 if fid not in _JA_PROTAGONIST_PRONOUNS:
                     return
                 expected_p, forbidden_rules = _JA_PROTAGONIST_PRONOUNS[fid]
-                clean_turn = _strip_quoted_visible_text(turn_text, locale="ja")
+                clean_turn = _strip_quoted_visible_text(turn_text, locale="ja", preserve_breaks=True)
                 for fp_label, fp_pat in forbidden_rules:
                     if fp_pat.search(clean_turn):
                         raise GradoNarrativeError(
@@ -2535,6 +2576,8 @@ def _validate_narrative_hygiene(
                         slots.pop(cur_slot, None)
                 elif tok == "[X]":
                     _flush_turn(cur_slot)
+                elif tok in ("[NL]", "[NL2]", "[A]", "[BreakTalk]"):
+                    turn_buf.append(tok)
                 elif not tok.startswith("["):
                     turn_buf.append(tok)
             _flush_turn(cur_slot)
