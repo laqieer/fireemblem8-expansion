@@ -957,11 +957,11 @@ int main(void) {{
 
         def fake_capture(_rom, scenario):
             if scenario.name.startswith("entry-"):
-                return {"terminal": {"reason": scenario.name}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3330, "probes": []}]}
+                return {"terminal": {"reason": "success"}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3330, "probes": []}]}
             if scenario.name.startswith("depleted-"):
-                return {"terminal": {"reason": scenario.name}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3761, "probes": []}]}
+                return {"terminal": {"reason": "success"}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3761, "probes": []}]}
             if scenario.name.startswith("exit-"):
-                return {"terminal": {"reason": scenario.name}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3943, "probes": []}]}
+                return {"terminal": {"reason": "success"}, "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3943, "probes": []}]}
             if scenario.name.startswith("neg-mapcombat-hit-"):
                 return {
                     "checkpoints": [
@@ -1011,6 +1011,22 @@ int main(void) {{
                 with self.assertRaises(RuntimeError) as ctx:
                     runner.verify_transporter_runtime(rom, elf, rom, elf)
                 self.assertIn("map-combat hit/kill did not resolve", str(ctx.exception))
+
+            # Early non-success terminal reasons (e.g., engine_stall at frame 3330) must NEVER be
+            # treated as a positive ENTRY match even though frame < max_frames - 1.
+            def fake_early_stall(_rom, scenario):
+                return {
+                    "terminal": {"reason": "engine_stall"},
+                    "checkpoints": [{"name": f"{scenario.name}-end", "frame": 3330, "probes": []}],
+                }
+
+            with (
+                mock.patch.object(runner, "_resolve_symbols", return_value=fake_syms),
+                mock.patch.object(runner.gba_playtest, "capture", side_effect=fake_early_stall),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    runner.verify_transporter_runtime(rom, elf)
+                self.assertIn("reason=engine_stall", str(ctx.exception))
 
 
 if __name__ == "__main__":

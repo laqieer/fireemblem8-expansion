@@ -62,7 +62,7 @@ def _run_condition(
     max_frames: int,
     conditions: list[dict],
     probes: list[dict],
-) -> tuple[bool, dict]:
+) -> tuple[bool, str | None, dict]:
     reason = gba_playtest.TERMINAL_CONDITION_REASONS[0]
     sc = {
         "schema_version": gba_playtest.RUN_UNTIL_SCENARIO_SCHEMA_VERSION,
@@ -82,8 +82,8 @@ def _run_condition(
     sc_path.write_text(json.dumps(sc), encoding="utf-8")
     res = gba_playtest.capture(rom, gba_playtest.load_scenario(sc_path))
     cp = res["checkpoints"][0]
-    matched = res.get("terminal", {}).get("reason") == reason or cp["frame"] < (max_frames - 1)
-    return matched, cp
+    term_reason = res.get("terminal", {}).get("reason")
+    return term_reason == reason, term_reason, cp
 
 
 def verify_transporter_runtime(
@@ -137,7 +137,7 @@ def verify_transporter_runtime(
             _patch_ch4_unit(rom, target_off, class_id, patched_rom)
 
             # 1. ENTRY: real full-screen animation started (gBanimIdx, live gAnims[0] != 0, full-screen HP gauge == 15)
-            ok_entry, cp_entry = _run_condition(
+            ok_entry, reason_entry, cp_entry = _run_condition(
                 tmp,
                 patched_rom,
                 frames,
@@ -153,11 +153,12 @@ def verify_transporter_runtime(
             )
             if not ok_entry or not (3200 < cp_entry["frame"] < 3999):
                 raise RuntimeError(
-                    f"{label}: full-screen battle animation ENTRY failed (frame={cp_entry['frame']}, probes={cp_entry['probes']})"
+                    f"{label}: full-screen battle animation ENTRY failed "
+                    f"(reason={reason_entry}, frame={cp_entry['frame']}, probes={cp_entry['probes']})"
                 )
 
             # 2. DEPLETED: while still inside full-screen animation (gAnims[0] != 0, endFlag == 0), HP gauge drains to 0
-            ok_dep, cp_dep = _run_condition(
+            ok_dep, reason_dep, cp_dep = _run_condition(
                 tmp,
                 patched_rom,
                 frames,
@@ -173,11 +174,12 @@ def verify_transporter_runtime(
             )
             if not ok_dep or not (cp_entry["frame"] < cp_dep["frame"] < 4099):
                 raise RuntimeError(
-                    f"{label}: full-screen animation HP depletion failed (entry={cp_entry['frame']}, dep={cp_dep['frame']}, probes={cp_dep['probes']})"
+                    f"{label}: full-screen animation HP depletion failed "
+                    f"(reason={reason_dep}, entry={cp_entry['frame']}, dep={cp_dep['frame']}, probes={cp_dep['probes']})"
                 )
 
             # 3. EXIT: EkrBattle signaled clean completion (gEkrBattleEndFlag == 1) and unit cleared
-            ok_exit, cp_exit = _run_condition(
+            ok_exit, reason_exit, cp_exit = _run_condition(
                 tmp,
                 patched_rom,
                 frames,
@@ -193,7 +195,8 @@ def verify_transporter_runtime(
             )
             if not ok_exit or not (cp_dep["frame"] < cp_exit["frame"] < 4199):
                 raise RuntimeError(
-                    f"{label}: battle animation EXIT failed (dep={cp_dep['frame']}, exit={cp_exit['frame']}, probes={cp_exit['probes']})"
+                    f"{label}: battle animation EXIT failed "
+                    f"(reason={reason_exit}, dep={cp_dep['frame']}, exit={cp_exit['frame']}, probes={cp_exit['probes']})"
                 )
 
             print(
@@ -229,7 +232,7 @@ def verify_transporter_runtime(
             ):
                 mc_patched = tmp / f"mapcombat_{label.lower()}.gba"
                 _patch_ch4_unit(map_combat_rom, mc_off, class_id, mc_patched)
-                ok_neg, cp_neg = _run_condition(
+                ok_neg, reason_neg, cp_neg = _run_condition(
                     tmp,
                     mc_patched,
                     frames,
@@ -245,6 +248,10 @@ def verify_transporter_runtime(
                 if ok_neg:
                     raise RuntimeError(
                         f"Negative control failed: map-combat {label} falsely satisfied animated ENTRY at frame {cp_neg['frame']}"
+                    )
+                if reason_neg != "max_frames":
+                    raise RuntimeError(
+                        f"Negative control failed: map-combat {label} ended abnormally with reason={reason_neg} at frame {cp_neg['frame']}"
                     )
 
                 combat_sc = {
