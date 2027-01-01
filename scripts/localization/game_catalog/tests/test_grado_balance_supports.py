@@ -857,6 +857,52 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         self.assertGreater(orig8["halric_ch08_steel_single_dmg"], orig8["halric_ch08_single_dmg"])
 
         # 3b. Monotonic non-decreasing chapter deploy/fallback levels across all 8 original characters.
+        def _extract_char_levels_in_source(src_text: str, char_macro: str) -> list[int]:
+            clean = re.sub(r"/\*.*?\*/", "", src_text, flags=re.S)
+            clean = re.sub(r"//[^\n]*", "", clean)
+            found: list[int] = []
+            for arr_m in re.finditer(
+                r"struct\s+UnitDefinition\s+[A-Za-z0-9_]+\s*\[\s*\]\s*=\s*\{(.*?)\n\};",
+                clean,
+                re.S,
+            ):
+                body = arr_m.group(1)
+                depth = 0
+                start = -1
+                for idx, ch in enumerate(body):
+                    if ch == "{":
+                        if depth == 0:
+                            start = idx
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0 and start >= 0:
+                            entry = body[start : idx + 1]
+                            start = -1
+                            if re.search(rf"\.charIndex\s*=\s*{re.escape(char_macro)}\b", entry):
+                                lm = re.search(r"\.level\s*=\s*(\d+)", entry)
+                                if lm is not None:
+                                    found.append(int(lm.group(1)))
+            return found
+
+        def _audit_monotonic_levels(sources_by_ch: Mapping[str, str]) -> list[str]:
+            errs: list[str] = []
+            for spec in expected_original_8.values():
+                macro = spec["join"][2]
+                prev_ch: str | None = None
+                prev_lv = spec["lv"]
+                for ch_fn in chapter_files:
+                    lvs = _extract_char_levels_in_source(sources_by_ch[ch_fn], macro)
+                    for lv in lvs:
+                        if lv < prev_lv:
+                            errs.append(
+                                f"{spec['slug']} level regressed in {ch_fn} ({lv}) vs {prev_ch or 'baseLevel'} ({prev_lv})"
+                            )
+                    if lvs:
+                        prev_lv = max(lvs)
+                        prev_ch = ch_fn
+            return errs
+
         chapter_files = (
             "ch00_events.c", "ch01_events.c", "ch02_events.c", "ch03_events.c",
             "ch04_events.c", "ch05_events.c", "ch05x_events.c", "ch06_events.c",
@@ -865,28 +911,29 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
             "ch15_events.c", "ch16_events.c", "ch17_events.c", "ch18_events.c",
             "ch18x_events.c", "chfinal_events.c",
         )
-        for cid, spec in expected_original_8.items():
-            macro = spec["join"][2]
-            prev_ch: str | None = None
-            prev_lv = spec["lv"]
-            for ch_fn in chapter_files:
-                src = (GRADO_ROOT / "src" / ch_fn).read_text(encoding="utf-8")
-                lvs = [
-                    int(lm.group(1))
-                    for blk in re.findall(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", src)
-                    if re.search(rf"\.charIndex\s*=\s*{re.escape(macro)}\b", blk)
-                    for lm in (re.search(r"\.level\s*=\s*(\d+)", blk),)
-                    if lm is not None
-                ]
-                for lv in lvs:
-                    self.assertGreaterEqual(
-                        lv,
-                        prev_lv,
-                        f"{spec['slug']} level regressed in {ch_fn} ({lv}) vs {prev_ch or 'baseLevel'} ({prev_lv})",
-                    )
-                if lvs:
-                    prev_lv = max(lvs)
-                    prev_ch = ch_fn
+        chapter_sources = {
+            ch_fn: (GRADO_ROOT / "src" / ch_fn).read_text(encoding="utf-8")
+            for ch_fn in chapter_files
+        }
+        # Confirm Elna's exact parsed levels across CH-09..CH-FINAL (not Amelia's!) and 0 regressions.
+        self.assertEqual(_extract_char_levels_in_source(chapter_sources["ch11_events.c"], "GRADO_CHAR_ELNA"), [10])
+        self.assertEqual(_extract_char_levels_in_source(chapter_sources["ch12_events.c"], "GRADO_CHAR_ELNA"), [10])
+        self.assertEqual(_extract_char_levels_in_source(chapter_sources["ch18x_events.c"], "GRADO_CHAR_ELNA"), [14])
+        self.assertEqual(_audit_monotonic_levels(chapter_sources), [])
+
+        # Negative control: regressing CH-12 Elna from level 10 back to 9 must fail closed.
+        mutated_sources = dict(chapter_sources)
+        mutated_sources["ch12_events.c"] = re.sub(
+            r"(\.charIndex\s*=\s*GRADO_CHAR_ELNA\b[^}]*\.level\s*=\s*)10\b",
+            r"\g<1>9",
+            mutated_sources["ch12_events.c"],
+            count=1,
+        )
+        neg_errs = _audit_monotonic_levels(mutated_sources)
+        self.assertTrue(
+            any("ELNA level regressed in ch12_events.c (9) vs ch11_events.c (10)" in e for e in neg_errs),
+            neg_errs,
+        )
 
         # 4. Wiki Expected Average Stats pages reflect redesigned 20/20 curves across en/ja/zh-Hans.
         import sys
