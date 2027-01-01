@@ -429,7 +429,7 @@
         "mapBufferBytes": 2048
       },
       "provenance": {
-        "origin": "Original Restoration of Grado CH-01 valley layout per DOC-CH01 \u00a7C.",
+        "origin": "Original Restoration of Grado CH-01 valley layout per DOC-CH01 §C.",
         "license": "No legal-review decision is encoded by this technical record.",
         "modifications": "Authored directly for TileConfiguration1 metatiles.",
         "tools": [
@@ -465,7 +465,7 @@
         "mapBufferBytes": 2048
       },
       "provenance": {
-        "origin": "Original Restoration of Grado CH-03 wyvern plateau layout per DOC-CH03 \u00a7C.",
+        "origin": "Original Restoration of Grado CH-03 wyvern plateau layout per DOC-CH03 §C.",
         "license": "No legal-review decision is encoded by this technical record.",
         "modifications": "Authored directly for TileConfiguration1 metatiles.",
         "tools": [
@@ -501,7 +501,7 @@
         "mapBufferBytes": 2048
       },
       "provenance": {
-        "origin": "Original Restoration of Grado CH-04 ruined village evacuation layout per DOC-CH04 \u00a7C.",
+        "origin": "Original Restoration of Grado CH-04 ruined village evacuation layout per DOC-CH04 §C.",
         "license": "No legal-review decision is encoded by this technical record.",
         "modifications": "Authored directly for TileConfiguration1 metatiles.",
         "tools": [
@@ -856,8 +856,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 19,
-        "mapHeight": 12,
+        "mapWidth": 24,
+        "mapHeight": 16,
         "mapBufferBytes": 2048
       },
       "provenance": {
@@ -892,8 +892,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 17,
-        "mapHeight": 13,
+        "mapWidth": 22,
+        "mapHeight": 17,
         "mapBufferBytes": 2048
       },
       "provenance": {
@@ -928,8 +928,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 19,
-        "mapHeight": 14,
+        "mapWidth": 24,
+        "mapHeight": 18,
         "mapBufferBytes": 2048
       },
       "provenance": {
@@ -1342,8 +1342,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 16,
-        "mapHeight": 12,
+        "mapWidth": 22,
+        "mapHeight": 16,
         "mapBufferBytes": 2048
       },
       "provenance": {
@@ -1378,8 +1378,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 17,
-        "mapHeight": 12,
+        "mapWidth": 22,
+        "mapHeight": 16,
         "mapBufferBytes": 2048
       },
       "provenance": {
@@ -1414,8 +1414,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 20,
-        "mapHeight": 13,
+        "mapWidth": 26,
+        "mapHeight": 17,
         "mapBufferBytes": 2048
       },
       "provenance": {
@@ -1450,8 +1450,8 @@
         "consumer": "GetChapterMapPointer"
       },
       "resources": {
-        "mapWidth": 18,
-        "mapHeight": 13,
+        "mapWidth": 24,
+        "mapHeight": 17,
         "mapBufferBytes": 2048
       },
       "provenance": {

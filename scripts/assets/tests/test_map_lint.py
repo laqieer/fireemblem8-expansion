@@ -85,17 +85,19 @@ class MapQualityLintTests(unittest.TestCase):
 
     def test_dry_run_previews_repairs_without_modifying_disk_and_autofix_repairs_mar(self) -> None:
         src = ROOT / "graphics/map/layout/grado/CH06.mar"
-        w, h = 19, 12
+        ch06_meta = json.loads((ROOT / "graphics/map/layout/grado/CH06.json").read_text(encoding="utf-8"))
+        w, h = int(ch06_meta["width"]), int(ch06_meta["height"])
+        self.assertEqual((w, h), (24, 16))
         grid = _read_mar_grid(src, w, h)
-        # Inject 3 distinct defect classes on TC2 CH06:
-        # 1. Chopped grass-to-stone fringe at (14, 0): 521 -> 516 (adjacent to lawn 128 at (13, 0))
-        # 2. Orphan grass fringe at (17, 10): 516 -> 522 (no grass emitter on E)
-        # 3. Unbacked west-shadow road at (8, 6): -> 422 (west neighbor is open road, not wall/fence)
-        orig_14_0 = grid[0][14]
-        orig_17_10 = grid[10][17]
-        grid[0][14] = 516
-        grid[10][17] = 522
-        grid[6][8] = 422
+        # Inject 3 distinct defect classes on expanded TC2 CH06 (24x16):
+        # 1. Chopped grass-to-stone fringe at (17, 0): 521 -> 516 (adjacent to lawn 128 at (16, 0))
+        # 2. Orphan grass fringe at (10, 1): 516 -> 522 (no grass emitter on E)
+        # 3. Unbacked west-shadow road at (11, 2): -> 422 (west neighbor is open road 516, not wall/fence)
+        orig_17_0 = grid[0][17]
+        orig_10_1 = grid[1][10]
+        grid[0][17] = 516
+        grid[1][10] = 522
+        grid[2][11] = 422
 
         with tempfile.TemporaryDirectory() as tmp:
             bad_mar = Path(tmp) / "bad_ch06.mar"
@@ -119,9 +121,9 @@ class MapQualityLintTests(unittest.TestCase):
             check_json = json.loads(cp_check.stdout)
             self.assertGreaterEqual(check_json["summary"]["final_errors"], 3)
             findings = check_json["reports"][0]["final_findings"]
-            self.assertTrue(any(f["x"] == 14 and f["y"] == 0 and orig_14_0 in f["suggested_replacements"] for f in findings))
-            self.assertTrue(any(f["x"] == 17 and f["y"] == 10 and orig_17_10 in f["suggested_replacements"] for f in findings))
-            self.assertTrue(any(f["x"] == 8 and f["y"] == 6 and f["rule_id"] == "directional-shadow-backing" for f in findings))
+            self.assertTrue(any(f["x"] == 17 and f["y"] == 0 and orig_17_0 in f["suggested_replacements"] for f in findings))
+            self.assertTrue(any(f["x"] == 10 and f["y"] == 1 and orig_10_1 in f["suggested_replacements"] for f in findings))
+            self.assertTrue(any(f["x"] == 11 and f["y"] == 2 and f["rule_id"] == "directional-shadow-backing" for f in findings))
 
             # 2. dry-run computes fixes -> 0 residual errors WITHOUT mutating bad_mar
             cp_dry = subprocess.run(
@@ -157,8 +159,8 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertEqual(cp_fix.returncode, 0, cp_fix.stderr + cp_fix.stdout)
             self.assertTrue(fixed_mar.exists())
             repaired_grid = _read_mar_grid(fixed_mar, w, h)
-            self.assertEqual(repaired_grid[0][14], orig_14_0)
-            self.assertEqual(repaired_grid[10][17], orig_17_10)
+            self.assertEqual(repaired_grid[0][17], orig_17_0)
+            self.assertEqual(repaired_grid[1][10], orig_10_1)
 
             cp_recheck = subprocess.run(
                 [
@@ -174,9 +176,11 @@ class MapQualityLintTests(unittest.TestCase):
             self.assertEqual(cp_recheck.returncode, 0, cp_recheck.stdout)
 
     def test_tc1_clearing_foothill_and_tmx_autofix_roundtrip(self) -> None:
-        # 1. TC1 CH11: inject unclosed clearing 70, canopy-shadow 161, and high-ID foothill seam 742->745
+        # 1. Expanded TC1 CH11 (26x17): inject unclosed clearing 70, canopy-shadow 161, and high-ID foothill seam 742->745
         src11 = ROOT / "graphics/map/layout/grado/CH11.mar"
-        w11, h11 = 20, 13
+        ch11_meta = json.loads((ROOT / "graphics/map/layout/grado/CH11.json").read_text(encoding="utf-8"))
+        w11, h11 = int(ch11_meta["width"]), int(ch11_meta["height"])
+        self.assertEqual((w11, h11), (26, 17))
         g11 = _read_mar_grid(src11, w11, h11)
         g11[0][6] = 70
         g11[0][7] = 161

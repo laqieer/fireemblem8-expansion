@@ -858,9 +858,9 @@ CHOICES_MATRIX: list[dict[str, Any]] = [
                 "ja": "グラドとロストンによる共同管理。追加魔物ペナルティなし。",
             }),
             ("CHOICE-CH15-DATA-RETAIN-LABEL", {
-                "zh-Hans": "强硬留存古拉德：**第16章 `(16, 8)` 额外刷出暗影射蛇发女妖（Lv5），终章 `(10, 4)` 额外刷出红莲之眼魔眼怪（Lv15）！**",
-                "en": "Retains data in Grado: **spawns an extra Lv.5 Shadowshot Gorgon at `(16, 8)` in Ch.16 AND a Lv.15 Crimson Eye Mogall at `(10, 4)` in Ch.Final!**",
-                "ja": "グラドで独自保持。**第16章 `(16, 8)` にシャドウショット持ちゴーゴン（Lv5）、終章 `(10, 4)` にクリムゾンアイ持ちビグル（Lv15）が追加出現！**",
+                "zh-Hans": "强硬留存古拉德：**第16章 `(22, 10)` 额外刷出暗影射蛇发女妖（Lv5），终章 `(14, 4)` 额外刷出红莲之眼魔眼怪（Lv15）！**",
+                "en": "Retains data in Grado: **spawns an extra Lv.5 Shadowshot Gorgon at `(22, 10)` in Ch.16 AND a Lv.15 Crimson Eye Mogall at `(14, 4)` in Ch.Final!**",
+                "ja": "グラドで独自保持。**第16章 `(22, 10)` にシャドウショット持ちゴーゴン（Lv5）、終章 `(14, 4)` にクリムゾンアイ持ちビグル（Lv15）が追加出現！**",
             }),
         ],
     },
@@ -1203,7 +1203,7 @@ ENDINGS_GUIDE_EXTRA: dict[str, str] = {
 | 外传章节 | 解锁所在章 | 精确开启条件 | 主要报酬与剧情意义 |
 | --- | --- | --- | --- |
 | **第5章外传：未寄出的信** | 第5章 | 开启皇室书库内的 **利昂研究箱宝箱 `(8, 2)`**（触发 `GRADO_FLAG_CH05X_OPEN = 1`），随后制压过关即可进入。 | 阅读利昂未寄出的两封书信，调查终桌 `(11, 2)` 获得 **能量之环（力/魔+2）**，宝箱 `(10, 9)` 获得 `1,000G`。 |
-| **第18章外传：希望大家都能幸福** | 第17章 | 访问帝国皇陵中的 **祈愿石碑 `(10, 2)`**（触发 `GRADO_FLAG_CH18X_OPEN = 1`），完成第18章后于终章前进入。 | 踩踏5处记忆坐标收集五人轴记忆，宝箱 `(9, 10)` 获得 **特效药 + 1,500G**，并解锁阿米莉娅专属 CH-18X 个人结局追加段！ |
+| **第18章外传：希望大家都能幸福** | 第17章 | 访问帝国皇陵中的 **祈愿石碑 `(13, 2)`**（触发 `GRADO_FLAG_CH18X_OPEN = 1`），完成第18章后于终章前进入。 | 踩踏5处记忆坐标收集五人轴记忆，宝箱 `(12, 14)` 获得 **特效药 + 1,500G**，并解锁阿米莉娅专属 CH-18X 个人结局追加段！ |
 
 ## 第18章：人类反派多重结局判定
 
@@ -1212,7 +1212,7 @@ ENDINGS_GUIDE_EXTRA: dict[str, str] = {
 | **摄政罗德里希（Roderich）** | **捕缚（CAPTURED）** | 在第18章中，用**阿米莉娅**或**杜塞尔**与罗德里希相邻并执行**对话（Talk）**，在确认菜单中选择非致命捕缚！ | 最稳妥处理：罗德里希接受公开审判，终章**不会**触发殉道者增援波。 |
 | | **击杀（KILLED）** | 在战斗中直接将其击倒（HP 归 0）。 | **终章额外刷出敌方投枪圣骑士（殉道者之影）增援波！** |
 | | **流亡（EXILED）** | 防守满 10 回合过关且既未捕缚也未击杀。 | 政变失败后流亡海外，终章无额外增援。 |
-| **伦德伯爵（Lund）** | **被弃捕缚（ABANDONED）** | **前置条件**：第14章保住**埃尔文**存活 → 第18章访问禁闭室 `(16, 10)` 解救埃尔文 → 第5回合起封锁出口拦截伦德撤退！ | 阴谋当众败露、后台全数切割，伦德束手就擒。 |
+| **伦德伯爵（Lund）** | **被弃捕缚（ABANDONED）** | **前置条件**：第14章保住**埃尔文**存活 → 第18章访问禁闭室 `(22, 14)` 解救埃尔文 → 第5回合起封锁出口拦截伦德撤退！ | 阴谋当众败露、后台全数切割，伦德束手就擒。 |
 | | **击倒（CAPTURED / 击败）** | 直接在会场内击败伦德。 | 当场伏法。 |
 | | **逃脱（ESCAPED）** | 未救出埃尔文且放任伦德于第5回合后抵达右下撤退区 `(17..18, 10..12)`。 | 伦德潜逃海外，结局中留下隐患。 |
 
@@ -1240,7 +1240,7 @@ ENDINGS_GUIDE_EXTRA: dict[str, str] = {
 | Gaiden Chapter | Unlocked In | Exact Unlock Condition | Key Rewards & Impact |
 | --- | --- | --- | --- |
 | **Ch.5x: Unsent Letters** | Ch.5 | Open **Lyon's Research Box chest at `(8, 2)`** (`GRADO_FLAG_CH05X_OPEN = 1`) before seizing the archive. | Read Lyon's unsent letters, inspect Final Desk `(11, 2)` for an **Energy Ring (+2 Str/Mag)**, and loot `1,000G` from chest `(10, 9)`. |
-| **Ch.18x: May Everyone Be Happy** | Ch.17 | Visit the **Prayer Stele at `(10, 2)`** in the Imperial Tomb (`GRADO_FLAG_CH18X_OPEN = 1`), then clear Ch.18 to enter before Ch.Final. | Step on all 5 Memory Axes, loot **Elixir + 1,500G** at `(9, 10)`, and unlock Amelia's special Ch.18x solo ending overlay! |
+| **Ch.18x: May Everyone Be Happy** | Ch.17 | Visit the **Prayer Stele at `(13, 2)`** in the Imperial Tomb (`GRADO_FLAG_CH18X_OPEN = 1`), then clear Ch.18 to enter before Ch.Final. | Step on all 5 Memory Axes, loot **Elixir + 1,500G** at `(12, 14)`, and unlock Amelia's special Ch.18x solo ending overlay! |
 
 ## Ch.18 Human Antagonist Resolutions
 
@@ -1249,7 +1249,7 @@ ENDINGS_GUIDE_EXTRA: dict[str, str] = {
 | **Regent Roderich** | **Captured (`CAPTURED`)** | In Ch.18, have **Amelia** or **Duessel** **Talk** to Roderich and confirm non-lethal capture. | Clean constitutional trial; **avoids** the Ch.Final Martyr Paladin spawn. |
 | | **Killed (`KILLED`)** | Defeat Roderich in combat (0 HP). | **Spawns an extra Spear Paladin (Martyr Wave) in Ch.Final!** |
 | | **Exiled (`EXILED`)** | Survive Turn 10 defense without killing or capturing him. | Flees into exile; no Ch.Final penalty wave. |
-| **Count Lund** | **Abandoned (`ABANDONED`)** | Keep **Elwin** alive in Ch.14 → Visit holding cell `(16, 10)` in Ch.18 to free Elwin → Elwin's testimony seals the exits from Turn 5+ when Lund tries to flee! | Exposed publicly; abandoned by his backers. |
+| **Count Lund** | **Abandoned (`ABANDONED`)** | Keep **Elwin** alive in Ch.14 → Visit holding cell `(22, 14)` in Ch.18 to free Elwin → Elwin's testimony seals the exits from Turn 5+ when Lund tries to flee! | Exposed publicly; abandoned by his backers. |
 | | **Captured / Defeated** | Defeat Lund directly on the map. | Apprehended on site. |
 | | **Escaped (`ESCAPED`)** | Fail to free Elwin and let Lund reach the southeast exit `(17..18, 10..12)` on Turn 5+. | Escapes abroad, casting a shadow in the epilogue. |
 
@@ -1277,7 +1277,7 @@ There is **no hidden morality meter** and **no single "True Ending."** Instead, 
 | 外伝章 | 解放元 | 正確な解放条件 | 主な報酬・特典 |
 | --- | --- | --- | --- |
 | **第5章外伝：届かぬ手紙** | 第5章 | 書庫内の **リオンの研究箱 `(8, 2)`** を開錠（`GRADO_FLAG_CH05X_OPEN = 1`）してクリア。 | リオンの未投函の手紙を回収。机 `(11, 2)` で **エナジーリング（力/魔+2）**、宝箱 `(10, 9)` で `1,000G`。 |
-| **第18章外伝：皆が幸せであるように** | 第17章 | 皇陵の **祈りの石碑 `(10, 2)`** を訪問（`GRADO_FLAG_CH18X_OPEN = 1`）し、第18章クリア後に突入。 | 5か所の記憶マスを踏破し、宝箱 `(9, 10)` で **特効薬＋1,500G**。アメリアの専用外伝ED差分が解放！ |
+| **第18章外伝：皆が幸せであるように** | 第17章 | 皇陵の **祈りの石碑 `(13, 2)`** を訪問（`GRADO_FLAG_CH18X_OPEN = 1`）し、第18章クリア後に突入。 | 5か所の記憶マスを踏破し、宝箱 `(12, 14)` で **特効薬＋1,500G**。アメリアの専用外伝ED差分が解放！ |
 
 ## 第18章：宿敵2名の結末分岐
 
@@ -1286,7 +1286,7 @@ There is **no hidden morality meter** and **no single "True Ending."** Instead, 
 | **摂政ローデリヒ** | **捕縛（CAPTURED）** | 第18章で**アメリア**または**デュッセル**が隣接して**会話**し、非殺傷捕縛を選択。 | 公正な裁判へ移行し、終章の殉教者増援を回避。 |
 | | **討伐（KILLED）** | 戦闘でHPを0にして撃破する。 | **終章にスレンドスピア持ちパラディン（殉教者の影）が増援出現！** |
 | | **亡命（EXILED）** | 捕縛も撃破もせず10ターン防衛クリア。 | 国外逃亡扱い。終章ペナルティなし。 |
-| **ルンド伯** | **見捨てられ捕縛（ABANDONED）** | 第14章で**エルウィン**を生還させる → 第18章の監禁室 `(16, 10)` を訪問して救出 → 5ターン目以降、出口封鎖により逃亡失敗！ | 偽造工作が暴かれ、後ろ盾から見放されて捕縛。 |
+| **ルンド伯** | **見捨てられ捕縛（ABANDONED）** | 第14章で**エルウィン**を生還させる → 第18章の監禁室 `(22, 14)` を訪問して救出 → 5ターン目以降、出口封鎖により逃亡失敗！ | 偽造工作が暴かれ、後ろ盾から見放されて捕縛。 |
 | | **撃破（CAPTURED相当）** | マップ上で直接撃破する。 | その場で拘束。 |
 | | **逃亡（ESCAPED）** | エルウィン未救出のまま、5ターン目以降に南東脱出エリア `(17..18, 10..12)` へ到達される。 | 国外へ逃走し、後日談に影を落とす。 |
 
@@ -1349,7 +1349,7 @@ DIFFERENCES_SECTIONS: dict[str, dict[str, str]] = {
 | **抉择与结局** | 单一线性主结局（无政策选项）；除双主角路线外无重大政治分支 | **10 项重大政策抉择**（带防误跳过边界与二次确认）直接影响商店开闭、友军/敌军配置、终章 4 组实名因果波（`FEAT-DREAM-READ`）、**4 大平行国家结局**（各含 14 组动态段落）与 31 项角色结局差分 | 本作**没有唯一“真结局”或隐藏善恶总分**；建议在第18章整备单独留档体验全部 4 种国家结局。 |
 | **Boss 特殊互动** | Boss 仅能击杀或剧情撤退 | 新增**第 18 章非致命捕缚 Boss**（阿米莉娅或杜塞尔与摄政罗德里希对话捕缚，可避免终章殉道者圣骑士增援）、**第 14→18 章救出埃尔文封锁伦德逃跑**、以及第3/7/13章战地说得动摇敌将机制 | 第 18 章千万别直接砍死罗德里希，先看清是否想用对话捕缚！ |
 | **难度平衡机制** | 简单模式部分固定数值 Boss 因原版 `UnitAutolevelPenalty` 机制可能出现意外强化 | 修复了固定数值 Boss 的简单模式降级逻辑，确保三档难度（简单 `-2/-3` < 普通 < 困难 `+2/+3`）全程单调递增，且早期章节增援波次按难度精细分级 | 困难模式前期增援显著更凶猛（如第1/3章额外敌兵、第4/5章多波增援），注意查看每章攻略的增援数据表。 |
-| **特殊地形/商店机制** | 商店固定开放；地图变化以普通开门/毁村为主 | 第2章武器店按合法性抉择延迟开放（T2/T4/T5）；第9章 `(13,3)` 需先**访问**救护站才在同格解锁道具店；第15章若拒绝医疗会**立即关闭** `(4,2)` 道具店；第16章第4回合地震会撕裂中路悬崖，右上并排设有终盘武器店 `(16,3)` 与道具店 `(17,3)`（含统帅之证，**无需会员卡**）！ | 留意各章攻略中的商店解锁/关闭条件与第16章第4回合地形剧变。 |
+| **特殊地形/商店机制** | 商店固定开放；地图变化以普通开门/毁村为主 | 第2章武器店按合法性抉择延迟开放（T2/T4/T5）；第9章 `(19,3)` 需先**访问**救护站才在同格解锁道具店；第15章若拒绝医疗会**立即关闭** `(4,2)` 道具店；第16章第4回合地震会撕裂中路悬崖，右上并排设有终盘武器店 `(22,3)` 与道具店 `(23,3)`（含统帅之证，**无需会员卡**）！ | 留意各章攻略中的商店解锁/关闭条件与第16章第4回合地形剧变。 |
 | **语言与存档** | 单一语言 16 MiB ROM（日/美/欧分版）；存档世代 Epoch 2 | 单一 **32 MiB 三语 ROM**（选项菜单实时切换**简体中文 / English / 日本語**）；独立存档世代 **Epoch 256** 并内置读档/中断状态预检 | **切勿**将原版 FE8 的 `.sav` 存档直接用于本作，请使用全新存档文件。 |""",
         "unchanged": """## 4. 与原版《圣魔之光石》保持一致的底层机制
 
@@ -1366,14 +1366,14 @@ DIFFERENCES_SECTIONS: dict[str, dict[str, str]] = {
 
 | Category | Original Official FE8 (*The Sacred Stones*) | *Restoration of Grado* | What Players Need to Watch For |
 | --- | --- | --- | --- |
-| **Campaign & Maps** | Prologue + Ch.1–20 + Final with Ch.8 Eirika/Ephraim route split; World Map skirmishes, Tower of Valni, Lagdou Ruins, and Creature Campaign postgame | **22 original post-war chapters** (Prologue + Ch.1–18 + **Ch.5x** + **Ch.18x** + Final) with 22 setting-matched custom maps crafted with coherent FE8 multi-tile transitions (full 3×3 / 3×2 gated villages, indoor castle halls, desert oases, and sunken crypt basins); linear campaign with **no route split and no Tower/Ruins grinding** | Designed as a tight **no-grind campaign**—manage XP, chests, and shops carefully, and don't miss the two Gaiden triggers (`Ch.5 (8,2)` and `Ch.17 (10,2)`)! |
+| **Campaign & Maps** | Prologue + Ch.1–20 + Final with Ch.8 Eirika/Ephraim route split; World Map skirmishes, Tower of Valni, Lagdou Ruins, and Creature Campaign postgame | **22 original post-war chapters** (Prologue + Ch.1–18 + **Ch.5x** + **Ch.18x** + Final) with 22 setting-matched custom maps crafted with coherent FE8 multi-tile transitions (full 3×3 / 3×2 gated villages, indoor castle halls, desert oases, and sunken crypt basins); linear campaign with **no route split and no Tower/Ruins grinding** | Designed as a tight **no-grind campaign**—manage XP, chests, and shops carefully, and don't miss the two Gaiden triggers (`Ch.5 (8,2)` and `Ch.17 (13,2)`)! |
 | **Lord, Convoy & Seize** | Eirika / Ephraim; Convoy auto-available from Ch.2 | **Amelia** is the sole Lord (`CA_LORD` on Recruit), carries the **Supply Convoy** from **Ch.2 onward** (incl. Ch.5; Amelia + adjacent allies), and seizes every gate/throne; active **Duessel** can also seize in **Ch.2** | Don't bench Amelia expecting fragile vanilla Recruit stats—she is your mandatory Lord and a strong frontliner from Turn 1! |
 | **Defeat & Permadeath** | Eirika/Ephraim cause Game Over; Innes, L'Arachel, Myrrh, etc. retreat wounded rather than dying | Only **Amelia** triggers standard Game Over (plus Ch.11 all grain wagons lost & Ch.15 Rausten Envoy killed); **ONLY the 4 Core Veterans (Duessel, Natasha, Knoll, Cormag)** retreat wounded (`STATE-RETREAT-*`); **L'Arachel, Rein (Innes's slot), and all 19 other non-core allies suffer TRUE PERMADEATH!** | **Big Vanilla Trap:** L'Arachel permanently dies if defeated! Meanwhile, losing any Core-4 veteran permanently locks them out and degrades/closes Ch.13, Ch.15, and Ch.18 choices. |
 | **Support System** | Vanilla FE8 support pairs; very slow growth (often 40–80+ turns to A-Rank); several pairs lack paired endings | **All vanilla supports stripped** and replaced with **44 authored reciprocal Grado pairs (132 trilingual conversations)**; Core 5 have 5 partners, all other 21 have 3; **dramatically faster growth** (`9/19/29` turns, or **`4/10/16` turns** for late joiners!), and **all 44 pairs have Paired Endings** | Vanilla pairs like Amelia×Franz/Neimi/Ewan do not exist here—check the [Supports](Restoration-of-Grado-EN-Supports) table; reaching A-Rank is fast and rewarding! |
 | **Choices & Endings** | Single linear ending with no policy choices | **10 major strategic/political choices** (protected past Start-skip with 2-step confirmation) alter shops, NPC/enemy spawns, Ch.Final consequence waves (`FEAT-DREAM-READ`), **4 parallel National Endings** (each with 14 dynamic overlays), and 31 character ending variants | There is **no hidden morality score or single "True Ending."** Keep a backup save before Ch.18 to experience all 4 National Endings. |
 | **Unique Boss Interactions** | Bosses are simply defeated or retreat via script | Adds **Ch.18 Non-Lethal Boss Capture** (Amelia or Duessel Talks to Regent Roderich, avoiding Ch.Final's Martyr Paladin wave), **Ch.14→Ch.18 Elwin rescue** trapping Count Lund, and Ch.3/7/13 battlefield persuasion of wavering enemy squads | In Ch.18, think twice before killing Roderich—Talk with Amelia or Duessel to capture him cleanly! |
 | **Difficulty Scaling** | Vanilla Easy `UnitAutolevelPenalty` could inadvertently buff non-autoleveled bosses whose level exceeded `baseLevel` | Fixed Easy scaling applies bounded direct stat drops to fixed-stat bosses so `Easy < Normal < Hard` is strictly monotonic across all 22 chapters; Hard adds extra enemies and reinforcement waves | Check each chapter's new per-phase Reinforcement tables before pushing forward on Hard! |
-| **Dynamic Shops & Map Events** | Shops stay open permanently; Secret Shops require a Member Card | Ch.2 Armory unlocks by legitimacy turn (`T2/T4/T5`); Ch.9 `(13,3)` must be **Visited** first to unlock the Vendor on the same tile; Ch.15 `MED=REFUSE` **closes** Vendor `(4,2)` immediately; Ch.16 Turn 4 quake tears cliff fissures across the center road, and the northeast Armory `(16,3)` + Vendor `(17,3)` stock endgame Silver/Killer gear and Master Seals with **no Member Card**! | Always review chapter shop unlock/closure triggers and Ch.16's Turn 4 terrain split. |
+| **Dynamic Shops & Map Events** | Shops stay open permanently; Secret Shops require a Member Card | Ch.2 Armory unlocks by legitimacy turn (`T2/T4/T5`); Ch.9 `(19,3)` must be **Visited** first to unlock the Vendor on the same tile; Ch.15 `MED=REFUSE` **closes** Vendor `(4,2)` immediately; Ch.16 Turn 4 quake tears cliff fissures across the center road, and the northeast Armory `(22,3)` + Vendor `(23,3)` stock endgame Silver/Killer gear and Master Seals with **no Member Card**! | Always review chapter shop unlock/closure triggers and Ch.16's Turn 4 terrain split. |
 | **Languages & Save Format** | Single-language 16 MiB regional ROMs; Save Epoch 2 | Single **32 MiB Trilingual ROM** switching live among **English, Japanese, and Simplified Chinese**; dedicated **Save Compatibility Epoch 256** with preflight integrity checks | **Do not** load vanilla FE8 `.sav` files; start with a fresh save file for *Restoration of Grado*. |""",
         "unchanged": """## 4. What Remains Identical to Official FE8
 
@@ -1390,14 +1390,14 @@ Returning *Sacred Stones* veterans can rely on these core engine rules remaining
 
 | 項目 | 原作『聖魔の光石』（FE8） | 『グラド復興記』（Restoration of Grado） | プレイヤー注意点 |
 | --- | --- | --- | --- |
-| **キャンペーン構成** | 序章＋第1〜20章＋終章（第8章後にエイリーク／エフラム編分岐）、フリーマップ・ヴェルニの塔・ラグドゥ遺跡あり | **全22章のオリジナル戦後編**（序章＋第1〜18章＋**第5章外伝**＋**第18章外伝**＋終章）、原作タイル隣接規則に基づき精製された全22マップ（3×3／3×2城門村・王城回廊・砂漠オアシス・皇陵水路など）。ルート分岐・塔/遺跡稼ぎなし | **稼ぎ不要のタイトな構成**です。経験値配分・宝箱・ショップ活用と、外伝2章の解放条件（第5章 `(8,2)`・第17章 `(10,2)`）に要注意！ |
+| **キャンペーン構成** | 序章＋第1〜20章＋終章（第8章後にエイリーク／エフラム編分岐）、フリーマップ・ヴェルニの塔・ラグドゥ遺跡あり | **全22章のオリジナル戦後編**（序章＋第1〜18章＋**第5章外伝**＋**第18章外伝**＋終章）、原作タイル隣接規則に基づき精製された全22マップ（3×3／3×2城門村・王城回廊・砂漠オアシス・皇陵水路など）。ルート分岐・塔/遺跡稼ぎなし | **稼ぎ不要のタイトな構成**です。経験値配分・宝箱・ショップ活用と、外伝2章の解放条件（第5章 `(8,2)`・第17章 `(13,2)`）に要注意！ |
 | **主人公・輸送隊・制圧** | エイリーク／エフラム（第2章以降、主人公出撃で輸送隊利用可） | **アメリア**が唯一主人公（`CA_LORD`）。**第2章以降**（第5章含む）本人および隣接味方から**輸送隊**利用可、全制圧マップを担当（**第2章**は現役**デュッセル**も制圧可） | 原作の非力な新人兵とは別物！最初から主力として育てて問題ありません。 |
 | **敗北・ロスト規定** | 主人公撃破でゲームオーバー。ヒーニアス・ラーチェル・ミルラ等は負傷離脱扱い | ゲームオーバーは**アメリア**撃破（＋第11章糧車全滅・第15章特使撃破）。**負傷離脱は中核4名（デュッセル・ナターシャ・ノール・クーガー）のみ**で、**ラーチェル・ライン（ヒーニアス枠）を含むその他21名は全員完全ロスト（戦死）！** | **最大の落とし穴**：ラーチェルもロストします！また中核4名が離脱すると以後の出撃不可に加え、第13・15・18章の選択肢が制限・縮退します。 |
 | **支援システム** | 原作支援テーブル。非常に遅く（Aまで40〜80ターン超）、ペアEDがない組も多数 | **原作支援を完全刷新し全44組・132会話**を新規収録（中核5名は各5相手、他21名は各3相手）。**成長が大幅高速化**（`9/19/29`T、後半加入組は **`4/10/16`T**！）、**全44組にペアEDあり** | 原作のアメリア×フランツ／ネイミー／ユアン等は存在しません。[支援一覧](Restoration-of-Grado-JA-Supports)を見て計画的に隣接させましょう。 |
 | **分岐・エンディング** | 単一エンディング（政策選択なし） | **10の重大選択**（Startスキップ保護＋2段階確認付き）により店・敵配置・終章因果増援（`FEAT-DREAM-READ`）・**4種の並列国家ED**（各14ドメイン差分）・31種の個人/ペアED差分が変化 | **唯一の「真ED」や隠し好感度スコアはありません**。第18章進撃準備に別セーブを残すと全4種の国家EDを回収できます。 |
 | **ボス特殊イベント** | 基本的に撃破またはイベント撤退 | **第18章ボスの非殺傷捕縛**（アメリア／デュッセルがローデリヒに会話→終章殉教者増援を回避）、**第14→18章エルウィン救出によるルンド逃亡阻止**、第3・7・13章の敵動揺隊説得を導入 | 第18章でローデリヒをそのまま倒すと終章に増援が追加されます。まずは会話捕縛を検討しましょう！ |
 | **難易度補正** | イージーの `UnitAutolevelPenalty` が固定ステータスボスを逆に強化する場合があった | 固定ボスへのイージー下方補正を修正し、全22章で `イージー < ノーマル < ハード` の単調スケーリングを実現。ハードは増援や追加敵も強化 | ハード攻略時は各章のフェイズ別増援テーブルを要チェック！ |
-| **ショップ・地形ギミック** | ショップ常時営業、秘密の店はメンバーカード必須 | 第2章武器屋は選択で開店ターン変化（2T/4T/5T）。第9章 `(13,3)` は**先に訪問**すると同マスに道具屋開店。第15章医療拒否で `(4,2)` 道具屋即閉鎖。第16章4Tに地割れ崖出現、北東の武器屋 `(16,3)` と道具屋 `(17,3)` で銀・キラー武器やマスタープルフを**メンバーカード不要**で購入可能！ | 買い物タイミングと第16章4ターン目の分断に注意。 |
+| **ショップ・地形ギミック** | ショップ常時営業、秘密の店はメンバーカード必須 | 第2章武器屋は選択で開店ターン変化（2T/4T/5T）。第9章 `(19,3)` は**先に訪問**すると同マスに道具屋開店。第15章医療拒否で `(4,2)` 道具屋即閉鎖。第16章4Tに地割れ崖出現、北東の武器屋 `(22,3)` と道具屋 `(23,3)` で銀・キラー武器やマスタープルフを**メンバーカード不要**で購入可能！ | 買い物タイミングと第16章4ターン目の分断に注意。 |
 | **言語・セーブ互換** | 各地域別 16 MiB 単言語ROM・セーブ Epoch 2 | **32 MiB 3言語収録ROM**（設定画面から**日本語／English／简体中文**を即時切替）。専用 **Epoch 256** セーブ（ロード整合性チェック付き） | 原作 FE8 の `.sav` は流用不可です。新規セーブで開始してください。 |""",
         "unchanged": """## 4. 原作『聖魔の光石』から変更されていない基礎仕様
 

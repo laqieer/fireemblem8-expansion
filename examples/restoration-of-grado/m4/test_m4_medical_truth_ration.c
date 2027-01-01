@@ -64,13 +64,13 @@ ChapTitle chap_title_data[0x50];
 
 static struct CharacterData sTestCharData[0x100];
 static struct ClassData sTestClassData[0x100];
-static u8 sTestBmMapUnitRows[20][20];
-static u8 * sTestBmMapUnitPtrs[20];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
-static u8 sTestBmMapTerrainRows[20][20];
-static u8 * sTestBmMapTerrainPtrs[20];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
-struct Vec2 gBmMapSize = { 20, 13 };
+struct Vec2 gBmMapSize = { 26, 17 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static u16 sTestConvoyItems[200];
 static struct Trap sTestTraps[64];
@@ -668,7 +668,7 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sLastTileChangeId = -1;
     sStopAtCommonPrep = 0;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
@@ -890,10 +890,10 @@ static struct SMSHandle sTestSmsHandles[100];
 void RefreshEntityBmMaps(void)
 {
     int y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
@@ -1112,29 +1112,29 @@ static void RunTestCh09MedicalNetwork(void)
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
 
     /* Finding 4935730928: Relief Station (13,3) starts as Visit (+500G) and Vendor is CLOSED! */
-    sTestBmMapTerrainRows[3][13] = 0x07; /* TERRAIN_VENDOR (matches CH09.mar) */
-    amelia->xPos = 13;
+    sTestBmMapTerrainRows[3][19] = 0x07; /* TERRAIN_VENDOR (matches CH09.mar) */
+    amelia->xPos = 19;
     amelia->yPos = 3;
     amelia->state &= ~US_HAS_MOVED;
     EXPECT(GradoCh09_IsShopOpen() == FALSE);
-    EXPECT(GetAvailableTileEventCommand(13, 3) == TILE_COMMAND_VISIT);
+    EXPECT(GetAvailableTileEventCommand(19, 3) == TILE_COMMAND_VISIT);
     EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
 
     /* Execute real Relief Station House bytecode -> awards +500G once, sets SHOP_OPEN=1, unlocks Vendor! */
     ResetScriptTrace(0);
     goldBefore = gPlaySt.partyGoldAmount;
-    EXPECT(HostRunLocationTileEvent(13, 3) == TRUE);
+    EXPECT(HostRunLocationTileEvent(19, 3) == TRUE);
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH09_RELIEF, NULL) >= 0);
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
     EXPECT(GradoCh09_IsShopOpen() == TRUE);
-    EXPECT(GetAvailableTileEventCommand(13, 3) == TILE_COMMAND_VENDOR);
+    EXPECT(GetAvailableTileEventCommand(19, 3) == TILE_COMMAND_VENDOR);
     EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
     GradoCh09_VisitReliefStation(); /* one-shot guard */
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
-    /* Second interaction at (13,3) now opens the CH-09 Vendor! */
-    EXPECT(HostRunLocationTileEvent(13, 3) == TRUE);
+    /* Second interaction at (19,3) now opens the CH-09 Vendor! */
+    EXPECT(HostRunLocationTileEvent(19, 3) == TRUE);
     EXPECT(sVendorOpenCount == 1 && sLastVendorList != NULL && sLastVendorList[0] == ITEM_STAFF_HEAL);
 
     /* Finding 4935730602: CH-09 depot AREA(EVFLAG_TMP(22), ..., 8,2,8,2) must NEVER infinite-loop!
@@ -1142,7 +1142,7 @@ static void RunTestCh09MedicalNetwork(void)
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
         struct Unit * u = GetUnit(i);
-        if (UNIT_IS_VALID(u) && u->xPos == 8 && u->yPos == 2)
+        if (UNIT_IS_VALID(u) && u->xPos == 11 && u->yPos == 2)
         {
             depotFighter = u;
             break;
@@ -1190,7 +1190,7 @@ static void RunTestCh09MedicalNetwork(void)
         deadBlue.index = FACTION_BLUE + 5;
         deadBlue.pCharacterData = amelia->pCharacterData;
         deadBlue.pClassData = amelia->pClassData;
-        deadBlue.xPos = 7;
+        deadBlue.xPos = 10;
         deadBlue.yPos = 2;
         deadBlue.state = US_DEAD | US_HIDDEN;
         gActiveUnit = &deadBlue;
@@ -1207,7 +1207,7 @@ static void RunTestCh09MedicalNetwork(void)
         phantom.index = FACTION_BLUE + 6;
         phantom.pCharacterData = amelia->pCharacterData;
         phantom.pClassData = &phantomCls;
-        phantom.xPos = 11;
+        phantom.xPos = 17;
         phantom.yPos = 2;
         gActiveUnit = &phantom;
         SetFlag(EVFLAG_TMP(22));
@@ -1229,7 +1229,7 @@ static void RunTestCh09MedicalNetwork(void)
 
     /* (c) Blue Amelia moves onto (8,2) -> wait-event loop terminates in 1 iteration, retakes depot & gives Restore! */
     depotFighter->state |= US_DEAD;
-    amelia->xPos = 8;
+    amelia->xPos = 11;
     amelia->yPos = 2;
     gActiveUnit = amelia;
     ResetScriptTrace(0);
@@ -1268,7 +1268,7 @@ static void RunTestCh09MedicalNetwork(void)
         EXPECT(GradoCh09_IsShopOpen() == TRUE);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        gActiveUnit->xPos = 13;
+        gActiveUnit->xPos = 19;
         gActiveUnit->yPos = 3;
         gActiveUnit->state &= ~US_HAS_MOVED;
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
@@ -1376,11 +1376,11 @@ static void RunTestCh10PublicTruth(void)
             const struct MapChange * mc = GetChapterMapChangesPointer(GRADO_CHAPTER_CH10);
             EXPECT(mc != NULL);
             EXPECT(mc[0].id == 0 && mc[0].xOrigin == 2  && mc[0].yOrigin == 1 && mc[0].xSize == 1 && mc[0].ySize == 1 && *(const u16 *)mc[0].data == 0x0004);
-            EXPECT(mc[1].id == 1 && mc[1].xOrigin == 14 && mc[1].yOrigin == 1 && mc[1].xSize == 1 && mc[1].ySize == 1 && *(const u16 *)mc[1].data == 0x0004);
+            EXPECT(mc[1].id == 1 && mc[1].xOrigin == 16 && mc[1].yOrigin == 1 && mc[1].xSize == 1 && mc[1].ySize == 1 && *(const u16 *)mc[1].data == 0x0004);
             EXPECT(mc[2].id == -1);
             EXPECT(GetMapChangeIdAt(2, 1) == 0);
-            EXPECT(GetMapChangeIdAt(14, 1) == 1);
-            EXPECT(GetMapChangeIdAt(8, 5) == -1);
+            EXPECT(GetMapChangeIdAt(16, 1) == 1);
+            EXPECT(GetMapChangeIdAt(10, 7) == -1);
         }
 
         /* Scripted chests via BOTH real StartAvailableChestTileEvent and StartAvailableTileEvent,
@@ -1393,7 +1393,7 @@ static void RunTestCh10PublicTruth(void)
         EXPECT(TestUnitHasItem(amelia, ITEM_GUIDINGRING));
         EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH10_CHEST_RING, NULL) >= 0);
 
-        StartAvailableChestTileEvent(14, 1);
+        StartAvailableChestTileEvent(16, 1);
         EXPECT(sTileChangeCount == 2 && sLastTileChangeId == 1);
         EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh10_ChestGold);
         RunEventScript(EventScr_GradoCh10_ChestGold);
@@ -1573,28 +1573,28 @@ static void RunTestCh11FamineRationing(void)
         EXPECT(amelia != NULL);
 
         /* Case (a) (Finding 4935730732): Amelia at (18,6) with wagons still at (4,6)/(4,7) -> Seize MUST NOT clear! */
-        amelia->xPos = 18;
-        amelia->yPos = 6;
+        amelia->xPos = 24;
+        amelia->yPos = 8;
         gActiveUnit = amelia;
         ResetScriptTrace(0);
-        EXPECT(GetAvailableTileEventCommand(18, 6) == TILE_COMMAND_SEIZE);
-        EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+        EXPECT(GetAvailableTileEventCommand(24, 8) == TILE_COMMAND_SEIZE);
+        EXPECT(HostRunLocationTileEvent(24, 8) == TRUE);
         EXPECT(!CheckFlag(EVFLAG_WIN));
         EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
         EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH11_OPEN_01_TALK, NULL) >= 0);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH11_DEPOT, GRADO_CHAPTER_CH11, &val) != GRADO_STATE_VALUE_VALID || val == 0);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, &val) != GRADO_STATE_VALUE_VALID || val == 0);
-        EXPECT(GetAvailableTileEventCommand(18, 6) == TILE_COMMAND_SEIZE); /* still seizeable after delivery! */
+        EXPECT(GetAvailableTileEventCommand(24, 8) == TILE_COMMAND_SEIZE); /* still seizeable after delivery! */
 
         /* Finding 4938009425: delivery bounds MUST match AREA (17,5)..(19,7) exactly!
          * A wagon or its blue carrier at (15,6), (16,6), (18,4), or (18,8) MUST return FALSE
          * and fail to clear Seize or Ending, while exact zone corners (17,5) and (19,7) return TRUE. */
         {
             static const struct { s8 x; s8 y; } kOutOfZone[4] = {
-                { 15, 6 }, { 16, 6 }, { 18, 4 }, { 18, 8 },
+                { 21, 8 }, { 22, 8 }, { 24, 6 }, { 24, 10 },
             };
             static const struct { s8 x; s8 y; } kZoneCorners[2] = {
-                { 17, 5 }, { 19, 7 },
+                { 23, 7 }, { 25, 9 },
             };
             struct Unit * carrier = GetUnitFromCharId(GRADO_CHAR_NATASHA);
             int bi;
@@ -1606,10 +1606,10 @@ static void RunTestCh11FamineRationing(void)
                 wagon->yPos = kOutOfZone[bi].y;
                 EXPECT(GradoCh11_IsGrainDelivered() == FALSE);
             }
-            wagon->xPos = 15;
-            wagon->yPos = 6;
+            wagon->xPos = 21;
+            wagon->yPos = 8;
             gActiveUnit = amelia;
-            EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+            EXPECT(HostRunLocationTileEvent(24, 8) == TRUE);
             EXPECT(!CheckFlag(EVFLAG_WIN));
             EXPECT(!CheckFlag(EVFLAG_TMP(22)));
 
@@ -1632,10 +1632,10 @@ static void RunTestCh11FamineRationing(void)
                 carrier->yPos = kOutOfZone[bi].y;
                 EXPECT(GradoCh11_IsGrainDelivered() == FALSE);
             }
-            carrier->xPos = 15;
-            carrier->yPos = 6;
+            carrier->xPos = 21;
+            carrier->yPos = 8;
             gActiveUnit = amelia;
-            EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+            EXPECT(HostRunLocationTileEvent(24, 8) == TRUE);
             EXPECT(!CheckFlag(EVFLAG_WIN));
             EXPECT(!CheckFlag(EVFLAG_TMP(22)));
             ResetScriptTrace(0);
@@ -1666,8 +1666,8 @@ static void RunTestCh11FamineRationing(void)
         /* Enemy raider entering depot delivery zone (17,5)..(19,7) breaks AREA wait loop WITHOUT false delivery or notice! */
         raider = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
         EXPECT(raider != NULL);
-        raider->xPos = 17;
-        raider->yPos = 5;
+        raider->xPos = 23;
+        raider->yPos = 7;
         gActiveUnit = raider;
         gPlaySt.chapterTurnNumber = 1;
         gPlaySt.faction = FACTION_RED;
@@ -1685,7 +1685,7 @@ static void RunTestCh11FamineRationing(void)
         /* Relieve Peninsula (2,1) & South (17,11) via real House event bytecode */
         gActiveUnit = amelia;
         EXPECT(HostRunLocationTileEvent(2, 1) == TRUE);
-        EXPECT(HostRunLocationTileEvent(17, 11) == TRUE);
+        EXPECT(HostRunLocationTileEvent(23, 15) == TRUE);
         krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
         EXPECT(krahl != NULL);
         krahl->state |= US_DEAD;
@@ -1697,8 +1697,8 @@ static void RunTestCh11FamineRationing(void)
          *         UI-NOTICE-CH11-GRAIN-DELIVERED exactly once! */
         if (k == 0)
         {
-            wagon->xPos = 17;
-            wagon->yPos = 6;
+            wagon->xPos = 23;
+            wagon->yPos = 8;
             gActiveUnit = wagon;
             ResetScriptTrace(0);
             EXPECT(HostRunWaitEventsBounded(8) == 1); /* 1 pass executes AREA(23) + one-shot notice EVT_LIST_CMD_E(27) */
@@ -1732,8 +1732,8 @@ static void RunTestCh11FamineRationing(void)
             /* Consume AREA(EVFLAG_TMP(23)) earlier on the SAME turn with a non-wagon Blue unit! */
             struct Unit * decoy = GetUnitFromCharId(GRADO_CHAR_NATASHA);
             EXPECT(decoy != NULL);
-            decoy->xPos = 17;
-            decoy->yPos = 5;
+            decoy->xPos = 23;
+            decoy->yPos = 7;
             gActiveUnit = decoy;
             ResetScriptTrace(0);
             EXPECT(HostRunWaitEventsBounded(8) == 1);
@@ -1745,8 +1745,8 @@ static void RunTestCh11FamineRationing(void)
             wagon->rescue = amelia->index;
             amelia->state |= US_RESCUING;
             amelia->rescue = wagon->index;
-            amelia->xPos = 18;
-            amelia->yPos = 6;
+            amelia->xPos = 24;
+            amelia->yPos = 8;
             gActiveUnit = amelia;
             ResetScriptTrace(0);
             EXPECT(HostRunWaitEventsBounded(8) == 1);
@@ -1759,9 +1759,9 @@ static void RunTestCh11FamineRationing(void)
             EXPECT(FindTextShowIndex(GRADO_MSG_UI_NOTICE_CH11_GRAIN_DELIVERED, NULL) < 0);
         }
 
-        /* Amelia seizes (18,6) -> sets EVFLAG_WIN -> runs REAL EventScr_GradoCh11_Ending bytecode! */
+        /* Amelia seizes (24,8) -> sets EVFLAG_WIN -> runs REAL EventScr_GradoCh11_Ending bytecode! */
         gActiveUnit = amelia;
-        EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+        EXPECT(HostRunLocationTileEvent(24, 8) == TRUE);
         EXPECT(CheckFlag(EVFLAG_WIN));
 
         /* Execute REAL EventScr_GradoCh11_Ending bytecode with EV_STATE_SKIPPING + B-block + Cancel + Confirm! */
@@ -1886,11 +1886,11 @@ static void RunTestCh11FamineRationing(void)
         wagons[1]->rescue = amelia->index;
         amelia->state |= US_RESCUING;
         amelia->rescue = wagons[1]->index;
-        amelia->xPos = 18;
-        amelia->yPos = 6;
+        amelia->xPos = 24;
+        amelia->yPos = 8;
         EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
         gActiveUnit = amelia;
-        EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+        EXPECT(HostRunLocationTileEvent(24, 8) == TRUE);
         EXPECT(CheckFlag(EVFLAG_WIN));
     }
 }
@@ -1948,13 +1948,13 @@ static void RunTestCh12FalseLyon(void)
         const struct MapChange * mc = GetChapterMapChangesPointer(GRADO_CHAPTER_CH12);
         EXPECT(mc != NULL);
         EXPECT(mc[0].id == 0 && mc[0].xOrigin == 2  && mc[0].yOrigin == 2  && mc[0].xSize == 1 && mc[0].ySize == 1 && *(const u16 *)mc[0].data == 0x0004);
-        EXPECT(mc[1].id == 1 && mc[1].xOrigin == 15 && mc[1].yOrigin == 2  && mc[1].xSize == 1 && mc[1].ySize == 1 && *(const u16 *)mc[1].data == 0x0004);
-        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 15 && mc[2].yOrigin == 10 && mc[2].xSize == 1 && mc[2].ySize == 1 && *(const u16 *)mc[2].data == 0x0004);
+        EXPECT(mc[1].id == 1 && mc[1].xOrigin == 21 && mc[1].yOrigin == 2  && mc[1].xSize == 1 && mc[1].ySize == 1 && *(const u16 *)mc[1].data == 0x0004);
+        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 21 && mc[2].yOrigin == 14 && mc[2].xSize == 1 && mc[2].ySize == 1 && *(const u16 *)mc[2].data == 0x0004);
         EXPECT(mc[3].id == -1);
         EXPECT(GetMapChangeIdAt(2, 2) == 0);
-        EXPECT(GetMapChangeIdAt(15, 2) == 1);
-        EXPECT(GetMapChangeIdAt(15, 10) == 2);
-        EXPECT(GetMapChangeIdAt(9, 2) == -1);
+        EXPECT(GetMapChangeIdAt(21, 2) == 1);
+        EXPECT(GetMapChangeIdAt(21, 14) == 2);
+        EXPECT(GetMapChangeIdAt(12, 2) == -1);
     }
 
     /* Scripted chests via real StartAvailableChestTileEvent + bytecode execution */
@@ -1968,7 +1968,7 @@ static void RunTestCh12FalseLyon(void)
     EXPECT(TestUnitHasItem(amelia, ITEM_ELYSIANWHIP));
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH12_CHEST_WHIP, NULL) >= 0);
 
-    StartAvailableChestTileEvent(15, 2);
+    StartAvailableChestTileEvent(21, 2);
     EXPECT(sTileChangeCount == 2 && sLastTileChangeId == 1);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh12_ChestSeal);
     RunEventScript(EventScr_GradoCh12_ChestSeal);
@@ -1976,7 +1976,7 @@ static void RunTestCh12FalseLyon(void)
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH12_CHEST_SEAL, NULL) >= 0);
 
     goldBefore = gPlaySt.partyGoldAmount;
-    StartAvailableChestTileEvent(15, 10);
+    StartAvailableChestTileEvent(21, 14);
     EXPECT(sTileChangeCount == 3 && sLastTileChangeId == 2);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh12_ChestGold);
     RunEventScript(EventScr_GradoCh12_ChestGold);

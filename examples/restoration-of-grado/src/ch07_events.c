@@ -25,16 +25,16 @@
 
 /* Full 10-slot walkable deployment table for CH-07 prep screen (South Plateau). */
 static const struct UnitDefinition sGradoCh07PlayerDeploySlots[] = {
-    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,        .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 8,  .yPosition = 11, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 9,  .yPosition = 11, .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 7,  .yPosition = 11, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
-    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 6,  .yPosition = 11, .items = { ITEM_STAFF_HEAL } },
-    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 10, .yPosition = 11, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 10, .items = { ITEM_ANIMA_FIRE, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_FRANZ,   .classIndex = CLASS_CAVALIER,       .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 7,  .yPosition = 10, .items = { ITEM_LANCE_IRON, ITEM_SWORD_IRON } },
-    { .charIndex = GRADO_CHAR_VANESSA, .classIndex = CLASS_PEGASUS_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 9,  .yPosition = 10, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN } },
-    { .charIndex = GRADO_CHAR_NEIMI,   .classIndex = CLASS_ARCHER_F,       .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 12, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
-    { .charIndex = GRADO_CHAR_COLM,    .classIndex = CLASS_THIEF,          .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 9,  .yPosition = 12, .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK } },
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,        .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 10,  .yPosition = 15, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 11,  .yPosition = 15, .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 9,  .yPosition = 15, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 15, .items = { ITEM_STAFF_HEAL } },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 12, .yPosition = 15, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 10,  .yPosition = 14, .items = { ITEM_ANIMA_FIRE, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_FRANZ,   .classIndex = CLASS_CAVALIER,       .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 9,  .yPosition = 14, .items = { ITEM_LANCE_IRON, ITEM_SWORD_IRON } },
+    { .charIndex = GRADO_CHAR_VANESSA, .classIndex = CLASS_PEGASUS_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 11,  .yPosition = 14, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN } },
+    { .charIndex = GRADO_CHAR_NEIMI,   .classIndex = CLASS_ARCHER_F,       .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 10,  .yPosition = 16, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_COLM,    .classIndex = CLASS_THIEF,          .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 11,  .yPosition = 16, .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK } },
     { 0 },
 };
 
@@ -44,8 +44,8 @@ static const struct UnitDefinition sGradoCh07FallbackPlayer[] = {
         .classIndex = CLASS_RECRUIT,
         .allegiance = FACTION_ID_BLUE,
         .level = 8,
-        .xPosition = 8,
-        .yPosition = 11,
+        .xPosition = 10,
+        .yPosition = 15,
         .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
     },
     {
@@ -53,8 +53,8 @@ static const struct UnitDefinition sGradoCh07FallbackPlayer[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_BLUE,
         .level = 10,
-        .xPosition = 9,
-        .yPosition = 11,
+        .xPosition = 11,
+        .yPosition = 15,
         .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
     },
     { 0 },
@@ -66,8 +66,8 @@ static const struct UnitDefinition sGradoCh07FalkNpc[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_GREEN,
         .level = 7,
-        .xPosition = 10,
-        .yPosition = 8,
+        .xPosition = 12,
+        .yPosition = 10,
         .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN, ITEM_VULNERARY },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
@@ -82,7 +82,7 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 11,
-        .xPosition = 8,
+        .xPosition = 10,
         .yPosition = 3,
         .itemDrop = TRUE,
         .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN },
@@ -93,8 +93,8 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 8,
-        .xPosition = 6,
-        .yPosition = 8,
+        .xPosition = 8,
+        .yPosition = 10,
         .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
@@ -104,8 +104,8 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .allegiance = FACTION_ID_RED,
         .level = 8,
         .autolevel = TRUE,
-        .xPosition = 5,
-        .yPosition = 7,
+        .xPosition = 7,
+        .yPosition = 9,
         .items = { ITEM_LANCE_IRON },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
@@ -115,8 +115,8 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .allegiance = FACTION_ID_RED,
         .level = 8,
         .autolevel = TRUE,
-        .xPosition = 7,
-        .yPosition = 7,
+        .xPosition = 9,
+        .yPosition = 9,
         .items = { ITEM_LANCE_JAVELIN },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
@@ -126,7 +126,7 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .allegiance = FACTION_ID_RED,
         .level = 9,
         .autolevel = TRUE,
-        .xPosition = 5,
+        .xPosition = 7,
         .yPosition = 2,
         .items = { ITEM_BOW_IRON },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
@@ -137,7 +137,7 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .allegiance = FACTION_ID_RED,
         .level = 9,
         .autolevel = TRUE,
-        .xPosition = 11,
+        .xPosition = 13,
         .yPosition = 2,
         .items = { ITEM_BOW_IRON },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
@@ -147,7 +147,7 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 10,
-        .xPosition = 8,
+        .xPosition = 10,
         .yPosition = 1,
         .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
@@ -191,9 +191,9 @@ void GradoCh07_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH07_DELVIN) == NULL)
         GradoM3_LoadEnemyUnits(sGradoCh07Enemies, GRADO_CHAPTER_CH07);
 
-    gPlaySt.xCursor = 8;
-    gPlaySt.yCursor = 11;
-    SetCursorMapPosition(8, 11);
+    gPlaySt.xCursor = 10;
+    gPlaySt.yCursor = 15;
+    SetCursorMapPosition(10, 15);
     Grado_RefreshMapUnits();
 }
 
@@ -589,19 +589,19 @@ static CONST_DATA EventListScr sGradoCh07MiscEvents[] = {
 };
 
 /* Two ballista emplacements matching the CH-07 opening warning and the two
- * CLASS_ARCHER emplacements at (5,2) and (11,2). LoadChapterTraps() always
+ * CLASS_ARCHER emplacements at (7,2) and (13,2). LoadChapterTraps() always
  * loads .traps and additionally loads .extraTrapsInHard in Hard mode, so
  * .extraTrapsInHard stays TRAP_NONE to avoid duplicating ballistae on Hard. */
 static CONST_DATA u8 sGradoCh07Traps[] = {
     /* type */ TRAP_BALLISTA,
-    /* xPos */ 5,
+    /* xPos */ 7,
     /* yPos */ 2,
     /* subt */ ITEM_BALLISTA_REGULAR,
     /* cnt  */ 0,
     /* turn */ 0,
 
     /* type */ TRAP_BALLISTA,
-    /* xPos */ 11,
+    /* xPos */ 13,
     /* yPos */ 2,
     /* subt */ ITEM_BALLISTA_REGULAR,
     /* cnt  */ 0,

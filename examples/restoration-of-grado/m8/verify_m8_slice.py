@@ -624,8 +624,8 @@ def check_m8_emulator(
             amelia_sup = (241, 0, 0, 0, 0, 0, 0) if has_a else (0,) * 7
             duessel_sup = (241, 0, 0, 0, 0, 0, 0) if has_a else (0,) * 7
             blue_sus = [
-                _pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance, supports=amelia_sup),
-                _pack_suspend_unit(0x1D, 0x35, 18, 9,  4, 55, 55, 24, 20, 18, 26, 18, 15, slance, supports=duessel_sup),
+                _pack_suspend_unit(0x12, 0x08, 20, 14, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance, supports=amelia_sup),
+                _pack_suspend_unit(0x1D, 0x35, 18, 13, 4, 55, 55, 24, 20, 18, 26, 18, 15, slance, supports=duessel_sup),
             ]
             sram_p = td / f"dir_{dname.lower()}.sav"
             sram_p.write_bytes(_build_grado_m8_sram(
@@ -633,9 +633,9 @@ def check_m8_emulator(
                 completed=True,
                 perm_flags=(dflag, 220, *xflags),
                 suspend_spec={
-                    "turn": 1, "cx": 10, "cy": 3,
+                    "turn": 1, "cx": 14, "cy": 3,
                     "blue": blue_sus,
-                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 14, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
                 },
             ))
             # Attack BOSS-DREAM (~f1400..2100), START-skip national ending (~f2250), confirm Epilogue Save,
@@ -703,9 +703,9 @@ def check_m8_emulator(
             repo_root, 21,
             perm_flags=(220,),  # GRADO_FLAG_CH18_CLEAR=1, STATE-DIRECTION UNSET!
             suspend_spec={
-                "turn": 1, "cx": 10, "cy": 3,
-                "blue": [_pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
-                "red": [_pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+                "turn": 1, "cx": 14, "cy": 3,
+                "blue": [_pack_suspend_unit(0x12, 0x08, 20, 14, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
+                "red": [_pack_suspend_unit(0x6C, 0x62, 20, 14, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
             },
         ))
         f_reopen = _emu_boot_frames(prep_to_turn1=False) + [
@@ -714,23 +714,27 @@ def check_m8_emulator(
             {"start": 1480, "end": 1485, "keys": ["A"]},
             {"start": 1520, "end": 1525, "keys": ["A"]},
             {"start": 1560, "end": 1565, "keys": ["A"]},
-            # Dismiss BOSS-DREAM kill banner + FourWayPrompt opening talk box (~f2100..2610)
+            # Dismiss BOSS-DREAM kill banner + FourWayPrompt opening talk box (~f2150..3110)
             {"start": 2150, "end": 2155, "keys": ["A"]},
             {"start": 2230, "end": 2235, "keys": ["A"]},
             {"start": 2310, "end": 2315, "keys": ["A"]},
-            {"start": 2390, "end": 2395, "keys": ["A"]},
-            {"start": 2610, "end": 2615, "keys": ["A"]},
-            # Menu is open at f2670! Press DOWN x2 -> FOREIGN (index 2), press A to select pending
-            {"start": 2710, "end": 2715, "keys": ["DOWN"]},
-            {"start": 2740, "end": 2745, "keys": ["DOWN"]},
-            {"start": 2770, "end": 2775, "keys": ["A"]},
+            {"start": 2550, "end": 2555, "keys": ["A"]},
+            {"start": 2630, "end": 2635, "keys": ["A"]},
+            {"start": 2950, "end": 2955, "keys": ["A"]},
+            {"start": 3030, "end": 3035, "keys": ["A"]},
+            {"start": 3110, "end": 3115, "keys": ["A"]},
+            {"start": 3270, "end": 3275, "keys": ["A"]},
+            # Menu is open at f3330! Press DOWN x2 -> FOREIGN (index 2), press A to select pending
+            {"start": 3370, "end": 3375, "keys": ["DOWN"]},
+            {"start": 3400, "end": 3405, "keys": ["DOWN"]},
+            {"start": 3430, "end": 3435, "keys": ["A"]},
             # Advance confirmation cost box -> confirm Yes (A)
-            {"start": 2900, "end": 2905, "keys": ["A"]},
-            {"start": 2980, "end": 2985, "keys": ["A"]},
-            {"start": 3060, "end": 3065, "keys": ["A"]},
+            {"start": 3560, "end": 3565, "keys": ["A"]},
+            {"start": 3640, "end": 3645, "keys": ["A"]},
+            {"start": 3720, "end": 3725, "keys": ["A"]},
             # Skip remaining ending dialogue into MNC4 + Epilogue Save
-        ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3200, 3800, 150)] \
-          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(3850, 4450, 100)]
+        ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3860, 4460, 150)] \
+          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(4510, 5110, 100)]
         reopen_probes = [
             {"address": "sGradoCh18PendingDir", "size": 2},
             {"address": "gPlaySt+0x14", "size": 1},
@@ -738,9 +742,9 @@ def check_m8_emulator(
             {"address": "0x0300525F", "size": 1},
         ] + [{"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4} for i in range(16)]
         cp_reopen = _run_scen(td, "m8-missing-dir-reopen", f_reopen, [
-            {"name": "prompt_open", "frame": 2670, "framebuffer": False, "probes": reopen_probes},
-            {"name": "pending_foreign", "frame": 2830, "framebuffer": False, "probes": reopen_probes},
-            {"name": "reopen_done", "frame": 4600, "framebuffer": False, "probes": reopen_probes},
+            {"name": "prompt_open", "frame": 3330, "framebuffer": False, "probes": reopen_probes},
+            {"name": "pending_foreign", "frame": 3490, "framebuffer": False, "probes": reopen_probes},
+            {"name": "reopen_done", "frame": 5260, "framebuffer": False, "probes": reopen_probes},
         ], sram_reopen)
         ro_open = cp_reopen["prompt_open"]
         ro_pend = cp_reopen["pending_foreign"]
@@ -815,9 +819,9 @@ def check_m8_emulator(
                 locale_id=loc_id,
                 perm_flags=(166, 220, 172, 175, 247),
                 suspend_spec={
-                    "turn": 1, "cx": 10, "cy": 3,
-                    "blue": [_pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
-                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+                    "turn": 1, "cx": 14, "cy": 3,
+                    "blue": [_pack_suspend_unit(0x12, 0x08, 20, 14, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
+                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 14, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
                 },
             ))
             f_loc = _emu_boot_frames(prep_to_turn1=False) + [
@@ -833,8 +837,10 @@ def check_m8_emulator(
                 {"start": 2390, "end": 2395, "keys": ["A"]},
                 {"start": 2470, "end": 2475, "keys": ["A"]},
                 {"start": 2550, "end": 2555, "keys": ["A"]},
-            ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(2800, 3400, 150)] \
-              + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(3450, 4100, 100)]
+                {"start": 2630, "end": 2635, "keys": ["A"]},
+                {"start": 2710, "end": 2715, "keys": ["A"]},
+            ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3300, 3900, 150)] \
+              + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(3950, 4600, 100)]
             loc_probes = [
                 {"address": "gPlaySt+0x14", "size": 1},
                 {"address": "0x03005258", "size": 1},
@@ -844,8 +850,8 @@ def check_m8_emulator(
                 {"address": "sMsgString+0x04", "size": 4},
             ] + [{"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4} for i in range(16)]
             cp_loc = _run_scen(td, f"m8-locale-{loc_name}", f_loc, [
-                {"name": "ending_rendering", "frame": 2680, "framebuffer": False, "probes": loc_probes},
-                {"name": "ending_complete", "frame": 4350, "framebuffer": False, "probes": loc_probes},
+                {"name": "ending_rendering", "frame": 2920, "framebuffer": False, "probes": loc_probes},
+                {"name": "ending_complete", "frame": 4850, "framebuffer": False, "probes": loc_probes},
             ], sram_loc)
             er = cp_loc["ending_rendering"]
             ec = cp_loc["ending_complete"]

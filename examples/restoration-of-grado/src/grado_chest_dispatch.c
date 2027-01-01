@@ -36,35 +36,35 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH10)
     {
         if (x == 2 && y == 1)       { scripted = EventScr_GradoCh10_ChestRing;       flag = EVFLAG_TMP(24); }
-        else if (x == 14 && y == 1) { scripted = EventScr_GradoCh10_ChestGold;       flag = EVFLAG_TMP(25); }
+        else if (x == 16 && y == 1) { scripted = EventScr_GradoCh10_ChestGold;       flag = EVFLAG_TMP(25); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH12)
     {
         if (x == 2 && y == 2)       { scripted = EventScr_GradoCh12_ChestWhip;       flag = EVFLAG_TMP(24); }
-        else if (x == 15 && y == 2) { scripted = EventScr_GradoCh12_ChestSeal;       flag = EVFLAG_TMP(27); }
-        else if (x == 15 && y == 10){ scripted = EventScr_GradoCh12_ChestGold;       flag = EVFLAG_TMP(28); }
+        else if (x == 21 && y == 2) { scripted = EventScr_GradoCh12_ChestSeal;       flag = EVFLAG_TMP(27); }
+        else if (x == 21 && y == 14){ scripted = EventScr_GradoCh12_ChestGold;       flag = EVFLAG_TMP(28); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH14)
     {
-        if (x == 15 && y == 2)      { scripted = EventScr_GradoCh14_ChestOceanSeal;  flag = EVFLAG_TMP(21); }
+        if (x == 21 && y == 2)      { scripted = EventScr_GradoCh14_ChestOceanSeal;  flag = EVFLAG_TMP(21); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH15)
     {
-        if (x == 14 && y == 2)      { scripted = EventScr_GradoCh15_ChestPhysic;     flag = EVFLAG_TMP(21); }
+        if (x == 20 && y == 2)      { scripted = EventScr_GradoCh15_ChestPhysic;     flag = EVFLAG_TMP(21); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH16)
     {
-        if (x == 16 && y == 10)     { scripted = EventScr_GradoCh16_ChestVault;      flag = EVFLAG_TMP(21); }
+        if (x == 22 && y == 14)     { scripted = EventScr_GradoCh16_ChestVault;      flag = EVFLAG_TMP(21); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH17)
     {
         if (x == 3 && y == 2)       { scripted = EventScr_GradoCh17_ChestGarm;       flag = EVFLAG_TMP(21); }
-        else if (x == 16 && y == 2) { scripted = EventScr_GradoCh17_ChestGleipnir;   flag = EVFLAG_TMP(22); }
-        else if (x == 16 && y == 11){ scripted = EventScr_GradoCh17_ChestRelic;      flag = EVFLAG_TMP(23); }
+        else if (x == 22 && y == 2) { scripted = EventScr_GradoCh17_ChestGleipnir;   flag = EVFLAG_TMP(22); }
+        else if (x == 22 && y == 15){ scripted = EventScr_GradoCh17_ChestRelic;      flag = EVFLAG_TMP(23); }
     }
     else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH18X)
     {
-        if (x == 9 && y == 10)      { scripted = EventScr_GradoCh18x_Chest;          flag = EVFLAG_TMP(25); }
+        if (x == 12 && y == 14)     { scripted = EventScr_GradoCh18x_Chest;          flag = EVFLAG_TMP(25); }
     }
 
     if (scripted == NULL)

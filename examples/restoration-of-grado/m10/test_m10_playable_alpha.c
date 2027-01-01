@@ -137,19 +137,19 @@ const u8 gWMMonsterSpawnLocations[WM_MON_LOC_MAX] = {
 const u8 gWMMonsterSpawnsSize = WM_MON_LOC_MAX;
 const struct GMapNodeData gWMNodeData[0x40] = { { 0 } };
 
-static u8 sTestBmMapUnitRows[20][20];
-static u8 * sTestBmMapUnitPtrs[20];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
-static u8 sTestBmMapTerrainRows[20][20];
-static u8 * sTestBmMapTerrainPtrs[20];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
-static u8 sTestBmMapFogRows[20][20];
-static u8 * sTestBmMapFogPtrs[20];
+static u8 sTestBmMapFogRows[32][32];
+static u8 * sTestBmMapFogPtrs[32];
 u8 ** gBmMapFog = sTestBmMapFogPtrs;
-static u16 sTestBmMapBaseTileRows[20][20];
-static u16 * sTestBmMapBaseTilePtrs[20];
+static u16 sTestBmMapBaseTileRows[32][32];
+static u16 * sTestBmMapBaseTilePtrs[32];
 u16 ** gBmMapBaseTiles = sTestBmMapBaseTilePtrs;
-struct Vec2 gBmMapSize = { 20, 15 };
+struct Vec2 gBmMapSize = { 26, 20 };
 u16 CONST_DATA gObject_8x8[] = { 1, 0, 0, 0 };
 static int sMarkedTileOamPushCount = 0;
 static int sMarkedTileOamLastX = -1;
@@ -621,10 +621,10 @@ int GetUnitSMSId(struct Unit * unit)
 void RefreshEntityBmMaps(void)
 {
     int y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
@@ -764,7 +764,7 @@ static int ApplyMapChangeEntryToGrid(const struct MapChange * mc)
             u16 tv = *tileIt++;
             int tx = mc->xOrigin + dx;
             int ty = mc->yOrigin + dy;
-            if (tv != 0 && tx >= 0 && ty >= 0 && tx < 20 && ty < 20)
+            if (tv != 0 && tx >= 0 && ty >= 0 && tx < 32 && ty < 32)
             {
                 sTestBmMapBaseTileRows[ty][tx] = tv;
                 sTestBmMapTerrainRows[ty][tx] = ResolveTileConfig1Terrain(tv);
@@ -1431,7 +1431,7 @@ static void ResetCampaignStart(void)
     sEvBits = 0u;
     sForcedTileCmd = 0;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
@@ -1446,8 +1446,8 @@ static void ResetCampaignStart(void)
     InitUnits();
     ResetUnitSprites();
     memset(gSMSHandleArray, 0, sizeof(gSMSHandleArray));
-    gBmMapSize.x = 20;
-    gBmMapSize.y = 15;
+    gBmMapSize.x = 26;
+    gBmMapSize.y = 20;
     gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
     gPlaySt.chapterModeIndex = CHAPTER_MODE_COMMON;
     gPlaySt.config.controller = 1; /* Normal difficulty */
@@ -2011,12 +2011,12 @@ static void TriggerCh16WestEscapeClear(struct ExecTrace * tr)
 
     EXPECT(amelia != NULL);
     amelia->xPos = 10;
-    amelia->yPos = 6;
+    amelia->yPos = 8;
     gActiveUnit = amelia;
     VerifyWaitDoesNotClear(GRADO_CHAPTER_CH16);
 
     amelia->xPos = 1;
-    amelia->yPos = 6;
+    amelia->yPos = 8;
     gActiveUnit = amelia;
     BeginTrace(tr);
     HostRunWaitEvents();
@@ -2048,7 +2048,7 @@ static void TriggerCh17PhantomsClear(struct ExecTrace * tr)
 static void TriggerCh18xMemoriesClear(struct ExecTrace * tr)
 {
     static const s8 kMemCoords[5][2] = {
-        { 9, 2 }, { 4, 3 }, { 13, 3 }, { 4, 9 }, { 13, 9 },
+        { 12, 2 }, { 4, 3 }, { 19, 3 }, { 4, 13 }, { 19, 13 },
     };
     struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     int i;
@@ -2547,7 +2547,7 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-06 (idx 7): Franz/Vanessa/Neimi/Colm join + Shop #2 + Choice 2 Renais --- */
     {
-        const int v6[2][2] = { {5,2}, {13,10} };
+        const int v6[2][2] = { {5,2}, {16,14} };
         const int menuRenais[2] = { 1, 0 }; /* LIMITED, Confirm Yes */
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH06, "GRADO_CH06", NULL, 0, v6, 2, &wmId);
@@ -2562,9 +2562,9 @@ static void RunPathA_Full22Chapters(void)
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
         VisitRegisteredVillageReal(5, 2);
-        VisitRegisteredVillageReal(13, 10);
+        VisitRegisteredVillageReal(16, 14);
         QueueMenus(menuRenais, 2);
-        TriggerSeizeClear(17, 6, &tr);
+        TriggerSeizeClear(22, 8, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH07);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_LIMITED);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH07));
@@ -2591,7 +2591,7 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-08 (idx 9): Gerik/Marisa/Tethys/Halric + Shop #3 + Desert Customs Side-House + Choice 3 Saltroad --- */
     {
-        const int v8[1][2] = { {8,10} };
+        const int v8[1][2] = { {10,12} };
         const int menuSalt[2] = { 1, 0 }; /* CONCEDE, Confirm Yes */
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH08, "GRADO_CH08", NULL, 0, v8, 1, &wmId);
@@ -2606,10 +2606,10 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        VisitRegisteredVillageReal(8, 10);
-        GradoCh08_OpenChest(); /* Desert Customs Side-House (16,3) */
+        VisitRegisteredVillageReal(10, 12);
+        GradoCh08_OpenChest(); /* Desert Customs Side-House (18,5) */
         QueueMenus(menuSalt, 2);
-        TriggerSeizeClear(13, 4, &tr);
+        TriggerSeizeClear(15, 6, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
         EXPECT(gPlaySt.partyGoldAmount == 19800u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH09));
@@ -2628,7 +2628,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(GetUnitFromCharIdAndFaction(GRADO_CHAR_ARTUR, FACTION_BLUE) != NULL);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         sForcedTileCmd = TILE_COMMAND_VENDOR;
-        amelia->xPos = 13; amelia->yPos = 3;
+        amelia->xPos = 19; amelia->yPos = 3;
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_DISABLED);
         GradoCh09_VisitReliefStation();
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
@@ -2645,14 +2645,14 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-10 (idx 11): 2 Chests + Choice 4 Truth + TURN(10) survival --- */
     {
-        const int c10[2][2] = { {2,1}, {14,1} };
+        const int c10[2][2] = { {2,1}, {16,1} };
         const int menuTruth[2] = { 1, 0 }; /* LIMITED, Confirm Yes */
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH10, "GRADO_CH10", c10, 2, NULL, 0, &wmId);
         GradoCh10_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         OpenScriptedChestReal(2, 1);
-        OpenScriptedChestReal(14, 1);
+        OpenScriptedChestReal(16, 1);
         sPathAChestsVerified += 2;
         QueueMenus(menuTruth, 2);
         TriggerTurnSurvivalClear(10, &tr);
@@ -2672,18 +2672,18 @@ static void RunPathA_Full22Chapters(void)
         GradoCh11_InitOpeningState();
         GradoCh11_PayPostPrepSubsidy();
         /* Negative control: seizing (18,6) BEFORE grain wagon arrives must NOT clear! */
-        VerifySeizeTileDoesNotClear(GRADO_CHAPTER_CH11, 18, 6);
+        VerifySeizeTileDoesNotClear(GRADO_CHAPTER_CH11, 24, 8);
         wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
         EXPECT(wagon != NULL);
-        wagon->xPos = 18;
-        wagon->yPos = 6;
+        wagon->xPos = 24;
+        wagon->yPos = 8;
         gActiveUnit = wagon;
         BeginTrace(&sub);
         HostRunWaitEvents();
         EndTrace();
         EXPECT(GradoCh11_IsGrainDelivered() == 1);
         QueueMenus(menuRation, 2);
-        TriggerSeizeClear(18, 6, &tr);
+        TriggerSeizeClear(24, 8, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH12);
         EXPECT(gPlaySt.partyGoldAmount == 25300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH12));
@@ -2692,7 +2692,7 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-12 (idx 13): Saleh & Ewan join + 3 Chests + DefeatBoss(NEWLYON) --- */
     {
-        const int c12[3][2] = { {2,2}, {15,2}, {15,10} };
+        const int c12[3][2] = { {2,2}, {21,2}, {21,14} };
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH12, "GRADO_CH12", c12, 3, NULL, 0, &wmId);
         GradoCh12_InitOpeningState();
@@ -2700,8 +2700,8 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         OpenScriptedChestReal(2, 2);
-        OpenScriptedChestReal(15, 2);
-        OpenScriptedChestReal(15, 10);
+        OpenScriptedChestReal(21, 2);
+        OpenScriptedChestReal(21, 14);
         sPathAChestsVerified += 3;
         EXPECT(GradoCh12_CountActiveCoreAxes() == 4);
         /* Build A-rank support Amelia x Duessel + Rein x Reva mid-campaign so they
@@ -2734,8 +2734,8 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-14 (idx 15): Shop #5 + Chest (Defect #2 fix!) + Village + Choice 7 Village + Seize(16,2) --- */
     {
-        const int c14[1][2] = { {15,2} };
-        const int v14[1][2] = { {2,10} };
+        const int c14[1][2] = { {21,2} };
+        const int v14[1][2] = { {2,15} };
         const int menuVil[2] = { 2, 0 }; /* MEDIATE, Confirm Yes */
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH14, "GRADO_CH14", c14, 1, v14, 1, &wmId);
@@ -2745,11 +2745,11 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        VisitRegisteredVillageReal(2, 10);
-        OpenScriptedChestReal(15, 2);
+        VisitRegisteredVillageReal(2, 15);
+        OpenScriptedChestReal(21, 2);
         sPathAChestsVerified++;
         QueueMenus(menuVil, 2);
-        TriggerSeizeClear(16, 2, &tr);
+        TriggerSeizeClear(22, 2, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH15);
         EXPECT(gPlaySt.partyGoldAmount == 32300u);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH15));
@@ -2758,7 +2758,7 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-15 (idx 16): L'Arachel & Dozla join (26/26!) + Shop #6 + Chest + TempleArrival AREA + Seize(15,5) --- */
     {
-        const int c15[1][2] = { {14,2} };
+        const int c15[1][2] = { {20,2} };
         const int menuDual[4] = { 1, 0, 1, 0 }; /* MED=LIMITED (Yes), DATA=JOINT (Yes) */
         struct Unit * envoy;
         struct ExecTrace sub;
@@ -2779,17 +2779,17 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        OpenScriptedChestReal(14, 2);
+        OpenScriptedChestReal(20, 2);
         sPathAChestsVerified++;
         QueueMenus(menuDual, 4);
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
         EXPECT(envoy != NULL);
-        envoy->xPos = 15; envoy->yPos = 5;
+        envoy->xPos = 21; envoy->yPos = 7;
         gActiveUnit = envoy;
         BeginTrace(&sub);
         HostRunWaitEvents();
         EndTrace();
-        TriggerSeizeClear(15, 5, &tr);
+        TriggerSeizeClear(21, 7, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH16);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_MED_LIMITED);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_DATA_JOINT);
@@ -2799,7 +2799,7 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-16 (idx 17): Defect #1 title fix + Shops #7/#8 (Armory + Vendor) + Vault Chest + WestEscape AREA --- */
     {
-        const int c16[1][2] = { {16,10} };
+        const int c16[1][2] = { {22,14} };
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH16, "GRADO_CH16", c16, 1, NULL, 0, &wmId);
         EXPECT(wmId == GRADO_CHAPTER_CH16); /* Regression check: NOT vanilla 0x4C Narube River! */
@@ -2813,7 +2813,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        OpenScriptedChestReal(16, 10);
+        OpenScriptedChestReal(22, 14);
         sPathAChestsVerified++;
         TriggerCh16WestEscapeClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
@@ -2824,17 +2824,17 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-17 (idx 18): Defect #1 title fix + 3 Chests + Prayer Stele + 5-Phantom AFEV --- */
     {
-        const int c17[3][2] = { {3,2}, {16,2}, {16,11} };
-        const int v17[1][2] = { {10,2} };
+        const int c17[3][2] = { {3,2}, {22,2}, {22,15} };
+        const int v17[1][2] = { {13,2} };
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH17, "GRADO_CH17", c17, 3, v17, 1, &wmId);
         EXPECT(wmId == GRADO_CHAPTER_CH17); /* Regression check: NOT vanilla 0x4D Neleras Peak! */
         GradoCh17_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        VisitRegisteredVillageReal(10, 2);
+        VisitRegisteredVillageReal(13, 2);
         OpenScriptedChestReal(3, 2);
-        OpenScriptedChestReal(16, 2);
-        OpenScriptedChestReal(16, 11);
+        OpenScriptedChestReal(22, 2);
+        OpenScriptedChestReal(22, 15);
         sPathAChestsVerified += 3;
         TriggerCh17PhantomsClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18);
@@ -2844,13 +2844,13 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-18 (idx 19): Choice 9 FourWayPrompt (CENTRAL) + TURN(10) survival + unlocks CH-18X! --- */
     {
-        const int v18[1][2] = { {16,10} };
+        const int v18[1][2] = { {22,14} };
         const int menuDir[2] = { 0, 0 }; /* CENTRAL, Confirm Yes */
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH18, "GRADO_CH18", NULL, 0, v18, 1, &wmId);
         GradoCh18_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        VisitRegisteredVillageReal(16, 10);
+        VisitRegisteredVillageReal(22, 14);
         EXPECT(GradoCh18_CaptureRoderich() == 1);
         EXPECT(GradoCh18_TryLundFailedEscape() == 1);
         QueueMenus(menuDir, 2);
@@ -2865,12 +2865,12 @@ static void RunPathA_Full22Chapters(void)
 
     /* --- CH-18X (idx 20): Optional Shrine Gaiden + Chest + 5 Memory AREA triggers --- */
     {
-        const int c18x[1][2] = { {9,10} };
+        const int c18x[1][2] = { {12,14} };
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH18X, "GRADO_CH18X", c18x, 1, NULL, 0, &wmId);
         GradoCh18x_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        OpenScriptedChestReal(9, 10);
+        OpenScriptedChestReal(12, 14);
         sPathAChestsVerified++;
         TriggerCh18xMemoriesClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL);
@@ -3028,7 +3028,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         GradoCh06_VisitNorthVillage();
         SimulateOrdinaryPermadeath(GRADO_CHAR_REIN, GRADO_CHAPTER_CH06);
         QueueMenus(mRen, 2);
-        TriggerSeizeClear(17, 6, &tr);
+        TriggerSeizeClear(22, 8, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH07);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH07));
         sChReports[7].retreatPass = 1; sPathBChaptersCleared++;
@@ -3054,7 +3054,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         GradoCh08_VisitVillage();
         GradoCh08_OpenChest();
         QueueMenus(mSalt, 2);
-        TriggerSeizeClear(13, 4, &tr);
+        TriggerSeizeClear(15, 6, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH09));
         sChReports[9].retreatPass = 1; sPathBChaptersCleared++;
@@ -3075,7 +3075,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         const int mTr[2] = { 1, 0 };
         GradoCh10_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        OpenScriptedChestReal(14, 1);
+        OpenScriptedChestReal(16, 1);
         QueueMenus(mTr, 2);
         TriggerTurnSurvivalClear(10, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH11);
@@ -3090,13 +3090,13 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         struct ExecTrace sub;
         GradoCh11_InitOpeningState();
         wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
-        wagon->xPos = 18; wagon->yPos = 6; gActiveUnit = wagon;
+        wagon->xPos = 24; wagon->yPos = 8; gActiveUnit = wagon;
         BeginTrace(&sub);
         HostRunWaitEvents();
         EndTrace();
         EXPECT(GradoCh11_IsGrainDelivered() == 1);
         QueueMenus(mRat, 2);
-        TriggerSeizeClear(18, 6, &tr);
+        TriggerSeizeClear(24, 8, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH12);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH12));
         sChReports[12].retreatPass = 1; sPathBChaptersCleared++;
@@ -3105,7 +3105,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     /* CH-12: 0 active core axes -> DefeatBoss(NEWLYON) */
     GradoCh12_InitOpeningState();
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    OpenScriptedChestReal(15, 10);
+    OpenScriptedChestReal(21, 14);
     EXPECT(GradoCh12_CountActiveCoreAxes() == 0);
     TriggerDefeatBossClear(GRADO_CHAR_BOSS_NEWLYON, &tr);
     EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH13);
@@ -3130,7 +3130,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         GradoCh14_InitOpeningState();
         GradoCh14_VisitVillage();
         QueueMenus(mVil, 2);
-        TriggerSeizeClear(16, 2, &tr);
+        TriggerSeizeClear(22, 2, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH15);
         EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH15));
         sChReports[15].retreatPass = 1; sPathBChaptersCleared++;
@@ -3142,13 +3142,13 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
         struct ExecTrace sub;
         GradoCh15_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        OpenScriptedChestReal(14, 2);
+        OpenScriptedChestReal(20, 2);
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
-        envoy->xPos = 15; envoy->yPos = 5; gActiveUnit = envoy;
+        envoy->xPos = 21; envoy->yPos = 7; gActiveUnit = envoy;
         BeginTrace(&sub);
         HostRunWaitEvents();
         EndTrace();
-        TriggerSeizeClear(15, 5, &tr);
+        TriggerSeizeClear(21, 7, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH16);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_MED_NATASHA_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_DATA_KNOLL_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -3162,7 +3162,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     /* CH-16: Permadeath L'ARACHEL -> WestEscape AREA */
     GradoCh16_InitOpeningState();
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    OpenScriptedChestReal(16, 10);
+    OpenScriptedChestReal(22, 14);
     SimulateOrdinaryPermadeath(GRADO_CHAR_LARACHEL, GRADO_CHAPTER_CH16);
     TriggerCh16WestEscapeClear(&tr);
     EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
@@ -3172,7 +3172,7 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     /* CH-17: Skip Prayer Stele -> CH-18X stays locked -> 5-Phantom AFEV */
     GradoCh17_InitOpeningState();
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    OpenScriptedChestReal(16, 11); /* +3,000G */
+    OpenScriptedChestReal(22, 15); /* +3,000G */
     TriggerCh17PhantomsClear(&tr);
     EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18);
     EXPECT(SaveAndReloadBetweenChapters(GRADO_CHAPTER_CH18));
@@ -3969,9 +3969,9 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
 
     /* 15-17. CH-08: Village (+800), Chest (+1000), Ending TaxPost (+2000) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH08);
-    VerifyCompiledGoldRewardOnceAndReplay("CH08_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH08, 8, 10), 800u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH08_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH08, 10, 12), 800u, 1, NULL, 0, 0);
     sitesVerified++;
-    VerifyCompiledGoldRewardOnceAndReplay("CH08_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH08, 16, 3), 1000u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH08_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH08, 18, 5), 1000u, 1, NULL, 0, 0);
     sitesVerified++;
     {
         const int mSalt[2] = { 0, 0 };
@@ -3983,12 +3983,12 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH09);
     VerifyCompiledGoldRewardOnceAndReplay("CH09_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH09, 2, 3), 1000u, 1, NULL, 0, 0);
     sitesVerified++;
-    VerifyCompiledGoldRewardOnceAndReplay("CH09_RELIEF", FindChapterLocEventScr(GRADO_CHAPTER_CH09, 13, 3), 500u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH09_RELIEF", FindChapterLocEventScr(GRADO_CHAPTER_CH09, 19, 3), 500u, 1, NULL, 0, 0);
     sitesVerified++;
 
     /* 20-21. CH-10: ChestGold (+1500) & Ending clear (+500) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH10);
-    VerifyCompiledGoldRewardOnceAndReplay("CH10_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH10, 14, 1), 1500u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH10_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH10, 16, 1), 1500u, 1, NULL, 0, 0);
     sitesVerified++;
     {
         const int mTruth[2] = { 0, 0 };
@@ -4012,7 +4012,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
         GradoCh11_InitOpeningState();
         wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
         EXPECT(wagon != NULL);
-        wagon->xPos = 18; wagon->yPos = 6; gActiveUnit = wagon;
+        wagon->xPos = 24; wagon->yPos = 8; gActiveUnit = wagon;
         BeginTrace(&sub); HostRunWaitEvents(); EndTrace();
         EXPECT(GradoCh11_IsGrainDelivered() == 1);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -4022,7 +4022,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
 
     /* 24-25. CH-12: ChestGold (+1500) & Ending clear (+1000) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH12);
-    VerifyCompiledGoldRewardOnceAndReplay("CH12_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH12, 15, 10), 1500u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH12_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH12, 21, 14), 1500u, 1, NULL, 0, 0);
     sitesVerified++;
     VerifyCompiledGoldRewardOnceAndReplay("CH12_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->endingSceneEvents, 1000u, 1, NULL, 0, 0);
     sitesVerified++;
@@ -4039,7 +4039,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
 
     /* 28-29. CH-14: Village (+800) & Ending clear (+1700) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH14);
-    VerifyCompiledGoldRewardOnceAndReplay("CH14_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH14, 2, 10), 800u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH14_VILLAGE", FindChapterLocEventScr(GRADO_CHAPTER_CH14, 2, 15), 800u, 1, NULL, 0, 0);
     sitesVerified++;
     {
         const int mVil[2] = { 0, 0 };
@@ -4050,7 +4050,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
     /* 30-32. CH-15: ChestPhysic (+1200) & Ending (DualChoice FULL=+1500 + Clear=+800 => +2300/2 popups;
      * REFUSE => +800/1 popup; replay verified after ResetChapterFlags!) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH15);
-    VerifyCompiledGoldRewardOnceAndReplay("CH15_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH15, 14, 2), 1200u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH15_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH15, 20, 2), 1200u, 1, NULL, 0, 0);
     sitesVerified++;
     {
         const int mFullShare[4] = { 0, 0, 0, 0 };
@@ -4064,7 +4064,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
         GradoCh15_InitOpeningState();
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
         EXPECT(envoy != NULL);
-        envoy->xPos = 15; envoy->yPos = 5;
+        envoy->xPos = 21; envoy->yPos = 7;
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         VerifyCompiledGoldRewardOnceAndReplay("CH15_END_FULL", GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, 2300u, 2, mFullShare, 4, 1);
 
@@ -4075,7 +4075,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
         GradoCh15_InitOpeningState();
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
         EXPECT(envoy != NULL);
-        envoy->xPos = 15; envoy->yPos = 5;
+        envoy->xPos = 21; envoy->yPos = 7;
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         VerifyCompiledGoldRewardOnceAndReplay("CH15_MID_DUAL_FULL", EventScr_GradoCh15_DualChoice, 1500u, 1, mFullShare, 4, 0);
         VerifyCompiledGoldRewardOnceAndReplay("CH15_END_AFTER_MID_DUAL", GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, 800u, 1, NULL, 0, 1);
@@ -4086,7 +4086,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
         GradoCh15_InitOpeningState();
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
         EXPECT(envoy != NULL);
-        envoy->xPos = 15; envoy->yPos = 5;
+        envoy->xPos = 21; envoy->yPos = 7;
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         VerifyCompiledGoldRewardOnceAndReplay("CH15_END_REFUSE", GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, 800u, 1, mRefuseDestroy, 4, 1);
         sitesVerified += 2; /* DualChoice GIVEITEMTOMAIN + Ending Clear GIVEITEMTOMAIN */
@@ -4104,7 +4104,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
         &delta, &popups, &popTotal) == 1);
     sitesVerified++;
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH16);
-    VerifyCompiledGoldRewardOnceAndReplay("CH16_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH16, 16, 10), 1500u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH16_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH16, 22, 14), 1500u, 1, NULL, 0, 0);
     sitesVerified++;
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH16);
     VerifyCompiledGoldRewardOnceAndReplay("CH16_END", GetChapterEventDataPointer(GRADO_CHAPTER_CH16)->endingSceneEvents, 1500u, 1, NULL, 0, 0);
@@ -4112,7 +4112,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
 
     /* 36. CH-17: ChestRelic (+3000) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH17);
-    VerifyCompiledGoldRewardOnceAndReplay("CH17_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH17, 16, 11), 3000u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH17_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH17, 22, 15), 3000u, 1, NULL, 0, 0);
     sitesVerified++;
 
     /* 37. CH-18: Ending clear (+2000) */
@@ -4125,7 +4125,7 @@ static void RunCompiledAllChaptersGoldRewardContract(void)
 
     /* 38. CH-18X: Chest (+1500) */
     SetupIsolatedChapterForGoldAudit(GRADO_CHAPTER_CH18X);
-    VerifyCompiledGoldRewardOnceAndReplay("CH18X_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH18X, 9, 10), 1500u, 1, NULL, 0, 0);
+    VerifyCompiledGoldRewardOnceAndReplay("CH18X_CHEST", FindChapterLocEventScr(GRADO_CHAPTER_CH18X, 12, 14), 1500u, 1, NULL, 0, 0);
     sitesVerified++;
 
     EXPECT(sitesVerified == 38);
@@ -4420,17 +4420,17 @@ static void RunCompiledAllChaptersDestPosMarkerContract(void)
         { CHAPTER_L_4,               0, 4 }, /* CH-04: Escape AREA(0, 3..5) */
         { GRADO_CHAPTER_CH05,       15, 5 }, /* CH-05: Seize(15, 5) */
         { GRADO_CHAPTER_CH05X,    0xFF, 0 }, /* CH-05X: Rout phantoms */
-        { GRADO_CHAPTER_CH06,       17, 6 }, /* CH-06: Seize(17, 6) */
+        { GRADO_CHAPTER_CH06,       22, 8 }, /* CH-06: Seize(22, 8) */
         { GRADO_CHAPTER_CH07,     0xFF, 0 }, /* CH-07: Defeat Delvin */
-        { GRADO_CHAPTER_CH08,       13, 4 }, /* CH-08: Seize(13, 4) */
+        { GRADO_CHAPTER_CH08,       15, 6 }, /* CH-08: Seize(15, 6) */
         { GRADO_CHAPTER_CH09,     0xFF, 0 }, /* CH-09: Defend camp */
         { GRADO_CHAPTER_CH10,     0xFF, 0 }, /* CH-10: Protect trial */
-        { GRADO_CHAPTER_CH11,       18, 6 }, /* CH-11: Seize_(18, 6) */
+        { GRADO_CHAPTER_CH11,       24, 8 }, /* CH-11: Seize_(24, 8) */
         { GRADO_CHAPTER_CH12,     0xFF, 0 }, /* CH-12: Slay Shadow */
         { GRADO_CHAPTER_CH13,     0xFF, 0 }, /* CH-13: Rout all foes */
-        { GRADO_CHAPTER_CH14,       16, 2 }, /* CH-14: Seize(16, 2) */
-        { GRADO_CHAPTER_CH15,       15, 5 }, /* CH-15: Escort envoy -> temple Seize(15, 5) / AREA(14..16, 4..6) */
-        { GRADO_CHAPTER_CH16,        1, 6 }, /* CH-16: Escape AREA(1, 4..8) */
+        { GRADO_CHAPTER_CH14,       22, 2 }, /* CH-14: Seize(22, 2) */
+        { GRADO_CHAPTER_CH15,       21, 7 }, /* CH-15: Escort envoy -> temple Seize(21, 7) / AREA(20..22, 6..8) */
+        { GRADO_CHAPTER_CH16,        1, 8 }, /* CH-16: Escape AREA(1, 6..10) */
         { GRADO_CHAPTER_CH17,     0xFF, 0 }, /* CH-17: Rout phantoms */
         { GRADO_CHAPTER_CH18,     0xFF, 0 }, /* CH-18: Defend Hall */
         { GRADO_CHAPTER_CH18X,    0xFF, 0 }, /* CH-18X: Find 5 scattered memories */
@@ -4441,7 +4441,7 @@ static void RunCompiledAllChaptersDestPosMarkerContract(void)
 
     ResetCampaignStart();
     sTestGameClock = 0; /* (GetGameClock() & 0x1F) < 0x14 -> visible blink phase */
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         memset(sTestBmMapFogRows[y], 1, sizeof(sTestBmMapFogRows[y]));
         memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
@@ -5028,7 +5028,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
             gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
             gPlaySt.config.controller = 1;
             GradoCh12_InitOpeningState();
-            for (y = 0; y < 20; y++)
+            for (y = 0; y < 32; y++)
                 memset(sTestBmMapTerrainRows[y], TERRAIN_NONE, sizeof(sTestBmMapTerrainRows[y]));
             redBefore = CountRedUnitsAlive();
             gPlaySt.chapterTurnNumber = 3;
@@ -5045,7 +5045,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
             EXPECT(val == 0);
             sReinforceWarnNegControlsVerified++;
 
-            for (y = 0; y < 20; y++)
+            for (y = 0; y < 32; y++)
                 memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
             BeginTrace(&tr);
             HostRunPhaseSwitchEvents();
@@ -5058,11 +5058,11 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
             EXPECT(val == 1);
 
             /* Direct Turn 6 check (no TEXTEND after ASMC): zero-load -> slot C == 0; restored -> slot C == 1. */
-            for (y = 0; y < 20; y++)
+            for (y = 0; y < 32; y++)
                 memset(sTestBmMapTerrainRows[y], TERRAIN_NONE, sizeof(sTestBmMapTerrainRows[y]));
             GradoCh12_SummonPhantomWave(6);
             EXPECT(gEventSlots[EVT_SLOT_C] == 0 && !CheckFlag(EVFLAG_TMP(23)));
-            for (y = 0; y < 20; y++)
+            for (y = 0; y < 32; y++)
                 memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
             GradoCh12_SummonPhantomWave(6);
             EXPECT(gEventSlots[EVT_SLOT_C] == 1 && CheckFlag(EVFLAG_TMP(23)));
@@ -5809,11 +5809,11 @@ static void RunCompiledAllChaptersVisibleCursorContract(void)
         {
             struct Unit * artur = GetUnitFromCharId(GRADO_CHAR_ARTUR);
             EXPECT(artur != NULL && UNIT_FACTION(artur) == FACTION_GREEN);
-            EXPECT(artur->xPos == 10 && artur->yPos == 8);
-            EXPECT(gBmMapUnit[8][10] == (u8)artur->index);
+            EXPECT(artur->xPos == 13 && artur->yPos == 12);
+            EXPECT(gBmMapUnit[12][13] == (u8)artur->index);
             EXPECT(artur->pMapSpriteHandle != NULL
-                   && artur->pMapSpriteHandle->xDisplay == 10 * 16
-                   && artur->pMapSpriteHandle->yDisplay == 8 * 16);
+                   && artur->pMapSpriteHandle->xDisplay == 13 * 16
+                   && artur->pMapSpriteHandle->yDisplay == 12 * 16);
             EXPECT(Grado_IsUnitVisibleOnMap(GRADO_CHAR_ARTUR));
             EXPECT(CountCursorFocusOnChar(&tr, GRADO_CHAR_ARTUR) == 1);
             sVisibleCursorSitesVerified++;

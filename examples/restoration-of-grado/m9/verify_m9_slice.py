@@ -469,14 +469,14 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
             # Matches scripts/mar_to_map.py (>> 3) + src/bmmap.c::RefreshTerrainBmMap (>> 2).
             grid = [[lut[mar[y * w + x] >> 5] for x in range(w)] for y in range(h)]
 
-        if not (1 <= w <= 20 and 1 <= h <= 20):
-            raise M9VerificationError(f"CH-{suffix.upper()}: map size {w}x{h} exceeds host buffer 20x20")
+        if not (1 <= w <= 32 and 1 <= h <= 32):
+            raise M9VerificationError(f"CH-{suffix.upper()}: map size {w}x{h} exceeds host buffer 32x32")
         rows_c = []
-        for y in range(20):
+        for y in range(32):
             if y < h:
-                row_vals = grid[y] + [0] * (20 - w)
+                row_vals = grid[y] + [0] * (32 - w)
             else:
-                row_vals = [0] * 20
+                row_vals = [0] * 32
             rows_c.append("            { " + ", ".join(str(v) for v in row_vals) + " }")
         entries_c.append(
             f"    [{ch_idx}] = {{\n"
@@ -510,7 +510,7 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
         "    u8 width;\n"
         "    u8 height;\n"
         "    u8 tileConfigId;\n"
-        "    u8 tiles[20][20];\n"
+        "    u8 tiles[32][32];\n"
         "};\n\n"
         + lut_decls
         + "\n"
@@ -1340,23 +1340,23 @@ def check_m9_emulator(
                 )
             shop_results[f"ch02_armory_{label}"] = {"armory_availability": avail}
 
-        # 2b. CH-09 Relief Station Vendor (13, 3): locked before Visit -> Visit (+500G) -> Vendor unlocked!
+        # 2b. CH-09 Relief Station Vendor (19, 3): locked before Visit -> Visit (+500G) -> Vendor unlocked!
         sram_p = td / "ch09_visit_then_vendor.sav"
         sram_p.write_bytes(_build_grado_m9_sram(
             repo_root, 10,
             party_gold=2000,
             suspend_spec={
-                "turn": 1, "cx": 13, "cy": 3,
+                "turn": 1, "cx": 19, "cy": 3,
                 "blue": [
-                    _pack_suspend_unit(0x12, 0x35, 12, 13, 3, 36, 36, 16, 15, 15, 13, 10, 12, ilance, vuln),
-                    _pack_suspend_unit(0x1D, 0x35, 12, 12, 3, 44, 44, 19, 15, 13, 19, 10, 10, slance, vuln),
+                    _pack_suspend_unit(0x12, 0x35, 12, 19, 3, 36, 36, 16, 15, 15, 13, 10, 12, ilance, vuln),
+                    _pack_suspend_unit(0x1D, 0x35, 12, 18, 3, 44, 44, 19, 15, 13, 19, 10, 10, slance, vuln),
                 ],
                 "red": [_pack_suspend_unit(0x40, 0x0F, 12, 4, 3, 32, 32, 13, 12, 12, 10, 6, 0, slance, ai1=3, ai2=3)],
             },
         ))
         # Clean two-step live check:
-        # Step 1: Amelia on (13,3) opens menu -> Visit ENABLED & Vendor ABSENT -> executes Visit -> gold 2000->2500 & chflag10=1!
-        # Step 2: Resumed with chflag10=1 (post-Visit state, EVFLAG_TMP(24) set) -> Amelia on (13,3) opens menu -> Vendor ENABLED!
+        # Step 1: Amelia on (19,3) opens menu -> Visit ENABLED & Vendor ABSENT -> executes Visit -> gold 2000->2500 & chflag10=1!
+        # Step 2: Resumed with chflag10=1 (post-Visit state, EVFLAG_TMP(24) set) -> Amelia on (19,3) opens menu -> Vendor ENABLED!
         frames_visit = _emu_boot_frames(resume_suspend=True) + [
             {"start": 1400, "end": 1405, "keys": ["A"]},
             {"start": 1460, "end": 1465, "keys": ["A"]},
@@ -1381,7 +1381,7 @@ def check_m9_emulator(
         if pre_visit_vendor_avail != 2:
             raise M9VerificationError(f"CH-09 pre-Visit Vendor expected DISABLED (2), got {pre_visit_vendor_avail}")
         if _menu_def_avail(cps_v["pre_visit_menu"], visit_def_addr) != 1:
-            raise M9VerificationError("CH-09 pre-Visit: Visit command not ENABLED on (13,3)")
+            raise M9VerificationError("CH-09 pre-Visit: Visit command not ENABLED on (19,3)")
         if cps_v["post_visit"]["gplayst+0x08"] != 2500:
             raise M9VerificationError(f"CH-09 post-Visit: expected gold 2500, got {cps_v['post_visit']['gplayst+0x08']}")
         if (cps_v["post_visit"]["0x03005271"] & 0x02) == 0:  # chapter flag 10 -> bit 9 -> byte 1 bit 1
@@ -1393,8 +1393,8 @@ def check_m9_emulator(
             party_gold=2500,
             chap_flags=(10, 24),  # GRADO_FLAG_CH09_SHOP_OPEN=10, EVFLAG_TMP(24)=24 visited
             suspend_spec={
-                "turn": 2, "cx": 13, "cy": 3,
-                "blue": [_pack_suspend_unit(0x12, 0x35, 12, 13, 3, 36, 36, 16, 15, 15, 13, 10, 12, ilance, vuln)],
+                "turn": 2, "cx": 19, "cy": 3,
+                "blue": [_pack_suspend_unit(0x12, 0x35, 12, 19, 3, 36, 36, 16, 15, 15, 13, 10, 12, ilance, vuln)],
                 "red": [_pack_suspend_unit(0x40, 0x0F, 12, 4, 3, 32, 32, 13, 12, 12, 10, 6, 0, slance, ai1=3, ai2=3)],
             },
         ))
@@ -1416,7 +1416,7 @@ def check_m9_emulator(
         )
         post_visit_vendor_avail = _menu_def_avail(cps_v2["post_visit_menu"], vendor_def_addr)
         if post_visit_vendor_avail != 1:
-            raise M9VerificationError("CH-09 post-Visit: Vendor expected ENABLED (1) on (13,3)")
+            raise M9VerificationError("CH-09 post-Visit: Vendor expected ENABLED (1) on (19,3)")
         shop_results["ch09_vendor_unlock"] = {
             "pre_visit_vendor": pre_visit_vendor_avail,
             "post_visit_gold": cps_v["post_visit"]["gplayst+0x08"],
@@ -1433,8 +1433,8 @@ def check_m9_emulator(
                 suspend_spec={
                     "turn": 3, "cx": 4, "cy": 2,
                     "blue": [_pack_suspend_unit(0x12, 0x35, 16, 4, 2, 42, 42, 18, 18, 18, 16, 12, 15, slance, vuln)],
-                    "red": [_pack_suspend_unit(0x52, 0x3F, 7, 15, 5, 44, 44, 18, 14, 12, 14, 6, 0, slance, ai1=3, ai2=3)],
-                    "green": [_pack_suspend_unit(0xA5, 0x29, 6, 6, 5, 28, 28, 10, 10, 10, 8, 14, 10, vuln, ai1=3, ai2=3)],
+                    "red": [_pack_suspend_unit(0x52, 0x3F, 7, 21, 7, 44, 44, 18, 14, 12, 14, 6, 0, slance, ai1=3, ai2=3)],
+                    "green": [_pack_suspend_unit(0xA5, 0x29, 6, 6, 7, 28, 28, 10, 10, 10, 8, 14, 10, vuln, ai1=3, ai2=3)],
                 },
             ))
             frames = _emu_boot_frames(resume_suspend=True) + [

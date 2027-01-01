@@ -23,36 +23,36 @@
 #include "../include/grado_visuals.h"
 
 static const struct UnitDefinition sGradoChFinalDeploySlots[] = {
-    { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 9,  .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_DUESSEL,  .classIndex = CLASS_GREAT_KNIGHT,  .allegiance = FACTION_ID_BLUE, .level = 19, .xPosition = 10, .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_KNOLL,    .classIndex = CLASS_SHAMAN,        .allegiance = FACTION_ID_BLUE, .level = 19, .xPosition = 8,  .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_CORMAG,   .classIndex = CLASS_WYVERN_RIDER,  .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 11, .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_NATASHA,  .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 9,  .yPosition = 13 },
-    { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 10, .yPosition = 13 },
-    { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 8,  .yPosition = 13 },
-    { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 11, .yPosition = 13 },
-    { .charIndex = GRADO_CHAR_SALEH,    .classIndex = CLASS_SAGE,          .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 9,  .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_GERIK,    .classIndex = CLASS_MERCENARY,     .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 7,  .yPosition = 12 },
-    { .charIndex = GRADO_CHAR_ELNA,     .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 8,  .yPosition = 11 },
-    { .charIndex = GRADO_CHAR_ARTUR,    .classIndex = CLASS_MONK,          .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 10, .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 13,  .yPosition = 17 },
+    { .charIndex = GRADO_CHAR_DUESSEL,  .classIndex = CLASS_GREAT_KNIGHT,  .allegiance = FACTION_ID_BLUE, .level = 19, .xPosition = 14, .yPosition = 17 },
+    { .charIndex = GRADO_CHAR_KNOLL,    .classIndex = CLASS_SHAMAN,        .allegiance = FACTION_ID_BLUE, .level = 19, .xPosition = 12,  .yPosition = 17 },
+    { .charIndex = GRADO_CHAR_CORMAG,   .classIndex = CLASS_WYVERN_RIDER,  .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 15, .yPosition = 17 },
+    { .charIndex = GRADO_CHAR_NATASHA,  .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 13,  .yPosition = 18 },
+    { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 14, .yPosition = 18 },
+    { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 12,  .yPosition = 18 },
+    { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 15, .yPosition = 18 },
+    { .charIndex = GRADO_CHAR_SALEH,    .classIndex = CLASS_SAGE,          .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 13,  .yPosition = 16 },
+    { .charIndex = GRADO_CHAR_GERIK,    .classIndex = CLASS_MERCENARY,     .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 11,  .yPosition = 17 },
+    { .charIndex = GRADO_CHAR_ELNA,     .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 12,  .yPosition = 16 },
+    { .charIndex = GRADO_CHAR_ARTUR,    .classIndex = CLASS_MONK,          .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 14, .yPosition = 16 },
     { 0 },
 };
 
 static const struct UnitDefinition sGradoChFinalFallbackPlayer[] = {
-    { .charIndex = GRADO_CHAR_AMELIA, .classIndex = CLASS_RECRUIT, .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 9, .yPosition = 12, .items = { ITEM_LANCE_SILVER, ITEM_ELIXIR } },
+    { .charIndex = GRADO_CHAR_AMELIA, .classIndex = CLASS_RECRUIT, .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 13, .yPosition = 17, .items = { ITEM_LANCE_SILVER, ITEM_ELIXIR } },
     { 0 },
 };
 
 /* Allied Rausten medical NPC squad (cancelled when STATE-RAUSTEN-MED == REFUSE). */
 static const struct UnitDefinition sGradoChFinalMedNpc[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_MED_NPC, .classIndex = CLASS_BISHOP, .allegiance = FACTION_ID_GREEN, .level = 10, .xPosition = 7, .yPosition = 11, .items = { ITEM_STAFF_PHYSIC, ITEM_STAFF_RESTORE }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_MED_NPC, .classIndex = CLASS_BISHOP, .allegiance = FACTION_ID_GREEN, .level = 10, .xPosition = 11, .yPosition = 16, .items = { ITEM_STAFF_PHYSIC, ITEM_STAFF_RESTORE }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 
 static const struct UnitDefinition sGradoChFinalEnemies[] = {
     { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_DRACO_ZOMBIE, .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 4,  .yPosition = 4, .items = { ITEM_MONSTER_WRETCHAIR }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_CYCLOPS,      .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 13, .yPosition = 5, .items = { ITEM_AXE_SILVER },        .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_BOSS_DREAM,       .classIndex = CLASS_NECROMANCER,  .allegiance = FACTION_ID_RED, .level = 20, .xPosition = 10, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_DARK_NAGLFAR, ITEM_DARK_NOSFERATU }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_CYCLOPS,      .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 17, .yPosition = 5, .items = { ITEM_AXE_SILVER },        .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_BOSS_DREAM,       .classIndex = CLASS_NECROMANCER,  .allegiance = FACTION_ID_RED, .level = 20, .xPosition = 14, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_DARK_NAGLFAR, ITEM_DARK_NOSFERATU }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -62,15 +62,15 @@ static const struct UnitDefinition sGradoChFinalWitnessWave[] = {
     { 0 },
 };
 static const struct UnitDefinition sGradoChFinalAbandonWave[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_WIGHT,   .allegiance = FACTION_ID_RED, .level = 13, .autolevel = TRUE, .xPosition = 14, .yPosition = 5, .items = { ITEM_LANCE_SILVER },      .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_WIGHT,   .allegiance = FACTION_ID_RED, .level = 13, .autolevel = TRUE, .xPosition = 20, .yPosition = 5, .items = { ITEM_LANCE_SILVER },      .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { 0 },
 };
 static const struct UnitDefinition sGradoChFinalDataNode[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_MOGALL,  .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 10, .yPosition = 4, .items = { ITEM_MONSTER_CRIMSNEYE },.ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_MOGALL,  .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 14, .yPosition = 4, .items = { ITEM_MONSTER_CRIMSNEYE },.ai = { AI_A_00, AI_B_00, 0, 0 } },
     { 0 },
 };
 static const struct UnitDefinition sGradoChFinalMartyrWave[] = {
-    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_DEATHGOYLE, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 15, .yPosition = 5, .items = { ITEM_LANCE_SPEAR },       .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CHFINAL_ECHO_FOE, .classIndex = CLASS_DEATHGOYLE, .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 21, .yPosition = 5, .items = { ITEM_LANCE_SPEAR },       .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { 0 },
 };
 
@@ -132,9 +132,9 @@ void GradoChFinal_InitOpeningState(void)
         }
     }
 
-    gPlaySt.xCursor = 9;
-    gPlaySt.yCursor = 12;
-    SetCursorMapPosition(9, 12);
+    gPlaySt.xCursor = 13;
+    gPlaySt.yCursor = 17;
+    SetCursorMapPosition(13, 17);
     Grado_RefreshMapUnits();
 }
 

@@ -65,14 +65,14 @@ ChapTitle chap_title_data[0x50];
 
 static struct CharacterData sTestCharData[0x100];
 static struct ClassData sTestClassData[0x100];
-static u8 sTestBmMapUnitRows[20][20];
-static u8 * sTestBmMapUnitPtrs[20];
+static u8 sTestBmMapUnitRows[32][32];
+static u8 * sTestBmMapUnitPtrs[32];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
-static u8 sTestBmMapTerrainRows[20][20];
-static u8 * sTestBmMapTerrainPtrs[20];
+static u8 sTestBmMapTerrainRows[32][32];
+static u8 * sTestBmMapTerrainPtrs[32];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
-static u16 sTestBmMapBaseTiles[20][20];
-struct Vec2 gBmMapSize = { 20, 14 };
+static u16 sTestBmMapBaseTiles[32][32];
+struct Vec2 gBmMapSize = { 26, 18 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static u16 sTestConvoyItems[200];
 static struct Trap sTestTraps[64];
@@ -232,7 +232,7 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sBonusLevelCalls = 0;
     ResetEventTrace();
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
@@ -864,10 +864,10 @@ static struct SMSHandle sTestSmsHandles[100];
 void RefreshEntityBmMaps(void)
 {
     int y, i;
-    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 20) ? gBmMapSize.x : 20;
-    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 20) ? gBmMapSize.y : 20;
+    int maxX = (gBmMapSize.x > 0 && gBmMapSize.x <= 32) ? gBmMapSize.x : 32;
+    int maxY = (gBmMapSize.y > 0 && gBmMapSize.y <= 32) ? gBmMapSize.y : 32;
 
-    for (y = 0; y < 20; y++)
+    for (y = 0; y < 32; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
@@ -1182,8 +1182,8 @@ static void RunTestCh13Wyverns(void)
         GradoCh13_InitOpeningState();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         EXPECT(amelia != NULL);
-        amelia->xPos = 11; amelia->yPos = 3;
-        gBmMapTerrain[2][12] = 0x1A; /* TERRAIN_WALL_REGULAR */
+        amelia->xPos = 17; amelia->yPos = 3;
+        gBmMapTerrain[2][18] = 0x1A; /* TERRAIN_WALL_REGULAR */
 
         bonusBeforeT4 = sBonusLevelCalls;
         GradoCh13_SpawnFiniteSurge(4);
@@ -1206,28 +1206,28 @@ static void RunTestCh13Wyverns(void)
         EXPECT(mCount == 3);
         for (i = 0; i < mCount; i++)
         {
-            EXPECT(!(monsters[i]->xPos == 11 && monsters[i]->yPos == 3)); /* never overlaps Amelia */
-            EXPECT(!(monsters[i]->xPos == 12 && monsters[i]->yPos == 2)); /* never spawns on wall */
+            EXPECT(!(monsters[i]->xPos == 17 && monsters[i]->yPos == 3)); /* never overlaps Amelia */
+            EXPECT(!(monsters[i]->xPos == 18 && monsters[i]->yPos == 2)); /* never spawns on wall */
             for (j = i + 1; j < mCount; j++)
                 EXPECT(!(monsters[i]->xPos == monsters[j]->xPos && monsters[i]->yPos == monsters[j]->yPos));
         }
-        /* Turn-4 gargoyle took (12,3), Turn-7 gargoyle displaced to free walkable neighbor (e.g. (13,3)). */
-        EXPECT(monsters[1]->xPos == 12 && monsters[1]->yPos == 3);
-        EXPECT(!(monsters[2]->xPos == 12 && monsters[2]->yPos == 3));
-        EXPECT(abs(monsters[2]->xPos - 12) + abs(monsters[2]->yPos - 3) == 1);
+        /* Turn-4 gargoyle took (18,3), Turn-7 gargoyle displaced to free walkable neighbor (e.g. (19,3)). */
+        EXPECT(monsters[1]->xPos == 18 && monsters[1]->yPos == 3);
+        EXPECT(!(monsters[2]->xPos == 18 && monsters[2]->yPos == 3));
+        EXPECT(abs(monsters[2]->xPos - 18) + abs(monsters[2]->yPos - 3) == 1);
 
-        /* Pre-occupied (12,3) by Amelia on Turn 4 also shifts Turn-4 gargoyle cleanly. */
+        /* Pre-occupied (18,3) by Amelia on Turn 4 also shifts Turn-4 gargoyle cleanly. */
         ResetTestWorld(GRADO_CHAPTER_CH13, PLAY_FLAG_HARD, 1);
         GradoCh13_InitOpeningState();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        amelia->xPos = 12; amelia->yPos = 3;
+        amelia->xPos = 18; amelia->yPos = 3;
         GradoCh13_SpawnFiniteSurge(4);
         EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2);
         for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
         {
             struct Unit * u = GetUnit(i);
             if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH13_MONSTER)
-                EXPECT(!(u->xPos == 12 && u->yPos == 3));
+                EXPECT(!(u->xPos == 18 && u->yPos == 3));
         }
     }
 }
@@ -1265,7 +1265,7 @@ static void RunTestCh14Village(void)
         /* Scripted Ocean Seal chest executed via REAL EventScr bytecode + GIVEITEMTO */
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         gActiveUnit = amelia;
-        StartAvailableChestTileEvent(15, 2);
+        StartAvailableChestTileEvent(21, 2);
         EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh14_ChestOceanSeal);
         ResetEventTrace();
         RunEventScript(EventScr_GradoCh14_ChestOceanSeal);
@@ -1376,7 +1376,7 @@ static void RunTestCh15DualChoice(void)
                 EXPECT(CanUnitUseWeapon(holk, holk->items[0]) == TRUE);
                 EXPECT(CanUnitUseWeapon(holk, holk->items[1]) == TRUE);
             }
-            EXPECT(__wrap_GetAvailableTileEventCommand(15, 5) == TILE_COMMAND_SEIZE);
+            EXPECT(__wrap_GetAvailableTileEventCommand(21, 7) == TILE_COMMAND_SEIZE);
 
             /* Before negotiation, temple Vendor at (4,2) is open via real VendorCommandUsability! */
             amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -1385,7 +1385,7 @@ static void RunTestCh15DualChoice(void)
             EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
 
             /* Scripted Physic chest via REAL EventScr bytecode + GIVEITEMTO */
-            StartAvailableChestTileEvent(14, 2);
+            StartAvailableChestTileEvent(20, 2);
             EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh15_ChestPhysic);
             ResetEventTrace();
             RunEventScript(EventScr_GradoCh15_ChestPhysic);
@@ -1441,7 +1441,7 @@ static void RunTestCh15DualChoice(void)
             /* Escort envoy to temple hall (15,5) before Turn-9 (8-turn) / Ending! */
             {
                 struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
-                envoy->xPos = 15; envoy->yPos = 5;
+                envoy->xPos = 21; envoy->yPos = 7;
                 gActiveUnit = envoy;
                 ResetEventTrace();
                 EXPECT(DispatchMiscWaitEvents(GRADO_CHAPTER_CH15) >= 1);
@@ -1481,7 +1481,7 @@ static void RunTestCh15DualChoice(void)
         carrier->rescue = envoy->index;
         envoy->state |= US_RESCUED;
         envoy->rescue = carrier->index;
-        carrier->xPos = 15; carrier->yPos = 5;
+        carrier->xPos = 21; carrier->yPos = 7;
         gActiveUnit = carrier;
         EXPECT(GradoCh15_IsEnvoyAtTemple() == TRUE);
 
@@ -1500,8 +1500,8 @@ static void RunTestCh15DualChoice(void)
      *    Natasha retired ONLY -> skips MED menu, commits LIMITED + NATASHA_ABSENT=1; Knoll still runs DATA menu -> RETAIN! */
     ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
     GradoCh15_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->xPos = 15;
-    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->yPos = 5;
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->xPos = 21;
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->yPos = 7;
     GradoState_WriteSymbol(GRADO_STATE_RETREAT_NATASHA, GRADO_CHAPTER_CH15, 1);
     ResetEventTrace();
     PushMenuSelect(2); PushMenuSelect(0); /* DATA = RETAIN */
@@ -1517,8 +1517,8 @@ static void RunTestCh15DualChoice(void)
      *    Knoll retired ONLY -> Natasha still runs MED menu -> FULL; skips DATA menu, commits JOINT + KNOLL_ABSENT=1! */
     ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
     GradoCh15_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->xPos = 15;
-    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->yPos = 5;
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->xPos = 21;
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->yPos = 7;
     GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, GRADO_CHAPTER_CH15, 1);
     ResetEventTrace();
     PushMenuSelect(0); PushMenuSelect(0); /* MED = FULL */
@@ -1556,7 +1556,7 @@ static void RunTestCh15DualChoice(void)
         GradoCh15_InitOpeningState();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
-        EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 5 && GradoCh15_IsEnvoyAlive() == TRUE);
+        EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 7 && GradoCh15_IsEnvoyAlive() == TRUE);
         EXPECT(GradoCh15_HasEnvoyArrivedAtTemple() == FALSE);
 
         /* Mid-chapter Turn-2 negotiation works while envoy is alive at spawn (6,5). */
@@ -1567,7 +1567,7 @@ static void RunTestCh15DualChoice(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
         /* Seize is unavailable while envoy is still unescorted at (6,5). */
-        amelia->xPos = 15; amelia->yPos = 5; amelia->state &= ~US_HAS_MOVED;
+        amelia->xPos = 21; amelia->yPos = 7; amelia->state &= ~US_HAS_MOVED;
         gActiveUnit = amelia;
         EXPECT(UnitActionMenu_CanSeize(NULL, 0) == MENU_NOTSHOWN);
 
@@ -1582,8 +1582,8 @@ static void RunTestCh15DualChoice(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
-        /* Now escort the envoy into temple hall (15,5): Seize unlocks and DefeatAll completes & advances! */
-        envoy->xPos = 15; envoy->yPos = 5;
+        /* Now escort the envoy into temple hall (21,7): Seize unlocks and DefeatAll completes & advances! */
+        envoy->xPos = 21; envoy->yPos = 7;
         EXPECT(UnitActionMenu_CanSeize(NULL, 0) == MENU_ENABLED);
         gActiveUnit = envoy;
         ResetEventTrace();
@@ -1598,7 +1598,7 @@ static void RunTestCh15DualChoice(void)
         ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
         GradoCh15_InitOpeningState();
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
-        EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 5 && GradoCh15_IsEnvoyAlive() == TRUE);
+        EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 7 && GradoCh15_IsEnvoyAlive() == TRUE);
         ResetEventTrace();
         EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 8, FACTION_BLUE) == 0);
         EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
@@ -1623,7 +1623,7 @@ static void RunTestCh15DualChoice(void)
         ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
         GradoCh15_InitOpeningState();
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
-        envoy->xPos = 15; envoy->yPos = 5;
+        envoy->xPos = 21; envoy->yPos = 7;
         ResetEventTrace();
         EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 8, FACTION_BLUE) == 0);
         EXPECT(sMnc2Count == 0 && !CheckFlag(EVFLAG_GAMEOVER));
@@ -1728,32 +1728,32 @@ static void RunTestCh16SouthernFissure(void)
         const struct MapChange * mc14 = (const struct MapChange *)GetChapterMapChangesPointer(GRADO_CHAPTER_CH14);
         const struct MapChange * mc15 = (const struct MapChange *)GetChapterMapChangesPointer(GRADO_CHAPTER_CH15);
         EXPECT(mc != NULL);
-        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 8 && mc[0].yOrigin == 5 && mc[0].xSize == 2 && mc[0].ySize == 1);
+        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 11 && mc[0].yOrigin == 7 && mc[0].xSize == 2 && mc[0].ySize == 1);
         EXPECT(((const u16 *)mc[0].data)[0] == 0x005Cu && ((const u16 *)mc[0].data)[1] == 0x005Cu);
-        EXPECT(mc[1].id == 1 && mc[1].xOrigin == 8 && mc[1].yOrigin == 7 && mc[1].xSize == 2 && mc[1].ySize == 1);
+        EXPECT(mc[1].id == 1 && mc[1].xOrigin == 11 && mc[1].yOrigin == 9 && mc[1].xSize == 2 && mc[1].ySize == 1);
         EXPECT(((const u16 *)mc[1].data)[0] == 0x005Cu && ((const u16 *)mc[1].data)[1] == 0x005Cu);
-        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 16 && mc[2].yOrigin == 10 && mc[2].xSize == 1 && mc[2].ySize == 1);
+        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 22 && mc[2].yOrigin == 14 && mc[2].xSize == 1 && mc[2].ySize == 1);
         EXPECT(((const u16 *)mc[2].data)[0] == 0x0004u);
         EXPECT(mc[3].id == -1);
         EXPECT(mc13 != NULL && mc13[0].id == 0 && mc13[0].xOrigin == 1 && mc13[0].yOrigin == 0 && mc13[0].xSize == 3 && mc13[0].ySize == 3);
         EXPECT(mc13[1].id == 1 && mc13[1].xOrigin == 2 && mc13[1].yOrigin == 2 && mc13[1].ySize == 1 && mc13[2].id == -1);
-        EXPECT(mc14 != NULL && mc14[0].id == 0 && mc14[0].xOrigin == 1 && mc14[0].yOrigin == 9 && mc14[0].xSize == 3 && mc14[0].ySize == 2);
-        EXPECT(mc14[1].id == 1 && mc14[1].xOrigin == 2 && mc14[1].yOrigin == 10 && mc14[1].ySize == 1);
-        EXPECT(mc14[2].id == 2 && mc14[2].xOrigin == 15 && mc14[2].yOrigin == 2 && ((const u16 *)mc14[2].data)[0] == 0x0100u && mc14[3].id == -1);
-        EXPECT(mc15 != NULL && mc15[0].id == 0 && mc15[0].xOrigin == 14 && mc15[0].yOrigin == 2 && ((const u16 *)mc15[0].data)[0] == 0x0100u && mc15[1].id == -1);
+        EXPECT(mc14 != NULL && mc14[0].id == 0 && mc14[0].xOrigin == 1 && mc14[0].yOrigin == 14 && mc14[0].xSize == 3 && mc14[0].ySize == 2);
+        EXPECT(mc14[1].id == 1 && mc14[1].xOrigin == 2 && mc14[1].yOrigin == 15 && mc14[1].ySize == 1);
+        EXPECT(mc14[2].id == 2 && mc14[2].xOrigin == 21 && mc14[2].yOrigin == 2 && ((const u16 *)mc14[2].data)[0] == 0x0100u && mc14[3].id == -1);
+        EXPECT(mc15 != NULL && mc15[0].id == 0 && mc15[0].xOrigin == 20 && mc15[0].yOrigin == 2 && ((const u16 *)mc15[0].data)[0] == 0x0100u && mc15[1].id == -1);
     }
 
     /* Execute REAL Turn 4 Quake & Phantom City Reveal EventScr bytecode! */
     GradoCh16_ForecastQuake();
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    amelia->xPos = 9; amelia->yPos = 6; amelia->curHP = 3;
+    amelia->xPos = 12; amelia->yPos = 8; amelia->curHP = 3;
     ResetEventTrace();
     EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH16, 4, FACTION_BLUE) >= 1);
     EXPECT(sQuakeStartCount == 1 && sQuakeDirection == 0 && sQuakePlaySe == 1);
     EXPECT(sQuakeEndCount == 1 && sQuakeActive == 0 && sStallTotal >= 60);
     EXPECT(TraceHasTileChange(0) && TraceHasTileChange(1));
-    EXPECT(sTestBmMapBaseTiles[5][8] == 0x005Cu && sTestBmMapBaseTiles[5][9] == 0x005Cu);
-    EXPECT(sTestBmMapBaseTiles[7][8] == 0x005Cu && sTestBmMapBaseTiles[7][9] == 0x005Cu);
+    EXPECT(sTestBmMapBaseTiles[7][11] == 0x005Cu && sTestBmMapBaseTiles[7][12] == 0x005Cu);
+    EXPECT(sTestBmMapBaseTiles[9][11] == 0x005Cu && sTestBmMapBaseTiles[9][12] == 0x005Cu);
     EXPECT(TraceHasBg(GRADO_CG_PHANTOM_CITY));
     EXPECT(TraceHasText(GRADO_MSG_SCN_CH16_CITY_REVEALED));
     EXPECT(sCleanCount == 1);
@@ -1768,7 +1768,7 @@ static void RunTestCh16SouthernFissure(void)
     gActiveUnit = amelia;
     GradoCh16_ClaimArmory();
     EXPECT(gEventSlots[EVT_SLOT_C] == 1);
-    StartAvailableChestTileEvent(16, 10);
+    StartAvailableChestTileEvent(22, 14);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh16_ChestVault);
     ResetEventTrace();
     RunEventScript(EventScr_GradoCh16_ChestVault);
@@ -1790,7 +1790,7 @@ static void RunTestCh16SouthernFissure(void)
     cormag->rescue = evac[0]->index;
     evac[0]->state |= US_RESCUED;
     evac[0]->rescue = cormag->index;
-    cormag->xPos = 1; cormag->yPos = 6;
+    cormag->xPos = 1; cormag->yPos = 8;
     gActiveUnit = cormag;
     ResetEventTrace();
     EXPECT(DispatchMiscWaitEvents(GRADO_CHAPTER_CH16) == 1);
@@ -1833,7 +1833,7 @@ static void RunTestCh16SouthernFissure(void)
 
     /* TRUE EVACUATION CASE (c): Ordinary non-carrying blue unit (Duessel) stepping onto (1,6) MUST NOT
      * block a second carrier (Tana) OR Amelia from escaping on the SAME turn (no flag reset)! */
-    duessel->xPos = 1; duessel->yPos = 6;
+    duessel->xPos = 1; duessel->yPos = 8;
     gActiveUnit = duessel;
     ResetEventTrace();
     EXPECT(DispatchMiscWaitEvents(GRADO_CHAPTER_CH16) == 1);
@@ -1845,7 +1845,7 @@ static void RunTestCh16SouthernFissure(void)
     tana->rescue = evac[0]->index;
     evac[0]->state |= US_RESCUED;
     evac[0]->rescue = tana->index;
-    tana->xPos = 1; tana->yPos = 4;
+    tana->xPos = 1; tana->yPos = 6;
     gActiveUnit = tana;
     ResetEventTrace();
     EXPECT(DispatchMiscWaitEvents(GRADO_CHAPTER_CH16) == 1);
@@ -1862,7 +1862,7 @@ static void RunTestCh16SouthernFissure(void)
     /* Final Weiss defeat + Same-turn Amelia escape at (1,8) triggers REAL EventScr_GradoCh16_Ending! */
     GetUnitFromCharId(GRADO_CHAR_WEISS)->state |= US_DEAD;
     SetFlag(EVFLAG_TMP(19)); /* Turn4Quake already occurred before Suspend */
-    amelia->xPos = 1; amelia->yPos = 8;
+    amelia->xPos = 1; amelia->yPos = 10;
     gActiveUnit = amelia;
     ResetEventTrace();
     EXPECT(DispatchMiscWaitEvents(GRADO_CHAPTER_CH16) == 1);
@@ -1889,7 +1889,7 @@ static void RunTestCh16SouthernFissure(void)
                 sq[k++] = u;
         }
         EXPECT(k == 3);
-        sq[0]->xPos = 1; sq[0]->yPos = 6;
+        sq[0]->xPos = 1; sq[0]->yPos = 8;
         gActiveUnit = sq[0];
         GradoCh16_CheckWestEscape();       /* 1 evacuated */
         sq[1]->state |= US_DEAD;           /* 1 lost */
