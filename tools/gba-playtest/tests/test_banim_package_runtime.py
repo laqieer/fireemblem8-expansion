@@ -316,6 +316,35 @@ class BanimPackageRuntimeLifecycleTests(unittest.TestCase):
                         run_with_capture(valid_default, mutated_scripted)
                     self.assertIn(field, str(raised.exception))
 
+    def test_resolve_banim_defs_path_prefers_build_root_scoped_generated_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            elf = root / "build" / "banim-package-runtime" / "debug" / "aapcs" / "fireemblem8.elf"
+            elf.parent.mkdir(parents=True, exist_ok=True)
+            elf.write_bytes(b"\x7fELF")
+            scoped = (
+                root
+                / "build"
+                / "banim-package-runtime"
+                / "generated"
+                / "assets"
+                / "manifest-slug-custom0-cap0xCD"
+                / "banim"
+                / "banim_runtime_test_defs.h"
+            )
+            scoped.parent.mkdir(parents=True, exist_ok=True)
+            scoped.write_text("#define BANIM_PACKAGE_LORM_SP1_PROOF_INDEX 203\n", encoding="utf-8")
+
+            with mock.patch.object(runtime_runner, "REPO_ROOT", root):
+                self.assertEqual(runtime_runner.resolve_banim_defs_path(elf), scoped)
+                self.assertEqual(
+                    runtime_runner.generated_define(
+                        runtime_runner.resolve_banim_defs_path(elf),
+                        "BANIM_PACKAGE_LORM_SP1_PROOF_INDEX",
+                    ),
+                    203,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

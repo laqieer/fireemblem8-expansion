@@ -62,11 +62,29 @@ def generated_define(path: Path, name: str) -> int:
     return int(match.group(1))
 
 
+def resolve_banim_defs_path(elf: Path, explicit: Path | None = None) -> Path:
+    if explicit is not None:
+        return explicit
+    resolved_elf = elf.resolve()
+    if len(resolved_elf.parents) >= 3:
+        scoped_root = resolved_elf.parents[2] / "generated" / "assets"
+        if scoped_root.is_dir():
+            matches = sorted(scoped_root.glob("*/banim/banim_runtime_test_defs.h"))
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                raise RuntimeError(
+                    f"ambiguous banim_runtime_test_defs.h under {scoped_root}: {matches}"
+                )
+    return REPO_ROOT / "build" / "generated" / "assets" / "banim" / "banim_runtime_test_defs.h"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--elf", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--banim-defs", type=Path, default=None)
     args = parser.parse_args()
 
     base = resolve_probe(args.elf)
@@ -80,7 +98,7 @@ def main() -> int:
             "graphics/banim/banim_lorm_sp1_sheet_0.png",
         },
     )
-    generated = REPO_ROOT / "build" / "generated" / "assets" / "banim" / "banim_runtime_test_defs.h"
+    generated = resolve_banim_defs_path(args.elf, args.banim_defs)
     alias_index = generated_define(generated, "BANIM_PACKAGE_LORM_SP1_PROOF_INDEX")
     scenario = json.loads(
         (REPO_ROOT / "tools/gba-playtest/scenarios/combat.json").read_text(encoding="utf-8")
