@@ -2126,23 +2126,211 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 ("ja_ch02_dais_mismatch", "ja", "UI-OBJ-CH-02", "議事堂を制圧[X]", "CH-02 dais wording"),
                 ("zh_amelia_typo", "zh-Hans", "UI-DESC-NPC-ELWIN", "阿米莉亚故乡的村中青年。[X]", "inconsistent translation '阿米莉亚'"),
                 ("zh_cormag_drift", "zh-Hans", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]", "inconsistent translation '库格'"),
-                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]克诺鲁：记住，这只是里昂[NL]愿望的残响，并非活着的灵魂。[A][NL][OpenMidRight]阿米莉娅：即便如此……[NL]我们仍可以用活下去的方式回应。[A][X]", "inconsistent translation '里昂'"),
-                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴尔德里克：绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
+                ("zh_lyon_drift", "zh-Hans", "SCN-CH18X-OPEN-01-TALK", "[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]记住，这只是里昂[NL]愿望的残响，并非活着的灵魂。[A][OpenMidRight]即便如此……[NL]我们仍可以用活下去的方式回应。[A][X]", "inconsistent translation '里昂'"),
+                ("zh_baldric_drift", "zh-Hans", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]我巴尔德里克绝不投降！[A][X]", "inconsistent translation '巴尔德里克'"),
                 ("zh_returning_char_drift", "zh-Hans", "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ", "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][X]", "inconsistent translation '弗兰兹'"),
                 ("zh_item_drift", "zh-Hans", "SCN-CH12-CHEST-SEAL", "从东北侧宝箱取得大师之证。[A][X]", "inconsistent translation '大师之证'"),
                 ("ja_reva_drift", "ja", "UI-NOTICE-SCN-CH01-TALK-REVA", "レヴァが仲間になった。[A][X]", "inconsistent translation 'レヴァ'"),
                 ("ja_roderich_drift", "ja", "SCN-CH17-END-01", "五将の幻影は霧散した。[NL]ロデリヒは制憲議場へ向かう。[A][X]", "inconsistent translation 'ロデリヒ'"),
-                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリック：降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
-                ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", "[OpenMidLeft][LoadFace][FID_Knoll]サレハとユアンも裂け目の調査に[NL]駆けつけてくれたか。[A][OpenRight][LoadFace][FID_Saleh]あの影はリオン王子ではない。[NL]本体を討ち、召喚を断つのだ！[A][X]", "inconsistent translation 'サレハ'"),
+                ("ja_baldric_drift", "ja", "SCN-CH13-BATTLE-BALDRIC-OTHER", "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルドリックは降伏などせぬ！[A][X]", "inconsistent translation 'バルドリック'"),
+                ("ja_saleh_drift", "ja", "SCN-CH12-OPEN-01.TALK", None, "inconsistent translation 'サレハ'"),
             ]
             for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
                 case_dir = _copy_text_dir(work / case_name)
                 cpath = case_dir / f"catalog.{loc}.json"
                 cdoc = json.loads(cpath.read_text(encoding="utf-8"))
-                cdoc["strings"][seg_id] = bad_val
+                if case_name == "ja_saleh_drift":
+                    cdoc["strings"][seg_id] = cdoc["strings"][seg_id].replace("サレフ", "サレハ", 1)
+                else:
+                    cdoc["strings"][seg_id] = bad_val
                 cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
                 with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
                     self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
+
+    def test_narrative_hygiene_polish_and_negative_controls(self):
+        """TC-GRADO-TEXT-POLISH-001 (#712): enforce natural narrative hygiene across all 1,062
+        trilingual segments (no screenplay speaker prefixes in talk bubbles, consistent 3rd-person
+        ending chronicles, no anachronistic jargon, consistent JA protagonist pronouns) plus
+        fail-closed negative controls."""
+        report = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        segs_by_id = {seg["segment_id"]: seg for seg in report["bindings"]["segments"]}
+        catalogs = report["catalogs"]
+
+        # Positive controls on representative fixed scenes & cards.
+        for seg_id in ("SCN-CH17-OPEN-01-TALK", "SCN-CH18-OPEN-01-TALK", "SCN-CH18X-OPEN-01-TALK"):
+            for loc in ("en", "ja", "zh-Hans"):
+                self.assertRegex(
+                    catalogs[loc][seg_id],
+                    r"^\[OpenMidLeft\]\[LoadFace\]\[[^\]]+\]\[OpenMidRight\]\[LoadFace\]\[[^\]]+\]\[OpenMidLeft\]",
+                    f"{loc}:{seg_id} must activate left portrait before left speaker's line",
+                )
+        for seg_id, seg in segs_by_id.items():
+            if seg["renderer"] == "talk_dialogue_240":
+                for loc, pat in self.adapter._TALK_SPEAKER_PREFIX_PATTERNS.items():
+                    self.assertIsNone(
+                        pat.search(catalogs[loc][seg_id]),
+                        f"{loc}:{seg_id} contains leaked screenplay speaker prefix",
+                    )
+
+        # Fail-closed negative controls for every narrative-hygiene invariant.
+        with tempfile.TemporaryDirectory(prefix="grado-polish-neg-") as tmp:
+            work = Path(tmp)
+            negative_cases = [
+                (
+                    "zh_speaker_leak",
+                    "zh-Hans",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]巴德里克：绝不投降！[A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "en_speaker_leak",
+                    "en",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]Baldric: Never surrender![A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "ja_speaker_leak",
+                    "ja",
+                    "SCN-CH13-BATTLE-BALDRIC-OTHER",
+                    "[OpenMidLeft][LoadFace][FID_GradoBaldric]バルド：降伏などせぬ！[A][X]",
+                    "leaked screenplay speaker prefix",
+                ),
+                (
+                    "zh_ending_first_person",
+                    "zh-Hans",
+                    "END-SOLO-DUESSEL",
+                    "我交出了权，没给自己留一分。[NL]老兵该退场了。[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "en_ending_first_person",
+                    "en",
+                    "END-SOLO-DUESSEL",
+                    "I surrendered my authority.[NL]He watched over Grado.[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "en_ending_first_person_nl_split",
+                    "en",
+                    "END-SOLO-DUESSEL",
+                    "When[NL]I left Grado, peace stayed.[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "en_ending_first_person_capitalized_we",
+                    "en",
+                    "END-SOLO-DUESSEL",
+                    "We stood together on the ruins.[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "en_ending_first_person_objective_me",
+                    "en",
+                    "END-SOLO-DUESSEL",
+                    "She told me the truth before leaving.[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "ja_ending_first_person",
+                    "ja",
+                    "END-PAIR-SUP-001",
+                    "戦い方はわしが教えた。[NL]二人は歩み続けた。[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "ja_ending_first_person_watashitachi_kanji",
+                    "ja",
+                    "END-PAIR-SUP-001",
+                    "私達は決して忘れなかった。[X]",
+                    "unquoted first-person POV",
+                ),
+                (
+                    "zh_anachronism",
+                    "zh-Hans",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "早先走过的路，写进了这份读数。[A][X]",
+                    "anachronistic modern/software jargon",
+                ),
+                (
+                    "zh_anachronism_nl_split",
+                    "zh-Hans",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "早先走过的路，写进了这份读[NL]数。[A][X]",
+                    "anachronistic modern/software jargon",
+                ),
+                (
+                    "en_anachronism",
+                    "en",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "Early choices shaped this version of Grado.[A][X]",
+                    "anachronistic modern/software jargon",
+                ),
+                (
+                    "en_anachronism_nl_split",
+                    "en",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "Early choices shaped this version[NL]of Grado.[A][X]",
+                    "anachronistic modern/software jargon",
+                ),
+                (
+                    "ja_anachronism",
+                    "ja",
+                    "SCN-ENDING-CENTRAL-INTRO",
+                    "この測定値は皆で見守るべきだ。[A][X]",
+                    "anachronistic modern/software jargon",
+                ),
+                (
+                    "ja_amelia_pronoun_drift",
+                    "ja",
+                    "SCN-CH01-TALK-REVA",
+                    lambda s: s.replace("あたし", "私", 1),
+                    "FID_Amelia used drifted first-person pronoun",
+                ),
+                (
+                    "ja_duessel_pronoun_drift",
+                    "ja",
+                    "SCN-CH18-OPEN-01-TALK",
+                    lambda s: s.replace("わし", "私", 1),
+                    "FID_Duessel used drifted first-person pronoun",
+                ),
+                (
+                    "ja_saleh_pronoun_drift",
+                    "ja",
+                    "SUP-015-C",
+                    lambda s: s.replace("私の一族", "俺の一族", 1),
+                    "FID_Saleh used drifted first-person pronoun",
+                ),
+                (
+                    "ja_knoll_pronoun_drift",
+                    "ja",
+                    "SUP-015-C",
+                    lambda s: s.replace("私はこの目で", "わしはこの目で", 1),
+                    "FID_Knoll used drifted first-person pronoun",
+                ),
+            ]
+            for case_name, loc, seg_id, bad_val, expected_re in negative_cases:
+                case_dir = _copy_text_dir(work / case_name)
+                cpath = case_dir / f"catalog.{loc}.json"
+                cdoc = json.loads(cpath.read_text(encoding="utf-8"))
+                cdoc["strings"][seg_id] = bad_val(cdoc["strings"][seg_id]) if callable(bad_val) else bad_val
+                cpath.write_text(json.dumps(cdoc, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(self.adapter.GradoNarrativeError, expected_re, msg=case_name):
+                    self.adapter.validate_grado_bindings(case_dir, repo_root=ROOT)
+
+            # Positive controls proving non-pronoun Japanese words & multi-line quotes do NOT false-positive.
+            ok_ja_dir = _copy_text_dir(work / "ja_non_pronoun_positive")
+            ja_path = ok_ja_dir / "catalog.ja.json"
+            ja_doc = json.loads(ja_path.read_text(encoding="utf-8"))
+            ja_doc["strings"]["END-SOLO-AMELIA"] = "彼女にふさわしい道を静かに歩み続けた。[X]"
+            ja_doc["strings"]["SCN-CH18-OPEN-01-TALK"] = (
+                "[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia]"
+                "[OpenMidLeft]貴族の私兵を解体し、[NL]手紙をわたしたぞ。[A]"
+                "[OpenMidRight]「私には[NL]無理だ」なんて言わせない！[A][NL2]約束をかわしたんだから！[A][X]"
+            )
+            ja_path.write_text(json.dumps(ja_doc, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(ok_ja_dir, repo_root=ROOT)
 
     def test_generic_enemy_slots_do_not_leak_vanilla_binks_or_pablo_descriptions(self):
         chars = json.loads((ROOT / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]
