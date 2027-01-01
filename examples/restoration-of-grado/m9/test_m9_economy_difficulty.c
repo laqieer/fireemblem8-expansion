@@ -12616,6 +12616,10 @@ static int sOrig8HalricCh08SingleDmg = 0;
 static int sOrig8HalricCh08HitPct = 0;
 static int sOrig8HalricCh08NeverDoubled = 0;
 static int sOrig8HalricCh08SurvivesTwoCounters = 0;
+static int sOrig8HalricCh08SteelSingleDmg = 0;
+static int sOrig8HalricCh08SteelHitPct = 0;
+static int sOrig8HalricCh08SteelNeverDoubled = 0;
+static int sOrig8HalricCh08SteelSurvivesTwoCounters = 0;
 
 static int LegalAdjacentTradeSlot0(struct Unit * a, struct Unit * b)
 {
@@ -13114,6 +13118,18 @@ static void RunTestBalanceEarlyViabilityJagenAndDrus(void)
         EXPECT(sOrig8HalricCh08HitPct >= 75);
         EXPECT(sOrig8HalricCh08NeverDoubled == 1);
         EXPECT(sOrig8HalricCh08SurvivesTwoCounters == 1);
+
+        ComputeProductionBattleStats(halric, 1, foe, 1, &aBu, &tBu);
+        sOrig8HalricCh08SteelSingleDmg = aBu.battleAttack - tBu.battleDefense;
+        sOrig8HalricCh08SteelHitPct    = aBu.battleEffectiveHitRate;
+        ComputeProductionBattleStats(halric, 1, fortFoe, 1, &aBu, &tBu);
+        sOrig8HalricCh08SteelNeverDoubled = (tBu.battleSpeed - aBu.battleSpeed < 4) ? 1 : 0;
+        counterDmg = (tBu.battleAttack > aBu.battleDefense) ? (tBu.battleAttack - aBu.battleDefense) : 0;
+        sOrig8HalricCh08SteelSurvivesTwoCounters = (counterDmg * 2 < halric->maxHP) ? 1 : 0;
+        EXPECT(sOrig8HalricCh08SteelSingleDmg >= 19);
+        EXPECT(sOrig8HalricCh08SteelHitPct >= 65);
+        EXPECT(sOrig8HalricCh08SteelNeverDoubled == 1);
+        EXPECT(sOrig8HalricCh08SteelSurvivesTwoCounters == 1);
     }
 
     sUseControlledRn = savedControlled;
@@ -13435,7 +13451,11 @@ int main(void)
         "      \"halric_ch08_single_dmg\": %d,\n"
         "      \"halric_ch08_hit_pct\": %d,\n"
         "      \"halric_ch08_never_doubled\": %s,\n"
-        "      \"halric_ch08_survives_two_counters\": %s\n"
+        "      \"halric_ch08_survives_two_counters\": %s,\n"
+        "      \"halric_ch08_steel_single_dmg\": %d,\n"
+        "      \"halric_ch08_steel_hit_pct\": %d,\n"
+        "      \"halric_ch08_steel_never_doubled\": %s,\n"
+        "      \"halric_ch08_steel_survives_two_counters\": %s\n"
         "    }\n"
         "  }\n"
         "}\n",
@@ -13465,6 +13485,10 @@ int main(void)
         sOrig8HalricCh08SingleDmg,
         sOrig8HalricCh08HitPct,
         sOrig8HalricCh08NeverDoubled ? "true" : "false",
-        sOrig8HalricCh08SurvivesTwoCounters ? "true" : "false");
+        sOrig8HalricCh08SurvivesTwoCounters ? "true" : "false",
+        sOrig8HalricCh08SteelSingleDmg,
+        sOrig8HalricCh08SteelHitPct,
+        sOrig8HalricCh08SteelNeverDoubled ? "true" : "false",
+        sOrig8HalricCh08SteelSurvivesTwoCounters ? "true" : "false");
     return 0;
 }

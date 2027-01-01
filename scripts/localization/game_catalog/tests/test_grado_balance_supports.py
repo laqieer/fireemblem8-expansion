@@ -850,6 +850,43 @@ class GradoBalanceAndSupportsTests(unittest.TestCase):
         self.assertGreaterEqual(orig8["halric_ch08_hit_pct"], 75)
         self.assertTrue(orig8["halric_ch08_never_doubled"])
         self.assertTrue(orig8["halric_ch08_survives_two_counters"])
+        self.assertGreaterEqual(orig8["halric_ch08_steel_single_dmg"], 19)
+        self.assertGreaterEqual(orig8["halric_ch08_steel_hit_pct"], 65)
+        self.assertTrue(orig8["halric_ch08_steel_never_doubled"])
+        self.assertTrue(orig8["halric_ch08_steel_survives_two_counters"])
+        self.assertGreater(orig8["halric_ch08_steel_single_dmg"], orig8["halric_ch08_single_dmg"])
+
+        # 3b. Monotonic non-decreasing chapter deploy/fallback levels across all 8 original characters.
+        chapter_files = (
+            "ch00_events.c", "ch01_events.c", "ch02_events.c", "ch03_events.c",
+            "ch04_events.c", "ch05_events.c", "ch05x_events.c", "ch06_events.c",
+            "ch07_events.c", "ch08_events.c", "ch09_events.c", "ch10_events.c",
+            "ch11_events.c", "ch12_events.c", "ch13_events.c", "ch14_events.c",
+            "ch15_events.c", "ch16_events.c", "ch17_events.c", "ch18_events.c",
+            "ch18x_events.c", "chfinal_events.c",
+        )
+        for cid, spec in expected_original_8.items():
+            macro = spec["join"][2]
+            prev_ch: str | None = None
+            prev_lv = spec["lv"]
+            for ch_fn in chapter_files:
+                src = (GRADO_ROOT / "src" / ch_fn).read_text(encoding="utf-8")
+                lvs = [
+                    int(lm.group(1))
+                    for blk in re.findall(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", src)
+                    if re.search(rf"\.charIndex\s*=\s*{re.escape(macro)}\b", blk)
+                    for lm in (re.search(r"\.level\s*=\s*(\d+)", blk),)
+                    if lm is not None
+                ]
+                for lv in lvs:
+                    self.assertGreaterEqual(
+                        lv,
+                        prev_lv,
+                        f"{spec['slug']} level regressed in {ch_fn} ({lv}) vs {prev_ch or 'baseLevel'} ({prev_lv})",
+                    )
+                if lvs:
+                    prev_lv = max(lvs)
+                    prev_ch = ch_fn
 
         # 4. Wiki Expected Average Stats pages reflect redesigned 20/20 curves across en/ja/zh-Hans.
         import sys
