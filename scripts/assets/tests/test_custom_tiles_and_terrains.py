@@ -130,17 +130,29 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
                 with self.assertRaisesRegex(custom_tiles.CustomTileError, "unknown or out-of-range terrain"):
                     custom_tiles.build_custom_tileset_outputs(p4, repo_root=ROOT)
 
-            # 5. Tile slot >= 0x400 (10-bit GBA TSA limit) must fail even on a tall 256x264 PNG (1056 tiles)
+            # 5. Oversized source sheet (>1024 tiles = 32 KiB BG VRAM) fails even with valid slots < 1024
             tall_png = td_path / "tall.png"
             Image.new("L", (256, 264), 255).save(tall_png)
             tall_spec = json.loads(json.dumps(base_spec))
             tall_spec["base_object_type_png"] = str(tall_png)
             tall_spec.pop("max_tiles", None)
-            tall_spec["metatiles"][0]["tile_slots"] = [1024, 1025, 1026, 1027]
-            p5 = td_path / "bad_tsa10.json"
+            tall_spec["metatiles"][0]["tile_slots"] = [768, 769, 770, 771]
+            p5 = td_path / "bad_vram_sheet.json"
             p5.write_text(json.dumps(tall_spec), encoding="utf-8")
-            with self.assertRaisesRegex(custom_tiles.CustomTileError, "out of range 0..1023"):
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "exceeding GBA 10-bit BG VRAM/TSA limit 1024"):
                 custom_tiles.build_custom_tileset_outputs(p5, repo_root=ROOT)
+
+            # 5b. Tile slot >= 0x400 (10-bit GBA TSA limit) fails on a legal 256x256 (1024-tile) sheet
+            full_png = td_path / "full1024.png"
+            Image.new("L", (256, 256), 255).save(full_png)
+            tsa_spec = json.loads(json.dumps(base_spec))
+            tsa_spec["base_object_type_png"] = str(full_png)
+            tsa_spec.pop("max_tiles", None)
+            tsa_spec["metatiles"][0]["tile_slots"] = [1024, 1025, 1026, 1027]
+            p5b = td_path / "bad_tsa10.json"
+            p5b.write_text(json.dumps(tsa_spec), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "out of range 0..1023"):
+                custom_tiles.build_custom_tileset_outputs(p5b, repo_root=ROOT)
 
             # 6. opaque_only=False reserves index 0 strictly for alpha < 128; opaque pixels matching color 0 never map to 0
             bank = [(10, 20, 30)] + [(i * 15, i * 15, i * 15) for i in range(1, 16)]
@@ -221,6 +233,32 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
             self.assertTrue(
                 any("undeclared custom terrain TERRAIN_CUSTOM_" in f.message for f in rep_bad.final_findings),
                 f"Expected undeclared custom terrain error, got {rep_bad.final_findings}",
+            )
+
+            # Negative control 2: disabling allowed_metatiles STILL enforces custom_terrains registration unconditionally!
+            disabled_doc = json.loads(GRADO_RULES.read_text(encoding="utf-8"))
+            disabled_doc.pop("custom_terrains", None)
+            for r in disabled_doc["rules"]:
+                if r.get("kind") == "allowed_metatiles":
+                    r["enabled"] = False
+            p_dis = Path(td) / "disabled_allowed.json"
+            p_dis.write_text(json.dumps(disabled_doc), encoding="utf-8")
+            ctx_dis = map_lint.Fe8CorpusContext(ROOT, map_lint.validate_and_load_rules(p_dis))
+            rep_dis = map_lint.lint_map(
+                ctx_dis,
+                ROOT / "graphics/map/layout/grado/CH05.mar",
+                tileset=10,
+                width=17,
+                height=12,
+                mode="check",
+            )
+            self.assertGreater(rep_dis.final_error_count, 0)
+            self.assertTrue(
+                any(
+                    f.rule_id == "declared-custom-terrains" and "undeclared custom terrain TERRAIN_CUSTOM_" in f.message
+                    for f in rep_dis.final_findings
+                ),
+                f"Expected unconditional declared-custom-terrains error, got {rep_dis.final_findings}",
             )
 
     def test_trilingual_localization_and_wiki_integration_parity(self) -> None:
@@ -324,8 +362,11 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
 #include "global.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include "bm.h"
 #include "constants/msg.h"
 #include "expansion_custom_terrain.h"
+
+struct PlaySt gPlaySt;
 
 #define EXPECT(cond) do { \
     if (!(cond)) { \
@@ -481,18 +522,82 @@ int main(void)
                 self.assertEqual(cp_r.returncode, 0, f"host run ({label}) failed:\n{cp_r.stdout}\n{cp_r.stderr}")
                 self.assertIn(expected_token, cp_r.stdout)
 
-            # 3. Active nonzero custom-terrain healing & status-recovery consumer test through real src/bmmap.c!
+            # 3. Real production MakeTerrainHealTargetList (src/bmtarget.c) + ApplyHazardHealing
+            #    (src/bmusailment.c) + GetTerrainHealAmount/GetTerrainHealsStatus (src/bmmap.c) +
+            #    uiselecttarget.c + shared-weather DemonKing/Ballista movement resolution!
             heal_driver = td_path / "heal_driver.c"
             heal_driver.write_text(
                 r"""
 #include "global.h"
 #include <stdio.h>
+#include <string.h>
+#include "bm.h"
+#include "bmbattle.h"
 #include "bmmap.h"
+#include "bmmind.h"
 #include "bmunit.h"
+#include "hardware.h"
+#include "uiselecttarget.h"
 #include "expansion_custom_terrain.h"
 
-/* Minimal production-consumer harness compiling real GetTerrainHealAmount / GetTerrainHealsStatus
- * from src/bmmap.c (guarded under MODERN) against an active nonzero-healing custom terrain slot. */
+void MakeTerrainHealTargetList(int faction);
+void ApplyHazardHealing(ProcPtr proc, struct Unit * unit, int hp, int status);
+
+struct PlaySt gPlaySt;
+struct BmSt gBmSt;
+u8 gGenericBuffer[0x2000];
+u16 gBG3TilemapBuffer[0x400];
+u16 gBG2TilemapBuffer[0x400];
+u16 gPaletteBuffer[0x200];
+struct LCDControlBuffer gLCDControlBuffer;
+struct BattleUnit gBattleActor;
+struct BattleHit * gBattleHitIterator;
+struct ActionData gActionData;
+struct Unit * gActiveUnit;
+
+static u8 sTerrainGrid[8][8];
+static u8 * sTerrainRows[8];
+static struct CharacterData sTestChar = { .number = 1 };
+static struct ClassData sTestClass = { .number = 1 };
+static struct Unit sTestUnits[4];
+
+struct Unit * GetUnit(int id)
+{
+    if (id == 1) return &sTestUnits[1];
+    if (id == 2) return &sTestUnits[2];
+    return &sTestUnits[0];
+}
+int GetUnitCurrentHp(struct Unit * u) { return u->curHP; }
+int GetUnitMaxHp(struct Unit * u) { return u->maxHP; }
+void SetUnitStatus(struct Unit * u, int status) { u->statusIndex = (u8)status; u->statusDuration = (status != 0) ? 5 : 0; }
+void AddUnitHp(struct Unit * u, int amount)
+{
+    int hp = (int)u->curHP + amount;
+    if (hp < 0) hp = 0;
+    if (hp > (int)u->maxHP) hp = (int)u->maxHP;
+    u->curHP = (s8)hp;
+}
+void UnitKill(struct Unit * u) { u->state |= US_DEAD; }
+void DropRescueOnDeath(ProcPtr proc, struct Unit * u) { (void)proc; (void)u; }
+char * GetStringFromIndex(int idx) { (void)idx; return ""; }
+void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
+void CopyToPaletteBuffer(const void * src, int dst, int size) { (void)src; (void)dst; (void)size; }
+void BG_EnableSyncByMask(int mask) { (void)mask; }
+void BG_SetPosition(u16 bg, u16 x, u16 y) { (void)bg; (void)x; (void)y; }
+void SetBackgroundTileDataOffset(int bg, int off) { (void)bg; (void)off; }
+void RegisterBlankTile(int tile) { (void)tile; }
+s8 IsActiveEventTextTypeOnMap(void) { return 0; }
+const struct ROMChapterData * GetROMChapterStruct(unsigned ch) { (void)ch; return NULL; }
+const void * GetChapterMapPointer(unsigned ch) { (void)ch; return NULL; }
+const struct MapChange * GetMapChange(int id) { (void)id; return NULL; }
+void RefreshAllLightRunes(void) {}
+void RefreshTorchlightsOnBmMap(void) {}
+void RefreshUnitsOnBmMap(void) {}
+void RefreshMinesOnBmMap(void) {}
+void EnablePaletteSync(void) {}
+const void * gChapterDataAssetTable[236] = { 0 };
+
+/* Active custom terrain slot 2: healAmount=15, healsStatus=1, AND distinct weather costs for DemonKing & Ballista! */
 const struct ExpansionCustomTerrainDef
     gExpansionCustomTerrainTable[EXPANSION_TERRAIN_CUSTOM_SLOTS] = {
     [2] = {
@@ -505,19 +610,22 @@ const struct ExpansionCustomTerrainDef
         .healAmount = 15,
         .healsStatus = 1,
         .defaultMoveCost = 1,
+        .movCost = {
+            [EXPANSION_TERRAIN_WEATHER_NORMAL] = {
+                [EXPANSION_MOVE_PROFILE_DEMON_KING] = 1,
+                [EXPANSION_MOVE_PROFILE_BALLISTA] = 2,
+            },
+            [EXPANSION_TERRAIN_WEATHER_RAIN] = {
+                [EXPANSION_MOVE_PROFILE_DEMON_KING] = 3,
+                [EXPANSION_MOVE_PROFILE_BALLISTA] = 4,
+            },
+            [EXPANSION_TERRAIN_WEATHER_SNOW] = {
+                [EXPANSION_MOVE_PROFILE_DEMON_KING] = 5,
+                [EXPANSION_MOVE_PROFILE_BALLISTA] = -1,
+            },
+        },
     },
 };
-
-/* Satisfy src/bmmap.c's GetTerrainHealAmount / GetTerrainHealsStatus production wrappers */
-int GetTerrainHealAmount(int terrainId)
-{
-    return ExpansionTerrain_GetHealAmount(terrainId);
-}
-
-s8 GetTerrainHealsStatus(int terrainId)
-{
-    return ExpansionTerrain_GetHealsStatus(terrainId);
-}
 
 #define EXPECT(cond) do { \
     if (!(cond)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); return 1; } \
@@ -525,29 +633,87 @@ s8 GetTerrainHealsStatus(int terrainId)
 
 int main(void)
 {
-    /* Simulate production start-of-phase terrain recovery (src/bm.c / src/bmusailment.c) */
-    int maxHp = 40;
-    int curHp = 25;
-    int status = UNIT_STATUS_POISON;
-    int healPct = GetTerrainHealAmount(TERRAIN_CUSTOM_2);
-    int delta;
+    int i;
+    u8 working[EXPANSION_TERRAIN_MAX];
 
-    EXPECT(healPct == 15);
-    EXPECT(GetTerrainHealsStatus(TERRAIN_CUSTOM_2) == 1);
-    EXPECT(GetTerrainHealAmount(TERRAIN_CUSTOM_3) == 0);
-    EXPECT(GetTerrainHealsStatus(TERRAIN_CUSTOM_3) == 0);
+    for (i = 0; i < 8; ++i)
+        sTerrainRows[i] = sTerrainGrid[i];
+    gBmMapTerrain = sTerrainRows;
+    gBmMapSize.x = 8;
+    gBmMapSize.y = 8;
 
-    delta = (maxHp * healPct) / 100;
-    EXPECT(delta == 6);
-    curHp += delta;
-    if (curHp > maxHp)
-        curHp = maxHp;
-    if (GetTerrainHealsStatus(TERRAIN_CUSTOM_2))
-        status = UNIT_STATUS_NONE;
+    /* 1. Active healing custom terrain (TERRAIN_CUSTOM_2) vs inactive control (TERRAIN_CUSTOM_3)
+     *    through REAL production MakeTerrainHealTargetList + ApplyHazardHealing + GetTerrainHealAmount/HealsStatus! */
+    sTerrainGrid[2][2] = TERRAIN_CUSTOM_2;
+    sTerrainGrid[3][3] = TERRAIN_CUSTOM_3;
 
-    EXPECT(curHp == 31);
-    EXPECT(status == UNIT_STATUS_NONE);
-    printf("CUSTOM_TERRAIN_HEAL_PASS\n");
+    memset(sTestUnits, 0, sizeof(sTestUnits));
+    sTestUnits[1].pCharacterData = &sTestChar;
+    sTestUnits[1].pClassData = &sTestClass;
+    sTestUnits[1].index = 1;
+    sTestUnits[1].xPos = 2;
+    sTestUnits[1].yPos = 2;
+    sTestUnits[1].maxHP = 40;
+    sTestUnits[1].curHP = 25;
+    sTestUnits[1].statusIndex = UNIT_STATUS_POISON;
+    sTestUnits[1].statusDuration = 3;
+
+    sTestUnits[2].pCharacterData = &sTestChar;
+    sTestUnits[2].pClassData = &sTestClass;
+    sTestUnits[2].index = 2;
+    sTestUnits[2].xPos = 3;
+    sTestUnits[2].yPos = 3;
+    sTestUnits[2].maxHP = 40;
+    sTestUnits[2].curHP = 25;
+    sTestUnits[2].statusIndex = UNIT_STATUS_POISON;
+    sTestUnits[2].statusDuration = 3;
+
+    MakeTerrainHealTargetList(FACTION_BLUE);
+    /* Unit 1 on TERRAIN_CUSTOM_2 produces 2 targets (HP heal = 6, status heal = -1); Unit 2 on inactive TERRAIN_CUSTOM_3 produces 0! */
+    EXPECT(GetSelectTargetCount() == 2);
+    for (i = 0; i < GetSelectTargetCount(); ++i)
+    {
+        struct SelectTarget * t = GetTarget(i);
+        struct Unit * u = GetUnit(t->uid);
+        EXPECT(t->uid == 1);
+        if (t->extra < 0)
+            ApplyHazardHealing(NULL, u, 0, 0);
+        else
+        {
+            EXPECT(t->extra == 6);
+            ApplyHazardHealing(NULL, u, t->extra, -1);
+        }
+    }
+    EXPECT(sTestUnits[1].curHP == 31);
+    EXPECT(sTestUnits[1].statusIndex == UNIT_STATUS_NONE);
+    /* Inactive control unit 2 untouched! */
+    EXPECT(sTestUnits[2].curHP == 25);
+    EXPECT(sTestUnits[2].statusIndex == UNIT_STATUS_POISON);
+
+    /* 2. Shared-weather DemonKing & Ballista tables resolve live gPlaySt.chapterWeatherId in direct & working-cost fills! */
+    gPlaySt.chapterWeatherId = WEATHER_FINE;
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_DemonKing, TERRAIN_CUSTOM_2) == 1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainMoveCost_Ballista, TERRAIN_CUSTOM_2) == 2);
+    ExpansionTerrain_FillWorkingMoveCosts(TerrainTable_MovCost_DemonKing, working);
+    EXPECT(working[TERRAIN_CUSTOM_2] == 1);
+
+    gPlaySt.chapterWeatherId = WEATHER_RAIN;
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_DemonKing, TERRAIN_CUSTOM_2) == 3);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainMoveCost_Ballista, TERRAIN_CUSTOM_2) == 4);
+    ExpansionTerrain_FillWorkingMoveCosts(TerrainMoveCost_Ballista, working);
+    EXPECT(working[TERRAIN_CUSTOM_2] == 4);
+
+    gPlaySt.chapterWeatherId = WEATHER_SNOW;
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_DemonKing, TERRAIN_CUSTOM_2) == 5);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainMoveCost_Ballista, TERRAIN_CUSTOM_2) == -1);
+    ExpansionTerrain_FillWorkingMoveCosts(TerrainMoveCost_Ballista, working);
+    EXPECT(working[TERRAIN_CUSTOM_2] == (u8)-1);
+
+    gPlaySt.chapterWeatherId = WEATHER_SNOWSTORM;
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_DemonKing, TERRAIN_CUSTOM_2) == 5);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainMoveCost_Ballista, TERRAIN_CUSTOM_2) == -1);
+
+    printf("CUSTOM_TERRAIN_PROD_HEAL_AND_WEATHER_PASS\n");
     return 0;
 }
 """,
@@ -556,7 +722,12 @@ int main(void)
             exe_h = td_path / "test_heal"
             cp_h = subprocess.run(
                 common_flags + [
+                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                     str(heal_driver),
+                    str(ROOT / "src/bmmap.c"),
+                    str(ROOT / "src/bmtarget.c"),
+                    str(ROOT / "src/bmusailment.c"),
+                    str(ROOT / "src/uiselecttarget.c"),
                     str(ROOT / "src/expansion_custom_terrain.c"),
                     str(ROOT / "src/data_terrains.c"),
                     str(gen_dir / "data_movecost.c"),
@@ -571,7 +742,7 @@ int main(void)
             self.assertEqual(cp_h.returncode, 0, f"heal host compile failed:\n{cp_h.stderr}")
             r_h = subprocess.run([str(exe_h)], capture_output=True, text=True, check=False)
             self.assertEqual(r_h.returncode, 0, r_h.stdout + r_h.stderr)
-            self.assertIn("CUSTOM_TERRAIN_HEAL_PASS", r_h.stdout)
+            self.assertIn("CUSTOM_TERRAIN_PROD_HEAL_AND_WEATHER_PASS", r_h.stdout)
 
 
 if __name__ == "__main__":

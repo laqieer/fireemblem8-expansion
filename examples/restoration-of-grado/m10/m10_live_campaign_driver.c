@@ -203,6 +203,53 @@ struct Syms {
     uint32_t gItemData;
     uint32_t sTrapPool;
     uint32_t TerrainMoveCost_Ballista;
+    uint32_t gExpansionCustomTerrainTable;
+    uint32_t TerrainTable_MovCost_CommonT2Normal;
+    uint32_t TerrainTable_MovCost_CommonT1Normal;
+    uint32_t TerrainTable_MovCost_ArmorNormal;
+    uint32_t TerrainTable_MovCost_FighterNormal;
+    uint32_t TerrainTable_MovCost_BerserkerNormal;
+    uint32_t TerrainTable_MovCost_BrigandNormal;
+    uint32_t TerrainTable_MovCost_PirateNormal;
+    uint32_t TerrainTable_MovCost_ThiefNormal;
+    uint32_t TerrainTable_MovCost_MagicNormal;
+    uint32_t TerrainTable_MovCost_CivilianNormal;
+    uint32_t TerrainTable_MovCost_HorseT1Normal;
+    uint32_t TerrainTable_MovCost_HorseT2Normal;
+    uint32_t TerrainTable_MovCost_AnimalT1Normal;
+    uint32_t TerrainTable_MovCost_AnimalT2Normal;
+    uint32_t TerrainTable_MovCost_FlyNormal;
+    uint32_t TerrainTable_MovCost_DemonKing;
+    uint32_t TerrainTable_MovCost_CommonT2Rain;
+    uint32_t TerrainTable_MovCost_CommonT1Rain;
+    uint32_t TerrainTable_MovCost_ArmorRain;
+    uint32_t TerrainTable_MovCost_FighterRain;
+    uint32_t TerrainTable_MovCost_BerserkerRain;
+    uint32_t TerrainTable_MovCost_BrigandRain;
+    uint32_t TerrainTable_MovCost_PirateRain;
+    uint32_t TerrainTable_MovCost_ThiefRain;
+    uint32_t TerrainTable_MovCost_MagicRain;
+    uint32_t TerrainTable_MovCost_CivilianRain;
+    uint32_t TerrainTable_MovCost_HorseT1Rain;
+    uint32_t TerrainTable_MovCost_HorseT2Rain;
+    uint32_t TerrainTable_MovCost_AnimalT1Rain;
+    uint32_t TerrainTable_MovCost_AnimalT2Rain;
+    uint32_t TerrainTable_MovCost_FlyRain;
+    uint32_t TerrainTable_MovCost_CommonT2Snow;
+    uint32_t TerrainTable_MovCost_CommonT1Snow;
+    uint32_t TerrainTable_MovCost_ArmorSnow;
+    uint32_t TerrainTable_MovCost_FighterSnow;
+    uint32_t TerrainTable_MovCost_BerserkerSnow;
+    uint32_t TerrainTable_MovCost_BrigandSnow;
+    uint32_t TerrainTable_MovCost_PirateSnow;
+    uint32_t TerrainTable_MovCost_ThiefSnow;
+    uint32_t TerrainTable_MovCost_MagicSnow;
+    uint32_t TerrainTable_MovCost_CivilianSnow;
+    uint32_t TerrainTable_MovCost_HorseT1Snow;
+    uint32_t TerrainTable_MovCost_HorseT2Snow;
+    uint32_t TerrainTable_MovCost_AnimalT1Snow;
+    uint32_t TerrainTable_MovCost_AnimalT2Snow;
+    uint32_t TerrainTable_MovCost_FlySnow;
     uint32_t gPermanentFlagBits;
     uint32_t gChapterFlagBits;
     uint32_t sProcArray;
@@ -344,6 +391,53 @@ static bool load_syms(const char * path)
         BIND_SYM(gItemData);
         BIND_SYM(sTrapPool);
         BIND_SYM(TerrainMoveCost_Ballista);
+        BIND_SYM(gExpansionCustomTerrainTable);
+        BIND_SYM(TerrainTable_MovCost_CommonT2Normal);
+        BIND_SYM(TerrainTable_MovCost_CommonT1Normal);
+        BIND_SYM(TerrainTable_MovCost_ArmorNormal);
+        BIND_SYM(TerrainTable_MovCost_FighterNormal);
+        BIND_SYM(TerrainTable_MovCost_BerserkerNormal);
+        BIND_SYM(TerrainTable_MovCost_BrigandNormal);
+        BIND_SYM(TerrainTable_MovCost_PirateNormal);
+        BIND_SYM(TerrainTable_MovCost_ThiefNormal);
+        BIND_SYM(TerrainTable_MovCost_MagicNormal);
+        BIND_SYM(TerrainTable_MovCost_CivilianNormal);
+        BIND_SYM(TerrainTable_MovCost_HorseT1Normal);
+        BIND_SYM(TerrainTable_MovCost_HorseT2Normal);
+        BIND_SYM(TerrainTable_MovCost_AnimalT1Normal);
+        BIND_SYM(TerrainTable_MovCost_AnimalT2Normal);
+        BIND_SYM(TerrainTable_MovCost_FlyNormal);
+        BIND_SYM(TerrainTable_MovCost_DemonKing);
+        BIND_SYM(TerrainTable_MovCost_CommonT2Rain);
+        BIND_SYM(TerrainTable_MovCost_CommonT1Rain);
+        BIND_SYM(TerrainTable_MovCost_ArmorRain);
+        BIND_SYM(TerrainTable_MovCost_FighterRain);
+        BIND_SYM(TerrainTable_MovCost_BerserkerRain);
+        BIND_SYM(TerrainTable_MovCost_BrigandRain);
+        BIND_SYM(TerrainTable_MovCost_PirateRain);
+        BIND_SYM(TerrainTable_MovCost_ThiefRain);
+        BIND_SYM(TerrainTable_MovCost_MagicRain);
+        BIND_SYM(TerrainTable_MovCost_CivilianRain);
+        BIND_SYM(TerrainTable_MovCost_HorseT1Rain);
+        BIND_SYM(TerrainTable_MovCost_HorseT2Rain);
+        BIND_SYM(TerrainTable_MovCost_AnimalT1Rain);
+        BIND_SYM(TerrainTable_MovCost_AnimalT2Rain);
+        BIND_SYM(TerrainTable_MovCost_FlyRain);
+        BIND_SYM(TerrainTable_MovCost_CommonT2Snow);
+        BIND_SYM(TerrainTable_MovCost_CommonT1Snow);
+        BIND_SYM(TerrainTable_MovCost_ArmorSnow);
+        BIND_SYM(TerrainTable_MovCost_FighterSnow);
+        BIND_SYM(TerrainTable_MovCost_BerserkerSnow);
+        BIND_SYM(TerrainTable_MovCost_BrigandSnow);
+        BIND_SYM(TerrainTable_MovCost_PirateSnow);
+        BIND_SYM(TerrainTable_MovCost_ThiefSnow);
+        BIND_SYM(TerrainTable_MovCost_MagicSnow);
+        BIND_SYM(TerrainTable_MovCost_CivilianSnow);
+        BIND_SYM(TerrainTable_MovCost_HorseT1Snow);
+        BIND_SYM(TerrainTable_MovCost_HorseT2Snow);
+        BIND_SYM(TerrainTable_MovCost_AnimalT1Snow);
+        BIND_SYM(TerrainTable_MovCost_AnimalT2Snow);
+        BIND_SYM(TerrainTable_MovCost_FlySnow);
         BIND_SYM(gPermanentFlagBits);
         BIND_SYM(gChapterFlagBits);
         BIND_SYM(sProcArray);
@@ -574,27 +668,94 @@ static uint32_t get_unit_mov_cost_table(struct mCore * core, uint32_t unit)
     return rd32(core, pclass + tbl_off);
 }
 
+static int resolve_custom_terrain_mov_cost(struct mCore * core, uint32_t tbl, uint8_t terrain)
+{
+    /* Matches struct ExpansionCustomTerrainDef layout in include/expansion_custom_terrain.h:
+     * sizeof = 64 bytes (0x00 active, 0x0C defaultMoveCost, 0x0D movCost[3][17]). */
+    if (terrain < TERRAIN_COUNT || terrain >= 0x50u || !gSym.gExpansionCustomTerrainTable)
+        return -1;
+    uint32_t def_addr = gSym.gExpansionCustomTerrainTable + (uint32_t)(terrain - TERRAIN_COUNT) * 64u;
+    if (rd8(core, def_addr) == 0u)
+        return -1;
+
+    uint8_t cur_weather = rd8(core, gSym.gPlaySt + 0x15u);
+    uint8_t w_idx = (cur_weather == WEATHER_RAIN) ? 1u
+                  : ((cur_weather == WEATHER_SNOW || cur_weather == WEATHER_SNOWSTORM) ? 2u : 0u);
+
+    const struct { uint32_t addr; uint8_t prof; uint8_t weather; bool shared; } kMap[] = {
+        { gSym.TerrainTable_MovCost_CommonT2Normal,   0, 0, false },
+        { gSym.TerrainTable_MovCost_CommonT1Normal,   1, 0, false },
+        { gSym.TerrainTable_MovCost_ArmorNormal,      2, 0, false },
+        { gSym.TerrainTable_MovCost_FighterNormal,    3, 0, false },
+        { gSym.TerrainTable_MovCost_BerserkerNormal,  4, 0, false },
+        { gSym.TerrainTable_MovCost_BrigandNormal,    5, 0, false },
+        { gSym.TerrainTable_MovCost_PirateNormal,     6, 0, false },
+        { gSym.TerrainTable_MovCost_ThiefNormal,      7, 0, false },
+        { gSym.TerrainTable_MovCost_MagicNormal,      8, 0, false },
+        { gSym.TerrainTable_MovCost_CivilianNormal,   9, 0, false },
+        { gSym.TerrainTable_MovCost_HorseT1Normal,   10, 0, false },
+        { gSym.TerrainTable_MovCost_HorseT2Normal,   11, 0, false },
+        { gSym.TerrainTable_MovCost_AnimalT1Normal,  12, 0, false },
+        { gSym.TerrainTable_MovCost_AnimalT2Normal,  13, 0, false },
+        { gSym.TerrainTable_MovCost_FlyNormal,       14, 0, false },
+        { gSym.TerrainTable_MovCost_DemonKing,       15, 0, true  },
+        { gSym.TerrainMoveCost_Ballista,             16, 0, true  },
+        { gSym.TerrainTable_MovCost_CommonT2Rain,     0, 1, false },
+        { gSym.TerrainTable_MovCost_CommonT1Rain,     1, 1, false },
+        { gSym.TerrainTable_MovCost_ArmorRain,        2, 1, false },
+        { gSym.TerrainTable_MovCost_FighterRain,      3, 1, false },
+        { gSym.TerrainTable_MovCost_BerserkerRain,    4, 1, false },
+        { gSym.TerrainTable_MovCost_BrigandRain,      5, 1, false },
+        { gSym.TerrainTable_MovCost_PirateRain,       6, 1, false },
+        { gSym.TerrainTable_MovCost_ThiefRain,        7, 1, false },
+        { gSym.TerrainTable_MovCost_MagicRain,        8, 1, false },
+        { gSym.TerrainTable_MovCost_CivilianRain,     9, 1, false },
+        { gSym.TerrainTable_MovCost_HorseT1Rain,     10, 1, false },
+        { gSym.TerrainTable_MovCost_HorseT2Rain,     11, 1, false },
+        { gSym.TerrainTable_MovCost_AnimalT1Rain,    12, 1, false },
+        { gSym.TerrainTable_MovCost_AnimalT2Rain,    13, 1, false },
+        { gSym.TerrainTable_MovCost_FlyRain,         14, 1, false },
+        { gSym.TerrainTable_MovCost_CommonT2Snow,     0, 2, false },
+        { gSym.TerrainTable_MovCost_CommonT1Snow,     1, 2, false },
+        { gSym.TerrainTable_MovCost_ArmorSnow,        2, 2, false },
+        { gSym.TerrainTable_MovCost_FighterSnow,      3, 2, false },
+        { gSym.TerrainTable_MovCost_BerserkerSnow,    4, 2, false },
+        { gSym.TerrainTable_MovCost_BrigandSnow,      5, 2, false },
+        { gSym.TerrainTable_MovCost_PirateSnow,       6, 2, false },
+        { gSym.TerrainTable_MovCost_ThiefSnow,        7, 2, false },
+        { gSym.TerrainTable_MovCost_MagicSnow,        8, 2, false },
+        { gSym.TerrainTable_MovCost_CivilianSnow,     9, 2, false },
+        { gSym.TerrainTable_MovCost_HorseT1Snow,     10, 2, false },
+        { gSym.TerrainTable_MovCost_HorseT2Snow,     11, 2, false },
+        { gSym.TerrainTable_MovCost_AnimalT1Snow,    12, 2, false },
+        { gSym.TerrainTable_MovCost_AnimalT2Snow,    13, 2, false },
+        { gSym.TerrainTable_MovCost_FlySnow,         14, 2, false },
+    };
+    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i) {
+        if (kMap[i].addr && kMap[i].addr == tbl) {
+            uint8_t w = kMap[i].shared ? w_idx : kMap[i].weather;
+            return (int)(int8_t)rd8(core, def_addr + 0x0Du + (uint32_t)w * 17u + kMap[i].prof);
+        }
+    }
+    return (int)(int8_t)rd8(core, def_addr + 0x0Cu);
+}
+
 static int get_unit_terrain_mov_cost(struct mCore * core, uint32_t unit, uint8_t terrain)
 {
-    if (terrain >= TERRAIN_COUNT)
-        return -1;
     uint32_t tbl = get_unit_mov_cost_table(core, unit);
     if (!tbl)
         return -1;
-    return (int)(int8_t)rd8(core, tbl + terrain);
+    if (terrain < TERRAIN_COUNT)
+        return (int)(int8_t)rd8(core, tbl + terrain);
+    return resolve_custom_terrain_mov_cost(core, tbl, terrain);
 }
 
 /* Exact FE8 engine predicate matching src/bmunit.c:CanUnitCrossTerrain:
- * mov_cost > 0 && mov_cost < 255 (unsigned byte 1..127; 0xFF == -1 == impassable). */
+ * mov_cost > 0 && mov_cost < 128 (-1 == impassable). */
 static bool can_unit_cross_terrain(struct mCore * core, uint32_t unit, uint8_t terrain)
 {
-    if (terrain >= TERRAIN_COUNT)
-        return false;
-    uint32_t tbl = get_unit_mov_cost_table(core, unit);
-    if (!tbl)
-        return false;
-    uint8_t raw = rd8(core, tbl + terrain);
-    return (raw > 0u && raw < 0x80u);
+    int cost = get_unit_terrain_mov_cost(core, unit, terrain);
+    return (cost > 0 && cost < 0x80);
 }
 
 /* ---------------- Map & Unit Read Helpers ---------------- */
@@ -4986,6 +5147,8 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
         { 36, "TERRAIN_CHURCH",       true  },
         { 38, "TERRAIN_CLIFF",        false },
         { 62, "TERRAIN_DECK",         true  },
+        { 65, "TERRAIN_CUSTOM_0",     false },
+        { 66, "TERRAIN_CUSTOM_1",     true  },
     };
     const int n_checks = (int)(sizeof(kChecks) / sizeof(kChecks[0]));
 

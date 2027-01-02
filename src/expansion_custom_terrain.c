@@ -1,5 +1,8 @@
 #include "global.h"
 
+#ifdef MODERN
+#include "bm.h"
+
 #define EXPANSION_CUSTOM_TERRAIN_IMPL
 #include "expansion_custom_terrain.h"
 
@@ -68,6 +71,20 @@ static const struct MoveCostTableIdentity sMoveCostTableMap[] = {
     { TerrainTable_MovCost_FlySnow,         EXPANSION_MOVE_PROFILE_FLY,        EXPANSION_TERRAIN_WEATHER_SNOW },
 };
 
+static u8 CurrentTerrainWeather(void)
+{
+    switch (gPlaySt.chapterWeatherId)
+    {
+    case WEATHER_RAIN:
+        return EXPANSION_TERRAIN_WEATHER_RAIN;
+    case WEATHER_SNOW:
+    case WEATHER_SNOWSTORM:
+        return EXPANSION_TERRAIN_WEATHER_SNOW;
+    default:
+        return EXPANSION_TERRAIN_WEATHER_NORMAL;
+    }
+}
+
 static int ResolveMoveCostTable(const s8 * mct, u8 * outProfile, u8 * outWeather)
 {
     unsigned i;
@@ -80,7 +97,13 @@ static int ResolveMoveCostTable(const s8 * mct, u8 * outProfile, u8 * outWeather
         if (sMoveCostTableMap[i].table == mct)
         {
             *outProfile = sMoveCostTableMap[i].profile;
-            *outWeather = sMoveCostTableMap[i].weather;
+            /* DemonKing and Ballista share one pointer across all weather states,
+             * so resolve live chapter weather explicitly for those two profiles. */
+            if (*outProfile == EXPANSION_MOVE_PROFILE_DEMON_KING
+                || *outProfile == EXPANSION_MOVE_PROFILE_BALLISTA)
+                *outWeather = CurrentTerrainWeather();
+            else
+                *outWeather = sMoveCostTableMap[i].weather;
             return 1;
         }
     }
@@ -266,3 +289,6 @@ u16 ExpansionCustomTerrain_GetBanimFallbackTerrain(u16 terrainId)
 
     return def->banimFallbackTerrain;
 }
+#else
+typedef int ExpansionCustomTerrain_ArchivalEmptyTu;
+#endif /* MODERN */

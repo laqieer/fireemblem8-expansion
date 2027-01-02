@@ -1306,6 +1306,27 @@ def evaluate_and_optionally_fix(
                     return True
         return False
 
+    # Unconditionally enforce custom-terrain registration regardless of optional rule toggles.
+    custom_decl_rule = {
+        "id": "declared-custom-terrains",
+        "severity": "error",
+        "autofix": False,
+    }
+    for y in range(h):
+        for x in range(w):
+            mt = work[y][x]
+            if 0 <= mt < 1024:
+                tr = tcs[mt]
+                if tr.startswith("TERRAIN_CUSTOM_") and tr not in ctx.declared_custom_terrains:
+                    _record_or_fix(
+                        x,
+                        y,
+                        custom_decl_rule,
+                        f"undeclared custom terrain {tr} on metatile {mt} (register in ruleset custom_terrains)",
+                        [],
+                        False,
+                    )
+
     for rule in ctx.rules_doc["rules"]:
         if not rule.get("enabled", True):
             continue
@@ -1336,18 +1357,6 @@ def evaluate_and_optionally_fix(
                         continue
                     tr = tcs[mt]
                     if tr.startswith("TERRAIN_CUSTOM_") and tr not in ctx.declared_custom_terrains:
-                        fallback_tr = next(iter(ctx.default_by_terrain.get(tc_num, {})), "TERRAIN_PLAINS")
-                        sugs = ctx.suggest_candidates(
-                            tc_num, work, x, y, fallback_tr, disallowed, whitelists.get(fallback_tr)
-                        )
-                        _record_or_fix(
-                            x,
-                            y,
-                            rule,
-                            f"undeclared custom terrain {tr} on metatile {mt} (register in ruleset custom_terrains)",
-                            sugs,
-                            True,
-                        )
                         continue
                     wl = whitelists.get(tr)
                     if mt in disallowed or (wl is not None and mt not in wl):

@@ -9729,7 +9729,7 @@ static int LegalApplyStartOfPhaseTerrainRecovery(
             continue;
 
         terrainId = gBmMapTerrain[unit->yPos][unit->xPos];
-        if (terrainId < 0 || terrainId >= TERRAIN_COUNT)
+        if (terrainId < 0 || terrainId >= EXPANSION_TERRAIN_MAX)
             continue;
 
         healPct = GetTerrainHealAmount(terrainId);

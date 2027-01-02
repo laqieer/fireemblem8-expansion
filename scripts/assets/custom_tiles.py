@@ -331,13 +331,16 @@ def build_custom_tileset_outputs(
     pal_path = repo_root / spec["palette_pal"]
 
     grid, sheet_tiles = _read_object_type_grid(base_png)
-    hw_tile_limit = min(sheet_tiles, MAX_TSA_TILES)
-    declared_max = spec.get("max_tiles", hw_tile_limit)
+    if sheet_tiles > MAX_TSA_TILES:
+        raise CustomTileError(
+            f"{base_png} contains {sheet_tiles} tiles, exceeding GBA 10-bit BG VRAM/TSA limit {MAX_TSA_TILES}"
+        )
+    declared_max = spec.get("max_tiles", sheet_tiles)
     if (
         isinstance(declared_max, bool)
         or not isinstance(declared_max, int)
         or declared_max <= 0
-        or declared_max > hw_tile_limit
+        or declared_max > sheet_tiles
     ):
         raise CustomTileError(
             f"max_tiles {declared_max} invalid for {base_png} (sheet={sheet_tiles}, GBA 10-bit TSA limit={MAX_TSA_TILES})"
