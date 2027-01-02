@@ -49,7 +49,7 @@
       ],
       "palette_bank": 2,
       "terrain": "TERRAIN_CUSTOM_0",
-      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "source_image": "graphics/map/grado/grado_library_props.png",
       "crop": [
         0,
         0,
@@ -70,7 +70,7 @@
       ],
       "palette_bank": 2,
       "terrain": "TERRAIN_CUSTOM_0",
-      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "source_image": "graphics/map/grado/grado_library_props.png",
       "crop": [
         16,
         0,
@@ -91,7 +91,7 @@
       ],
       "palette_bank": 4,
       "terrain": "TERRAIN_CUSTOM_1",
-      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "source_image": "graphics/map/grado/grado_library_props.png",
       "crop": [
         0,
         16,
@@ -112,7 +112,7 @@
       ],
       "palette_bank": 4,
       "terrain": "TERRAIN_CUSTOM_1",
-      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "source_image": "graphics/map/grado/grado_library_props.png",
       "crop": [
         16,
         16,

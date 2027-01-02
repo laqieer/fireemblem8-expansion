@@ -663,10 +663,14 @@ void RefreshEntityBmMaps(void) {
 
 char* GetTerrainName(int terrainId) {
 #ifdef MODERN
-    return GetStringFromIndex(ExpansionTerrain_GetNameMsgId(terrainId));
-#else
-    return GetStringFromIndex(gTerrains_0[terrainId]);
+    if (terrainId >= EXPANSION_TERRAIN_CUSTOM_BASE && terrainId < EXPANSION_TERRAIN_MAX) {
+        int slot = terrainId - EXPANSION_TERRAIN_CUSTOM_BASE;
+        if (gExpansionCustomTerrainTable[slot].active && gExpansionCustomTerrainTable[slot].nameMsgId != 0)
+            return GetStringFromIndex(gExpansionCustomTerrainTable[slot].nameMsgId);
+        return GetStringFromIndex(0x01C4);
+    }
 #endif
+    return GetStringFromIndex(gTerrains_0[terrainId]);
 }
 
 int GetTerrainHealAmount(int terrainId) {

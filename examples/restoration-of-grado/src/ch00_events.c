@@ -792,7 +792,7 @@ static int Grado_IsTileWalkableForSpawn(int x, int y, u8 classId)
 
 #ifdef MODERN
     if (tid >= TERRAIN_COUNT)
-        return ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_CommonT1Normal, tid) > 0;
+        return ExpansionTerrain_GetMoveCost(NULL, tid) > 0;
 #endif
 
     switch (tid)
