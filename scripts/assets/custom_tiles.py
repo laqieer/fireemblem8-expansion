@@ -44,6 +44,12 @@ class CustomTileError(ValueError):
     """Raised when a custom-tile spec or target tileset violates GBA FE8 invariants."""
 
 
+def _require_int(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CustomTileError(f"{field} must be an integer, got {value!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class CustomMetatileSpec:
     name: str
@@ -357,8 +363,14 @@ def build_custom_tileset_outputs(
         for entry in q:
             used_tiles.add(entry & 0x3FF)
 
-    allow_overwrite_tiles = set(int(t) for t in spec.get("allow_overwrite_tiles", []))
-    allow_overwrite_metatiles = set(int(m) for m in spec.get("allow_overwrite_metatiles", []))
+    allow_overwrite_tiles = set(
+        _require_int(t, f"allow_overwrite_tiles[{i}]")
+        for i, t in enumerate(spec.get("allow_overwrite_tiles", []))
+    )
+    allow_overwrite_metatiles = set(
+        _require_int(m, f"allow_overwrite_metatiles[{i}]")
+        for i, m in enumerate(spec.get("allow_overwrite_metatiles", []))
+    )
 
     seen_mts: set[int] = set()
     seen_slots: set[int] = set()
@@ -368,13 +380,22 @@ def build_custom_tileset_outputs(
 
     for raw_mt in spec["metatiles"]:
         name = str(raw_mt["name"])
-        mt_id = int(raw_mt["metatile_id"])
-        slots = tuple(int(s) for s in raw_mt["tile_slots"])
-        pal_bank = int(raw_mt["palette_bank"])
+        mt_id = _require_int(raw_mt["metatile_id"], f"{name}: metatile_id")
+        if not isinstance(raw_mt["tile_slots"], list):
+            raise CustomTileError(f"{name}: tile_slots must be a list of 4 integers")
+        slots = tuple(_require_int(s, f"{name}: tile_slots[{i}]") for i, s in enumerate(raw_mt["tile_slots"]))
+        pal_bank = _require_int(raw_mt["palette_bank"], f"{name}: palette_bank")
         terrain = str(raw_mt["terrain"])
         src_rel = str(raw_mt["source_image"])
         crop_raw = raw_mt.get("crop")
-        crop = tuple(int(v) for v in crop_raw) if crop_raw is not None else None
+        if crop_raw is not None:
+            if not isinstance(crop_raw, list) or len(crop_raw) != 4:
+                raise CustomTileError(f"{name}: crop must be a list of 4 integers [x0, y0, x1, y1]")
+            crop: tuple[int, int, int, int] | None = tuple(
+                _require_int(v, f"{name}: crop[{i}]") for i, v in enumerate(crop_raw)
+            )  # type: ignore[assignment]
+        else:
+            crop = None
         resample = str(raw_mt.get("resample", "box"))
         opaque_only = bool(raw_mt.get("opaque_only", True))
 
@@ -472,8 +493,11 @@ def render_preview_sheet(
     quads, _ = _parse_tile_config_asm(target_tc.read_text(encoding="utf-8"))
 
     pal_paths = [repo_root / spec["palette_pal"], *extra_palettes]
-    mt_ids = [int(m["metatile_id"]) for m in spec["metatiles"]]
-    ref_mts = [int(m) for m in spec.get("preview_reference_metatiles", [417, 12, 1020])]
+    mt_ids = [_require_int(m["metatile_id"], "metatile_id") for m in spec["metatiles"]]
+    ref_mts = [
+        _require_int(m, f"preview_reference_metatiles[{i}]")
+        for i, m in enumerate(spec.get("preview_reference_metatiles", [417, 12, 1020]))
+    ]
     all_mts = ref_mts + mt_ids
 
     def _render_mt(mt_id: int, banks: list[list[tuple[int, int, int]]], fog: bool) -> Image.Image:

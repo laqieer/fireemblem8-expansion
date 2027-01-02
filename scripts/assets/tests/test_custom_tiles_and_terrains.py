@@ -187,6 +187,21 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
                 self.assertGreater(im.width, 200)
                 self.assertGreater(im.height, 200)
 
+            # 9. Malformed float/bool JSON numbers fail closed instead of silently truncating via int()
+            for label, mutator in (
+                ("float_metatile_id", lambda s: s["metatiles"][0].__setitem__("metatile_id", 1.9)),
+                ("float_tile_slots", lambda s: s["metatiles"][0].__setitem__("tile_slots", [0.9, 1.9, 2.9, 3.9])),
+                ("float_palette_bank", lambda s: s["metatiles"][0].__setitem__("palette_bank", -0.5)),
+                ("bool_palette_bank", lambda s: s["metatiles"][0].__setitem__("palette_bank", True)),
+                ("float_allow_overwrite_tiles", lambda s: s.__setitem__("allow_overwrite_tiles", [1.5])),
+            ):
+                bad = json.loads(json.dumps(base_spec))
+                mutator(bad)
+                p9 = td_path / f"bad_{label}.json"
+                p9.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tiles.CustomTileError, "must be an integer"):
+                    custom_tiles.build_custom_tileset_outputs(p9, repo_root=ROOT)
+
     def test_ch05_and_ch05x_place_custom_library_tiles_and_lint_with_negative_control(self) -> None:
         """CH05 & CH05X place both TERRAIN_CUSTOM_0 & TERRAIN_CUSTOM_1; Grado rules pass, vanilla rules fail closed."""
         _, grado_terrains = custom_tiles._parse_tile_config_asm(
@@ -743,6 +758,205 @@ int main(void)
             r_h = subprocess.run([str(exe_h)], capture_output=True, text=True, check=False)
             self.assertEqual(r_h.returncode, 0, r_h.stdout + r_h.stderr)
             self.assertIn("CUSTOM_TERRAIN_PROD_HEAL_AND_WEATHER_PASS", r_h.stdout)
+
+            # Exercise REAL src/player_interface.c DrawTerrainDisplayWindow HUD rendering under BOTH
+            # Grado provider (Desk TERRAIN_CUSTOM_1 renders Def=1, Avo=10; Bookshelf & inactive slot draw 0 digits)
+            # AND default empty provider negative control (TERRAIN_CUSTOM_1 draws 0 digits)!
+            hud_driver = td_path / "hud_driver.c"
+            hud_driver.write_text(
+                r"""
+#include "global.h"
+#include <stdio.h>
+#include <string.h>
+#include "bm.h"
+#include "bmmap.h"
+#include "bmunit.h"
+#include "chapterdata.h"
+#include "constants/msg.h"
+#include "fontgrp.h"
+#include "hardware.h"
+#include "player_interface.h"
+#include "expansion_custom_terrain.h"
+
+struct PlaySt gPlaySt;
+struct BmSt gBmSt;
+u16 gUiTmScratchA[0x400];
+u16 gUiTmScratchB[0x400];
+u16 gBG0TilemapBuffer[0x400];
+u16 gBG1TilemapBuffer[0x400];
+static u8 sTerrainRow[64];
+static u8 * sTerrainRows[64];
+u8 ** gBmMapTerrain = sTerrainRows;
+char gNumberStr[9];
+u16 Tsa_TerrainMapUi_Labels[4] = { 0 };
+u16 Tsa_TerrainMapUi_ObstacleLabels[4] = { 0 };
+u16 Tsa_TerrainMapUi_ObstacleFullHp[4] = { 0 };
+u16 gTSA_MinimugBox[4] = { 0 };
+u16 gTSA_TerrainBox[4] = { 0 };
+u16 gTSA_TerrainBox_Ballistae[4] = { 0 };
+u16 gTsa_UnitBurstMapUiMiddle[4] = { 0 };
+u16 gTsa_UnitBurstMapUiTopLeftTail[4] = { 0 };
+u16 gTsa_UnitBurstMapUiTopCenterTail[4] = { 0 };
+u16 gTsa_UnitBurstMapUiTopRightTail[4] = { 0 };
+u16 gTsa_UnitBurstMapUiTopFlat[4] = { 0 };
+u16 gTsa_UnitBurstMapUiBottomLeftTail[4] = { 0 };
+u16 gTsa_UnitBurstMapUiBottomCenterTail[4] = { 0 };
+u16 gTsa_UnitBurstMapUiBottomRightTail[4] = { 0 };
+u16 gTsa_UnitBurstMapUiBottomFlat[4] = { 0 };
+u16 gPal_PlayerInterface_Blue[16] = { 0 };
+u16 gPal_PlayerInterface_Red[16] = { 0 };
+u16 gPal_PlayerInterface_Green[16] = { 0 };
+u16 gPaletteBuffer[0x200] = { 0 };
+u16 gObject_8x8[4] = { 0 };
+u8 gGfx_StatusText[0x600];
+
+static int sStoredNumbers[8];
+static int sStoredCount;
+static u16 * sPutDigitsTm[8];
+static int sPutDigitsCount;
+static int sLastTerrainNameId;
+
+void InitText(struct Text * th, int tileWidth) { memset(th, 0, sizeof(*th)); th->tile_width = (u8)tileWidth; }
+void ClearText(struct Text * th) { th->x = 0; }
+void StartGreenText(ProcPtr parent) { (void)parent; }
+int GetBattleMapKind(void) { return BATTLEMAP_KIND_STORY; }
+const struct ROMChapterData * GetROMChapterStruct(unsigned chIndex) { (void)chIndex; return NULL; }
+char * GetStringFromIndex(int index) { (void)index; return ""; }
+char * GetTerrainName(int terrainId) { sLastTerrainNameId = terrainId; return "Desk"; }
+int GetStringTextLen(const char * str) { (void)str; return 20; }
+int GetStringTextCenteredPos(int x, const char * str) { return (x - GetStringTextLen(str)) / 2; }
+void Text_SetParams(struct Text * th, int x, int colorId) { th->x = (u8)x; th->colorId = (u8)colorId; }
+void Text_DrawString(struct Text * th, const char * str) { (void)th; (void)str; }
+void Text_InsertDrawString(struct Text * th, int x, int colorId, const char * str) { (void)th; (void)x; (void)colorId; (void)str; }
+void Text_InsertDrawNumberOrBlank(struct Text * th, int x, int colorId, int n) { (void)th; (void)x; (void)colorId; (void)n; }
+void PutText(struct Text * th, u16 * tm) { (void)th; (void)tm; }
+void CpuFastSet(const void * src, void * dst, u32 mode) { (void)src; (void)dst; (void)mode; }
+void TileMap_FillRect(u16 * tm, int width, int height, int tileref) { (void)tm; (void)width; (void)height; (void)tileref; }
+void CallARM_FillTileRect(u16 * tm, const void * tsa, int tileref) { (void)tm; (void)tsa; (void)tileref; }
+int GetUnitMiniPortraitId(struct Unit * unit) { (void)unit; return 0; }
+void PutFaceChibi(int fid, u16 * tm, int chr, int pal, s8 flipped) { (void)fid; (void)tm; (void)chr; (void)pal; (void)flipped; }
+void BG_EnableSyncByMask(int bg) { (void)bg; }
+int CountUnitsByFaction(int faction) { (void)faction; return 0; }
+void StoreNumberStringToSmallBuffer(int number)
+{
+    if (sStoredCount < 8)
+        sStoredNumbers[sStoredCount++] = number;
+}
+void PutDigits(u16 * tm, const char * str, int tileref, int maxDigits)
+{
+    (void)str; (void)tileref; (void)maxDigits;
+    if (sPutDigitsCount < 8)
+        sPutDigitsTm[sPutDigitsCount++] = tm;
+}
+void ApplyPaletteExt(const void * data, int startOffset, int size) { (void)data; (void)startOffset; (void)size; }
+void CopyToPaletteBuffer(const void * src, int offset, int size) { (void)src; (void)offset; (void)size; }
+int GetUnitCurrentHp(struct Unit * unit) { (void)unit; return 10; }
+int GetUnitMaxHp(struct Unit * unit) { (void)unit; return 20; }
+int Div(int a, int b) { return b != 0 ? (a / b) : 0; }
+void Nop_Bmmap_0(void) {}
+int GetObstacleHpAt(int x, int y) { (void)x; (void)y; return 0; }
+void StoreNumberStringOrDashesToSmallBuffer(int number) { (void)number; }
+void CallARM_PushToSecondaryOAM(int x, int y, const u16 * obj, int oam2) { (void)x; (void)y; (void)obj; (void)oam2; }
+
+#define EXPECT(cond) do { \
+    if (!(cond)) { fprintf(stderr, "HUD FAIL line %d: %s\n", __LINE__, #cond); return 1; } \
+} while (0)
+
+static void ResetHudCapture(void)
+{
+    sStoredCount = 0;
+    sPutDigitsCount = 0;
+    sLastTerrainNameId = -1;
+}
+
+int main(void)
+{
+    struct PlayerInterfaceProc proc;
+    int i;
+    for (i = 0; i < 64; ++i)
+        sTerrainRows[i] = sTerrainRow;
+    memset(&proc, 0, sizeof(proc));
+    memset(&gBmSt, 0, sizeof(gBmSt));
+    gBmSt.playerCursor.x = 2;
+    gBmSt.playerCursor.y = 3;
+
+#ifdef TEST_GRADO_PROVIDER
+    /* Study Desk (TERRAIN_CUSTOM_1 = 0x42): passable -> draws Def=1 at (5,14) and Avo=10 at (5,15) */
+    sTerrainRow[2] = TERRAIN_CUSTOM_1;
+    ResetHudCapture();
+    DrawTerrainDisplayWindow(&proc);
+    EXPECT(sLastTerrainNameId == TERRAIN_CUSTOM_1);
+    EXPECT(sStoredCount == 2);
+    EXPECT(sStoredNumbers[0] == 1);
+    EXPECT(sStoredNumbers[1] == 10);
+    EXPECT(sPutDigitsCount == 2);
+    EXPECT(sPutDigitsTm[0] == gUiTmScratchA + TILEMAP_INDEX(5, 14));
+    EXPECT(sPutDigitsTm[1] == gUiTmScratchA + TILEMAP_INDEX(5, 15));
+
+    /* Bookshelf (TERRAIN_CUSTOM_0 = 0x41): impassable -> draws NO Def/Avo digits */
+    sTerrainRow[2] = TERRAIN_CUSTOM_0;
+    ResetHudCapture();
+    DrawTerrainDisplayWindow(&proc);
+    EXPECT(sLastTerrainNameId == TERRAIN_CUSTOM_0);
+    EXPECT(sStoredCount == 0);
+    EXPECT(sPutDigitsCount == 0);
+
+    /* Inactive slot (TERRAIN_CUSTOM_2 = 0x43): draws NO Def/Avo digits */
+    sTerrainRow[2] = TERRAIN_CUSTOM_2;
+    ResetHudCapture();
+    DrawTerrainDisplayWindow(&proc);
+    EXPECT(sStoredCount == 0);
+    EXPECT(sPutDigitsCount == 0);
+    printf("CUSTOM_TERRAIN_HUD_GRADO_PASS\n");
+#else
+    /* Default empty provider negative control: TERRAIN_CUSTOM_1 inactive -> draws NO Def/Avo digits */
+    sTerrainRow[2] = TERRAIN_CUSTOM_1;
+    ResetHudCapture();
+    DrawTerrainDisplayWindow(&proc);
+    EXPECT(sStoredCount == 0);
+    EXPECT(sPutDigitsCount == 0);
+    printf("CUSTOM_TERRAIN_HUD_DEFAULT_CONTROL_PASS\n");
+#endif
+    return 0;
+}
+""",
+                encoding="utf-8",
+            )
+            for mode, extra_defs, data_tu, marker in (
+                (
+                    "grado_hud",
+                    ["-DTEST_GRADO_PROVIDER=1"],
+                    ROOT / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c",
+                    "CUSTOM_TERRAIN_HUD_GRADO_PASS",
+                ),
+                (
+                    "default_hud",
+                    [],
+                    ROOT / "src/data/expansion_custom_terrain_data.c",
+                    "CUSTOM_TERRAIN_HUD_DEFAULT_CONTROL_PASS",
+                ),
+            ):
+                exe_hud = td_path / f"test_{mode}"
+                cp_hud = subprocess.run(
+                    common_flags + extra_defs + [
+                        "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                        str(hud_driver),
+                        str(ROOT / "src/player_interface.c"),
+                        str(ROOT / "src/expansion_custom_terrain.c"),
+                        str(data_tu),
+                        str(gen_dir / "data_movecost.c"),
+                        str(gen_dir / "data_terrainstats.c"),
+                        "-o", str(exe_hud),
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cp_hud.returncode, 0, f"{mode} HUD compile failed:\n{cp_hud.stderr}")
+                r_hud = subprocess.run([str(exe_hud)], capture_output=True, text=True, check=False)
+                self.assertEqual(r_hud.returncode, 0, r_hud.stdout + r_hud.stderr)
+                self.assertIn(marker, r_hud.stdout)
 
 
 if __name__ == "__main__":

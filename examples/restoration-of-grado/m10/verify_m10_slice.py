@@ -1636,6 +1636,8 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "sTrapPool",
     "TerrainMoveCost_Ballista",
     "gExpansionCustomTerrainTable",
+    "TerrainTable_Def_Fly",
+    "TerrainTable_Res_Fly",
     "TerrainTable_MovCost_CommonT2Normal",
     "TerrainTable_MovCost_CommonT1Normal",
     "TerrainTable_MovCost_ArmorNormal",

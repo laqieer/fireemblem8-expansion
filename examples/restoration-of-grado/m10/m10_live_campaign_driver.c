@@ -204,6 +204,8 @@ struct Syms {
     uint32_t sTrapPool;
     uint32_t TerrainMoveCost_Ballista;
     uint32_t gExpansionCustomTerrainTable;
+    uint32_t TerrainTable_Def_Fly;
+    uint32_t TerrainTable_Res_Fly;
     uint32_t TerrainTable_MovCost_CommonT2Normal;
     uint32_t TerrainTable_MovCost_CommonT1Normal;
     uint32_t TerrainTable_MovCost_ArmorNormal;
@@ -392,6 +394,8 @@ static bool load_syms(const char * path)
         BIND_SYM(sTrapPool);
         BIND_SYM(TerrainMoveCost_Ballista);
         BIND_SYM(gExpansionCustomTerrainTable);
+        BIND_SYM(TerrainTable_Def_Fly);
+        BIND_SYM(TerrainTable_Res_Fly);
         BIND_SYM(TerrainTable_MovCost_CommonT2Normal);
         BIND_SYM(TerrainTable_MovCost_CommonT1Normal);
         BIND_SYM(TerrainTable_MovCost_ArmorNormal);
@@ -738,6 +742,27 @@ static int resolve_custom_terrain_mov_cost(struct mCore * core, uint32_t tbl, ui
         }
     }
     return (int)(int8_t)rd8(core, def_addr + 0x0Cu);
+}
+
+static void add_custom_terrain_def_res(
+    struct mCore * core, uint32_t unit, uint8_t terrain, int * def_out, int * res_out)
+{
+    /* Matches struct ExpansionCustomTerrainDef layout in include/expansion_custom_terrain.h:
+     * 0x00 active, 0x05 defenseCommon, 0x06 resistanceCommon, 0x08 defenseFly, 0x09 resistanceFly. */
+    if (terrain < TERRAIN_COUNT || terrain >= 0x50u || !gSym.gExpansionCustomTerrainTable)
+        return;
+    uint32_t def_addr = gSym.gExpansionCustomTerrainTable + (uint32_t)(terrain - TERRAIN_COUNT) * 64u;
+    if (rd8(core, def_addr) == 0u)
+        return;
+    uint32_t pclass = rd32(core, unit + 4u);
+    uint32_t def_tbl = pclass ? rd32(core, pclass + 0x48u) : 0u;
+    uint32_t res_tbl = pclass ? rd32(core, pclass + 0x4Cu) : 0u;
+    bool fly_def = (gSym.TerrainTable_Def_Fly != 0u && def_tbl == gSym.TerrainTable_Def_Fly);
+    bool fly_res = (gSym.TerrainTable_Res_Fly != 0u && res_tbl == gSym.TerrainTable_Res_Fly);
+    if (def_out)
+        *def_out += (int)(int8_t)rd8(core, def_addr + (fly_def ? 0x08u : 0x05u));
+    if (res_out)
+        *res_out += (int)(int8_t)rd8(core, def_addr + (fly_res ? 0x09u : 0x06u));
 }
 
 static int get_unit_terrain_mov_cost(struct mCore * core, uint32_t unit, uint8_t terrain)
@@ -2663,6 +2688,7 @@ static int estimate_enemy_phase_dmg_with_post_state(
     uint8_t terr = bm_map_terrain_get(core, x, y);
     if (terr == 0x0Au || terr == 0x1Fu) udef += 2;
     else if (terr == 0x0Cu || terr == 0x1Du) udef += 1;
+    else if (terr >= TERRAIN_COUNT) add_custom_terrain_def_res(core, unit, terr, &udef, &ures);
 
     int total = 0;
     int cnt = 0;
@@ -3423,6 +3449,7 @@ static bool eval_unit_attack_option(
     uint8_t eterr = bm_map_terrain_get(core, ex, ey);
     if (eterr == 0x0Au || eterr == 0x1Fu) edef += 2;
     else if (eterr == 0x0Cu || eterr == 0x1Du) edef += 1;
+    else if (eterr >= TERRAIN_COUNT) add_custom_terrain_def_res(core, e, eterr, &edef, &eres);
 
     struct WeaponInfo ewi;
     if (foe_wi_override)
@@ -3471,9 +3498,12 @@ static bool eval_unit_attack_option(
         int emt = ew0->might;
         if (ew0->eff_ptr && jid_in_rom_list(core, ew0->eff_ptr, my_jid))
             emt *= effective_weapon_mult(ew0->id);
-        int def_st = ew0->negate_def ? 0 : (ew0->is_magic ? my_res : my_def);
-        if (terr == 0x0Au || terr == 0x1Fu) def_st += 2;
-        else if (terr == 0x0Cu || terr == 0x1Du) def_st += 1;
+        int my_eff_def = my_def;
+        int my_eff_res = my_res;
+        if (terr == 0x0Au || terr == 0x1Fu) my_eff_def += 2;
+        else if (terr == 0x0Cu || terr == 0x1Du) my_eff_def += 1;
+        else if (terr >= TERRAIN_COUNT) add_custom_terrain_def_res(core, unit, terr, &my_eff_def, &my_eff_res);
+        int def_st = ew0->negate_def ? 0 : (ew0->is_magic ? my_eff_res : my_eff_def);
         int ehit = (int)rd8(core, e + 0x14u) + ew0->pow_bonus + emt - def_st;
         if (ehit < 0) ehit = 0;
         def_can_counter = true;
@@ -5156,6 +5186,12 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
     uint32_t mov_tbl = get_unit_mov_cost_table(core, amelia);
     bool all_ok = true;
 
+    int desk_def = 0, desk_res = 0, inactive_def = 0, inactive_res = 0;
+    add_custom_terrain_def_res(core, amelia, 66u, &desk_def, &desk_res);
+    add_custom_terrain_def_res(core, amelia, 67u, &inactive_def, &inactive_res);
+    if (desk_def != 1 || desk_res != 2 || inactive_def != 0 || inactive_res != 0)
+        all_ok = false;
+
     /* Exercise the shared production estimate_enemy_phase_dmg_excluding helper on real booted Amelia:
      * - Enemy 0 (stationary, addr 0x0202CF00): sub 0 heavy weapon hits conservative-only, sub 1 light weapon
      *   hits both strict and conservative.
@@ -5355,6 +5391,7 @@ static int run_terrain_self_test(const char * rom_path, const char * sram_in)
         uint8_t r0terr = bm_map_terrain_get(core, r0x, r0y);
         if (r0terr == 0x0Au || r0terr == 0x1Fu) r0def += 2;
         else if (r0terr == 0x0Cu || r0terr == 0x1Du) r0def += 1;
+        else if (r0terr >= TERRAIN_COUNT) add_custom_terrain_def_res(core, red0, r0terr, &r0def, NULL);
         int am_pow = (int)rd8(core, amelia + 0x14u);
         uint32_t blue1 = gSym.gUnitArrayBlue + UNIT_STRIDE; /* non-Amelia unit for finisher eval */
         int b1_pow = (int)rd8(core, blue1 + 0x14u);
