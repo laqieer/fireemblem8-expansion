@@ -103,12 +103,7 @@ extern const struct ExpansionCustomTerrainDef
 #define EXPANSION_CUSTOM_TERRAIN_WEAK
 #endif
 
-extern u8 gExpansionCustomTerrainInactiveState EXPANSION_CUSTOM_TERRAIN_WEAK;
-#if defined(__GNUC__)
-extern u8 gWorkingTerrainMoveCosts[] __attribute__((weak));
-#else
-extern u8 gWorkingTerrainMoveCosts[];
-#endif
+extern const u8 gExpansionCustomTerrainAnyActive EXPANSION_CUSTOM_TERRAIN_WEAK;
 
 const struct ExpansionCustomTerrainDef * ExpansionCustomTerrain_GetDef(int terrainId)
     EXPANSION_CUSTOM_TERRAIN_WEAK;
@@ -161,16 +156,25 @@ EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetMoveCost(const s8 * mct, 
 
 EXPANSION_CUSTOM_TERRAIN_INLINE void ExpansionTerrain_FillWorkingMoveCosts(const s8 * mct, u8 * workingCosts)
 {
+    if (&gExpansionCustomTerrainAnyActive != NULL && gExpansionCustomTerrainAnyActive == 0)
+    {
+        if (workingCosts != NULL)
+        {
+            u8 * p = workingCosts + EXPANSION_TERRAIN_CUSTOM_BASE;
+
+            p[0]  = 0xFF; p[1]  = 0xFF; p[2]  = 0xFF; p[3]  = 0xFF;
+            p[4]  = 0xFF; p[5]  = 0xFF; p[6]  = 0xFF; p[7]  = 0xFF;
+            p[8]  = 0xFF; p[9]  = 0xFF; p[10] = 0xFF; p[11] = 0xFF;
+            p[12] = 0xFF; p[13] = 0xFF; p[14] = 0xFF;
+        }
+        return;
+    }
+
     if (ExpansionCustomTerrain_FillWorkingMoveCosts != NULL)
     {
-        if (gWorkingTerrainMoveCosts != NULL
-            && workingCosts == gWorkingTerrainMoveCosts
-            && &gExpansionCustomTerrainInactiveState != NULL
-            && gExpansionCustomTerrainInactiveState == 1)
-            return;
         ExpansionCustomTerrain_FillWorkingMoveCosts(mct, workingCosts);
     }
-    else
+    else if (workingCosts != NULL)
     {
         int i;
 
@@ -183,30 +187,31 @@ EXPANSION_CUSTOM_TERRAIN_INLINE void ExpansionTerrain_FillWorkingMoveCostsPassab
     const s8 * mct,
     u8 * workingCosts)
 {
+    if (&gExpansionCustomTerrainAnyActive != NULL && gExpansionCustomTerrainAnyActive == 0)
+    {
+        if (workingCosts != NULL)
+        {
+            u8 * p = workingCosts + EXPANSION_TERRAIN_CUSTOM_BASE;
+
+            p[0]  = 1; p[1]  = 1; p[2]  = 1; p[3]  = 1;
+            p[4]  = 1; p[5]  = 1; p[6]  = 1; p[7]  = 1;
+            p[8]  = 1; p[9]  = 1; p[10] = 1; p[11] = 1;
+            p[12] = 1; p[13] = 1; p[14] = 1;
+        }
+        return;
+    }
+
     if (ExpansionCustomTerrain_FillWorkingMoveCostsPassableWalls != NULL)
     {
-        if (gWorkingTerrainMoveCosts != NULL
-            && workingCosts == gWorkingTerrainMoveCosts
-            && &gExpansionCustomTerrainInactiveState != NULL
-            && gExpansionCustomTerrainInactiveState == 2)
-            return;
         ExpansionCustomTerrain_FillWorkingMoveCostsPassableWalls(mct, workingCosts);
     }
-    else
+    else if (workingCosts != NULL)
     {
         int i;
 
         for (i = EXPANSION_TERRAIN_CUSTOM_BASE; i < EXPANSION_TERRAIN_MAX; ++i)
             workingCosts[i] = 1;
     }
-}
-
-EXPANSION_CUSTOM_TERRAIN_INLINE void ExpansionTerrain_InvalidateWorkingMoveCostsCache(int terrainId)
-{
-    if (terrainId >= EXPANSION_TERRAIN_CUSTOM_BASE
-        && &gExpansionCustomTerrainInactiveState != NULL
-        && (gExpansionCustomTerrainInactiveState == 1 || gExpansionCustomTerrainInactiveState == 2))
-        gExpansionCustomTerrainInactiveState = 0;
 }
 
 EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetAvoid(const s8 * lookup, int terrainId)

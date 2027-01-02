@@ -21,6 +21,8 @@
 #define GRADO_STUDY_DESK_MOV_ROW \
     {  1,  1,  2,  2,  2,  2,  2,  1,  1,  1,  2,  2,  2,  2,  1,  1,  2 }
 
+const u8 gExpansionCustomTerrainAnyActive = 1;
+
 const struct ExpansionCustomTerrainDef
     gExpansionCustomTerrainTable[EXPANSION_TERRAIN_CUSTOM_SLOTS] = {
     [0] = {
