@@ -202,6 +202,15 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
                 with self.assertRaisesRegex(custom_tiles.CustomTileError, "must be an integer"):
                     custom_tiles.build_custom_tileset_outputs(p9, repo_root=ROOT)
 
+            # 10. Non-boolean opaque_only (e.g. string "false") fails closed instead of coercing via bool()
+            for bad_bool in ("false", 0, 1, None):
+                bad = json.loads(json.dumps(base_spec))
+                bad["metatiles"][0]["opaque_only"] = bad_bool
+                p10 = td_path / f"bad_bool_{type(bad_bool).__name__}_{bad_bool}.json"
+                p10.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tiles.CustomTileError, "must be a boolean"):
+                    custom_tiles.build_custom_tileset_outputs(p10, repo_root=ROOT)
+
     def test_ch05_and_ch05x_place_custom_library_tiles_and_lint_with_negative_control(self) -> None:
         """CH05 & CH05X place both TERRAIN_CUSTOM_0 & TERRAIN_CUSTOM_1; Grado rules pass, vanilla rules fail closed."""
         _, grado_terrains = custom_tiles._parse_tile_config_asm(

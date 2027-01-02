@@ -397,7 +397,9 @@ def build_custom_tileset_outputs(
         else:
             crop = None
         resample = str(raw_mt.get("resample", "box"))
-        opaque_only = bool(raw_mt.get("opaque_only", True))
+        opaque_only = raw_mt.get("opaque_only", True)
+        if not isinstance(opaque_only, bool):
+            raise CustomTileError(f"{name}: opaque_only must be a boolean, got {opaque_only!r}")
 
         if not (0 <= mt_id < METATILE_COUNT):
             raise CustomTileError(f"{name}: metatile_id {mt_id} out of range 0..1023")
