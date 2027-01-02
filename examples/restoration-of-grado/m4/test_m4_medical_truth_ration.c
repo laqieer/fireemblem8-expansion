@@ -1913,7 +1913,7 @@ static void RunTestCh12FalseLyon(void)
     EXPECT(GetUnitFromCharId(GRADO_CHAR_SALEH) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_SALEH)) == FACTION_BLUE);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_EWAN) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_EWAN)) == FACTION_BLUE);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_EWAN, GRADO_CHAPTER_CH12, &val) == GRADO_STATE_VALUE_VALID && val == 1);
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 2);
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 11);
 
     /* Finding 4942735962: Prep normal save preserves Saleh/Ewan but clears chapter flags;
      * post-Prep GradoCh12_InitOpeningState must restore GRADO_FLAG_CH12_EWAN without duplicating units! */
@@ -1935,13 +1935,13 @@ static void RunTestCh12FalseLyon(void)
     gPlaySt.chapterTurnNumber = 3;
     EXPECT(HostRunTurnEvents() == 1);
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH12_SUMMON_WAVE, NULL) >= 0);
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 4);
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 14);
     GradoCh12_SummonPhantomWave(3); /* one-shot */
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 4);
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 14);
 
     gPlaySt.chapterTurnNumber = 6;
     EXPECT(HostRunTurnEvents() == 1);
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 6);
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 17);
 
     /* Finding 4936488981: Verify CH-12 open-chest MapChange table & CallTileChangeEvent dispatch! */
     {
@@ -2022,7 +2022,7 @@ static void RunTestCh12FalseLyon(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_CHAPTER_CH12, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     }
 
-    /* 2. TRUTH == FULL: Turn 3 summons 2 phantoms, Turn 6 is SUPPRESSED! */
+    /* 2. TRUTH == FULL: Turn 3 summons 3 phantoms, Turn 6 is SUPPRESSED! */
     ResetTestWorld(GRADO_CHAPTER_CH12, 0, 1);
     ResetScriptTrace(0);
     GradoState_WriteSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH12, GRADO_TRUTH_FULL);
@@ -2030,10 +2030,10 @@ static void RunTestCh12FalseLyon(void)
     gPlaySt.faction = FACTION_RED;
     gPlaySt.chapterTurnNumber = 3;
     EXPECT(HostRunTurnEvents() == 1);
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 4);
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 14);
     gPlaySt.chapterTurnNumber = 6;
     EXPECT(HostRunTurnEvents() == 1);
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 4); /* suppressed! */
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 14); /* suppressed! */
 }
 
 /* Chapter title coverage 0..13 (negative control 14 == FALSE) + M4 chapter metadata & EVBIT_MODIFY modes */

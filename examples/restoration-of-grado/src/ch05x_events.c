@@ -102,6 +102,98 @@ static const struct UnitDefinition sGradoCh05xEnemies[] = {
         .items = { ITEM_DARK_FLUX, ITEM_LIGHT_SHINE },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_REVENANT,
+        .allegiance = FACTION_ID_RED,
+        .level = 7,
+        .autolevel = TRUE,
+        .xPosition = 7,
+        .yPosition = 2,
+        .items = { ITEM_MONSTER_ROTTENCLW },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_BONEWALKER,
+        .allegiance = FACTION_ID_RED,
+        .level = 7,
+        .autolevel = TRUE,
+        .xPosition = 9,
+        .yPosition = 8,
+        .items = { ITEM_LANCE_IRON },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_BONEWALKER_BOW,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 10,
+        .yPosition = 5,
+        .items = { ITEM_BOW_IRON },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_BAEL,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 12,
+        .yPosition = 4,
+        .items = { ITEM_MONSTER_VENINCLW },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_TARVOS,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 12,
+        .yPosition = 6,
+        .items = { ITEM_AXE_IRON },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_MOGALL,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 12,
+        .yPosition = 8,
+        .items = { ITEM_MONSTER_EVILEYE },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh05xHardExtra[] = {
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_BONEWALKER,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 13,
+        .yPosition = 5,
+        .items = { ITEM_SWORD_STEEL },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_MOGALL,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 13,
+        .yPosition = 7,
+        .items = { ITEM_MONSTER_EVILEYE },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
     { 0 },
 };
 
@@ -111,7 +203,11 @@ void GradoCh05x_InitOpeningState(void)
         LoadUnits(sGradoCh05xFallbackPlayer);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH05X_ECHO) == NULL)
+    {
         GradoM3_LoadEnemyUnits(sGradoCh05xEnemies, GRADO_CHAPTER_CH05X);
+        if (Grado_IsHardMode())
+            GradoM3_LoadEnemyUnits(sGradoCh05xHardExtra, GRADO_CHAPTER_CH05X);
+    }
 
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;

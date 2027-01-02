@@ -4983,7 +4983,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
         BeginTrace(&tr);
         HostRunPhaseSwitchEvents();
         EndTrace();
-        EXPECT(CountRedUnitsAlive() == redBefore + 2);
+        EXPECT(CountRedUnitsAlive() == redBefore + 3);
         EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 1);
         sReinforceWarnChecksVerified++;
 
@@ -5050,7 +5050,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
             BeginTrace(&tr);
             HostRunPhaseSwitchEvents();
             EndTrace();
-            EXPECT(CountRedUnitsAlive() == redBefore + 2);
+            EXPECT(CountRedUnitsAlive() == redBefore + 3);
             EXPECT(CheckFlag(EVFLAG_TMP(22)));
             EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 1);
             val = 0;
@@ -5066,7 +5066,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
                 memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
             GradoCh12_SummonPhantomWave(6);
             EXPECT(gEventSlots[EVT_SLOT_C] == 1 && CheckFlag(EVFLAG_TMP(23)));
-            EXPECT(CountRedUnitsAlive() == redBefore + 4);
+            EXPECT(CountRedUnitsAlive() == redBefore + 6);
         }
 
         /* 2h. CH-00 & CH-01 shared eligibility regression (r5098765806):

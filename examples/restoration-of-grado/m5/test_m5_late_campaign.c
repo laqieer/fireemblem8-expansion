@@ -1066,9 +1066,9 @@ static void RunTestCh13Wyverns(void)
         GradoCh13_PersuadeOldGuard();
         EXPECT(gEventSlots[EVT_SLOT_C] == 2 && CountCharInFaction(FACTION_GREEN, GRADO_CHAR_CH13_WYVERN_OLD) == 2);
 
-        /* Finite surge T4 spawns 1 monster; sealing ruin blocks T7 surge; non-blue cannot seal! */
+        /* Finite surge T4 spawns 2 monsters; sealing ruin blocks T7 surge; non-blue cannot seal! */
         GradoCh13_SpawnFiniteSurge(4);
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2);
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 8);
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
         GradoCh13_CheckSealRuin();
         EXPECT(gEventSlots[EVT_SLOT_C] == 0);
@@ -1076,7 +1076,7 @@ static void RunTestCh13Wyverns(void)
         GradoCh13_CheckSealRuin();
         EXPECT(gEventSlots[EVT_SLOT_C] == 1);
         GradoCh13_SpawnFiniteSurge(7);
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2); /* sealed! */
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 8); /* sealed! */
 
         goldBefore = gPlaySt.partyGoldAmount;
         GradoCh13_VisitVillage();
@@ -1175,7 +1175,7 @@ static void RunTestCh13Wyverns(void)
      *   - Also verify Turn-4 surge shifts cleanly when (12,3) is already occupied by a player unit. */
     {
         struct Unit * amelia;
-        struct Unit * monsters[4] = { NULL, NULL, NULL, NULL };
+        struct Unit * monsters[16];
         int mCount = 0, i, j, bonusBeforeT4, bonusAfterT4, bonusAfterT7;
 
         ResetTestWorld(GRADO_CHAPTER_CH13, PLAY_FLAG_HARD, 1);
@@ -1188,22 +1188,22 @@ static void RunTestCh13Wyverns(void)
         bonusBeforeT4 = sBonusLevelCalls;
         GradoCh13_SpawnFiniteSurge(4);
         bonusAfterT4 = sBonusLevelCalls;
-        EXPECT(bonusAfterT4 == bonusBeforeT4 + 1);
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2);
+        EXPECT(bonusAfterT4 == bonusBeforeT4 + 2);
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 8);
 
-        /* Keep Turn-4 gargoyle sitting on (12,3) and trigger unsealed Turn-7 surge! */
+        /* Keep Turn-4 surge units sitting on (18,3)/(19,3) and trigger unsealed Turn-7 surge! */
         GradoCh13_SpawnFiniteSurge(7);
         bonusAfterT7 = sBonusLevelCalls;
-        EXPECT(bonusAfterT7 == bonusAfterT4 + 1); /* Hard scaling preserved on displaced Turn-7 surge */
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 3);
+        EXPECT(bonusAfterT7 == bonusAfterT4 + 2); /* Hard scaling preserved on displaced Turn-7 surge */
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 10);
 
-        for (i = FACTION_RED + 1; i < FACTION_PURPLE && mCount < 4; i++)
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE && mCount < 16; i++)
         {
             struct Unit * u = GetUnit(i);
             if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH13_MONSTER)
                 monsters[mCount++] = u;
         }
-        EXPECT(mCount == 3);
+        EXPECT(mCount == 10);
         for (i = 0; i < mCount; i++)
         {
             EXPECT(!(monsters[i]->xPos == 17 && monsters[i]->yPos == 3)); /* never overlaps Amelia */
@@ -1211,10 +1211,10 @@ static void RunTestCh13Wyverns(void)
             for (j = i + 1; j < mCount; j++)
                 EXPECT(!(monsters[i]->xPos == monsters[j]->xPos && monsters[i]->yPos == monsters[j]->yPos));
         }
-        /* Turn-4 gargoyle took (18,3), Turn-7 gargoyle displaced to free walkable neighbor (e.g. (19,3)). */
-        EXPECT(monsters[1]->xPos == 18 && monsters[1]->yPos == 3);
-        EXPECT(!(monsters[2]->xPos == 18 && monsters[2]->yPos == 3));
-        EXPECT(abs(monsters[2]->xPos - 18) + abs(monsters[2]->yPos - 3) == 1);
+        /* Turn-4 gargoyle took (18,3), Turn-7 gargoyle displaced to free walkable neighbor. */
+        EXPECT(monsters[6]->xPos == 18 && monsters[6]->yPos == 3);
+        EXPECT(!(monsters[8]->xPos == 18 && monsters[8]->yPos == 3));
+        EXPECT(abs(monsters[8]->xPos - 18) + abs(monsters[8]->yPos - 3) <= 2);
 
         /* Pre-occupied (18,3) by Amelia on Turn 4 also shifts Turn-4 gargoyle cleanly. */
         ResetTestWorld(GRADO_CHAPTER_CH13, PLAY_FLAG_HARD, 1);
@@ -1222,7 +1222,7 @@ static void RunTestCh13Wyverns(void)
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         amelia->xPos = 18; amelia->yPos = 3;
         GradoCh13_SpawnFiniteSurge(4);
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2);
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 8);
         for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
         {
             struct Unit * u = GetUnit(i);
@@ -1260,7 +1260,7 @@ static void RunTestCh14Village(void)
         EXPECT(GetChapterEventDataPointer(GRADO_CHAPTER_CH14) == &gGradoCh14Events);
         GradoState_WriteSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH14, (choice == GRADO_VILLAGE_SELF) ? GRADO_SALTROAD_SUPPRESS : GRADO_SALTROAD_AUTONOMY);
         GradoCh14_InitOpeningState();
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH14_RESTORATIONIST) == (choice == GRADO_VILLAGE_SELF ? 3 : 2));
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH14_RESTORATIONIST) == (choice == GRADO_VILLAGE_SELF ? 14 : 13));
 
         /* Scripted Ocean Seal chest executed via REAL EventScr bytecode + GIVEITEMTO */
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -1719,7 +1719,7 @@ static void RunTestCh16SouthernFissure(void)
             evac[found++] = u;
     }
     EXPECT(found == 3 && evac[0]->maxHP == 26); /* STATE-RAUSTEN-MED == FULL */
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH16_FISSURE_FOE) == 3); /* DATA == RETAIN spawns extra Gorgon! */
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH16_FISSURE_FOE) == 13); /* DATA == RETAIN spawns extra Gorgon! */
 
     /* Verify REAL struct MapChange fissure + chest + CH-13..15 village/chest entries! */
     {

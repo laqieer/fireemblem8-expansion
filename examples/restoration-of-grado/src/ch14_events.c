@@ -52,9 +52,26 @@ static const struct UnitDefinition sGradoCh14Civilians[] = {
 };
 
 static const struct UnitDefinition sGradoCh14Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_CAVALIER, .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 19, .yPosition = 1, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SWORDMASTER, .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 19, .yPosition = 3, .items = { ITEM_SWORD_KILLER }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_BOSS_CH14_VOSK,      .classIndex = CLASS_PALADIN,  .allegiance = FACTION_ID_RED, .level = 8,  .xPosition = 22, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_SWORD_STEEL }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_CAVALIER,     .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 19, .yPosition = 1, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SWORDMASTER,  .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 19, .yPosition = 3, .items = { ITEM_SWORD_KILLER }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_BOSS_CH14_VOSK,      .classIndex = CLASS_PALADIN,      .allegiance = FACTION_ID_RED, .level = 8,  .xPosition = 22, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_SWORD_STEEL }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SOLDIER,      .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 11, .yPosition = 6, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_FIGHTER,      .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 12, .yPosition = 4, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_ARCHER,       .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 14, .yPosition = 3, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 14, .yPosition = 7, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_MAGE,         .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 15, .yPosition = 5, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_CAVALIER,     .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 16, .yPosition = 2, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_ARMOR_KNIGHT, .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 17, .yPosition = 6, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_MYRMIDON,     .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 19, .yPosition = 8, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_ARCHER,       .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 20, .yPosition = 6, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_HERO,         .allegiance = FACTION_ID_RED, .level = 3,  .autolevel = TRUE, .xPosition = 22, .yPosition = 6, .items = { ITEM_SWORD_SILVER }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SNIPER,       .allegiance = FACTION_ID_RED, .level = 3,  .autolevel = TRUE, .xPosition = 21, .yPosition = 1, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh14HardExtra[] = {
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_PALADIN,      .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 17, .yPosition = 3, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH14_RESTORATIONIST, .classIndex = CLASS_SAGE,         .allegiance = FACTION_ID_RED, .level = 3,  .autolevel = TRUE, .xPosition = 23, .yPosition = 3, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -80,6 +97,8 @@ void GradoCh14_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH14_VOSK) == NULL)
     {
         GradoM4_LoadEnemyUnits(sGradoCh14Enemies, GRADO_CHAPTER_CH14);
+        if (Grado_IsHardMode())
+            GradoM4_LoadEnemyUnits(sGradoCh14HardExtra, GRADO_CHAPTER_CH14);
         /* Prior STATE-SALTROAD callback: harsh suppression increases restorationist hostility. */
         if (GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH14, &salt) == GRADO_STATE_VALUE_VALID
             && salt == GRADO_SALTROAD_SUPPRESS)

@@ -3666,6 +3666,338 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         cp = subprocess.run(lint_cmd, cwd=ROOT, capture_output=True, text=True, check=False, timeout=120)
         self.assertEqual(cp.returncode, 0, f"map_lint failed:\n{cp.stdout}\n{cp.stderr}")
 
+    def test_tc_grado_enemy_pacing_001_scaled_enemy_density_variety_and_exp_pacing(self) -> None:
+        """TC-GRADO-ENEMY-PACING-001 (#705): verify all 22 Restoration of Grado chapters scale
+        enemy density, class variety, and Easy/Normal/Hard reinforcement/HardExtra counts to
+        GBA Fire Emblem pacing bands (CH05..CH05X >=10 init, CH06..CH12 >=12 init,
+        CH13..CHFINAL >=13 init, every chapter <=30 red cap), with pre-scaling sparsity
+        negative controls."""
+        sys.path.insert(0, str(GRADO / "wiki"))
+        try:
+            import data_loader as dl
+        finally:
+            if str(GRADO / "wiki") in sys.path:
+                sys.path.remove(str(GRADO / "wiki"))
+
+        gd = dl.load_game_data(ROOT)
+        self.assertEqual(len(gd.chapters), 22)
+
+        early_opening = ("CH00", "CH01", "CH02", "CH03", "CH04")
+        early_scaled = ("CH05", "CH05X")
+        mid_scaled = ("CH06", "CH07", "CH08", "CH09", "CH10", "CH11", "CH12")
+        late_scaled = ("CH13", "CH14", "CH15", "CH16", "CH17", "CH18", "CH18X", "CHFINAL")
+        hard_extra_chapters = ("CH05X",) + mid_scaled + late_scaled
+
+        # True per-difficulty repeat counts for repeating reinforcement waves.
+        wave_repeats: dict[str, tuple[int, int]] = {
+            "sGradoCh02R2Normal": (2, 0),
+            "sGradoCh02R2Hard": (0, 2),
+            "sGradoCh04R1Normal": (3, 0),
+            "sGradoCh04R1Hard": (0, 3),
+            "sGradoCh05ReinforceWave": (1, 2),
+            "sGradoCh12SummonWave": (2, 2),
+            "sGradoCh13RuinSurge": (2, 2),
+        }
+
+        def _wave_counts_by_diff(ch_key: str, w) -> tuple[int, int]:
+            """Return (normal_worst_case_units, hard_worst_case_units) for one wave."""
+            name = w.array_name
+            n = len(w.units)
+            if name in wave_repeats:
+                rn, rh = wave_repeats[name]
+                return (n * rn, n * rh)
+            if "HardExtra" in name or name.endswith("Hard") or "Hard" in name:
+                return (0, n)
+            if name.endswith("Easy") or name == "sGradoCh02R1Single":
+                return (0, 0)
+            if name.endswith("Normal"):
+                return (n, 0)
+            return (n, n)
+
+        def _audit_enemy_pacing(summary: dict[str, dict[str, int]]) -> list[str]:
+            errs: list[str] = []
+            for ch_key in early_opening:
+                s = summary[ch_key]
+                if s["init_normal"] < 8 or s["total_normal"] < 12 or s["total_hard"] < 14:
+                    errs.append(f"{ch_key}: opening chapter below FE8 baseline ({s})")
+            for ch_key in early_scaled:
+                s = summary[ch_key]
+                if s["init_normal"] < 10 or s["distinct_classes"] < 4:
+                    errs.append(f"{ch_key}: early scaled chapter too sparse/homogeneous ({s})")
+            for ch_key in mid_scaled:
+                s = summary[ch_key]
+                if s["init_normal"] < 12 or s["distinct_classes"] < 4:
+                    errs.append(f"{ch_key}: mid-game chapter too sparse/homogeneous ({s})")
+            for ch_key in late_scaled:
+                s = summary[ch_key]
+                if s["init_normal"] < 13 or s["distinct_classes"] < 5:
+                    errs.append(f"{ch_key}: late-game chapter too sparse/homogeneous ({s})")
+            for ch_key in hard_extra_chapters:
+                s = summary[ch_key]
+                if s["hard_extra"] < 2 or s["hard_extra_wired"] != 1:
+                    errs.append(f"{ch_key}: missing or unwired HardExtra opening wave ({s})")
+            for ch_key, s in summary.items():
+                if s["total_hard"] > 30:
+                    errs.append(f"{ch_key}: exceeds 30-unit worst-case active red cap ({s['total_hard']})")
+                if s["easy_malus"] < 2 or s["hard_bonus"] < 2:
+                    errs.append(f"{ch_key}: missing Easy/Hard difficulty level scaling ({s})")
+                if s["total_hard"] <= s["total_normal"]:
+                    errs.append(f"{ch_key}: Hard total enemies not strictly above Normal ({s})")
+            return errs
+
+        live_summary: dict[str, dict[str, int]] = {}
+        for ch in gd.chapters:
+            init_n = len(ch.initial_enemies_normal)
+            hard_extra_waves = [w for w in ch.reinforcement_waves if "HardExtra" in w.array_name]
+            hard_extra = sum(len(w.units) for w in hard_extra_waves)
+            reinf_n = 0
+            reinf_h = 0
+            for w in ch.reinforcement_waves:
+                wn, wh = _wave_counts_by_diff(ch.key, w)
+                reinf_n += wn
+                reinf_h += wh
+            src_text = (GRADO / "src" / ch.event_file).read_text(encoding="utf-8")
+            wired = 1 if (
+                hard_extra_waves
+                and "Grado_IsHardMode()" in src_text
+                and all(w.array_name in src_text for w in hard_extra_waves)
+            ) else 0
+            classes = {u.class_index for u in ch.initial_enemies_normal}
+            live_summary[ch.key] = {
+                "init_normal": init_n,
+                "hard_extra": hard_extra,
+                "hard_extra_wired": wired,
+                "total_normal": init_n + reinf_n,
+                "total_hard": init_n + reinf_h,
+                "distinct_classes": len(classes),
+                "easy_malus": ch.easy_malus,
+                "hard_bonus": ch.hard_bonus,
+            }
+
+        self.assertEqual(_audit_enemy_pacing(live_summary), [])
+
+        # Turn-1 Blue deploy-slot safety audit across all 22 chapters on Normal and Hard
+        # (exact FE8 terrain movement costs + weapon ranges + #724 AI_A_00 vs AI_A_03).
+        import heapq
+
+        mov_info: dict[str, tuple[int, bool, bool, bool]] = {
+            "CLASS_RECRUIT": (4, False, False, False), "CLASS_RECRUIT_T1": (4, False, False, False),
+            "CLASS_RECRUIT_T2": (5, False, False, False), "CLASS_CLERIC": (5, False, False, False),
+            "CLASS_PRIEST": (5, False, False, False), "CLASS_BISHOP": (6, False, False, False),
+            "CLASS_BISHOP_F": (6, False, False, False), "CLASS_MAGE": (5, False, False, False),
+            "CLASS_MAGE_F": (5, False, False, False), "CLASS_SAGE": (6, False, False, False),
+            "CLASS_SAGE_F": (6, False, False, False), "CLASS_SHAMAN": (5, False, False, False),
+            "CLASS_DRUID": (6, False, False, False), "CLASS_ARCHER": (5, False, False, False),
+            "CLASS_ARCHER_F": (5, False, False, False), "CLASS_SNIPER": (6, False, False, False),
+            "CLASS_SOLDIER": (5, False, False, False), "CLASS_FIGHTER": (5, False, False, False),
+            "CLASS_WARRIOR": (6, False, False, False), "CLASS_MERCENARY": (5, False, False, False),
+            "CLASS_HERO": (6, False, False, False), "CLASS_MYRMIDON": (5, False, False, False),
+            "CLASS_MYRMIDON_F": (5, False, False, False), "CLASS_SWORDMASTER": (6, False, False, False),
+            "CLASS_BRIGAND": (5, False, False, False), "CLASS_PIRATE": (5, False, False, False),
+            "CLASS_BERSERKER": (6, False, False, False), "CLASS_THIEF": (6, False, False, False),
+            "CLASS_ROGUE": (6, False, False, False), "CLASS_DANCER": (5, False, False, False),
+            "CLASS_KNIGHT": (4, False, False, True), "CLASS_GENERAL": (5, False, False, True),
+            "CLASS_CAVALIER": (7, False, True, False), "CLASS_PALADIN": (8, False, True, False),
+            "CLASS_GREAT_KNIGHT": (6, False, True, True), "CLASS_MAGE_KNIGHT": (7, False, True, False),
+            "CLASS_MAGE_KNIGHT_F": (7, False, True, False), "CLASS_VALKYRIE": (7, False, True, False),
+            "CLASS_TROUBADOUR": (7, False, True, False), "CLASS_RANGER": (7, False, True, False),
+            "CLASS_PEGASUS_KNIGHT": (7, True, False, False), "CLASS_FALCON_KNIGHT": (8, True, False, False),
+            "CLASS_WYVERN_RIDER": (7, True, False, False), "CLASS_WYVERN_LORD": (8, True, False, False),
+            "CLASS_WYVERN_KNIGHT": (8, True, False, False), "CLASS_REVENANT": (4, False, False, False),
+            "CLASS_ENTOMBED": (5, False, False, False), "CLASS_BONEWALKER": (5, False, False, False),
+            "CLASS_BONEWALKER_BOW": (5, False, False, False), "CLASS_WIGHT": (6, False, False, False),
+            "CLASS_WIGHT_BOW": (6, False, False, False), "CLASS_BAEL": (4, False, False, False),
+            "CLASS_ELDER_BAEL": (6, False, False, False), "CLASS_CYCLOPS": (5, False, False, False),
+            "CLASS_MAUTHEDOOG": (7, False, True, False), "CLASS_GWYLLGI": (8, False, True, False),
+            "CLASS_TARVOS": (7, False, True, False), "CLASS_MAELDUIN": (7, False, True, False),
+            "CLASS_MOGALL": (5, True, False, False), "CLASS_ARCH_MOGALL": (6, True, False, False),
+            "CLASS_GORGON": (5, False, False, False), "CLASS_GARGOYLE": (7, True, False, False),
+            "CLASS_DEATHGOYLE": (7, True, False, False), "CLASS_DRACO_ZOMBIE": (5, True, False, False),
+            "CLASS_NECROMANCER": (5, False, False, False), "CLASS_PHANTOM": (5, True, False, False),
+        }
+        always_blocked = {
+            "TERRAIN_NONE", "TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_WALL_1B",
+            "TERRAIN_BRACE", "TERRAIN_FENCE_19", "TERRAIN_FENCE_32", "TERRAIN_DOOR",
+            "TERRAIN_ROOF", "TERRAIN_BARREL", "TERRAIN_SNAG", "TERRAIN_WALL_34",
+        }
+        ground_blocked = {
+            "TERRAIN_PEAK", "TERRAIN_CLIFF", "TERRAIN_SEA", "TERRAIN_LAKE",
+            "TERRAIN_DEEP", "TERRAIN_SKY", "TERRAIN_WATER",
+        }
+
+        def _wpn_range(items) -> tuple[int, int] | None:
+            lo, hi = 99, 0
+            for it in items:
+                if not it or it == "ITEM_NONE":
+                    continue
+                if any(k in it for k in ("VULNERARY", "ELIXIR", "KEY", "LOCKPICK", "SEAL", "CREST", "WHIP", "BOLT", "RING", "BOOSTER", "STAFF_")):
+                    continue
+                if any(k in it for k in ("SHADOWSHT", "SHADOWSHOT", "BOLTING", "PURGE", "ECLIPSE")):
+                    r = (3, 10)
+                elif "LONGBOW" in it:
+                    r = (2, 3)
+                elif "BOW_" in it or "BALLISTA" in it:
+                    r = (2, 2)
+                elif any(k in it for k in ("ANIMA_", "LIGHT_", "DARK_", "JAVELIN", "HANDAXE", "SPEAR", "TOMAHAWK", "EVILEYE", "CRIMSONEYE", "DEMONSURGE", "RAVAGER", "WRETCHEDAIR", "STONE")):
+                    r = (1, 2)
+                else:
+                    r = (1, 1)
+                lo = min(lo, r[0])
+                hi = max(hi, r[1])
+            return (lo, hi) if hi > 0 else None
+
+        def _reach(terr, sx: int, sy: int, mov: int, fl: bool, cv: bool, ar: bool, blocked=()):
+            h, w = len(terr), len(terr[0])
+            dist = {(sx, sy): 0}
+            pq = [(0, sx, sy)]
+            while pq:
+                d, x, y = heapq.heappop(pq)
+                if d > dist[(x, y)]:
+                    continue
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if not (0 <= nx < w and 0 <= ny < h) or (nx, ny) in blocked:
+                        continue
+                    tn = terr[ny][nx]
+                    if tn in always_blocked:
+                        continue
+                    if fl:
+                        c = 1
+                    elif tn in ground_blocked:
+                        continue
+                    elif tn in ("TERRAIN_FOREST", "TERRAIN_THICKET", "TERRAIN_SAND", "TERRAIN_PILLAR", "TERRAIN_RUINS_25"):
+                        c = 3 if cv else 2
+                    elif tn == "TERRAIN_MOUNTAIN":
+                        if cv or ar:
+                            continue
+                        c = 4
+                    elif tn == "TERRAIN_RIVER":
+                        if cv or ar:
+                            continue
+                        c = 5
+                    else:
+                        c = 1
+                    nd = d + c
+                    if nd <= mov and nd < dist.get((nx, ny), 999):
+                        dist[(nx, ny)] = nd
+                        heapq.heappush(pq, (nd, nx, ny))
+            return dist
+
+        def _audit_blue_turn1_safety(ch, reds) -> list[str]:
+            terr = ch.terrain_grid
+            h, w = len(terr), len(terr[0])
+            red_coords = {(r.x, r.y) for r in reds}
+            hitters: dict[tuple[int, int], int] = {}
+            for r in reds:
+                rng = _wpn_range(r.items)
+                if rng is None:
+                    continue
+                lo, hi = rng
+                stationary = (r.ai[0] == "AI_A_03")
+                mov, fl, cv, ar = mov_info.get(r.class_index, (5, False, False, False))
+                origins = {(r.x, r.y): 0} if stationary else _reach(terr, r.x, r.y, mov, fl, cv, ar)
+                covered: set[tuple[int, int]] = set()
+                for ox, oy in origins:
+                    if (ox, oy) != (r.x, r.y) and (ox, oy) in red_coords:
+                        continue
+                    for dy in range(-hi, hi + 1):
+                        rem = hi - abs(dy)
+                        for dx in range(-rem, rem + 1):
+                            d = abs(dx) + abs(dy)
+                            if lo <= d <= hi and 0 <= ox + dx < w and 0 <= oy + dy < h:
+                                covered.add((ox + dx, oy + dy))
+                for cell in covered:
+                    hitters[cell] = hitters.get(cell, 0) + 1
+            traps: list[str] = []
+            # Pre-existing canonical 1-hitter openings on CH02 Hard and CH18X isolated corners
+            # must never worsen to >= 2 overlapping Turn-1 hitters; all other scaled chapters
+            # must guarantee >= 1 zero-hitter safe Turn-1 tile for every Blue deploy slot.
+            max_min_hit = 1 if ch.key in ("CH02", "CH18X") else 0
+            for bu in ch.player_start_units:
+                mov, fl, cv, ar = mov_info.get(bu.class_index, (5, False, False, False))
+                b_reach = _reach(terr, bu.x, bu.y, mov, fl, cv, ar, blocked=red_coords)
+                min_hit = min(hitters.get(cell, 0) for cell in b_reach)
+                if min_hit > max_min_hit:
+                    traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {max_min_hit}")
+            return traps
+
+        t1_traps: list[str] = []
+        for ch in gd.chapters:
+            norm_reds = list(ch.initial_enemies_normal)
+            hard_reds = norm_reds + [
+                u for w in ch.reinforcement_waves
+                if "HardExtra" in w.array_name
+                for u in w.units
+            ]
+            t1_traps.extend(_audit_blue_turn1_safety(ch, norm_reds))
+            t1_traps.extend(_audit_blue_turn1_safety(ch, hard_reds))
+        self.assertEqual(t1_traps, [], f"Turn-1 Blue deploy-slot traps detected: {t1_traps}")
+
+        # Negative control 1: pre-#705 sparse mid/late chapters (3-4 enemies) MUST fail closed.
+        sparse_summary = {k: dict(v) for k, v in live_summary.items()}
+        sparse_summary["CH05X"]["init_normal"] = 4
+        sparse_summary["CH10"]["init_normal"] = 3
+        sparse_summary["CH15"]["init_normal"] = 3
+        sparse_summary["CHFINAL"]["init_normal"] = 3
+        sparse_errs = _audit_enemy_pacing(sparse_summary)
+        for bad_ch in ("CH05X", "CH10", "CH15", "CHFINAL"):
+            self.assertTrue(
+                any(bad_ch in e for e in sparse_errs),
+                f"Expected pre-#705 sparsity negative control to fail for {bad_ch}, got {sparse_errs}",
+            )
+
+        # Negative control 2: dropping HardExtra on a scaled chapter MUST fail closed.
+        no_hard_summary = {k: dict(v) for k, v in live_summary.items()}
+        no_hard_summary["CH10"]["hard_extra"] = 0
+        no_hard_summary["CH10"]["total_hard"] = no_hard_summary["CH10"]["total_normal"]
+        no_hard_errs = _audit_enemy_pacing(no_hard_summary)
+        self.assertTrue(
+            any("CH10" in e and "HardExtra" in e for e in no_hard_errs),
+            f"Expected missing HardExtra negative control to fail, got {no_hard_errs}",
+        )
+
+        # Negative control 3: exceeding the 30-unit worst-case active red cap MUST fail closed.
+        over_cap_summary = {k: dict(v) for k, v in live_summary.items()}
+        over_cap_summary["CH12"]["total_hard"] = 31
+        over_cap_errs = _audit_enemy_pacing(over_cap_summary)
+        self.assertTrue(
+            any("CH12" in e and "30-unit" in e for e in over_cap_errs),
+            f"Expected >30 active red cap negative control to fail, got {over_cap_errs}",
+        )
+
+        # Negative control 4: placing overlapping pinch foes around CH-16 Amelia MUST fail closed.
+        import dataclasses
+
+        ch16 = next(c for c in gd.chapters if c.key == "CH16")
+        base_foe = ch16.initial_enemies_normal[0]
+        trap_reds = list(ch16.initial_enemies_normal) + [
+            dataclasses.replace(
+                base_foe,
+                class_index="CLASS_TARVOS",
+                level=16,
+                x=13,
+                y=14,
+                items=["ITEM_AXE_STEEL"],
+                ai=("AI_A_00", "AI_B_03", "0", "0"),
+                item_drop=False,
+            ),
+            dataclasses.replace(
+                base_foe,
+                class_index="CLASS_BONEWALKER_BOW",
+                level=15,
+                x=13,
+                y=3,
+                items=["ITEM_BOW_STEEL"],
+                ai=("AI_A_00", "AI_B_03", "0", "0"),
+                item_drop=False,
+            ),
+        ]
+        ch16_trap_errs = _audit_blue_turn1_safety(ch16, trap_reds)
+        self.assertTrue(
+            any("GRADO_CHAR_AMELIA" in e for e in ch16_trap_errs),
+            f"Expected CH-16 Turn-1 Blue trap negative control to fail for Amelia, got {ch16_trap_errs}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

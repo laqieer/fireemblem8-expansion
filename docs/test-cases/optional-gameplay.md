@@ -905,3 +905,90 @@ Automated host C execution against real FE8 AI scripts, 22-chapter source audits
 M9 legal-turn verification, and trilingual Wiki checks prove every deterministic
 contract.
 
+## `TC-GRADO-ENEMY-PACING-001`: Scale chapter enemy density, reinforcements, and EXP pacing across all 22 chapters
+
+- **Linked issue:** [#705](https://github.com/laqieer/fireemblem8-expansion/issues/705)
+- **Feature:** `grado-m9-economy-difficulty`
+- **Supported profiles:** `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`
+  (plus `en-backup`, `ja-backup`, `zh-Hans-backup`; release/debug; standard and
+  EZ-FLASH OMEGA); negative controls `FE8_PROJECT=default` and
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+
+### Prerequisites and starting state
+
+Clean checkout with Python 3, host C compiler (`gcc`/`cc`), modern
+`arm-none-eabi` toolchain, and optional `libmGBA`.
+
+### Procedure
+
+1. Run `python3 -B -m unittest scripts/assets/tests/test_grado_maps_overhaul.py -v`
+   to execute `test_tc_grado_enemy_pacing_001_scaled_enemy_density_variety_and_exp_pacing`
+   together with walkability, species/weapon legality, and Turn-1 NPC/Blue
+   feasibility across all 22 chapters.
+2. Run `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+   to verify strict Easy < Normal < Hard scaling across all 66 chapter runs,
+   finite reinforcement spawners, no-grind EXP/resource budgets, and 20/20
+   legal-turn clearability.
+3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`,
+   `python3 -B -m unittest examples/restoration-of-grado/wiki/test_generate_wiki.py -v`,
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Build the `primary` Grado release ROM (`make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary`)
+   and run live headless `libmGBA` verification (`m6` / `m10`) to confirm clean
+   live ROM boot, scaled enemy loading, and clearability with `ram_mutations=0`.
+
+### Expected result
+
+- Opening chapters (`CH-00`..`CH-04`) preserve their 8–9 initial enemies
+  (12–17 total on Normal, 14–21 worst-case total on Hard including repeating
+  reinforcements); `CH-05`..`CH-05X` scale to 10–11 initial enemies; mid-game
+  `CH-06`..`CH-12` scale to 12–13 initial enemies (+ expanded reinforcement
+  waves & `+2` Hard opening extras); late-game `CH-13`..`CH-FINAL` scale to
+  13–14 initial enemies (+ `+2` Hard opening extras and consequence waves), all
+  strictly `Hard > Normal` with worst-case Hard totals `<= 21` (within the
+  <= 30 active red unit cap) and >= 4–5 distinct enemy classes per chapter.
+- All 66 Easy/Normal/Hard chapter runs in M9 maintain strict monotone stat and
+  enemy-count scaling (`Easy <= Normal <= Hard`, with runtime
+  `cntRed[Hard] >= cntRed[Normal] + 2` across all 16 `HardExtra` chapters
+  `CH-05X`..`CH-FINAL` and zero double-scaling), raising the mandatory no-grind
+  EXP budget from `8,269` to `12,510` (+51%) across 280 mandatory enemies while
+  reaching all 8 anchor level bands and clearing all 20/20 mandatory chapters
+  legally with 0 violations.
+- All 22 chapters pass walkability, species/weapon legality, Turn-1 Green NPC
+  and Normal/Hard Blue deploy-slot safety (`0` new/worsened Turn-1 traps),
+  `#724` range-guard/stationary AI preservation, and 178-page trilingual Wiki
+  regeneration/validation.
+
+### Negative control
+
+Mutating mid/late chapters (`CH-05X`, `CH-10`, `CH-15`, `CH-FINAL`) back to
+pre-#705 3–4 enemy counts, dropping `HardExtra` on `CH-10`, exceeding the
+30-unit worst-case active red cap, or placing Turn-1 overlapping pinch enemies
+around `CH-16` Amelia each fail `TC-GRADO-ENEMY-PACING-001` closed; stripping
+healing, gold, weapons, or keys in M9 fails closed; `FE8_PROJECT=default` and
+`reference` remain completely untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/`. Depends on `#706`
+(original-8 stat/growth curve), `#707` (expanded mid-to-late maps), and `#724`
+(range-guard `{AI_A_00, AI_B_03}` vs stationary `{AI_A_03, AI_B_03}` AI).
+Preserves Grado save schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), zero core
+engine/archival/default-project impact. Conflicts: none.
+
+### Automation
+
+- `python3 -B -m unittest scripts/assets/tests/test_grado_maps_overhaul.py -v`
+  — `scripts/assets/tests/test_grado_maps_overhaul.py`.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+  — `examples/restoration-of-grado/m9/test_m9_economy_difficulty.c`.
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+  — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`.
+
+### Cleanup and limitations
+
+Temporary compile and wiki directories are removed automatically on test exit.
+Automated host structural audits, M3–M10 native harnesses, M9 20/20 legal-turn
+simulation, trilingual Wiki generation, and live ARM7TDMI libmGBA ROM checks
+verify every deterministic contract.
+
+

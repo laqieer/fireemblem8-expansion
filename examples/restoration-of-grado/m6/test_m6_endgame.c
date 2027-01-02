@@ -986,6 +986,15 @@ static void RunTestCh17LastOfSix(void)
         GradoCh17_InitOpeningState();
         for (j = 0; j < 5; j++)
             ClearUnit(GetUnitFromCharId(kCh17Phantoms[j]));
+        {
+            int ri;
+            for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+            {
+                struct Unit * ru = GetUnit(ri);
+                if (UNIT_IS_VALID(ru) && ru->pCharacterData->number == GRADO_CHAR_CH18X_ECHO)
+                    ClearUnit(ru);
+            }
+        }
         GradoCh17_WithdrawRoderich();
         SetFlag(EVFLAG_TMP(27));
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -1542,7 +1551,7 @@ static void RunTestChFinalDreamAndEndings(void)
     dream = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
     EXPECT(dream != NULL && dream->maxHP == 72 && dream->pow == 24 && dream->skl == 20 && dream->spd == 18 && dream->lck == 0 && dream->def == 22 && dream->res == 22);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC) == NULL); /* MED == REFUSE cancels med NPCs! */
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 6); /* 2 base + 4 flag waves! */
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 16); /* 12 base + 4 flag waves! */
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,     4,  2) == 1);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      20, 5) == 1);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     14, 4) == 1);
@@ -1571,7 +1580,7 @@ static void RunTestChFinalDreamAndEndings(void)
         EXPECT(sTestCharData[GRADO_CHAR_CH18_COUP_GUARD].nameTextId < 3414);
         EXPECT(sTestCharData[GRADO_CHAR_CHFINAL_ECHO_FOE].nameTextId < 3414);
     }
-    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 2); /* base only */
+    EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == 12); /* base only */
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON,     4,  2) == 0);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      20, 5) == 0);
     EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     14, 4) == 0);
@@ -1616,7 +1625,7 @@ static void RunTestChFinalDreamAndEndings(void)
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT,      20, 5) == (cIdx == 1 ? 1 : 0));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL,     14, 4) == (cIdx == 2 ? 1 : 0));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_DEATHGOYLE, 21, 5) == (cIdx == 4 ? 1 : 0));
-        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == (cIdx == 3 ? 2 : 3));
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CHFINAL_ECHO_FOE) == (cIdx == 3 ? 12 : 13));
 
         medNpc = GetUnitFromCharId(GRADO_CHAR_CHFINAL_MED_NPC);
         if (cIdx == 3)
