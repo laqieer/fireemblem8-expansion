@@ -221,6 +221,90 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "undeclared metatile"):
                 custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
 
+            # 8. 32x32 map (2050 bytes > 2048-byte gBmMapBuffer) fails closed across .mar, .tmx, and spec compilation
+            grid_32x32 = [[1] * 32 for _ in range(32)]
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "gBmMapBuffer"):
+                custom_tileset.encode_mar_bytes(grid_32x32)
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "gBmMapBuffer"):
+                custom_tileset.encode_tmx_safe_v1(grid_32x32)
+            bad = json.loads(json.dumps(base_spec))
+            bad["sample_maps"] = [{"name": "too_big", "width": 32, "height": 32, "grid": grid_32x32, "mar_output": "x.mar"}]
+            p = td_path / "bad_32x32.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "gBmMapBuffer"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 9. TERRAIN_COUNT / TERRAIN_MAX sentinels fail closed
+            for bad_sym in ("TERRAIN_COUNT", "TERRAIN_MAX"):
+                bad = json.loads(json.dumps(base_spec))
+                bad["metatiles"][0]["terrain"] = bad_sym
+                p = td_path / f"bad_{bad_sym}.json"
+                p.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "unknown terrain"):
+                    custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 10. opaque_only=False reserves index 0 strictly for alpha < 128; opaque pixels matching bank[0] stay 1..15
+            bank = [(16, 24, 32)] + [(i * 16, i * 16, i * 16) for i in range(1, 16)]
+            rgba = Image.new("RGBA", (16, 16), (16, 24, 32, 255))
+            rgba.putpixel((0, 0), (16, 24, 32, 0))
+            q = custom_tileset._quantize_16x16_to_bank(rgba, bank, opaque_only=False)
+            self.assertEqual(q[0][0], 0)
+            self.assertNotEqual(q[0][1], 0)
+
+            # 11. TSX XML attribute escaping & relative atlas path across sibling directories
+            import xml.etree.ElementTree as ET
+            esc_spec = {
+                "$schema": custom_tileset.SCHEMA_ID,
+                "name": "EscTest",
+                "tileset_id": 102,
+                "max_tiles": 32,
+                "outputs": {
+                    "object_type_png": "out/ot.png",
+                    "palette_pal": "out/pal.pal",
+                    "tile_config_asm": "out/tc.S",
+                    "tiled_tsx": "tiled/sub/esc.tsx",
+                    "tiled_atlas_png": "previews/atlas.png",
+                },
+                "metatiles": [
+                    {
+                        "metatile_id": 1,
+                        "name": 'Wall & "Pillar" <1>',
+                        "terrain": "TERRAIN_WALL_REGULAR",
+                        "palette_bank": 0,
+                        "source_image": "sym.png",
+                        "resample": "nearest",
+                    }
+                ],
+            }
+            p_esc = td_path / "esc_spec.json"
+            p_esc.write_text(json.dumps(esc_spec), encoding="utf-8")
+            esc_files, _ = custom_tileset.compile_custom_tileset(
+                p_esc, repo_root=td_path, terrains_inc=ROOT / "graphics/map/terrains.inc"
+            )
+            tsx_xml = esc_files[td_path / "tiled/sub/esc.tsx"].decode("utf-8")
+            tsx_root = ET.fromstring(tsx_xml)
+            self.assertEqual(tsx_root.find("./image").attrib["source"], "../../previews/atlas.png")
+            name_prop = [
+                el.attrib["value"]
+                for el in tsx_root.findall("./tile/properties/property")
+                if el.attrib.get("name") == "fe8_name"
+            ]
+            self.assertEqual(name_prop, ['Wall & "Pillar" <1>'])
+
+            # 12. Preview renderer expands RGB555 channels (248 -> 255) and maps index 0 to backdrop black (0,0,0)
+            self.assertEqual(custom_tileset.expand_rgb555_for_display((248, 248, 248)), (255, 255, 255))
+            tiles_stub = [[[0] * 8 for _ in range(8)], [[1] * 8 for _ in range(8)]]
+            banks_stub = [[(152, 168, 144), (248, 0, 248)] + [(0, 0, 0)] * 14 for _ in range(10)]
+            quads_stub = [(0, 0, 0, 0)] * 1024
+            quads_stub[1] = (0, 1, 1, 1)  # TL uses blank tile 0 (index 0), TR/BL/BR use tile 1 (index 1)
+            atlas_bytes = custom_tileset.render_tileset_atlas_png(
+                tiles_stub, banks_stub, quads_stub, [1], columns=1, fog=False
+            )
+            import io
+            with Image.open(io.BytesIO(atlas_bytes)) as aim:
+                self.assertEqual(aim.getpixel((0, 0)), (0, 0, 0), "index 0 must render as backdrop black")
+                self.assertEqual(aim.getpixel((8, 0)), (255, 0, 255), "RGB555 248 must expand to 255")
+
     def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
         """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""
         cc = _find_host_cc()

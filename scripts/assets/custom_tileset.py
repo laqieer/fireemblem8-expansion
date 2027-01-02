@@ -25,11 +25,14 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 from pathlib import Path
 import re
 import struct
 import sys
 from typing import Any, Sequence
+import xml.etree.ElementTree as ElementTree
+from xml.sax.saxutils import quoteattr
 
 from PIL import Image
 
@@ -47,7 +50,16 @@ COLORS_PER_BANK = 16
 TOTAL_PALETTE_COLORS = TOTAL_BANK_COUNT * COLORS_PER_BANK  # 160 colors = 320 bytes .gbapal
 MAX_HARDWARE_TILES = 1024
 SINGLE_BANK_TILES = 512
+MAX_MAP_BUFFER_BYTES = 0x800  # gBmMapBuffer in src/bmmap.c: 2048 bytes (2B header + 2*W*H <= 2048 -> <= 1023 cells)
+TERRAIN_MAX_CAPACITY = 0x50
+TERRAIN_SENTINEL_NAMES = frozenset({"TERRAIN_COUNT", "TERRAIN_MAX"})
 DEFAULT_TRANSPARENT_RGB = (152, 168, 144)  # RGB555-aligned FE8 backdrop tone
+
+
+def expand_rgb555_for_display(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Expand RGB555-snapped 8-bit channels to native GBA PPU 8-bit display RGB ((ch5 << 3) | (ch5 >> 2))."""
+    r5, g5, b5 = rgb[0] >> 3, rgb[1] >> 3, rgb[2] >> 3
+    return ((r5 << 3) | (r5 >> 2), (g5 << 3) | (g5 >> 2), (b5 << 3) | (b5 >> 2))
 
 
 class CustomTilesetError(ValueError):
@@ -91,7 +103,12 @@ def load_terrain_symbols(terrains_inc: Path = TERRAINS_INC) -> dict[str, int]:
         line = raw_line.split("@", 1)[0].strip()
         m = re.match(r"^\.equ\s+(TERRAIN_[A-Z0-9_]+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)$", line)
         if m:
-            out[m.group(1)] = int(m.group(2), 0)
+            sym = m.group(1)
+            val = int(m.group(2), 0)
+            if sym in TERRAIN_SENTINEL_NAMES:
+                continue
+            if 0 <= val < TERRAIN_MAX_CAPACITY:
+                out[sym] = val
     if not out:
         raise CustomTilesetError(f"no TERRAIN_* constants found in {terrains_inc}")
     return out
@@ -201,8 +218,8 @@ def _quantize_16x16_to_bank(
     *,
     opaque_only: bool = True,
 ) -> list[list[int]]:
+    # Always reserve palette index 0 for GBA transparency; opaque pixels search indices 1..15.
     px = rgba.load()
-    start_idx = 1 if opaque_only else 0
     grid: list[list[int]] = []
     for y in range(16):
         row: list[int] = []
@@ -211,9 +228,9 @@ def _quantize_16x16_to_bank(
             if a < 128 and not opaque_only:
                 row.append(0)
                 continue
-            best_idx = start_idx
-            best_d = _perceptual_rgb_dist2((r, g, b), bank[start_idx])
-            for idx in range(start_idx + 1, COLORS_PER_BANK):
+            best_idx = 1
+            best_d = _perceptual_rgb_dist2((r, g, b), bank[1])
+            for idx in range(2, COLORS_PER_BANK):
                 d = _perceptual_rgb_dist2((r, g, b), bank[idx])
                 if d < best_d:
                     best_d = d
@@ -322,11 +339,24 @@ def format_tile_config_asm(
     return "\n".join(lines) + "\n"
 
 
+def _validate_map_dimensions(w: int, h: int, *, context: str = "map") -> None:
+    if not (1 <= w <= 255 and 1 <= h <= 255):
+        raise CustomTilesetError(f"{context} dimensions {w}x{h} outside FE8 u8 1..255 bounds")
+    decompressed_bytes = 2 + 2 * w * h
+    if decompressed_bytes > MAX_MAP_BUFFER_BYTES:
+        raise CustomTilesetError(
+            f"{context} dimensions {w}x{h} require {decompressed_bytes} bytes, "
+            f"exceeding gBmMapBuffer limit of {MAX_MAP_BUFFER_BYTES} bytes (<= 1023 cells)"
+        )
+
+
 def encode_mar_bytes(grid: Sequence[Sequence[int]]) -> bytes:
     """Encode a 2D metatile ID grid (0..1023) to FE8 `.mar` (`u16` `metatile << 5`)."""
     if not grid or not grid[0]:
         raise CustomTilesetError("map grid must be non-empty")
+    h = len(grid)
     w = len(grid[0])
+    _validate_map_dimensions(w, h, context=".mar map")
     out = bytearray()
     for y, row in enumerate(grid):
         if len(row) != w:
@@ -344,8 +374,7 @@ def encode_tmx_safe_v1(grid: Sequence[Sequence[int]]) -> str:
         raise CustomTilesetError("map grid must be non-empty")
     h = len(grid)
     w = len(grid[0])
-    if not (1 <= w <= 255 and 1 <= h <= 255):
-        raise CustomTilesetError(f"map dimensions {w}x{h} outside tmx-safe-v1 1..255 bounds")
+    _validate_map_dimensions(w, h, context="tmx-safe-v1 map")
     csv_rows = []
     for y, row in enumerate(grid):
         if len(row) != w:
@@ -380,12 +409,14 @@ def render_tileset_atlas_png(
     *,
     columns: int = 8,
     fog: bool = False,
+    backdrop_rgb: tuple[int, int, int] = (0, 0, 0),
 ) -> bytes:
-    """Render a 16x16-per-tile preview atlas of all active metatiles for Tiled/human inspection."""
+    """Render a 16x16-per-tile preview atlas using native GBA RGB555 expansion and transparent index-0 backdrop."""
     count = max(1, len(active_metatiles))
     cols = min(columns, count)
     rows = (count + cols - 1) // cols
-    im = Image.new("RGB", (cols * 16, rows * 16), banks[5 if fog else 0][0])
+    expanded_banks = [[expand_rgb555_for_display(c) for c in bank] for bank in banks]
+    im = Image.new("RGB", (cols * 16, rows * 16), backdrop_rgb)
     px = im.load()
     offsets = ((0, 0), (8, 0), (0, 8), (8, 8))
     for i, mt_id in enumerate(active_metatiles):
@@ -396,13 +427,14 @@ def render_tileset_atlas_png(
             hflip = bool(entry & 0x400)
             vflip = bool(entry & 0x800)
             pbank = ((entry >> 12) & 0xF) + (5 if fog else 0)
-            pal = banks[pbank]
+            pal = expanded_banks[pbank]
             block = tiles[tid] if tid < len(tiles) else [[0] * 8 for _ in range(8)]
             for ry in range(8):
                 sy = (7 - ry) if vflip else ry
                 for rx in range(8):
                     sx = (7 - rx) if hflip else rx
-                    px[mx + ox + rx, my + oy + ry] = pal[block[sy][sx]]
+                    cidx = block[sy][sx]
+                    px[mx + ox + rx, my + oy + ry] = backdrop_rgb if cidx == 0 else pal[cidx]
     out = io.BytesIO()
     im.save(out, format="PNG", optimize=False)
     return out.getvalue()
@@ -410,7 +442,7 @@ def render_tileset_atlas_png(
 
 def format_tiled_tsx(
     tileset_name: str,
-    atlas_rel_filename: str,
+    atlas_rel_path: str,
     active_metatiles: Sequence[int],
     metatile_names: dict[int, str],
     terrains: Sequence[str],
@@ -422,9 +454,9 @@ def format_tiled_tsx(
     rows = (count + cols - 1) // cols
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        f'<tileset version="1.10" tiledversion="1.10.2" name="{tileset_name}" '
+        f'<tileset version="1.10" tiledversion="1.10.2" name={quoteattr(tileset_name)} '
         f'tilewidth="16" tileheight="16" tilecount="{count}" columns="{cols}">',
-        f' <image source="{atlas_rel_filename}" width="{cols * 16}" height="{rows * 16}"/>',
+        f' <image source={quoteattr(atlas_rel_path)} width="{cols * 16}" height="{rows * 16}"/>',
     ]
     for idx, mt_id in enumerate(active_metatiles):
         name = metatile_names.get(mt_id, f"mt_{mt_id}")
@@ -434,13 +466,18 @@ def format_tiled_tsx(
             '  <properties>',
             f'   <property name="fe8_metatile_id" type="int" value="{mt_id}"/>',
             f'   <property name="fe8_tmx_gid" type="int" value="{(mt_id << 2) + 1}"/>',
-            f'   <property name="fe8_name" value="{name}"/>',
-            f'   <property name="fe8_terrain" value="{terr}"/>',
+            f'   <property name="fe8_name" value={quoteattr(name)}/>',
+            f'   <property name="fe8_terrain" value={quoteattr(terr)}/>',
             '  </properties>',
             ' </tile>',
         ])
     lines.append("</tileset>")
-    return "\n".join(lines) + "\n"
+    tsx_text = "\n".join(lines) + "\n"
+    try:
+        ElementTree.fromstring(tsx_text)
+    except ElementTree.ParseError as exc:
+        raise CustomTilesetError(f"generated TSX XML is malformed: {exc}") from exc
+    return tsx_text
 
 
 def render_gba_map_png(
@@ -451,9 +488,11 @@ def render_gba_map_png(
     *,
     fog: bool = False,
     scale: int = 3,
+    backdrop_rgb: tuple[int, int, int] = (0, 0, 0),
 ) -> Image.Image:
-    """Render a pixel-accurate GBA map image directly from committed ObjectType, Palette, and TileConfiguration."""
-    banks = parse_jasc_palette(palette_pal.read_text(encoding="utf-8"))
+    """Render a pixel-accurate GBA map image matching native RGB555 expansion and transparent index-0 backdrop."""
+    raw_banks = parse_jasc_palette(palette_pal.read_text(encoding="utf-8"))
+    banks = [[expand_rgb555_for_display(c) for c in bank] for bank in raw_banks]
     with Image.open(object_type_png) as im:
         if im.mode not in ("L", "P"):
             raise CustomTilesetError(f"{object_type_png}: expected L or P mode PNG, got {im.mode}")
@@ -467,7 +506,7 @@ def render_gba_map_png(
             for ry in range(8):
                 base = (ty + ry) * w_img + tx
                 row = [
-                    (raw[base + rx] & 0x0F) if mode == "P" else (15 - (raw[base + rx] >> 4))
+                    (raw[base + rx] & 0x0F) if mode == "P" else (15 - (raw[base + rx] & 0x0F))
                     for rx in range(8)
                 ]
                 block.append(row)
@@ -483,7 +522,7 @@ def render_gba_map_png(
 
     mh = len(grid)
     mw = len(grid[0])
-    out = Image.new("RGB", (mw * 16, mh * 16))
+    out = Image.new("RGB", (mw * 16, mh * 16), backdrop_rgb)
     px = out.load()
     offsets = ((0, 0), (8, 0), (0, 8), (8, 8))
     for gy, row in enumerate(grid):
@@ -499,7 +538,8 @@ def render_gba_map_png(
                     sy = (7 - ry) if vflip else ry
                     for rx in range(8):
                         sx = (7 - rx) if hflip else rx
-                        px[gx * 16 + ox + rx, gy * 16 + oy + ry] = pal[block[sy][sx]]
+                        cidx = block[sy][sx]
+                        px[gx * 16 + ox + rx, gy * 16 + oy + ry] = backdrop_rgb if cidx == 0 else pal[cidx]
     if scale > 1:
         out = out.resize((mw * 16 * scale, mh * 16 * scale), Image.Resampling.NEAREST)
     return out
@@ -776,9 +816,11 @@ def compile_custom_tileset(
         )
         if "tiled_tsx" in outputs_cfg:
             tsx_rel = str(outputs_cfg["tiled_tsx"])
-            atlas_fname = Path(atlas_rel).name
-            files[repo_root / tsx_rel] = format_tiled_tsx(
-                spec["name"], atlas_fname, active_mts, metatile_names, terrains, columns=atlas_cols
+            tsx_path = repo_root / tsx_rel
+            atlas_path = repo_root / atlas_rel
+            atlas_source_rel = Path(os.path.relpath(atlas_path, tsx_path.parent)).as_posix()
+            files[tsx_path] = format_tiled_tsx(
+                spec["name"], atlas_source_rel, active_mts, metatile_names, terrains, columns=atlas_cols
             ).encode("utf-8")
 
     # Emit optional sample .mar & tmx-safe-v1 .tmx maps
@@ -790,6 +832,7 @@ def compile_custom_tileset(
         w = len(grid[0]) if h else 0
         if w != int(sm["width"]) or h != int(sm["height"]):
             raise CustomTilesetError(f"sample_map {sm_name}: grid {w}x{h} != declared {sm['width']}x{sm['height']}")
+        _validate_map_dimensions(w, h, context=f"sample_map {sm_name}")
         for y, row in enumerate(grid):
             for x, mt_id in enumerate(row):
                 if mt_id not in seen_mt_ids:
@@ -854,6 +897,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 path.write_bytes(payload)
                 if path.suffix == ".tmx":
                     tmx_adapter.parse_tmx(str(path))
+                elif path.suffix == ".tsx":
+                    ElementTree.fromstring(path.read_text(encoding="utf-8"))
             print(json.dumps({"ok": True, **summary}, indent=2))
         elif args.command == "check":
             files, summary = compile_custom_tileset(args.spec, repo_root=args.repo_root)
@@ -869,6 +914,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         raise CustomTilesetError(f"generated file drift in {path}")
                 if path.suffix == ".tmx":
                     tmx_adapter.parse_tmx(str(path))
+                elif path.suffix == ".tsx":
+                    ElementTree.fromstring(path.read_text(encoding="utf-8"))
             print(json.dumps({"ok": True, **summary}, indent=2))
         else:
             spec = load_tileset_spec(args.spec)
