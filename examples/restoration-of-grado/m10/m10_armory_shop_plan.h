@@ -6,8 +6,11 @@
 /* Pure armory shopping-list and purchase-counting helpers shared by
  * m10_live_campaign_driver.c and host unit tests in test_m10_playable_alpha.c. */
 
+#define M10_SHOP_ITEM_LANCE_STEEL  0x16u
 #define M10_SHOP_ITEM_LANCE_SILVER 0x17u
 #define M10_SHOP_ITEM_LANCE_KILLER 0x1Au
+#define M10_SHOP_ITEM_LANCE_JAVELIN 0x1Cu
+#define M10_SHOP_ITEM_AXE_STEEL    0x20u
 #define M10_SHOP_ITEM_AXE_SILVER   0x21u
 #define M10_SHOP_ITEM_CHESTKEY     0x69u
 #define M10_SHOP_ITEM_ELIXIR       0x6Du
@@ -46,21 +49,88 @@ static int m10_build_armory_shopping_list(
 {
     int n = 0;
 
-    if (ch_idx == 15) /* CH-14 Armory (5, 10) */
+    if (ch_idx == 2) /* CH-02 Capital Armory (1, 10) */
+    {
+        if (pid == M10_SHOP_PID_DUESSEL)
+        {
+            uint32_t rem = gold;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_STEEL) == 0 && rem >= 480u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_STEEL;
+                rem -= 480u;
+            }
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_STEEL) == 0 && rem >= 360u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_AXE_STEEL;
+                rem -= 360u;
+            }
+        }
+    }
+    else if (ch_idx == 9) /* CH-08 Salt Road Armory (5, 13) */
     {
         if (pid == M10_SHOP_PID_CORMAG)
         {
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_KILLER) == 0 && lance_rank >= 71u && gold >= 1200u)
-                out_items[n++] = M10_SHOP_ITEM_LANCE_KILLER;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && lance_rank >= 181u && gold >= 2400u)
-                out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
+            uint32_t rem = gold;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_STEEL) < 2 && rem >= 480u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_STEEL;
+                rem -= 480u;
+            }
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_JAVELIN) == 0 && rem >= 400u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_JAVELIN;
+                rem -= 400u;
+            }
         }
         else if (pid == M10_SHOP_PID_DUESSEL)
         {
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && lance_rank >= 181u && gold >= 1200u)
+            uint32_t rem = gold;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_STEEL) == 0 && rem >= 480u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_STEEL;
+                rem -= 480u;
+            }
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_STEEL) == 0 && rem >= 360u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_AXE_STEEL;
+                rem -= 360u;
+            }
+        }
+    }
+    else if (ch_idx == 15) /* CH-14 Armory (5, 15) */
+    {
+        if (pid == M10_SHOP_PID_CORMAG)
+        {
+            uint32_t rem = gold;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_KILLER) == 0 && lance_rank >= 71u && rem >= 1200u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_KILLER;
+                rem -= 1200u;
+            }
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && lance_rank >= 181u && rem >= 1200u)
+            {
                 out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
-            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0 && axe_rank >= 181u && gold >= 2200u)
+                rem -= 1200u;
+            }
+        }
+        else if (pid == M10_SHOP_PID_DUESSEL)
+        {
+            uint32_t rem = gold;
+
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_LANCE_SILVER) == 0 && lance_rank >= 181u && rem >= 1200u)
+            {
+                out_items[n++] = M10_SHOP_ITEM_LANCE_SILVER;
+                rem -= 1200u;
+            }
+            if (m10_armory_count_item(inv, M10_SHOP_ITEM_AXE_SILVER) == 0 && axe_rank >= 181u && rem >= 1000u)
+            {
                 out_items[n++] = M10_SHOP_ITEM_AXE_SILVER;
+                rem -= 1000u;
+            }
         }
         else if (pid == M10_SHOP_PID_TANA)
         {

@@ -43,14 +43,27 @@ static const struct UnitDefinition sGradoCh17FallbackPlayer[] = {
     { 0 },
 };
 
-/* Five fallen Imperial Generals' distorted phantoms + Roderich Lv12 (retreats wounded to CH-18). */
+/* Five fallen Imperial Generals' distorted phantoms + Roderich Lv12 (retreats wounded to CH-18) + Shrine Shades. */
 static const struct UnitDefinition sGradoCh17Enemies[] = {
-    { .charIndex = GRADO_CHAR_PHANTOM_VALTER,   .classIndex = CLASS_WYVERN_KNIGHT, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 21, .yPosition = 7, .items = { ITEM_LANCE_KILLER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 22, .yPosition = 4, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_CAELLACH, .classIndex = CLASS_HERO,          .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 4,  .yPosition = 8, .items = { ITEM_AXE_SILVER },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_RIEV,     .classIndex = CLASS_BISHOP,        .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 21, .yPosition = 8, .items = { ITEM_LIGHT_AURA },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_PHANTOM_GLEN,     .classIndex = CLASS_WYVERN_LORD,   .allegiance = FACTION_ID_RED, .level = 14, .xPosition = 13, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,       .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 12,  .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_VALTER,   .classIndex = CLASS_WYVERN_KNIGHT,  .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 21, .yPosition = 7, .items = { ITEM_LANCE_KILLER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F,  .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 22, .yPosition = 4, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_CAELLACH, .classIndex = CLASS_HERO,           .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 4,  .yPosition = 8, .items = { ITEM_AXE_SILVER },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_RIEV,     .classIndex = CLASS_BISHOP,         .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 21, .yPosition = 8, .items = { ITEM_LIGHT_AURA },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_GLEN,     .classIndex = CLASS_WYVERN_LORD,    .allegiance = FACTION_ID_RED, .level = 14, .xPosition = 13, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,        .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 12, .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_BONEWALKER,     .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 2,  .yPosition = 4, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_BONEWALKER_BOW, .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 3,  .yPosition = 3, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_MOGALL,         .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 23, .yPosition = 2, .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_PHANTOM,        .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 5,  .yPosition = 4, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_PHANTOM,        .allegiance = FACTION_ID_RED, .level = 14, .autolevel = TRUE, .xPosition = 19, .yPosition = 3, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 7,  .yPosition = 3, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_WIGHT_BOW,      .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 17, .yPosition = 3, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh17HardExtra[] = {
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_ARCH_MOGALL,    .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 10, .yPosition = 3, .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO,       .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 15, .yPosition = 3, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -59,7 +72,11 @@ void GradoCh17_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh17FallbackPlayer);
     if (GetUnitFromCharId(GRADO_CHAR_PHANTOM_GLEN) == NULL)
+    {
         GradoM4_LoadEnemyUnits(sGradoCh17Enemies, GRADO_CHAPTER_CH17);
+        if (Grado_IsHardMode())
+            GradoM4_LoadEnemyUnits(sGradoCh17HardExtra, GRADO_CHAPTER_CH17);
+    }
 
     gPlaySt.xCursor = 12;
     gPlaySt.yCursor = 15;

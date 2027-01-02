@@ -152,6 +152,98 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_SOLDIER,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 4,
+        .yPosition = 6,
+        .items = { ITEM_LANCE_IRON },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_FIGHTER,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 17,
+        .yPosition = 6,
+        .items = { ITEM_AXE_IRON },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_WYVERN_RIDER,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 4,
+        .yPosition = 3,
+        .items = { ITEM_LANCE_IRON },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_WYVERN_RIDER,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 16,
+        .yPosition = 3,
+        .items = { ITEM_LANCE_IRON },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_MAGE,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 6,
+        .yPosition = 5,
+        .items = { ITEM_ANIMA_FIRE },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_MERCENARY,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 15,
+        .yPosition = 5,
+        .items = { ITEM_SWORD_STEEL },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh07HardExtra[] = {
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_WYVERN_RIDER,
+        .allegiance = FACTION_ID_RED,
+        .level = 10,
+        .autolevel = TRUE,
+        .xPosition = 6,
+        .yPosition = 4,
+        .items = { ITEM_LANCE_STEEL },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_ARCHER,
+        .allegiance = FACTION_ID_RED,
+        .level = 10,
+        .autolevel = TRUE,
+        .xPosition = 15,
+        .yPosition = 4,
+        .items = { ITEM_BOW_STEEL },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
+    },
     { 0 },
 };
 
@@ -163,6 +255,28 @@ static const struct UnitDefinition sGradoCh07Reinforce[] = {
         .level = 9,
         .autolevel = TRUE,
         .xPosition = 3,
+        .yPosition = 1,
+        .items = { ITEM_LANCE_IRON },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_WYVERN_RIDER,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 4,
+        .yPosition = 1,
+        .items = { ITEM_LANCE_JAVELIN },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH07_HARDLINE_WYVERN,
+        .classIndex = CLASS_WYVERN_RIDER,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .autolevel = TRUE,
+        .xPosition = 18,
         .yPosition = 1,
         .items = { ITEM_LANCE_IRON },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
@@ -189,7 +303,11 @@ void GradoCh07_InitOpeningState(void)
         Grado_LoadUnitsSafe(sGradoCh07FalkNpc);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH07_DELVIN) == NULL)
+    {
         GradoM3_LoadEnemyUnits(sGradoCh07Enemies, GRADO_CHAPTER_CH07);
+        if (Grado_IsHardMode())
+            GradoM3_LoadEnemyUnits(sGradoCh07HardExtra, GRADO_CHAPTER_CH07);
+    }
 
     gPlaySt.xCursor = 10;
     gPlaySt.yCursor = 15;

@@ -184,6 +184,7 @@ struct LCDControlBuffer gLCDControlBuffer;
 int LoadUnits(const struct UnitDefinition* defs) { (void)defs; return 0; }
 int Grado_LoadUnitsSafe(const struct UnitDefinition* defs) { (void)defs; return 0; }
 int GradoM4_LoadEnemyUnits(const struct UnitDefinition* defs, u8 ch) { (void)defs; (void)ch; return 0; }
+int Grado_IsHardMode(void) { return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0; }
 void SetCursorMapPosition(int x, int y) { (void)x; (void)y; }
 void Grado_RefreshMapUnits(void) {}
 void SetBlendConfig(u16 eff, u8 a, u8 b, u8 y) { (void)eff; (void)a; (void)b; (void)y; }

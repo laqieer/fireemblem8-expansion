@@ -3666,6 +3666,428 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         cp = subprocess.run(lint_cmd, cwd=ROOT, capture_output=True, text=True, check=False, timeout=120)
         self.assertEqual(cp.returncode, 0, f"map_lint failed:\n{cp.stdout}\n{cp.stderr}")
 
+    def test_tc_grado_enemy_pacing_001_scaled_enemy_density_variety_and_exp_pacing(self) -> None:
+        """TC-GRADO-ENEMY-PACING-001 (#705): verify all 22 Restoration of Grado chapters scale
+        enemy density, class variety, and Easy/Normal/Hard reinforcement/HardExtra counts to
+        GBA Fire Emblem pacing bands (CH05..CH05X >=10 init, CH06..CH12 >=12 init,
+        CH13..CHFINAL >=13 init, every chapter <=30 red cap), with pre-scaling sparsity
+        negative controls."""
+        sys.path.insert(0, str(GRADO / "wiki"))
+        try:
+            import data_loader as dl
+        finally:
+            if str(GRADO / "wiki") in sys.path:
+                sys.path.remove(str(GRADO / "wiki"))
+
+        gd = dl.load_game_data(ROOT)
+        self.assertEqual(len(gd.chapters), 22)
+
+        early_opening = ("CH00", "CH01", "CH02", "CH03", "CH04")
+        early_scaled = ("CH05", "CH05X")
+        mid_scaled = ("CH06", "CH07", "CH08", "CH09", "CH10", "CH11", "CH12")
+        late_scaled = ("CH13", "CH14", "CH15", "CH16", "CH17", "CH18", "CH18X", "CHFINAL")
+        hard_extra_chapters = ("CH05X",) + mid_scaled + late_scaled
+
+        # True per-difficulty repeat counts for repeating reinforcement waves.
+        wave_repeats: dict[str, tuple[int, int]] = {
+            "sGradoCh02R2Normal": (2, 0),
+            "sGradoCh02R2Hard": (0, 2),
+            "sGradoCh04R1Normal": (3, 0),
+            "sGradoCh04R1Hard": (0, 3),
+            "sGradoCh05ReinforceWave": (1, 2),
+            "sGradoCh12SummonWave": (2, 2),
+            "sGradoCh13RuinSurge": (2, 2),
+        }
+
+        def _wave_counts_by_diff(ch_key: str, w) -> tuple[int, int]:
+            """Return (normal_worst_case_units, hard_worst_case_units) for one wave."""
+            name = w.array_name
+            n = len(w.units)
+            if name in wave_repeats:
+                rn, rh = wave_repeats[name]
+                return (n * rn, n * rh)
+            if "HardExtra" in name or name.endswith("Hard") or "Hard" in name:
+                return (0, n)
+            if name.endswith("Easy") or name == "sGradoCh02R1Single":
+                return (0, 0)
+            if name.endswith("Normal"):
+                return (n, 0)
+            return (n, n)
+
+        def _audit_enemy_pacing(summary: dict[str, dict[str, int]]) -> list[str]:
+            errs: list[str] = []
+            for ch_key in early_opening:
+                s = summary[ch_key]
+                if s["init_normal"] < 8 or s["total_normal"] < 12 or s["total_hard"] < 14:
+                    errs.append(f"{ch_key}: opening chapter below FE8 baseline ({s})")
+            for ch_key in early_scaled:
+                s = summary[ch_key]
+                if s["init_normal"] < 10 or s["distinct_classes"] < 4:
+                    errs.append(f"{ch_key}: early scaled chapter too sparse/homogeneous ({s})")
+            for ch_key in mid_scaled:
+                s = summary[ch_key]
+                if s["init_normal"] < 12 or s["distinct_classes"] < 4:
+                    errs.append(f"{ch_key}: mid-game chapter too sparse/homogeneous ({s})")
+            for ch_key in late_scaled:
+                s = summary[ch_key]
+                if s["init_normal"] < 13 or s["distinct_classes"] < 5:
+                    errs.append(f"{ch_key}: late-game chapter too sparse/homogeneous ({s})")
+            for ch_key in hard_extra_chapters:
+                s = summary[ch_key]
+                if s["hard_extra"] < 2 or s["hard_extra_wired"] != 1:
+                    errs.append(f"{ch_key}: missing or unwired HardExtra opening wave ({s})")
+            for ch_key, s in summary.items():
+                if s["total_hard"] > 30:
+                    errs.append(f"{ch_key}: exceeds 30-unit worst-case active red cap ({s['total_hard']})")
+                if s["easy_malus"] < 2 or s["hard_bonus"] < 2:
+                    errs.append(f"{ch_key}: missing Easy/Hard difficulty level scaling ({s})")
+                if s["total_hard"] <= s["total_normal"]:
+                    errs.append(f"{ch_key}: Hard total enemies not strictly above Normal ({s})")
+            return errs
+
+        live_summary: dict[str, dict[str, int]] = {}
+        for ch in gd.chapters:
+            init_n = len(ch.initial_enemies_normal)
+            hard_extra_waves = [w for w in ch.reinforcement_waves if "HardExtra" in w.array_name]
+            hard_extra = sum(len(w.units) for w in hard_extra_waves)
+            reinf_n = 0
+            reinf_h = 0
+            for w in ch.reinforcement_waves:
+                wn, wh = _wave_counts_by_diff(ch.key, w)
+                reinf_n += wn
+                reinf_h += wh
+            src_text = (GRADO / "src" / ch.event_file).read_text(encoding="utf-8")
+            wired = 1 if (
+                hard_extra_waves
+                and "Grado_IsHardMode()" in src_text
+                and all(w.array_name in src_text for w in hard_extra_waves)
+            ) else 0
+            classes = {u.class_index for u in ch.initial_enemies_normal}
+            live_summary[ch.key] = {
+                "init_normal": init_n,
+                "hard_extra": hard_extra,
+                "hard_extra_wired": wired,
+                "total_normal": init_n + reinf_n,
+                "total_hard": init_n + reinf_h,
+                "distinct_classes": len(classes),
+                "easy_malus": ch.easy_malus,
+                "hard_bonus": ch.hard_bonus,
+            }
+
+        self.assertEqual(_audit_enemy_pacing(live_summary), [])
+
+        # Turn-1 Blue deploy-slot safety audit across all 22 chapters on Normal and Hard
+        # using canonical src/data/{classes,movecost,items}.json (exact FE8 mov, per-class
+        # terrain movement costs, weapon ranges including monster attacks, and #724 AI).
+        import heapq
+
+        movecost_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))
+        mov_by_sym: dict[str, dict[str, int]] = {
+            p["normal"]["symbol"]: p["normal"]["values"] for p in movecost_doc["profiles"]
+        }
+        classes_doc = json.loads((ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
+        class_by_id: dict[str, dict] = {c["class"]: c for c in classes_doc["classes"]}
+        items_doc = json.loads((ROOT / "src/data/items.json").read_text(encoding="utf-8"))
+        item_by_id: dict[str, dict] = {it["item"]: it for it in items_doc["items"] if "item" in it}
+
+        def _wpn_range(items) -> tuple[int, int] | None:
+            lo, hi = 99, 0
+            for it in items:
+                if not it or it == "ITEM_NONE":
+                    continue
+                row = item_by_id.get(it)
+                if row is None:
+                    raise AssertionError(f"Unknown item symbol in Turn-1 safety audit: {it}")
+                attrs = row.get("attributes") or []
+                if "IA_WEAPON" not in attrs:
+                    continue
+                rng = row.get("range") or {}
+                r_min = int(rng.get("min", 0))
+                r_max = int(rng.get("max", 0))
+                if r_max > 0:
+                    lo = min(lo, r_min)
+                    hi = max(hi, r_max)
+            return (lo, hi) if hi > 0 else None
+
+        def _reach(terr: list[list[str]], cls_id: str, sx: int, sy: int, blocked=()) -> dict[tuple[int, int], int]:
+            cl = class_by_id[cls_id]
+            mov = int(cl["base"]["mov"])
+            costs = mov_by_sym[cl["movCostTable"][0]]
+            h, w = len(terr), len(terr[0])
+            dist = {(sx, sy): 0}
+            pq = [(0, sx, sy)]
+            while pq:
+                d, x, y = heapq.heappop(pq)
+                if d > dist[(x, y)]:
+                    continue
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if not (0 <= nx < w and 0 <= ny < h) or (nx, ny) in blocked:
+                        continue
+                    c = costs.get(terr[ny][nx], -1)
+                    if c <= 0:
+                        continue
+                    nd = d + c
+                    if nd <= mov and nd < dist.get((nx, ny), 999):
+                        dist[(nx, ny)] = nd
+                        heapq.heappush(pq, (nd, nx, ny))
+            return dist
+
+        def _audit_blue_turn1_safety(
+            ch, reds, *, npcs=None, allowed_1hit_chars: frozenset[str] = frozenset()
+        ) -> list[str]:
+            terr = ch.terrain_grid
+            h, w = len(terr), len(terr[0])
+            red_coords = {(r.x, r.y) for r in reds}
+            npc_coords = {(n.x, n.y) for n in (ch.npc_units if npcs is None else npcs)}
+            hitters: dict[tuple[int, int], int] = {}
+            for r in reds:
+                rng = _wpn_range(r.items)
+                if rng is None:
+                    continue
+                lo, hi = rng
+                stationary = (r.ai[0] == "AI_A_03")
+                origins = {(r.x, r.y): 0} if stationary else _reach(terr, r.class_index, r.x, r.y)
+                covered: set[tuple[int, int]] = set()
+                for ox, oy in origins:
+                    if (ox, oy) != (r.x, r.y) and (ox, oy) in red_coords:
+                        continue
+                    for dy in range(-hi, hi + 1):
+                        rem = hi - abs(dy)
+                        for dx in range(-rem, rem + 1):
+                            d = abs(dx) + abs(dy)
+                            if lo <= d <= hi and 0 <= ox + dx < w and 0 <= oy + dy < h:
+                                covered.add((ox + dx, oy + dy))
+                for cell in covered:
+                    hitters[cell] = hitters.get(cell, 0) + 1
+            traps: list[str] = []
+            for bu in ch.player_start_units:
+                # Blue allies may traverse Green NPC tiles during Player Phase (AreUnitsAllied),
+                # but Green NPCs move after Player Phase so Blue cannot legally stop on them.
+                b_reach = _reach(terr, bu.class_index, bu.x, bu.y, blocked=red_coords)
+                legal_stops = [
+                    cell for cell in b_reach
+                    if cell == (bu.x, bu.y) or cell not in npc_coords
+                ]
+                if not legal_stops:
+                    traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) no legal stopping tiles")
+                    continue
+                min_hit = min(hitters.get(cell, 0) for cell in legal_stops)
+                slot_limit = 1 if bu.char_index in allowed_1hit_chars else 0
+                if min_hit > slot_limit:
+                    traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {slot_limit}")
+            return traps
+
+        # Audit every reachable Turn-1 opening-state variant on Normal and Hard using
+        # each chapter's opening waves (explicitly excluding waves that arrive after Turn 1).
+        # Exact per-slot pre-existing 1-hitter baselines (all other slots in all 80 opening
+        # states MUST have strict min_t1_hitters == 0):
+        #   CH18X: GRADO_CHAR_KNOLL (Mogall@(19,3)) & GRADO_CHAR_NATASHA (Gargoyle@(19,13))
+        #   CH16 + sGradoCh16RetainedDataExtra: GRADO_CHAR_AMELIA & GRADO_CHAR_NATASHA
+        #          (pre-existing Shadowshot Gorgon@(22,10))
+        import itertools
+
+        t1_traps: list[str] = []
+        opening_variants_checked = 0
+        for ch in gd.chapters:
+            opening_hard = [
+                w for w in ch.reinforcement_waves
+                if "Opening" in w.phase_labels.get("en", "") and "Hard" in w.array_name
+            ]
+            opening_cond = [
+                w for w in ch.reinforcement_waves
+                if "Opening" in w.phase_labels.get("en", "") and "Hard" not in w.array_name
+            ]
+            for diff_label, hard_waves in (("Normal", []), ("Hard", opening_hard)):
+                for mask in itertools.product((False, True), repeat=len(opening_cond)):
+                    active_cond = [w for w, on in zip(opening_cond, mask) if on]
+                    opening_units = [u for w in (hard_waves + active_cond) for u in w.units]
+                    reds = list(ch.initial_enemies_normal) + [
+                        u for u in opening_units if u.allegiance == "FACTION_ID_RED"
+                    ]
+                    npcs = list(ch.npc_units) + [
+                        u for u in opening_units if u.allegiance == "FACTION_ID_GREEN"
+                    ]
+                    has_retained_shadowshot = any(
+                        w.array_name == "sGradoCh16RetainedDataExtra" for w in active_cond
+                    )
+                    if ch.key == "CH18X":
+                        allowed_1hit = frozenset({"GRADO_CHAR_KNOLL", "GRADO_CHAR_NATASHA"})
+                    elif ch.key == "CH16" and has_retained_shadowshot:
+                        allowed_1hit = frozenset({"GRADO_CHAR_AMELIA", "GRADO_CHAR_NATASHA"})
+                    else:
+                        allowed_1hit = frozenset()
+                    errs = _audit_blue_turn1_safety(
+                        ch, reds, npcs=npcs, allowed_1hit_chars=allowed_1hit
+                    )
+                    if errs:
+                        tag = f"{diff_label}:{'+'.join(w.array_name for w in active_cond) or 'base'}"
+                        t1_traps.extend(f"[{tag}] {e}" for e in errs)
+                    opening_variants_checked += 1
+        # Verify all conditional opening variants (CH03×2, CH14×2, CH16×2, CHFINAL×16, others×1) × 2 diffs = 80
+        self.assertGreaterEqual(opening_variants_checked, 80)
+        self.assertEqual(t1_traps, [], f"Turn-1 Blue deploy-slot traps detected: {t1_traps}")
+
+        # Negative control 1: pre-#705 sparse mid/late chapters (3-4 enemies) MUST fail closed.
+        sparse_summary = {k: dict(v) for k, v in live_summary.items()}
+        sparse_summary["CH05X"]["init_normal"] = 4
+        sparse_summary["CH10"]["init_normal"] = 3
+        sparse_summary["CH15"]["init_normal"] = 3
+        sparse_summary["CHFINAL"]["init_normal"] = 3
+        sparse_errs = _audit_enemy_pacing(sparse_summary)
+        for bad_ch in ("CH05X", "CH10", "CH15", "CHFINAL"):
+            self.assertTrue(
+                any(bad_ch in e for e in sparse_errs),
+                f"Expected pre-#705 sparsity negative control to fail for {bad_ch}, got {sparse_errs}",
+            )
+
+        # Negative control 2: dropping HardExtra on a scaled chapter MUST fail closed.
+        no_hard_summary = {k: dict(v) for k, v in live_summary.items()}
+        no_hard_summary["CH10"]["hard_extra"] = 0
+        no_hard_summary["CH10"]["total_hard"] = no_hard_summary["CH10"]["total_normal"]
+        no_hard_errs = _audit_enemy_pacing(no_hard_summary)
+        self.assertTrue(
+            any("CH10" in e and "HardExtra" in e for e in no_hard_errs),
+            f"Expected missing HardExtra negative control to fail, got {no_hard_errs}",
+        )
+
+        # Negative control 3: exceeding the 30-unit worst-case active red cap MUST fail closed.
+        over_cap_summary = {k: dict(v) for k, v in live_summary.items()}
+        over_cap_summary["CH12"]["total_hard"] = 31
+        over_cap_errs = _audit_enemy_pacing(over_cap_summary)
+        self.assertTrue(
+            any("CH12" in e and "30-unit" in e for e in over_cap_errs),
+            f"Expected >30 active red cap negative control to fail, got {over_cap_errs}",
+        )
+
+        # Negative control 4: placing overlapping pinch foes around CH-16 Amelia MUST fail closed.
+        import dataclasses
+
+        ch16 = next(c for c in gd.chapters if c.key == "CH16")
+        base_foe = ch16.initial_enemies_normal[0]
+        trap_reds = list(ch16.initial_enemies_normal) + [
+            dataclasses.replace(
+                base_foe,
+                class_index="CLASS_TARVOS",
+                level=16,
+                x=13,
+                y=14,
+                items=["ITEM_AXE_STEEL"],
+                ai=("AI_A_00", "AI_B_03", "0", "0"),
+                item_drop=False,
+            ),
+            dataclasses.replace(
+                base_foe,
+                class_index="CLASS_BONEWALKER_BOW",
+                level=15,
+                x=13,
+                y=3,
+                items=["ITEM_BOW_STEEL"],
+                ai=("AI_A_00", "AI_B_03", "0", "0"),
+                item_drop=False,
+            ),
+        ]
+        ch16_trap_errs = _audit_blue_turn1_safety(ch16, trap_reds)
+        self.assertTrue(
+            any("GRADO_CHAR_AMELIA" in e for e in ch16_trap_errs),
+            f"Expected CH-16 Turn-1 Blue trap negative control to fail for Amelia, got {ch16_trap_errs}",
+        )
+
+        # Negative control 5: overlapping CH-16 RetainedDataExtra Shadowshot Gorgon with an extra
+        # pinch enemy (>= 2 Turn-1 hitters on Amelia) MUST fail closed.
+        ch16_retained_units = [
+            u for w in ch16.reinforcement_waves
+            if w.array_name == "sGradoCh16RetainedDataExtra"
+            for u in w.units
+        ]
+        self.assertEqual(len(ch16_retained_units), 1)
+        ch16_retained_trap_errs = _audit_blue_turn1_safety(
+            ch16,
+            trap_reds + ch16_retained_units,
+            allowed_1hit_chars=frozenset({"GRADO_CHAR_AMELIA", "GRADO_CHAR_NATASHA"}),
+        )
+        self.assertTrue(
+            any("GRADO_CHAR_AMELIA" in e for e in ch16_retained_trap_errs),
+            f"Expected CH-16 RetainedDataExtra overlap negative control to fail for Amelia, got {ch16_retained_trap_errs}",
+        )
+
+        # Negative control 6: threatening previously safe CH-18X Cormag@(5,12) on Hard
+        # (even with only 1 hitter) MUST fail closed under strict per-slot baseline allowlists.
+        ch18x = next(c for c in gd.chapters if c.key == "CH18X")
+        ch18x_hard = [
+            u for w in ch18x.reinforcement_waves
+            if w.array_name == "sGradoCh18xHardExtra"
+            for u in w.units
+        ]
+        bad_ch18x_reds = list(ch18x.initial_enemies_normal) + [
+            dataclasses.replace(ch18x_hard[0], x=8, y=14),
+            ch18x_hard[1],
+        ]
+        ch18x_cormag_errs = _audit_blue_turn1_safety(
+            ch18x,
+            bad_ch18x_reds,
+            allowed_1hit_chars=frozenset({"GRADO_CHAR_KNOLL", "GRADO_CHAR_NATASHA"}),
+        )
+        self.assertTrue(
+            any("GRADO_CHAR_CORMAG" in e for e in ch18x_cormag_errs),
+            f"Expected CH-18X Cormag Hard regression negative control to fail closed, got {ch18x_cormag_errs}",
+        )
+
+        # Negative control 7: a Green NPC occupying the sole unthreatened escape tile MUST NOT
+        # count as a legal Blue stopping destination (while still allowing allied traversal).
+        import types
+
+        synth_recruit = dataclasses.replace(
+            ch16.player_start_units[0],
+            char_index="GRADO_CHAR_AMELIA",
+            class_index="CLASS_RECRUIT",
+            x=1,
+            y=0,
+        )
+        synth_soldier = dataclasses.replace(
+            base_foe,
+            class_index="CLASS_SOLDIER",
+            x=3,
+            y=0,
+            items=["ITEM_LANCE_JAVELIN"],
+            ai=("AI_A_03", "AI_B_03", "0", "0"),
+        )
+        synth_npc_blocking = dataclasses.replace(
+            base_foe,
+            allegiance="FACTION_ID_GREEN",
+            class_index="CLASS_SOLDIER",
+            x=0,
+            y=0,
+        )
+        synth_ch = types.SimpleNamespace(
+            key="SYNTH_OCC",
+            terrain_grid=[["TERRAIN_PLAINS", "TERRAIN_PLAINS", "TERRAIN_PLAINS", "TERRAIN_PLAINS"]],
+            player_start_units=[synth_recruit],
+            npc_units=[],
+        )
+        # Positive control: (0,0) empty -> safe stopping tile exists.
+        self.assertEqual(_audit_blue_turn1_safety(synth_ch, [synth_soldier], npcs=[]), [])
+        # Negative control: (0,0) occupied by Green NPC -> no safe stopping tile, must fail closed.
+        occ_errs = _audit_blue_turn1_safety(synth_ch, [synth_soldier], npcs=[synth_npc_blocking])
+        self.assertTrue(
+            any("GRADO_CHAR_AMELIA" in e for e in occ_errs),
+            f"Expected Green-NPC-occupied escape negative control to fail closed, got {occ_errs}",
+        )
+        # Traversal control: Green NPC at (1,0) on 5-tile row still allows Blue at (2,0) to pass through to (0,0).
+        synth_ch_pass = types.SimpleNamespace(
+            key="SYNTH_TRAV",
+            terrain_grid=[["TERRAIN_PLAINS"] * 5],
+            player_start_units=[dataclasses.replace(synth_recruit, x=2, y=0)],
+            npc_units=[dataclasses.replace(synth_npc_blocking, x=1, y=0)],
+        )
+        self.assertEqual(
+            _audit_blue_turn1_safety(
+                synth_ch_pass,
+                [dataclasses.replace(synth_soldier, x=4, y=0)],
+            ),
+            [],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

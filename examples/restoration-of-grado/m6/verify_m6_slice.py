@@ -899,8 +899,8 @@ def check_m6_emulator(
                 {"address": "gUnitArrayRed+0xA2", "size": 1},
                 {"address": "gUnitArrayRed+0xA4", "size": 4},
                 {"address": "gUnitArrayRed+0xA8", "size": 2},
-                {"address": "gUnitArrayRed+0xE0", "size": 1},
-                {"address": "gUnitArrayRed+0xE8", "size": 2},
+                {"address": "gUnitArrayRed+0x3B0", "size": 1},
+                {"address": "gUnitArrayRed+0x3B8", "size": 2},
                 {"address": "gUnitArrayGreen+0x08", "size": 1},
             ]},
         ], sfin_open)
@@ -914,8 +914,8 @@ def check_m6_emulator(
             or cfo_a["gunitarrayred+0xa2"] != 72
             or cfo_a["gunitarrayred+0xa4"] != 0x16121418  # pow=24, skl=20, spd=18, def=22
             or cfo_a["gunitarrayred+0xa8"] != 0x0016      # res=22, lck=0
-            or cfo_a["gunitarrayred+0xe0"] != 13          # Witness Gorgon Lv 13
-            or cfo_a["gunitarrayred+0xe8"] != 0x0204      # Witness Gorgon at (4,2)
+            or cfo_a["gunitarrayred+0x3b0"] != 13         # Witness Gorgon Lv 13 (slot 13 = 0x3A8+0x08)
+            or cfo_a["gunitarrayred+0x3b8"] != 0x0204     # Witness Gorgon at (4,2) (slot 13 = 0x3A8+0x10)
             or (cfo_a["0x03005270"] & 0x03C0) != 0x0040   # WITNESS=1, ABANDON/DATA/MARTYR=0
             or cfo_a["gunitarraygreen+0x08"] != 0         # MED_REFUSE cancels med NPC
         ):

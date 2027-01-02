@@ -60,10 +60,26 @@ static const struct UnitDefinition sGradoCh18Delegates[] = {
 };
 
 static const struct UnitDefinition sGradoCh18Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_PALADIN, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 2,  .yPosition = 16, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_HERO,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 22, .yPosition = 16, .items = { ITEM_SWORD_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_LUND,            .classIndex = CLASS_SAGE,    .allegiance = FACTION_ID_RED, .level = 10, .xPosition = 21, .yPosition = 15, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_RODERICH,        .classIndex = CLASS_GENERAL, .allegiance = FACTION_ID_RED, .level = 15, .xPosition = 13, .yPosition = 14, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_AXE_TOMAHAWK }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_PALADIN,     .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 2,  .yPosition = 16, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_HERO,        .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 22, .yPosition = 16, .items = { ITEM_SWORD_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_LUND,            .classIndex = CLASS_SAGE,        .allegiance = FACTION_ID_RED, .level = 10, .xPosition = 21, .yPosition = 15, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_RODERICH,        .classIndex = CLASS_GENERAL,     .allegiance = FACTION_ID_RED, .level = 15, .xPosition = 13, .yPosition = 14, .itemDrop = TRUE, .items = { ITEM_LANCE_SILVER, ITEM_AXE_TOMAHAWK }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_SOLDIER,     .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 6,  .yPosition = 15, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_FIGHTER,     .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 19, .yPosition = 15, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_MERCENARY,   .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 9,  .yPosition = 14, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_ARCHER,      .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 16, .yPosition = 14, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_MAGE,        .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 11, .yPosition = 15, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_SHAMAN,      .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 15, .yPosition = 15, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_SWORDMASTER, .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 8,  .yPosition = 16, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_SNIPER,      .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 17, .yPosition = 16, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_HERO,        .allegiance = FACTION_ID_RED, .level = 6,  .autolevel = TRUE, .xPosition = 11, .yPosition = 16, .items = { ITEM_SWORD_SILVER }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_SAGE,        .allegiance = FACTION_ID_RED, .level = 6,  .autolevel = TRUE, .xPosition = 15, .yPosition = 16, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh18HardExtra[] = {
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_PALADIN,     .allegiance = FACTION_ID_RED, .level = 7,  .autolevel = TRUE, .xPosition = 4,  .yPosition = 16, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18_COUP_GUARD, .classIndex = CLASS_WARRIOR,     .allegiance = FACTION_ID_RED, .level = 7,  .autolevel = TRUE, .xPosition = 18, .yPosition = 16, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -81,7 +97,11 @@ void GradoCh18_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_CH18_DELEGATE) == NULL)
         Grado_LoadUnitsSafe(sGradoCh18Delegates);
     if (GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL)
+    {
         GradoM4_LoadEnemyUnits(sGradoCh18Enemies, GRADO_CHAPTER_CH18);
+        if (Grado_IsHardMode())
+            GradoM4_LoadEnemyUnits(sGradoCh18HardExtra, GRADO_CHAPTER_CH18);
+    }
     /* If Elwin died in CH-14, close the holding-cell rescue trigger so he cannot be resurrected. */
     if (!GradoCh18_IsElwinAliveFromCh14())
         SetFlag(EVFLAG_TMP(20));
