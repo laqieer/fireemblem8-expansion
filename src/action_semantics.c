@@ -14,6 +14,9 @@
 #include "constants/classes.h"
 #include "constants/items.h"
 #include "constants/terrains.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 s8 CanUnitCrossTerrain(struct Unit* unit, int terrain);
 
@@ -204,9 +207,14 @@ bool ActionSemantics_IsTargetedItemTarget(
                 || gBmMapFog[targetY][targetX] != 0)
             && CanUnitCrossTerrain(unit, gBmMapTerrain[targetY][targetX])
             && (trap == NULL || trap->type == TRAP_TORCHLIGHT);
-    return itemId == ITEM_LIGHTRUNE
-        && trap == NULL
-        && TerrainTable_MovCost_FlyNormal[gBmMapTerrain[targetY][targetX]] > 0;
+    if (itemId != ITEM_LIGHTRUNE || trap != NULL)
+        return false;
+#ifdef MODERN
+    return ExpansionTerrain_GetMoveCost(
+        TerrainTable_MovCost_FlyNormal, gBmMapTerrain[targetY][targetX]) > 0;
+#else
+    return TerrainTable_MovCost_FlyNormal[gBmMapTerrain[targetY][targetX]] > 0;
+#endif
 }
 
 bool ActionSemantics_IsNormalSummonAvailable(

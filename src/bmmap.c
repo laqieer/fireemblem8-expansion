@@ -13,6 +13,7 @@
 #include "constants/terrains.h"
 #include "constants/chapters.h"
 #ifdef MODERN
+#include "expansion_custom_terrain.h"
 #include "expansion_custom_tileset.h"
 #endif
 static void BmMapInit(void* buffer, u8*** outHandle, int width, int height);
@@ -698,15 +699,31 @@ void RefreshEntityBmMaps(void) {
 }
 
 char* GetTerrainName(int terrainId) {
+#ifdef MODERN
+    if (terrainId >= EXPANSION_TERRAIN_CUSTOM_BASE && terrainId < EXPANSION_TERRAIN_MAX) {
+        int slot = terrainId - EXPANSION_TERRAIN_CUSTOM_BASE;
+        if (gExpansionCustomTerrainTable[slot].active && gExpansionCustomTerrainTable[slot].nameMsgId != 0)
+            return GetStringFromIndex(gExpansionCustomTerrainTable[slot].nameMsgId);
+        return GetStringFromIndex(0x01C4);
+    }
+#endif
     return GetStringFromIndex(gTerrains_0[terrainId]);
 }
 
 int GetTerrainHealAmount(int terrainId) {
+#ifdef MODERN
+    return ExpansionTerrain_GetHealAmount(terrainId);
+#else
     return TerrainTable_HealAmount[terrainId];
+#endif
 }
 
 s8 GetTerrainHealsStatus(int terrainId) {
+#ifdef MODERN
+    return ExpansionTerrain_GetHealsStatus(terrainId);
+#else
     return TerrainTable_HealsStatus[terrainId];
+#endif
 }
 
 void BlankTilesetConfigTiles(void) {

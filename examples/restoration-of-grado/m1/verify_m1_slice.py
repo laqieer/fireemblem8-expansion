@@ -41,10 +41,14 @@ TERRAIN_THRONE = 0x1F  # Wait: checked dynamically against include/constants/ter
 
 
 def _load_terrain_constants(repo_root: Path) -> dict[str, int]:
-    src = (repo_root / "include/constants/terrains.h").read_text(encoding="utf-8")
     out: dict[str, int] = {}
-    for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
-        out[m.group(1)] = int(m.group(2), 0)
+    for rel in ("include/constants/terrains.h", "include/expansion_custom_terrain.h"):
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        src = p.read_text(encoding="utf-8")
+        for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
+            out[m.group(1)] = int(m.group(2), 0)
     return out
 
 

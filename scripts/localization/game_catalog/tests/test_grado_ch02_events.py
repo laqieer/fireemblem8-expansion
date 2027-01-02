@@ -141,24 +141,25 @@ class GradoCh02EventsHostTests(unittest.TestCase):
         self.assertEqual(g_ctype, 0)  # 8-bit grayscale ("L")
         self.assertEqual((gw, gh), (256, 192))
         self.assertEqual((vw, vh), (256, 192))
-        # All 764 vanilla Grado Keep ObjectType10 tiles outside unused Armory subtiles 0x174..0x177 (372..375)
-        # remain pixel-identical to vanilla ObjectType10.png.
+        # All vanilla Grado Keep ObjectType10 tiles outside unused Armory subtiles 0x174..0x177
+        # and #708 library custom prop subtiles 0x160..0x16F remain pixel-identical to vanilla ObjectType10.png.
         for tile_idx in range(768):
-            if 0x174 <= tile_idx <= 0x177:
+            if 0x174 <= tile_idx <= 0x177 or 0x160 <= tile_idx <= 0x16F:
                 armory_tile = _extract_8x8_tile(grado_px, gw, tile_idx)
                 # _read_indexed_or_gray_png returns grayscale >> 4 (0..15), where gbagfx encodes
-                # transparent/blank palette index 0 as white (15). Verify each Armory subtile has
+                # transparent/blank palette index 0 as white (15). Verify each custom subtile has
                 # non-blank artwork spanning multiple palette indices.
                 nibbles = set(armory_tile)
                 self.assertTrue(
                     any(n != 15 for n in nibbles),
-                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must not be blank white (index 0)",
+                    f"Grado ObjectType10 custom subtile 0x{tile_idx:x} must not be blank white (index 0)",
                 )
-                self.assertGreaterEqual(
-                    len(nibbles),
-                    4,
-                    f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must contain shaded pixel art, got nibbles {sorted(nibbles)}",
-                )
+                if 0x174 <= tile_idx <= 0x177:
+                    self.assertGreaterEqual(
+                        len(nibbles),
+                        4,
+                        f"Grado ObjectType10 Armory subtile 0x{tile_idx:x} must contain shaded pixel art, got nibbles {sorted(nibbles)}",
+                    )
                 continue
             self.assertEqual(
                 _extract_8x8_tile(grado_px, gw, tile_idx),
@@ -193,6 +194,19 @@ class GradoCh02EventsHostTests(unittest.TestCase):
                     (0x2174, 0x2175, 0x2176, 0x2177),
                     "Grado TileConfiguration10.S metatile 1020 must bind Armory subtiles 0x2174..0x2177 (bank 2)",
                 )
+            elif 1016 <= idx <= 1019:
+                self.assertEqual(
+                    van_mts[idx],
+                    (0x000E, 0x000E, 0x000E, 0x000E),
+                    f"Vanilla TileConfiguration10.S metatile {idx} must remain untouched",
+                )
+                bank = 0x2000 if idx < 1018 else 0x4000
+                base_tile = bank | (0x0160 + (idx - 1016) * 4)
+                self.assertEqual(
+                    grd_mts[idx],
+                    (base_tile, base_tile + 1, base_tile + 2, base_tile + 3),
+                    f"Grado TileConfiguration10.S library custom metatile {idx} must bind custom subtiles",
+                )
             else:
                 self.assertEqual(
                     grd_mts[idx],
@@ -213,6 +227,17 @@ class GradoCh02EventsHostTests(unittest.TestCase):
                     grado_tc10[idx],
                     armory_tid,
                     "Grado TileConfiguration10.S metatile 1020 must be TERRAIN_ARMORY",
+                )
+            elif 1016 <= idx <= 1019:
+                self.assertEqual(
+                    vanilla_tc10[idx],
+                    terrains["TERRAIN_NONE"],
+                    f"Vanilla TileConfiguration10.S metatile {idx} must remain untouched",
+                )
+                self.assertIn(
+                    grado_tc10[idx],
+                    (terrains["TERRAIN_CUSTOM_0"], terrains["TERRAIN_CUSTOM_1"]),
+                    f"Grado TileConfiguration10.S metatile {idx} must be TERRAIN_CUSTOM_0 or TERRAIN_CUSTOM_1",
                 )
             else:
                 self.assertEqual(

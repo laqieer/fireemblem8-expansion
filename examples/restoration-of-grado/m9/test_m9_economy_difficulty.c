@@ -26,6 +26,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "expansion_autoplay_internal.h"
+#include "expansion_custom_terrain.h"
 #include "fontgrp.h"
 #include "hardware.h"
 #include "proc.h"
@@ -338,11 +339,11 @@ void ExpansionAutoplay_RecordRelationCheck(int leftSlot, int rightSlot, bool all
 }
 int GetTerrainHealAmount(int terrainId)
 {
-    return TerrainTable_HealAmount[terrainId];
+    return ExpansionTerrain_GetHealAmount(terrainId);
 }
 s8 GetTerrainHealsStatus(int terrainId)
 {
-    return TerrainTable_HealsStatus[terrainId];
+    return ExpansionTerrain_GetHealsStatus(terrainId);
 }
 void PidStatsRecordBattleRes(void) {}
 void PidStatsAddBattleAmt(struct Unit * unit) { (void)unit; }
@@ -1262,12 +1263,12 @@ static void PlaceAttackerAtRange(struct Unit * actor, const struct Unit * foe, i
             if (ax < 0 || ay < 0 || ax >= gBmMapSize.x || ay >= gBmMapSize.y)
                 continue;
             terrain = gBmMapTerrain[ay][ax];
-            if (terrain == TERRAIN_NONE || terrain >= TERRAIN_COUNT)
+            if (terrain == TERRAIN_NONE || terrain >= EXPANSION_TERRAIN_MAX)
                 continue;
-            cost = (movCost != NULL) ? (int)movCost[terrain] : 1;
+            cost = (movCost != NULL) ? (int)ExpansionTerrain_GetMoveCost(movCost, terrain) : 1;
             if (cost <= 0 || cost >= 20)
                 continue;
-            avo = actor->pClassData->pTerrainAvoidLookup[terrain];
+            avo = ExpansionTerrain_GetAvoid(actor->pClassData->pTerrainAvoidLookup, terrain);
             score = avo * 10 + cost;
             if (score < bestScore)
             {
@@ -5987,12 +5988,12 @@ static int LegalTerrainStepCost(const struct Unit * u, int x, int y)
     if (!LegalInBounds(x, y) || u == NULL || u->pClassData == NULL)
         return -1;
     terrain = gBmMapTerrain[y][x];
-    if (terrain == TERRAIN_NONE || terrain >= TERRAIN_COUNT)
+    if (terrain == TERRAIN_NONE || terrain >= EXPANSION_TERRAIN_MAX)
         return -1;
     movCost = u->pClassData->pMovCostTable[0];
     if (movCost == NULL)
         return -1;
-    step = (int)movCost[terrain];
+    step = (int)ExpansionTerrain_GetMoveCost(movCost, terrain);
     if (step <= 0 || step >= 15)
         return -1;
     return step;
@@ -9112,7 +9113,7 @@ after_self_medicine:
                            - healerD * 16 + deg * 25
                            - ((deg <= 1) ? 200 : 0)
                            - ((x <= 2 || x >= gBmMapSize.x - 3 || y <= 3 || y >= gBmMapSize.y - 2) ? 140 : 0)
-                           + u->pClassData->pTerrainAvoidLookup[gBmMapTerrain[y][x]];
+                           + ExpansionTerrain_GetAvoid(u->pClassData->pTerrainAvoidLookup, gBmMapTerrain[y][x]);
                     }
                     if (sc > bestScore)
                     {
@@ -9600,7 +9601,7 @@ after_self_medicine:
                             ed = LegalManhattan(x, y, foe->xPos, foe->yPos);
                             if (ed < minEd) minEd = ed;
                         }
-                        avo = u->pClassData->pTerrainAvoidLookup[gBmMapTerrain[y][x]];
+                        avo = ExpansionTerrain_GetAvoid(u->pClassData->pTerrainAvoidLookup, gBmMapTerrain[y][x]);
                         retSc = minEd * 20 + avo;
                         if (isAmelia && threat >= u->curHP - 2
                             && LegalIsAmeliaRescueHandoffTile(u, x, y))
@@ -9728,7 +9729,7 @@ static int LegalApplyStartOfPhaseTerrainRecovery(
             continue;
 
         terrainId = gBmMapTerrain[unit->yPos][unit->xPos];
-        if (terrainId < 0 || terrainId >= TERRAIN_COUNT)
+        if (terrainId < 0 || terrainId >= EXPANSION_TERRAIN_MAX)
             continue;
 
         healPct = GetTerrainHealAmount(terrainId);

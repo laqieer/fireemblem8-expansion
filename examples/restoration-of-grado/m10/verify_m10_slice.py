@@ -277,13 +277,19 @@ def _eval_make_vars(repo_root: Path, vars_: Sequence[str], project: str, profile
 
 
 def _load_terrain_constants(repo_root: Path) -> tuple[dict[str, int], dict[int, str]]:
-    src = (repo_root / "include/constants/terrains.h").read_text(encoding="utf-8")
     by_name: dict[str, int] = {}
     by_id: dict[int, str] = {}
-    for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
-        val = int(m.group(2), 0)
-        by_name[m.group(1)] = val
-        by_id.setdefault(val, m.group(1))
+    for rel in ("include/constants/terrains.h", "include/expansion_custom_terrain.h"):
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        src = p.read_text(encoding="utf-8")
+        for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
+            name = m.group(1)
+            val = int(m.group(2), 0)
+            by_name[name] = val
+            if name not in {"TERRAIN_COUNT", "TERRAIN_MAX"}:
+                by_id.setdefault(val, name)
     if not by_name:
         raise M10VerificationError("failed to parse TERRAIN_* constants from include/constants/terrains.h")
     return by_name, by_id
@@ -369,6 +375,22 @@ def _load_movecost_and_class_tables(
                 movecost_by_sym[entry["symbol"]] = {
                     str(k): int(v) for k, v in entry["values"].items()
                 }
+
+    ct_path = repo_root / "examples/restoration-of-grado/data/custom_terrains.json"
+    if ct_path.is_file():
+        ct_doc = json.loads(ct_path.read_text(encoding="utf-8"))
+        for entry in ct_doc.get("terrains", []):
+            sym = str(entry["symbol"])
+            for weather, suffix in (("normal", "Normal"), ("rain", "Rain"), ("snow", "Snow")):
+                for prof_name, cost_val in entry.get("move_costs", {}).get(weather, {}).items():
+                    if prof_name == "DemonKing":
+                        mc_sym = "TerrainTable_MovCost_DemonKing"
+                    elif prof_name == "Ballista":
+                        mc_sym = "TerrainMoveCost_Ballista"
+                    else:
+                        mc_sym = f"TerrainTable_MovCost_{prof_name}{suffix}"
+                    if mc_sym in movecost_by_sym:
+                        movecost_by_sym[mc_sym][sym] = int(cost_val)
 
     classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
     class_to_movecost_sym: dict[str, str] = {}
@@ -893,6 +915,8 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "src/data_itemuse.c",
             repo_root / "src/data_classes.c",
             repo_root / "src/data_terrains.c",
+            repo_root / "src/expansion_custom_terrain.c",
+            repo_root / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c",
             repo_root / "src/bmtrick.c",
             repo_root / "src/bmudisp.c",
             gen_dir / "data_movecost.c",
@@ -1613,6 +1637,55 @@ _CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
     "gItemData",
     "sTrapPool",
     "TerrainMoveCost_Ballista",
+    "gExpansionCustomTerrainTable",
+    "TerrainTable_Def_Fly",
+    "TerrainTable_Res_Fly",
+    "TerrainTable_MovCost_CommonT2Normal",
+    "TerrainTable_MovCost_CommonT1Normal",
+    "TerrainTable_MovCost_ArmorNormal",
+    "TerrainTable_MovCost_FighterNormal",
+    "TerrainTable_MovCost_BerserkerNormal",
+    "TerrainTable_MovCost_BrigandNormal",
+    "TerrainTable_MovCost_PirateNormal",
+    "TerrainTable_MovCost_ThiefNormal",
+    "TerrainTable_MovCost_MagicNormal",
+    "TerrainTable_MovCost_CivilianNormal",
+    "TerrainTable_MovCost_HorseT1Normal",
+    "TerrainTable_MovCost_HorseT2Normal",
+    "TerrainTable_MovCost_AnimalT1Normal",
+    "TerrainTable_MovCost_AnimalT2Normal",
+    "TerrainTable_MovCost_FlyNormal",
+    "TerrainTable_MovCost_DemonKing",
+    "TerrainTable_MovCost_CommonT2Rain",
+    "TerrainTable_MovCost_CommonT1Rain",
+    "TerrainTable_MovCost_ArmorRain",
+    "TerrainTable_MovCost_FighterRain",
+    "TerrainTable_MovCost_BerserkerRain",
+    "TerrainTable_MovCost_BrigandRain",
+    "TerrainTable_MovCost_PirateRain",
+    "TerrainTable_MovCost_ThiefRain",
+    "TerrainTable_MovCost_MagicRain",
+    "TerrainTable_MovCost_CivilianRain",
+    "TerrainTable_MovCost_HorseT1Rain",
+    "TerrainTable_MovCost_HorseT2Rain",
+    "TerrainTable_MovCost_AnimalT1Rain",
+    "TerrainTable_MovCost_AnimalT2Rain",
+    "TerrainTable_MovCost_FlyRain",
+    "TerrainTable_MovCost_CommonT2Snow",
+    "TerrainTable_MovCost_CommonT1Snow",
+    "TerrainTable_MovCost_ArmorSnow",
+    "TerrainTable_MovCost_FighterSnow",
+    "TerrainTable_MovCost_BerserkerSnow",
+    "TerrainTable_MovCost_BrigandSnow",
+    "TerrainTable_MovCost_PirateSnow",
+    "TerrainTable_MovCost_ThiefSnow",
+    "TerrainTable_MovCost_MagicSnow",
+    "TerrainTable_MovCost_CivilianSnow",
+    "TerrainTable_MovCost_HorseT1Snow",
+    "TerrainTable_MovCost_HorseT2Snow",
+    "TerrainTable_MovCost_AnimalT1Snow",
+    "TerrainTable_MovCost_AnimalT2Snow",
+    "TerrainTable_MovCost_FlySnow",
     "gPermanentFlagBits",
     "gChapterFlagBits",
     "sProcArray",
@@ -1841,7 +1914,7 @@ def _verify_terrain_self_test_rec(rec: dict[str, Any]) -> dict[str, Any]:
     ):
         raise M10VerificationError(f"M10 terrain self-test failed: {rec}")
     by_id = {int(t["id"]): t for t in rec.get("terrains", [])}
-    for tid, exp_pass in ((27, False), (30, False), (34, False), (32, True), (36, True), (62, True)):
+    for tid, exp_pass in ((27, False), (30, False), (34, False), (32, True), (36, True), (62, True), (65, False), (66, True)):
         row = by_id.get(tid)
         if row is None or row.get("passable") is not exp_pass:
             raise M10VerificationError(

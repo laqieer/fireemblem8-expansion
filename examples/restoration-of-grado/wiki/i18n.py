@@ -497,6 +497,8 @@ TERRAIN_NAMES: dict[str, dict[str, str]] = {
     "TERRAIN_CHEST_FULL":      {"zh-Hans": "宝箱",   "en": "Chest",         "ja": "宝箱"},
     "TERRAIN_WALL_REGULAR":    {"zh-Hans": "墙壁",   "en": "Wall",          "ja": "壁"},
     "TERRAIN_CLIFF":           {"zh-Hans": "悬崖",   "en": "Cliff",         "ja": "崖"},
+    "TERRAIN_CUSTOM_0":        {"zh-Hans": "书架",   "en": "Bookshelf",     "ja": "本棚"},
+    "TERRAIN_CUSTOM_1":        {"zh-Hans": "书桌",   "en": "Study Desk",    "ja": "書机"},
 }
 
 PORTAL_INFO_CARD: dict[str, list[tuple[str, str]]] = {

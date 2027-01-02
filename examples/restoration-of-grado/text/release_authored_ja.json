@@ -1066,6 +1066,8 @@
     "UI-NOTICE-CH11-GRAIN-DELIVERED": "糧車が東の配給営に到着した！[NL]アメリアで砦を制圧せよ。[A][X]",
     "SCN-CH16-WYVERN-BONUS": "民の盾・飛竜救護隊が上空から駆けつ[NL]け、500ゴールドの緊急支援を投下した！[A][X]",
     "SCN-CH02-OPEN-STIPEND": "帝都の臨時議会から停戦と再建の[NL]初期軍費1500ゴールドが支給された。[A][X]",
-    "SCN-CH08-OPEN-TREASURE-HINT": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]出撃前にもう一つ、耳寄りな話だ。[NL]この塩の道の砂の下には、昔の隊商や[A][NL2]戦が残した財宝が埋まってるらしい。[NL]普通の兵じゃ運頼みだが、目の利く[A][NL2]盗賊なら見落とさずに掘り出せるぜ。[NL]仲間に盗賊がいるなら連れて行けよ。[A][OpenMidLeft]砂の下に隠された財宝ですか！？[NL]ありがとうございます、ジストさん！[A][NL2]盗賊を出撃させて砂地を探します！[A][X]"
+    "SCN-CH08-OPEN-TREASURE-HINT": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]出撃前にもう一つ、耳寄りな話だ。[NL]この塩の道の砂の下には、昔の隊商や[A][NL2]戦が残した財宝が埋まってるらしい。[NL]普通の兵じゃ運頼みだが、目の利く[A][NL2]盗賊なら見落とさずに掘り出せるぜ。[NL]仲間に盗賊がいるなら連れて行けよ。[A][OpenMidLeft]砂の下に隠された財宝ですか！？[NL]ありがとうございます、ジストさん！[A][NL2]盗賊を出撃させて砂地を探します！[A][X]",
+    "UI-NAME-TERRAIN-BOOKSHELF": "本棚[X]",
+    "UI-NAME-TERRAIN-STUDY-DESK": "書机[X]"
   }
 }

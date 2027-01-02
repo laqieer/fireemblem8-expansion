@@ -22,6 +22,9 @@
 #include "constants/event-flags.h"
 #include "constants/msg.h"
 #include "constants/terrains.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 // clang-format off
 
@@ -1053,6 +1056,16 @@ void DrawTerrainDisplayWindow(struct PlayerInterfaceProc * proc)
 
     CallARM_FillTileRect(gUiTmScratchA + TILEMAP_INDEX(1, 14), Tsa_TerrainMapUi_Labels, TILEREF(0x100, 2));
 
+#ifdef MODERN
+    if (ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_BerserkerNormal, terrainId) > 0)
+    {
+        StoreNumberStringToSmallBuffer(ExpansionTerrain_GetDefense(TerrainTable_Def_Common, terrainId));
+        PutDigits(gUiTmScratchA + TILEMAP_INDEX(5, 14), gNumberStr + 7, TILEREF(0x128, 2), 2);
+
+        StoreNumberStringToSmallBuffer(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Common, terrainId));
+        PutDigits(gUiTmScratchA + TILEMAP_INDEX(5, 15), gNumberStr + 7, TILEREF(0x128, 2), 2);
+    }
+#else
     if (TerrainTable_MovCost_BerserkerNormal[terrainId] > 0)
     {
         StoreNumberStringToSmallBuffer(TerrainTable_Def_Common[terrainId]);
@@ -1061,6 +1074,7 @@ void DrawTerrainDisplayWindow(struct PlayerInterfaceProc * proc)
         StoreNumberStringToSmallBuffer(TerrainTable_Avo_Common[terrainId]);
         PutDigits(gUiTmScratchA + TILEMAP_INDEX(5, 15), gNumberStr + 7, TILEREF(0x128, 2), 2);
     }
+#endif
 
     switch (terrainId)
     {

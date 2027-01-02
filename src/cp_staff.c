@@ -15,6 +15,9 @@
 #include "cp_utility.h"
 
 #include "constants/items.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 struct AiStaffLutEntry {
     u16 itemId;
@@ -728,7 +731,11 @@ s8 GetAiWarpDestinationNearThreatenedAlly(struct Vec2* out) {
                         tmpRangeA = gBmMapRange[iy][ix];
                     }
                 } else {
+#ifdef MODERN
+                    if (ExpansionTerrain_GetMoveCost(cost, gBmMapTerrain[iy][ix]) <= 0) {
+#else
                     if (cost[gBmMapTerrain[iy][ix]] <= 0) {
+#endif
                         continue;
                     }
 

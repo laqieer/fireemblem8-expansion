@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1063,
+  "segment_count": 1065,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -1067,6 +1067,8 @@
     "UI-NOTICE-CH11-GRAIN-DELIVERED": "A grain wagon reached the east depot![NL]Have Amelia seize the fort.[A][X]",
     "SCN-CH16-WYVERN-BONUS": "The People's Shield wyvern corps swoops[NL]overhead, dropping 500 gold in aid![A][X]",
     "SCN-CH02-OPEN-STIPEND": "The provisional council issues 1,500[NL]gold in early reconstruction funds.[A][X]",
-    "SCN-CH08-OPEN-TREASURE-HINT": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]One more tip before we move out.[NL]Old caravans and skirmishes left[A][NL2]fine gear buried under these sands.[NL]Most folks only find it by luck,[A][NL2]but a sharp-eyed thief never misses.[NL]Bring a thief to search the desert![A][OpenMidLeft]Hidden treasure under the sand?[NL]Thank you, Gerik! I will make sure[A][NL2]we bring a thief to comb the dunes![A][X]"
+    "SCN-CH08-OPEN-TREASURE-HINT": "[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]One more tip before we move out.[NL]Old caravans and skirmishes left[A][NL2]fine gear buried under these sands.[NL]Most folks only find it by luck,[A][NL2]but a sharp-eyed thief never misses.[NL]Bring a thief to search the desert![A][OpenMidLeft]Hidden treasure under the sand?[NL]Thank you, Gerik! I will make sure[A][NL2]we bring a thief to comb the dunes![A][X]",
+    "UI-NAME-TERRAIN-BOOKSHELF": "Shelf[X]",
+    "UI-NAME-TERRAIN-STUDY-DESK": "Desk[X]"
   }
 }

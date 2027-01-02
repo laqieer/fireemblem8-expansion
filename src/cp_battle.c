@@ -14,6 +14,9 @@
 #include "cp_data.h"
 
 #include "constants/items.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 static const struct AiCombatScoreCoefficients * sCombatScoreCoefficients;
 
@@ -798,9 +801,15 @@ int AiGetInRangeCombatPositionScoreComponent(int x, int y, struct Unit* unit) {
 int AiGetTerrainCombatPositionScoreComponent(int x, int y) {
     int terrainId = gBmMapTerrain[y][x];
 
+#ifdef MODERN
+    return ExpansionTerrain_GetAvoid(gActiveUnit->pClassData->pTerrainAvoidLookup, terrainId)
+         + ExpansionTerrain_GetDefense(gActiveUnit->pClassData->pTerrainDefenseLookup, terrainId)
+         + ExpansionTerrain_GetResistance(gActiveUnit->pClassData->pTerrainResistanceLookup, terrainId);
+#else
     return gActiveUnit->pClassData->pTerrainAvoidLookup[terrainId]
          + gActiveUnit->pClassData->pTerrainDefenseLookup[terrainId]
          + gActiveUnit->pClassData->pTerrainResistanceLookup[terrainId];
+#endif
 }
 
 struct Vec2 CONST_DATA sRange3OffsetLut_[] = {

@@ -19,6 +19,9 @@
 #include "constants/classes.h"
 #include "constants/items.h"
 #include "constants/terrains.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 EWRAM_DATA s16 gEkrDebugModeMaybe = 0;
 EWRAM_DATA s16 gBanimBG = 0;
@@ -1071,8 +1074,13 @@ bool PrepareBattleGraphicsMaybe(void)
     if (valid_r)
         gBanimTriAtkPalettes[POS_R] = (void *)FilterBattleAnimCharacterPalette(gBanimIdx[POS_R], bu2->weaponBefore);
 
+#ifdef MODERN
+    gBanimTerrain[POS_L] = ExpansionTerrain_GetBanimFallbackTerrain(bu1->terrainId);
+    gBanimTerrain[POS_R] = ExpansionTerrain_GetBanimFallbackTerrain(bu2->terrainId);
+#else
     gBanimTerrain[POS_L] = bu1->terrainId;
     gBanimTerrain[POS_R] = bu2->terrainId;
+#endif
 
     gBanimFloorfx[POS_L] = gBanimFloorfx[POS_R] = -1;
 

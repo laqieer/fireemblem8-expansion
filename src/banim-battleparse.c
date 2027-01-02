@@ -8,9 +8,15 @@
 #include "efxbattle.h"
 #include "constants/classes.h"
 #include "constants/items.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 static inline s8 _GetBanimTerrainGround(u16 terrain, u16 tileset)
 {
+#ifdef MODERN
+    terrain = ExpansionTerrain_GetBanimFallbackTerrain(terrain);
+#endif
     switch (tileset) {
     case 0x01:
         return BanimTerrainGround_Tileset01[terrain];
@@ -86,6 +92,9 @@ int GetBanimTerrainGround(u16 terrain, u16 tileset)
 
 int GetBanimBackgroundIndex(u16 terrain, u16 tileset)
 {
+#ifdef MODERN
+    terrain = ExpansionTerrain_GetBanimFallbackTerrain(terrain);
+#endif
     switch (tileset) {
     case 0x01:
         return gBanimBGLut01[terrain];

@@ -2022,6 +2022,80 @@ quantization determinism, Tiled/TMX/MAR compatibility, map linting, and live
 ARM7TDMI `libmGBA` PPU rendering; subjective artistic direction remains
 supplementary visual inspection.
 
+## TC-MAPS-CUSTOM-TERRAIN-001: Insert custom map tiles and execute custom terrain semantics
+
+- **Feature / originating issue:** `custom-map-tiles-and-terrains` /
+  [#708](https://github.com/laqieer/fireemblem8-expansion/issues/708)
+- **Supported profile / artifact:** Modern `arm-none-eabi` build with
+  `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (`en`, `ja`,
+  `zh-Hans`; 32 MiB; epoch 256) and default control `FE8_PROJECT=default`
+
+### Prerequisites
+
+Clean repository checkout with Python 3, Pillow, host C compiler (`gcc`/`cc`),
+modern `arm-none-eabi` toolchain, and `libmGBA`.
+
+### Actions
+
+1. Run `python3 -m scripts.assets.custom_tiles check --spec examples/restoration-of-grado/assets/tiles/grado_tc10_custom_tiles.json`.
+2. Run `python3 -B -m unittest scripts.assets.tests.test_custom_tiles_and_terrains -v`.
+3. Run `python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning`.
+4. Run `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_terrain_native.py -v`.
+5. Run `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+   and `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`.
+
+### Expected result
+
+`graphics/map/grado/{ObjectType10.png,TileConfiguration10.S}` match
+`grado_tc10_custom_tiles.json` deterministically (`1016`/`1017` Bookshelves on
+`TERRAIN_CUSTOM_0 = 0x41`, `1018`/`1019` Study Desk & Archive Lectern on
+`TERRAIN_CUSTOM_1 = 0x42`, Armory `1020` preserved). `CH05.mar` and `CH05X.mar`
+place both custom terrains and pass `map_lint --grado-all` with 0 errors and 0
+warnings. Trilingual names (`Shelf`/`本棚`/`书架` and `Desk`/`書机`/`书桌`) fit
+within 40px HUD width and propagate into Wiki data, tables, and rendered map
+PNGs. Both host C and live ARM7TDMI `libmGBA` (`asm/arm.s::MapFloodCoreStep` +
+`linker/iwram.ld`) prove `TERRAIN_CUSTOM_0` blocks all 17 classes,
+`TERRAIN_CUSTOM_1` charges `1` (Common/Magic/Thief/Fly) vs `2` (Horse/Armor)
+movement, grants `+10 Avo / +1 Def / +2 Res` to Common and `0/0/0` to Fly,
+resolves localized message IDs, falls back safely for battle animations, and
+leaves `gStatGainSimUnit` (`0x03004C00`) intact.
+
+### Negative control
+
+Vanilla `graphics/map/{ObjectType10.png,TileConfiguration10.S}` remain
+byte-identical (`1016..1020 == TERRAIN_NONE`). `custom_tiles` rejects fog
+palette banks (`>= 5`), out-of-range tiles (`>= max_tiles`), clobbered base
+tiles, and unknown terrain symbols. Linting `CH05.mar` without declaring
+`custom_terrains` in `map_rules.json` fails closed. Under `FE8_PROJECT=default`,
+both host and live ARM7TDMI `libmGBA` prove slots `0x41..0x4F` are inactive
+(`-1` impassable, `0/0/0` bonuses, `0x01C4` `"--"`) while vanilla `0x00..0x40`
+behavior is unchanged.
+
+### Interactions and save compatibility
+
+Generic seam under `include/expansion_custom_terrain.h`,
+`src/expansion_custom_terrain.c`, `src/data/expansion_custom_terrain_data.c`,
+and `graphics/map/terrains.inc` (`#ifdef MODERN` only; archival `make legacy`
+untouched). Dependencies: `none`. Conflicts: `none`. Fits inside existing
+80-byte `gWorkingTerrainMoveCosts` IWRAM allocation (`0x004BB0..0x004BFF`) with
+zero IWRAM/EWRAM shift and zero save-format or compatibility-epoch change.
+
+### Automation
+
+- `python3 -m scripts.assets.custom_tiles check --spec examples/restoration-of-grado/assets/tiles/grado_tc10_custom_tiles.json`
+- `python3 -B -m unittest scripts.assets.tests.test_custom_tiles_and_terrains -v`
+- `python3 -m scripts.assets.map_lint --grado-all --check --fail-on-warning`
+- `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_terrain_native.py -v`
+- `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`
+
+### Cleanup and limitations
+
+Temporary build, preview, and emulator capture directories are removed
+automatically on test exit. Automated host and live ARM7TDMI `libmGBA` checks
+cover all deterministic quantization, movement, combat, localization, lint, and
+rendering contracts; subjective pixel-art taste remains supplementary visual
+inspection.
+
 
 
 

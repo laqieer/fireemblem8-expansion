@@ -33,7 +33,8 @@ _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
 	src/worldmap_path.c=examples/restoration-of-grado/providers/worldmap_path.c \
 	src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c \
 	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c \
-	src/ending_details.c=examples/restoration-of-grado/providers/ending_details.c
+	src/ending_details.c=examples/restoration-of-grado/providers/ending_details.c \
+	src/data/expansion_custom_terrain_data.c=examples/restoration-of-grado/providers/expansion_custom_terrain_data.c
 
 _GRADO_STATE_CODE_REPLACEMENTS := \
 	src/bmdebug.c=examples/restoration-of-grado/src/native_bmdebug.c \

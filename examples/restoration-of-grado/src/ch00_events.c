@@ -25,6 +25,9 @@
 #include "constants/songs.h"
 #include "constants/terrains.h"
 #include "constants/worldmap.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 #include "../include/grado_visuals.h"
@@ -755,8 +758,13 @@ static int Grado_IsTileWalkableForSpawn(int x, int y, u8 classId)
     if (gBmMapTerrain == NULL || gBmMapTerrain[y] == NULL)
         return TRUE;
     tid = gBmMapTerrain[y][x];
+#ifdef MODERN
+    if (tid >= EXPANSION_TERRAIN_MAX)
+        return FALSE;
+#else
     if (tid >= TERRAIN_COUNT)
         return FALSE;
+#endif
 
     if (classId != 0)
     {
@@ -776,7 +784,16 @@ static int Grado_IsTileWalkableForSpawn(int x, int y, u8 classId)
     }
 
     if (movCost != NULL)
+#ifdef MODERN
+        return ExpansionTerrain_GetMoveCost(movCost, tid) > 0;
+#else
         return movCost[tid] > 0;
+#endif
+
+#ifdef MODERN
+    if (tid >= TERRAIN_COUNT)
+        return ExpansionTerrain_GetMoveCost(NULL, tid) > 0;
+#endif
 
     switch (tid)
     {

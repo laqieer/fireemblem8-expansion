@@ -1202,6 +1202,22 @@ def load_game_data(repo_root: Path) -> GradoGameData:
     movecost_raw = json.loads((repo_root / "src/data/movecost.json").read_text(encoding="utf-8"))["profiles"]
     move_costs = {p["profile"]: dict(p["normal"]["values"]) for p in movecost_raw}
 
+    custom_terrains_path = repo_root / "examples/restoration-of-grado/data/custom_terrains.json"
+    if custom_terrains_path.is_file():
+        ct_doc = json.loads(custom_terrains_path.read_text(encoding="utf-8"))
+        for entry in ct_doc.get("terrains", []):
+            sym = str(entry["symbol"])
+            c_common = entry["combat"]["common"]
+            c_fly = entry["combat"]["fly"]
+            terrain_stats.setdefault("terrainAvoid", {})[sym] = int(c_common["avoid"])
+            terrain_stats.setdefault("terrainDefense", {})[sym] = int(c_common["defense"])
+            terrain_stats.setdefault("terrainResistance", {})[sym] = int(c_common["resistance"])
+            terrain_flier_stats.setdefault("terrainAvoid", {})[sym] = int(c_fly["avoid"])
+            terrain_flier_stats.setdefault("terrainDefense", {})[sym] = int(c_fly["defense"])
+            terrain_flier_stats.setdefault("terrainResistance", {})[sym] = int(c_fly["resistance"])
+            for prof_name, cost_val in entry.get("move_costs", {}).get("normal", {}).items():
+                move_costs.setdefault(prof_name, {})[sym] = int(cost_val)
+
     support_policy = json.loads(
         (repo_root / "examples/restoration-of-grado/data/support_policy.json").read_text(encoding="utf-8")
     )

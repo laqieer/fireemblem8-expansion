@@ -59,6 +59,9 @@ def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
         return cand if cand.exists() else REPO_ROOT / rel
 
     ter_src = _pick("include/constants/terrains.h").read_text(encoding="utf-8")
+    ct_path = _pick("include/expansion_custom_terrain.h")
+    if ct_path.is_file():
+        ter_src += "\n" + ct_path.read_text(encoding="utf-8")
     tmap = {m.group(1): int(m.group(2), 0) for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", ter_src)}
     asset_src = re.sub(r"/\*.*?\*/", " ", _pick("src/data/data_8B363C.c").read_text(encoding="utf-8"), flags=re.S)
     tbl_m = re.search(r"gChapterDataAssetTable\s*\[\s*\]\s*=\s*\{(.*?)\};", asset_src, re.S)
@@ -73,7 +76,9 @@ def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
         sym = slot_tc[tc_slot]
         if sym not in tc_cache:
             vals: list[int] = []
-            for raw in _pick(f"graphics/map/{sym}.S").read_text(encoding="utf-8").splitlines():
+            grado_tc = _pick(f"graphics/map/grado/{sym}.S")
+            tc_path = grado_tc if grado_tc.is_file() else _pick(f"graphics/map/{sym}.S")
+            for raw in tc_path.read_text(encoding="utf-8").splitlines():
                 ln = raw.split("@", 1)[0].strip()
                 if not ln.startswith(".byte"):
                     continue
@@ -312,6 +317,7 @@ def check_maps(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         tmap["TERRAIN_CLIFF"],
         tmap["TERRAIN_SEA"],
         tmap["TERRAIN_LAKE"],
+        tmap["TERRAIN_CUSTOM_0"],
     }
     cp_git = subprocess.run(["git", "ls-files", "graphics/map/layout/grado/*.bin"], cwd=repo_root, capture_output=True, text=True, check=False)
     stray = [ln.strip() for ln in cp_git.stdout.splitlines() if ln.strip()]

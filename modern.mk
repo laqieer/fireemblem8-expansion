@@ -5620,6 +5620,7 @@ ifeq ($(MODERN_CONFIG),debug)
 		MODERN_NEWLIB_INCLUDE="$(MODERN_NEWLIB_INCLUDE)" \
 		MODERN_NEWLIB_LIB="$(MODERN_NEWLIB_LIB)" \
 		"$(PYTHON)" -m unittest \
+		tools.gba-playtest.tests.test_custom_terrain_native \
 		tools.gba-playtest.tests.test_custom_tileset_native -v
 ifeq ($(filter-out default,$(FE8_PROJECT)),)
 	+$(modern_recursive_make) expansion-modern-banim-package-runtime-check MODERN_CONFIG=debug MODERN_ABI=aapcs
