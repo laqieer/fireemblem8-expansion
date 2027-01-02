@@ -1,5 +1,6 @@
 #include "global.h"
 
+#ifdef MODERN
 #define EXPANSION_CUSTOM_TILESET_IMPL
 #include "expansion_custom_tileset.h"
 
@@ -17,3 +18,6 @@ const void * ExpansionCustomTileset_GetChapterAsset(unsigned assetId)
 
     return gExpansionCustomChapterAssetTable[assetId - EXPANSION_CHAPTER_ASSET_CUSTOM_BASE];
 }
+#else
+typedef int ExpansionCustomTileset_ArchivalEmptyTu;
+#endif /* MODERN */

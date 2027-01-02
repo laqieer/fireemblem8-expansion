@@ -160,6 +160,8 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(res["recruit_join_bgm_scripts_verified"], 18)
         self.assertEqual(res["recruit_join_bgm_allies_verified"], 23)
         self.assertEqual(res["recruit_join_bgm_neg_controls_verified"], 15)
+        self.assertEqual(res["hidden_treasure_opening_hints_verified"], 1)
+        self.assertEqual(res["hidden_treasure_opening_hint_neg_controls_verified"], 2)
 
         chapters = res["chapters"]
         self.assertEqual(len(chapters), 22)

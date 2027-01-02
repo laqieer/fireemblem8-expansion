@@ -47,10 +47,10 @@
       "enabled": true,
       "severity": "warning",
       "autofix": false,
-      "terrains": [
+      "forbidden_terrains": [
         "TERRAIN_WALL_DAMAGED"
       ],
-      "replacement_terrain": "TERRAIN_WALL_REGULAR",
+      "replace_with_terrain": "TERRAIN_WALL_REGULAR",
       "description": "Warn on damaged walls unless explicitly scripted with chapter obstacle HP."
     }
   ]

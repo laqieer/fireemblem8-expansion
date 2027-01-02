@@ -305,6 +305,66 @@ class CustomTilesetPipelineTests(unittest.TestCase):
                 self.assertEqual(aim.getpixel((0, 0)), (0, 0, 0), "index 0 must render as backdrop black")
                 self.assertEqual(aim.getpixel((8, 0)), (255, 0, 255), "RGB555 248 must expand to 255")
 
+            # 13. BmMapInit runtime pool overflow (e.g. 4x255 = 2042B <= gBmMapBuffer, but 2590B > 0x7B8) fails closed
+            grid_4x255 = [[1] * 4 for _ in range(255)]
+            grid_255x4 = [[1] * 255 for _ in range(4)]
+            for bad_grid in (grid_4x255, grid_255x4):
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "BmMapInit"):
+                    custom_tileset.encode_mar_bytes(bad_grid)
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "BmMapInit"):
+                    custom_tileset.encode_tmx_safe_v1(bad_grid)
+
+            # 14. Nonempty tile_animations window starting anywhere other than 0x100 fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["tile_animations"] = {"start_tile": 0x80, "tile_count": 64}
+            p = td_path / "bad_anim_start.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "0x100"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 15. Generated forbid_terrain rule uses map_lint's real schema keys and warns on damaged-wall metatile 15
+            dmg_grid = [[1] * 6 for _ in range(4)]
+            dmg_grid[1][2] = 15  # TERRAIN_WALL_DAMAGED in astral_sanctum
+            dmg_mar = td_path / "damaged_wall.mar"
+            dmg_mar.write_bytes(custom_tileset.encode_mar_bytes(dmg_grid))
+            dmg_mar.with_suffix(".json").write_text(json.dumps({"width": 6, "height": 4}), encoding="utf-8")
+            cp_warn = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.assets.map_lint",
+                    "--check", "--json",
+                    "--rules", "assets/custom_tilesets/astral_sanctum/astral_sanctum_rules.json",
+                    "--tileset", "100",
+                    str(dmg_mar),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_warn.returncode, 0, cp_warn.stdout + cp_warn.stderr)
+            report = json.loads(cp_warn.stdout)
+            findings = report["reports"][0]["final_findings"]
+            warn_findings = [
+                f for f in findings
+                if f.get("rule_id") == "no-unscripted-damaged-walls" and f.get("severity") == "warning"
+            ]
+            self.assertEqual(len(warn_findings), 1, f"expected 1 damaged-wall warning, got: {findings}")
+
+            # 16. Malformed float/bool JSON numbers fail closed instead of silently truncating via int()
+            for field, bad_val in (("metatile_id", 1.9), ("palette_bank", True)):
+                bad = json.loads(json.dumps(base_spec))
+                bad["metatiles"][0][field] = bad_val
+                p = td_path / f"bad_num_{field}.json"
+                p.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "must be an integer"):
+                    custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+            bad = json.loads(json.dumps(base_spec))
+            bad["max_tiles"] = 32.5
+            p = td_path / "bad_max_tiles_float.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "must be an integer"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
     def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
         """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""
         cc = _find_host_cc()

@@ -1,5 +1,6 @@
 #include "global.h"
 
+#ifdef MODERN
 #include "expansion_custom_tileset.h"
 
 /* Default framework custom chapter-asset extension table (slots 236..255):
@@ -11,3 +12,6 @@ const void * const
     gExpansionCustomChapterAssetTable[EXPANSION_CHAPTER_ASSET_CUSTOM_SLOTS] = {
     NULL,
 };
+#else
+typedef int ExpansionCustomTilesetData_ArchivalEmptyTu;
+#endif /* MODERN */

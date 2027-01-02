@@ -1329,6 +1329,7 @@ class TestGradoTrilingualWiki(unittest.TestCase):
             for ch_slug_check, expected_open_sid in (
                 ("Ch06", "SCN-CH06-JOIN-ENVOYS"),
                 ("Ch08", "SCN-CH08-JOIN-MERCS"),
+                ("Ch08", "SCN-CH08-OPEN-TREASURE-HINT"),
                 ("Ch11", "SCN-CH11-RENAIS-SUBSIDY"),
                 ("Ch12", "SCN-CH12-JOIN-MAGES"),
                 ("Ch15", "SCN-CH15-JOIN-RAUSTEN"),
@@ -1337,6 +1338,13 @@ class TestGradoTrilingualWiki(unittest.TestCase):
                 chk_md = self.pages[f"Restoration-of-Grado-{loc_slug}-{ch_slug_check}-Story.md"]
                 open_sec = chk_md.split(f"## {story_script.SECTION_TITLES['opening'][loc]}")[1].split("\n## ")[0]
                 self.assertIn(f"`{expected_open_sid}`", open_sec, f"{expected_open_sid} missing from {ch_slug_check} Opening ({loc_slug})")
+
+            ch08_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch08-Story.md"]
+            ch08_open_sec = ch08_story.split(f"## {story_script.SECTION_TITLES['opening'][loc]}")[1].split("\n## ")[0]
+            self.assertLess(
+                ch08_open_sec.index("`UI-NOTICE-CH08-JOIN-MERCS`"),
+                ch08_open_sec.index("`SCN-CH08-OPEN-TREASURE-HINT`"),
+            )
 
             ch17_story = self.pages[f"Restoration-of-Grado-{loc_slug}-Ch17-Story.md"]
             ch17_battle_sec = ch17_story.split(f"## {story_script.SECTION_TITLES['battle_defeat'][loc]}")[1].split("\n## ")[0]

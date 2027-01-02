@@ -51,6 +51,9 @@ TOTAL_PALETTE_COLORS = TOTAL_BANK_COUNT * COLORS_PER_BANK  # 160 colors = 320 by
 MAX_HARDWARE_TILES = 1024
 SINGLE_BANK_TILES = 512
 MAX_MAP_BUFFER_BYTES = 0x800  # gBmMapBuffer in src/bmmap.c: 2048 bytes (2B header + 2*W*H <= 2048 -> <= 1023 cells)
+MAX_MAP_POOL_BYTES = 0x7B8  # MAP_POOL_SIZE in src/bmmap.c: BmMapInit needs (H + 4) * (W + 6) bytes per pool
+MAX_BASE_TILES_POOL_BYTES = 2 * MAX_MAP_POOL_BYTES  # u16 sBmBaseTilesPool[0x7B8]: InitBaseTilesBmMap needs (H + 1) * (4 + 2*W) bytes
+MAP_ANIM_START_TILE = 0x100  # BMapVSync_UpdateMapImgAnimations in src/bmio.c always writes to subtile 0x100
 TERRAIN_MAX_CAPACITY = 0x50
 TERRAIN_SENTINEL_NAMES = frozenset({"TERRAIN_COUNT", "TERRAIN_MAX"})
 DEFAULT_TRANSPARENT_RGB = (152, 168, 144)  # RGB555-aligned FE8 backdrop tone
@@ -64,6 +67,12 @@ def expand_rgb555_for_display(rgb: tuple[int, int, int]) -> tuple[int, int, int]
 
 class CustomTilesetError(ValueError):
     """Raised when a custom tileset spec or generated output violates FE8 GBA hardware constraints."""
+
+
+def _require_int(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CustomTilesetError(f"{field} must be an integer, got {value!r}")
+    return value
 
 
 def snap_rgb555(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -138,7 +147,7 @@ def _load_metatile_rgba_16x16(
     if crop is not None:
         if len(crop) != 4:
             raise CustomTilesetError(f"crop must have 4 integers [x0, y0, x1, y1], got {crop!r}")
-        x0, y0, x1, y1 = (int(v) for v in crop)
+        x0, y0, x1, y1 = (_require_int(v, f"crop[{i}]") for i, v in enumerate(crop))
         if not (0 <= x0 < x1 <= rgba.width and 0 <= y0 < y1 <= rgba.height):
             raise CustomTilesetError(f"crop {(x0, y0, x1, y1)} out of bounds for {rgba.width}x{rgba.height}")
         rgba = rgba.crop((x0, y0, x1, y1))
@@ -347,6 +356,18 @@ def _validate_map_dimensions(w: int, h: int, *, context: str = "map") -> None:
         raise CustomTilesetError(
             f"{context} dimensions {w}x{h} require {decompressed_bytes} bytes, "
             f"exceeding gBmMapBuffer limit of {MAX_MAP_BUFFER_BYTES} bytes (<= 1023 cells)"
+        )
+    runtime_pool_bytes = (h + 4) * (w + 6)
+    if runtime_pool_bytes > MAX_MAP_POOL_BYTES:
+        raise CustomTilesetError(
+            f"{context} dimensions {w}x{h} require {runtime_pool_bytes} bytes in BmMapInit, "
+            f"exceeding sBmMap*Pool limit of {MAX_MAP_POOL_BYTES} bytes (0x7B8)"
+        )
+    base_tiles_pool_bytes = (h + 1) * (4 + 2 * w)
+    if base_tiles_pool_bytes > MAX_BASE_TILES_POOL_BYTES:
+        raise CustomTilesetError(
+            f"{context} dimensions {w}x{h} require {base_tiles_pool_bytes} bytes in InitBaseTilesBmMap, "
+            f"exceeding sBmBaseTilesPool limit of {MAX_BASE_TILES_POOL_BYTES} bytes"
         )
 
 
@@ -573,7 +594,7 @@ def compile_custom_tileset(
     t_inc = terrains_inc if terrains_inc is not None else (repo_root / "graphics/map/terrains.inc")
     terrain_syms = load_terrain_symbols(t_inc)
 
-    max_tiles = int(spec.get("max_tiles", SINGLE_BANK_TILES))
+    max_tiles = _require_int(spec.get("max_tiles", SINGLE_BANK_TILES), "max_tiles")
     if not (1 <= max_tiles <= MAX_HARDWARE_TILES):
         raise CustomTilesetError(f"max_tiles {max_tiles} must be in 1..{MAX_HARDWARE_TILES}")
 
@@ -584,8 +605,8 @@ def compile_custom_tileset(
         for role in ("obj1_id", "obj2_id", "palette_id", "tile_config_id", "obj_anim_id", "palette_anim_id", "main_layer_id"):
             if role not in slots or slots[role] is None:
                 continue
-            sid = slots[role]
-            if isinstance(sid, bool) or not isinstance(sid, int) or not (0 <= sid <= 255):
+            sid = _require_int(slots[role], f"asset_slots.{role}")
+            if not (0 <= sid <= 255):
                 raise CustomTilesetError(f"asset_slots.{role} must be an integer in 0..255, got {sid!r}")
             if sid != 0:
                 if sid in seen_slot_ids:
@@ -596,15 +617,25 @@ def compile_custom_tileset(
     reserved_anim_tiles: set[int] = set()
     anim_cfg = spec.get("tile_animations")
     if anim_cfg is not None:
-        start_tile = int(anim_cfg.get("start_tile", 0x100))
-        tile_count = int(anim_cfg.get("tile_count", 0))
+        start_tile = _require_int(anim_cfg.get("start_tile", MAP_ANIM_START_TILE), "tile_animations.start_tile")
+        tile_count = _require_int(anim_cfg.get("tile_count", 0), "tile_animations.tile_count")
         if tile_count < 0 or start_tile < 1 or start_tile + tile_count > max_tiles:
             raise CustomTilesetError(
                 f"tile_animations window [{start_tile}..{start_tile + tile_count - 1}] invalid for max_tiles={max_tiles}"
             )
+        if tile_count > 0 and start_tile != MAP_ANIM_START_TILE:
+            raise CustomTilesetError(
+                f"nonempty tile_animations window must start at 0x{MAP_ANIM_START_TILE:X} "
+                f"(matching BMapVSync_UpdateMapImgAnimations in src/bmio.c), got 0x{start_tile:X}"
+            )
         reserved_anim_tiles.update(range(start_tile, start_tile + tile_count))
 
-    transparent_rgb = snap_rgb555(tuple(int(v) for v in spec.get("transparent_rgb", DEFAULT_TRANSPARENT_RGB)))  # type: ignore[arg-type]
+    raw_transparent = spec.get("transparent_rgb", DEFAULT_TRANSPARENT_RGB)
+    if not isinstance(raw_transparent, (list, tuple)) or len(raw_transparent) != 3:
+        raise CustomTilesetError(f"transparent_rgb must contain 3 ints [r, g, b], got {raw_transparent!r}")
+    transparent_rgb = snap_rgb555(
+        tuple(_require_int(v, f"transparent_rgb[{i}]") for i, v in enumerate(raw_transparent))  # type: ignore[arg-type]
+    )
     fog_scale_raw = spec.get("fog_scale", [0.58, 0.60, 0.68])
     if len(fog_scale_raw) != 3:
         raise CustomTilesetError("fog_scale must contain 3 floats [r, g, b]")
@@ -616,9 +647,9 @@ def compile_custom_tileset(
     bank_pixels: dict[int, list[tuple[int, int, int]]] = {b: [] for b in range(DAYLIGHT_BANK_COUNT)}
 
     for raw_mt in spec["metatiles"]:
-        mt_id = int(raw_mt["metatile_id"])
+        mt_id = _require_int(raw_mt["metatile_id"], "metatile_id")
         mt_name = str(raw_mt["name"])
-        pal_bank = int(raw_mt["palette_bank"])
+        pal_bank = _require_int(raw_mt["palette_bank"], f"{mt_name}: palette_bank")
         terrain = str(raw_mt["terrain"])
         resample = str(raw_mt.get("resample", "box"))
         opaque_only = bool(raw_mt.get("opaque_only", True))
@@ -665,7 +696,14 @@ def compile_custom_tileset(
                 raise CustomTilesetError(
                     f"explicit_palette_banks['{b_key}'] must have exactly {COLORS_PER_BANK} [r,g,b] entries"
                 )
-            daylight_banks.append([snap_rgb555((int(c[0]), int(c[1]), int(c[2]))) for c in raw_bank])
+            daylight_banks.append([
+                snap_rgb555((
+                    _require_int(c[0], f"explicit_palette_banks['{b_key}'][{idx}][0]"),
+                    _require_int(c[1], f"explicit_palette_banks['{b_key}'][{idx}][1]"),
+                    _require_int(c[2], f"explicit_palette_banks['{b_key}'][{idx}][2]"),
+                ))
+                for idx, c in enumerate(raw_bank)
+            ])
         else:
             colors15 = _median_cut_15(bank_pixels[b])
             daylight_banks.append([transparent_rgb, *colors15])
@@ -680,7 +718,14 @@ def compile_custom_tileset(
                 raise CustomTilesetError(
                     f"explicit_fog_banks['{b_key}'] must have exactly {COLORS_PER_BANK} [r,g,b] entries"
                 )
-            fog_banks.append([snap_rgb555((int(c[0]), int(c[1]), int(c[2]))) for c in raw_bank])
+            fog_banks.append([
+                snap_rgb555((
+                    _require_int(c[0], f"explicit_fog_banks['{b_key}'][{idx}][0]"),
+                    _require_int(c[1], f"explicit_fog_banks['{b_key}'][{idx}][1]"),
+                    _require_int(c[2], f"explicit_fog_banks['{b_key}'][{idx}][2]"),
+                ))
+                for idx, c in enumerate(raw_bank)
+            ])
         else:
             fog_banks.append([derive_fog_color(c, fog_scale) for c in daylight_banks[b]])
 
@@ -799,8 +844,8 @@ def compile_custom_tileset(
                     "enabled": True,
                     "severity": "warning",
                     "autofix": False,
-                    "terrains": ["TERRAIN_WALL_DAMAGED"],
-                    "replacement_terrain": "TERRAIN_WALL_REGULAR",
+                    "forbidden_terrains": ["TERRAIN_WALL_DAMAGED"],
+                    "replace_with_terrain": "TERRAIN_WALL_REGULAR",
                     "description": "Warn on damaged walls unless explicitly scripted with chapter obstacle HP.",
                 },
             ],
@@ -810,7 +855,9 @@ def compile_custom_tileset(
     # Emit Tiled .tsx + preview atlas PNG
     if "tiled_atlas_png" in outputs_cfg:
         atlas_rel = str(outputs_cfg["tiled_atlas_png"])
-        atlas_cols = int(spec.get("tiled_atlas_columns", 8))
+        atlas_cols = _require_int(spec.get("tiled_atlas_columns", 8), "tiled_atlas_columns")
+        if atlas_cols <= 0:
+            raise CustomTilesetError(f"tiled_atlas_columns must be positive, got {atlas_cols}")
         files[repo_root / atlas_rel] = render_tileset_atlas_png(
             tiles, all_banks, quads, active_mts, columns=atlas_cols, fog=False
         )
@@ -827,11 +874,16 @@ def compile_custom_tileset(
     sample_summaries: list[dict[str, Any]] = []
     for sm in spec.get("sample_maps", []):
         sm_name = str(sm["name"])
-        grid = [[int(c) for c in row] for row in sm["grid"]]
+        grid = [
+            [_require_int(c, f"sample_map {sm_name} cell ({x},{y})") for x, c in enumerate(row)]
+            for y, row in enumerate(sm["grid"])
+        ]
         h = len(grid)
         w = len(grid[0]) if h else 0
-        if w != int(sm["width"]) or h != int(sm["height"]):
-            raise CustomTilesetError(f"sample_map {sm_name}: grid {w}x{h} != declared {sm['width']}x{sm['height']}")
+        sm_w = _require_int(sm["width"], f"sample_map {sm_name}.width")
+        sm_h = _require_int(sm["height"], f"sample_map {sm_name}.height")
+        if w != sm_w or h != sm_h:
+            raise CustomTilesetError(f"sample_map {sm_name}: grid {w}x{h} != declared {sm_w}x{sm_h}")
         _validate_map_dimensions(w, h, context=f"sample_map {sm_name}")
         for y, row in enumerate(grid):
             for x, mt_id in enumerate(row):
