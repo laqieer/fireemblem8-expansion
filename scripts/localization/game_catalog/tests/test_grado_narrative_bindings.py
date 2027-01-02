@@ -126,8 +126,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 1063)
-        self.assertEqual(info["segment_count"], 1062)
+        self.assertEqual(info["target_count"], 1064)
+        self.assertEqual(info["segment_count"], 1063)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -221,12 +221,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1063
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1064
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1063
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=1064
             )
-            self.assertEqual(len(ret_entries), 1063)
+            self.assertEqual(len(ret_entries), 1064)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -238,7 +238,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x0427", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x0428", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -498,7 +498,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 1063)
+            self.assertEqual(len(parsed_msgs), 1064)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -1486,6 +1486,277 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, "not bound by segment speakers"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+    def test_tc_grado_hidden_treasure_opening_hint_001(self):
+        """TC-GRADO-HIDDEN-TREASURE-HINT-001 (#729): every Restoration of Grado chapter with
+        buried/hidden-treasure AREA events plays a pre-prep opening dialogue reminding players
+        of buried treasures and thief exploration across en/ja/zh-Hans without adding new CJK glyphs."""
+        GradoNarrativeError = self.adapter.GradoNarrativeError
+        info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
+        segs_by_id = {s["segment_id"]: s for s in info["bindings"]["segments"]}
+        segs_by_macro = {s["macro"]: s for s in info["bindings"]["segments"]}
+        catalogs = {
+            loc: json.loads((GRADO_TEXT_DIR / f"catalog.{loc}.json").read_text(encoding="utf-8"))["strings"]
+            for loc in ("en", "ja", "zh-Hans")
+        }
+
+        def _extract_c_func_body(clean: str, fn_name: str) -> str:
+            """Extract the full balanced-brace body of a C function definition in `clean`."""
+            for m in re.finditer(rf"\b{re.escape(fn_name)}\s*\([^;{{}}]*\)\s*\{{", clean):
+                start = m.end() - 1
+                depth = 0
+                i = start
+                n = len(clean)
+                in_quote: str | None = None
+                while i < n:
+                    ch = clean[i]
+                    if in_quote is not None:
+                        if ch == "\\" and i + 1 < n:
+                            i += 2
+                            continue
+                        if ch == in_quote:
+                            in_quote = None
+                    elif ch in ('"', "'"):
+                        in_quote = ch
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            return clean[start + 1 : i]
+                    i += 1
+            return ""
+
+        def _collect_reachable_c_bodies(clean: str, roots: list[str]) -> str:
+            """Follow same-file C helper calls transitively from `roots` using balanced braces."""
+            visited: set[str] = set()
+            queue = list(roots)
+            chunks: list[str] = []
+            while queue:
+                fn = queue.pop(0)
+                if fn in visited:
+                    continue
+                visited.add(fn)
+                body = _extract_c_func_body(clean, fn)
+                if not body:
+                    continue
+                chunks.append(body)
+                for callee in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+                    if callee not in visited and callee not in ("if", "for", "while", "switch", "return", "sizeof"):
+                        queue.append(callee)
+            return "\n".join(chunks)
+
+        def _audit_hidden_treasure_chapters(chapter_sources: dict[str, str]) -> dict[str, list[str]]:
+            """Return {filename: [pre-prep thief-hint segment IDs]} for every chapter containing
+            hidden-treasure AREA events, failing closed if any such chapter lacks a pre-prep hint."""
+            found: dict[str, list[str]] = {}
+            for fname, raw_src in sorted(chapter_sources.items()):
+                clean = re.sub(r"/\*.*?\*/", "", raw_src, flags=re.S)
+                clean = re.sub(r"//[^\n]*", "", clean)
+                area_scripts = re.findall(
+                    r"\bAREA\s*\([^,]+,\s*(\w+)\s*,",
+                    clean,
+                )
+                has_hidden_treasure_area = False
+                for scr_name in area_scripts:
+                    # Collect the AREA script and any same-file CALL(...) sub-scripts.
+                    scr_queue = [scr_name]
+                    scr_visited: set[str] = set()
+                    combined_scr: list[str] = []
+                    while scr_queue:
+                        cur_scr = scr_queue.pop(0)
+                        if cur_scr in scr_visited:
+                            continue
+                        scr_visited.add(cur_scr)
+                        sm = re.search(
+                            rf"EventScr\s+{re.escape(cur_scr)}\s*\[\s*\]\s*=\s*\{{(.*?)\}};",
+                            clean,
+                            re.S,
+                        )
+                        if not sm:
+                            continue
+                        sbody = sm.group(1)
+                        combined_scr.append(sbody)
+                        for sub_scr in re.findall(r"\bCALL\s*\(\s*(\w+)\s*\)", sbody):
+                            if sub_scr not in scr_visited:
+                                scr_queue.append(sub_scr)
+                    full_scr = "\n".join(combined_scr)
+                    if not re.search(r"\bGIVEITEMTO\s*\(", full_scr):
+                        continue
+                    asmcs = re.findall(r"\bASMC\s*\(\s*(\w+)\s*\)", full_scr)
+                    reachable_c = _collect_reachable_c_bodies(clean, asmcs)
+                    if any(
+                        tok in reachable_c
+                        for tok in ("CA_THIEF", "CLASS_THIEF", "CLASS_ROGUE", "NextRN_100")
+                    ):
+                        has_hidden_treasure_area = True
+                        break
+                if not has_hidden_treasure_area:
+                    continue
+
+                open_m = re.search(
+                    r"EventScr\s+EventScr_Grado\w+_Opening\s*\[\s*\]\s*=\s*\{(.*?)\};",
+                    clean,
+                    re.S,
+                )
+                if not open_m:
+                    raise AssertionError(f"{fname}: hidden-treasure chapter missing Opening EventScr")
+                open_body = open_m.group(1)
+                prep_m = re.search(r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)", open_body)
+                if prep_m is None:
+                    raise AssertionError(f"{fname}: hidden-treasure chapter missing CALL(EventScr_CommonPrep)")
+                pre_prep_macros = re.findall(r"\bTEXTSHOW\s*\(\s*(GRADO_MSG_[A-Z0-9_]+)\s*\)", open_body[:prep_m.start()])
+                hint_sids: list[str] = []
+                for mac in pre_prep_macros:
+                    seg = segs_by_macro.get(mac)
+                    if not seg or seg["renderer"] != "talk_dialogue_240":
+                        continue
+                    sid = seg["segment_id"]
+                    en_txt = catalogs["en"][sid].lower()
+                    ja_txt = catalogs["ja"][sid]
+                    zh_txt = catalogs["zh-Hans"][sid]
+                    if (
+                        "thief" in en_txt
+                        and ("sand" in en_txt or "buried" in en_txt or "treasure" in en_txt)
+                        and "盗賊" in ja_txt
+                        and ("砂" in ja_txt or "財宝" in ja_txt)
+                        and "盗贼" in zh_txt
+                        and ("沙" in zh_txt or "宝" in zh_txt)
+                    ):
+                        hint_sids.append(sid)
+                if not hint_sids:
+                    raise AssertionError(
+                        f"{fname}: hidden-treasure chapter lacks pre-prep trilingual thief-search opening dialogue"
+                    )
+                found[fname] = hint_sids
+            return found
+
+        src_dir = ROOT / "examples/restoration-of-grado/src"
+        all_chapters = {p.name: p.read_text(encoding="utf-8") for p in sorted(src_dir.glob("ch*_events.c"))}
+        self.assertEqual(len(all_chapters), 22)
+
+        audited = _audit_hidden_treasure_chapters(all_chapters)
+        self.assertEqual(audited, {"ch08_events.c": ["SCN-CH08-OPEN-TREASURE-HINT"]})
+
+        # Verify CH-08 segment metadata, speaker bindings, ordering, and zero new CJK glyphs.
+        seg = segs_by_id["SCN-CH08-OPEN-TREASURE-HINT"]
+        self.assertEqual(seg["chapter"], "CH-08")
+        self.assertEqual(seg["renderer"], "talk_dialogue_240")
+        self.assertEqual(seg["speakers"], ["CHAR-AMELIA", "CHAR-GERIK"])
+        ch08_src = all_chapters["ch08_events.c"]
+        ch08_open = re.search(
+            r"EventScr\s+EventScr_GradoCh08_Opening\s*\[\s*\]\s*=\s*\{(.*?)\};",
+            ch08_src,
+            re.S,
+        )
+        assert ch08_open is not None
+        open_body = ch08_open.group(1)
+        m_notice = re.search(r"\bTEXTSHOW\s*\(\s*GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS\s*\)", open_body)
+        m_hint = re.search(r"\bTEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)", open_body)
+        m_prep = re.search(r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)", open_body)
+        assert m_notice is not None and m_hint is not None and m_prep is not None
+        self.assertLess(m_notice.start(), m_hint.start())
+        self.assertLess(m_hint.start(), m_prep.start())
+
+        # Whitespace-only positive control: reformatting EventScr macros with extra spaces/newlines
+        # preserves acceptance of CH-08 without falsely flagging missing Prep or missing hint.
+        mut_ws_valid = dict(all_chapters)
+        ws_ch08 = re.sub(
+            r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)",
+            "CALL ( EventScr_CommonPrep )",
+            ch08_src,
+        )
+        ws_ch08 = re.sub(
+            r"\bGIVEITEMTO\s*\(\s*CHAR_EVT_ACTIVE_UNIT\s*\)",
+            "GIVEITEMTO (\n        CHAR_EVT_ACTIVE_UNIT\n    )",
+            ws_ch08,
+        )
+        ws_ch08 = re.sub(
+            r"\bTEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)",
+            "TEXTSHOW ( GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT )",
+            ws_ch08,
+        )
+        mut_ws_valid["ch08_events.c"] = ws_ch08
+        self.assertEqual(
+            _audit_hidden_treasure_chapters(mut_ws_valid),
+            {"ch08_events.c": ["SCN-CH08-OPEN-TREASURE-HINT"]},
+        )
+
+        # Zero new CJK glyphs required against committed talk font corpora.
+        for loc in ("ja", "zh-Hans"):
+            corpus_chars = set(
+                (ROOT / f"examples/restoration-of-grado/fonts/corpora/{loc}.talk.txt").read_text(encoding="utf-8")
+            )
+            visible = re.sub(r"\[[^\]]+\]", "", catalogs[loc]["SCN-CH08-OPEN-TREASURE-HINT"])
+            missing = sorted({c for c in visible if ord(c) > 0x7F and c not in corpus_chars})
+            self.assertEqual(missing, [], f"{loc} introduced missing talk glyphs: {missing}")
+
+        # Release providers stay cleanly in sync.
+        rel_info = self.adapter.check_grado_release_providers(GRADO_TEXT_DIR, repo_root=ROOT)
+        self.assertEqual(rel_info["release_target_count"], 4477)
+
+        # Negative control 1: removing CH-08's hint TEXTSHOW (including whitespace-reformatted form)
+        # fails the 22-chapter audit closed.
+        mut_removed = dict(all_chapters)
+        removed_src, n_removed = re.subn(
+            r"\bTEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)",
+            "",
+            ws_ch08,
+        )
+        self.assertGreaterEqual(n_removed, 1)
+        mut_removed["ch08_events.c"] = removed_src
+        with self.assertRaisesRegex(AssertionError, "lacks pre-prep trilingual thief-search opening dialogue"):
+            _audit_hidden_treasure_chapters(mut_removed)
+
+        # Negative control 2: moving CH-08's hint TEXTSHOW after EventScr_CommonPrep fails closed
+        # independently of formatting/indentation.
+        mut_post_prep = dict(all_chapters)
+        post_prep_src, n_swapped = re.subn(
+            r"(TEXTSTART\s+TEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)\s+TEXTEND\s+REMA)"
+            r"(\s+)"
+            r"(CALL\s*\(\s*EventScr_CommonPrep\s*\))",
+            r"\3\2\1",
+            ws_ch08,
+        )
+        self.assertEqual(n_swapped, 1)
+        mut_post_prep["ch08_events.c"] = post_prep_src
+        with self.assertRaisesRegex(AssertionError, "lacks pre-prep trilingual thief-search opening dialogue"):
+            _audit_hidden_treasure_chapters(mut_post_prep)
+
+        # Negative control 3: a second chapter gaining a hidden-treasure AREA event via a
+        # wrapper ASMC calling a braced chapter-local helper (matching GradoCh08_TryFindDesertTreasure's
+        # nested-brace shape) with whitespace-spaced GIVEITEMTO / CALL macros without a pre-prep hint
+        # still fails closed.
+        mut_extra_ch = dict(all_chapters)
+        mut_extra_ch["ch09_events.c"] = (
+            re.sub(
+                r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)",
+                "CALL ( EventScr_CommonPrep )",
+                all_chapters["ch09_events.c"],
+            )
+            + "\nstatic int Synth_TryFindBuried(u16 flag) {\n"
+            + "    if (gActiveUnit == NULL) { ClearFlag(flag); return 0; }\n"
+            + "    if ((UNIT_CATTRIBUTES(gActiveUnit) & CA_THIEF) != 0 || NextRN_100() < 10) { return 1; }\n"
+            + "    ClearFlag(flag); return 0;\n"
+            + "}\n"
+            + "static void Synth_CheckHiddenWrapper(void) { Synth_TryFindBuried(EVFLAG_TMP(30)); }\n"
+            + "static CONST_DATA EventScr EventScr_SynthHidden[] = { ASMC ( Synth_CheckHiddenWrapper ) GIVEITEMTO ( CHAR_EVT_ACTIVE_UNIT ) ENDA };\n"
+            + "AREA ( EVFLAG_TMP(30), EventScr_SynthHidden, 1, 1, 2, 2 )\n"
+        )
+        with self.assertRaisesRegex(AssertionError, r"ch09_events\.c: hidden-treasure chapter lacks pre-prep"):
+            _audit_hidden_treasure_chapters(mut_extra_ch)
+
+        # Negative control 4: omitting CHAR-GERIK from SCN-CH08-OPEN-TREASURE-HINT speakers fails adapter closed.
+        with tempfile.TemporaryDirectory(prefix="grado-treasure-hint-neg-") as tmp:
+            d = _copy_text_dir(Path(tmp) / "missing_gerik")
+            bdoc = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for s in bdoc["segments"]:
+                if s["segment_id"] == "SCN-CH08-OPEN-TREASURE-HINT":
+                    s["speakers"] = ["CHAR-AMELIA"]
+                    break
+            (d / "bindings.json").write_text(json.dumps(bdoc, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "not bound by segment speakers"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
     def test_tc_grado_char_desc_001_all_character_names_and_descriptions_are_consistent(self):
         """TC-GRADO-CHAR-DESC-001 (#701): verify every GRADO_CHAR_* slot across all 22 chapters
         has consistent, non-empty, role-accurate names and descriptions across en/ja/zh-Hans."""
@@ -1840,9 +2111,9 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 1063)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 375)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 375)
+            self.assertEqual(en_report["target_count"], 1064)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 376)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 376)
             self.assertEqual(en_report["reference_admission"]["direct_call_count"], 479)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 53)
             goal_target_ids = {
@@ -1906,10 +2177,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 1063)
+            self.assertEqual(build.target_count, 1064)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 1063)
+                self.assertEqual(len(bundle.entries), 1064)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -1925,7 +2196,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 1063)
+            self.assertEqual(rep_json["target_count"], 1064)
 
             # Verify compiled-C 64px Goal Window consumer (InitText(&goalText, 8) +
             # Text_InsertDrawString(..., GetStringTextCenteredPos(64, ...))) independently

@@ -2834,6 +2834,13 @@ CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY[] = {
     REMA
     ENDA
 };
+CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)
+    TEXTEND
+    REMA
+    ENDA
+};
 
 void GradoNarrative_ReferenceConsumers(void)
 {

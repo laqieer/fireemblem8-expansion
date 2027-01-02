@@ -201,12 +201,14 @@
       "id": "grado-m3-mid-campaign",
       "title": "Restoration of Grado M3 mid-campaign (CH-05 / CH-05X / CH-06 / CH-07 / CH-08)",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/331"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/331",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/729"
       ],
       "reference": "examples/restoration-of-grado/m3/README.md",
       "status": "current",
       "required_cases": [
-        "TC-GRADO-M3-001"
+        "TC-GRADO-M3-001",
+        "TC-GRADO-HIDDEN-TREASURE-HINT-001"
       ]
     },
     {
@@ -9536,6 +9538,47 @@
         {
           "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-HIDDEN-TREASURE-HINT-001",
+      "title": "Remind players of hidden desert treasures and thief search in pre-prep chapter opening dialogue",
+      "feature_id": "grado-m3-mid-campaign",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/729"
+      ],
+      "document": "docs/test-cases/localization.md",
+      "anchor": "tc-grado-hidden-treasure-hint-001-remind-players-of-hidden-desert-treasures-and-thief-search-in-pre-prep-chapter-opening-dialogue",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (plus en-backup, ja-backup, zh-Hans-backup; 32 MiB; epoch 256)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove every Restoration of Grado chapter containing buried/hidden-treasure AREA events (audited across all 22 chapters: CH-08 with 5 sand zones) plays a trilingual pre-prep opening dialogue informing players of hidden treasures and reminding them to deploy a thief before EventScr_CommonPrep.",
+      "prerequisites": "Clean repository checkout with Python 3 and a host C compiler (cc/gcc); optional live ARM7TDMI verification uses a built primary 32 MiB ROM and libmGBA.",
+      "actions": "Run adapter.py validate/check-release, test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_hidden_treasure_opening_hint_001, m10 verify_m10_slice.py check-native, test_grado_m0b_qualification, and wiki test_generate_wiki.",
+      "expected_result": "Compiled C M10 probes all 22 chapters' miscBasedEvents AREA scripts and confirms CH-08 is the sole hidden-treasure chapter (5 Thief-guaranteed AREA zones) and plays GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT (0x0427, Amelia + Gerik) after UI-NOTICE-CH08-JOIN-MERCS and strictly before CALL(EventScr_CommonPrep); all three locales pass 208px talk-bubble width, portrait/control/hygiene rules, zero new CJK glyphs, M0B native render probe (3,189 records / 1,128 talk records), release provider parity (1,063 segments / 4,477 targets), and trilingual CH-08 Wiki story page extraction.",
+      "negative_control": "Omitting GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT or moving it after EventScr_CommonPrep fails compiled C M10 and Python 22-chapter audits closed; adding an unhinted hidden-treasure AREA chapter fails the 22-chapter audit closed; omitting CHAR-GERIK fails adapter.py validate closed; FE8_PROJECT=default and reference remain untouched.",
+      "interactions": "Project-scoped under examples/restoration-of-grado/; dependencies: none; conflicts: none; adds no compile-time flag, zero new CJK glyphs, and zero EWRAM/IWRAM delta.",
+      "save_compatibility": "Preserves Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save-format or migration change.",
+      "cleanup": "Temporary build and unittest scratch directories are removed automatically on test exit.",
+      "limitations": "Automates 22-chapter AREA probing, compiled EventScr execution, native M0B text/glyph rendering, trilingual catalog/width/hygiene checks, and Wiki generation.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_hidden_treasure_opening_hint_001 -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
+          "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py"
+        },
+        {
+          "command": "python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v",
+          "evidence": "examples/restoration-of-grado/wiki/test_generate_wiki.py"
         }
       ]
     }
