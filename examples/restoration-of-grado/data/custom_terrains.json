@@ -14,7 +14,7 @@
         "ja": "本棚",
         "zh-Hans": "书架"
       },
-      "wiki_char": "B",
+      "wiki_char": "b",
       "impassable_foot": true,
       "landmark": true,
       "casts_shadow": true,

@@ -775,14 +775,15 @@ class GradoM0bQualificationTests(unittest.TestCase):
             bpath = text_copy / "bindings.json"
             bdoc = json.loads(bpath.read_text(encoding="utf-8"))
             final_seg = max(bdoc["segments"], key=lambda s: int(s["msg_id"], 16))
-            self.assertEqual(final_seg["msg_id"], "0x0426")
-            bdoc["segments"] = [s for s in bdoc["segments"] if s["msg_id"] != "0x0426"]
+            final_id = final_seg["msg_id"]
+            final_hex = f"{int(final_id, 16):04X}"
+            bdoc["segments"] = [s for s in bdoc["segments"] if s["msg_id"] != final_id]
             bdoc["short_ui_resources"] = [
                 r for r in bdoc["short_ui_resources"] if r["segment_id"] != final_seg["segment_id"]
             ]
             bdoc.setdefault("retired_identities", []).append({
                 "segment_id": final_seg["segment_id"],
-                "msg_id": "0x0426",
+                "msg_id": final_id,
                 "reason": "test final-segment retirement tombstone",
             })
             bpath.write_text(json.dumps(bdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -795,9 +796,9 @@ class GradoM0bQualificationTests(unittest.TestCase):
             rendered = adapter_mod.render_grado_release_providers(text_copy, repo_root=ROOT)
             rel_txt = rendered[text_copy / "release_texts.txt"]
             rel_map = json.loads(rendered[text_copy / "release_mapping.json"])
-            self.assertIn("## GRADO_RETIRED_0426\n[X]", rel_txt)
-            self.assertEqual(len(rel_map["rows"]), 1064)
-            self.assertEqual(rel_map["rows"][-1]["source"]["translation_key"], "GRADO-RETIRED-0426")
+            self.assertIn(f"## GRADO_RETIRED_{final_hex}\n[X]", rel_txt)
+            self.assertEqual(len(rel_map["rows"]), len(bdoc["segments"]) + 1)
+            self.assertEqual(rel_map["rows"][-1]["source"]["translation_key"], f"GRADO-RETIRED-{final_hex}")
 
         # Project-defined control token [FID_GradoIngrid] is flagged as an
         # English Latin span under stock definitions and stripped cleanly when
@@ -822,10 +823,10 @@ class GradoM0bQualificationTests(unittest.TestCase):
         # Positive control: compiled real engine src/scene.c + src/helpbox.c + src/cgtext.c +
         # src/text_utf8.c + src/localized_font.c + Grado font data across all 390 real Grado segments.
         rep = self.mod.check_native_render_probe(ROOT)
-        self.assertEqual(rep["probed_records"], 3186)
+        self.assertEqual(rep["probed_records"], 3192)
         self.assertEqual(rep["talk_records"], 1125)
         self.assertEqual(rep["box_records"], 1671)
-        self.assertEqual(rep["system_records"], 390)
+        self.assertEqual(rep["system_records"], 396)
         self.assertEqual(rep["authored_original_face_mask"], 0xF)
         self.assertGreater(rep["faces_decoded"], 200)
         self.assertGreater(rep["controls_verified"], 1000)

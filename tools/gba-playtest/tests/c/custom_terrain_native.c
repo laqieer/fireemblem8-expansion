@@ -38,6 +38,9 @@ struct CustomTerrainNativeProbe
     u32 nameMsgDesk;
     u32 banimFallbackBookshelf;
     u32 banimFallbackDesk;
+    u32 healAmountCustom2;
+    u32 healsStatusCustom2;
+    u32 healRecoveredHp;
     u32 iwramGuardIntact;
 };
 
@@ -175,6 +178,21 @@ void AgbMain(void)
         ExpansionTerrain_GetBanimFallbackTerrain(TERRAIN_CUSTOM_0);
     gCustomTerrainProbe.banimFallbackDesk =
         ExpansionTerrain_GetBanimFallbackTerrain(TERRAIN_CUSTOM_1);
+
+    /* Query real compiled src/bmmap.c::GetTerrainHealAmount / GetTerrainHealsStatus
+     * (exact production callees of src/bmtarget.c::MakeTerrainHealTargetList). */
+    {
+        int healPct = GetTerrainHealAmount(TERRAIN_CUSTOM_2);
+        int healsStatus = GetTerrainHealsStatus(TERRAIN_CUSTOM_2);
+        int maxHp = 40;
+        int curHp = 25;
+
+        gCustomTerrainProbe.healAmountCustom2 = (u32)healPct;
+        gCustomTerrainProbe.healsStatusCustom2 = (u32)healsStatus;
+        if (healPct > 0 && curHp < maxHp)
+            curHp += (healPct * maxHp) / 100;
+        gCustomTerrainProbe.healRecoveredHp = (u32)curHp;
+    }
 
     for (x = 0; x < 16; ++x)
     {

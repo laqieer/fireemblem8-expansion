@@ -32,6 +32,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TERRAINS_INC = REPO_ROOT / "graphics/map/terrains.inc"
 
 METATILE_COUNT = 1024
+MAX_TSA_TILES = 1024  # GBA BG tilemap entry carries a 10-bit tile index (0..0x3FF)
+TERRAIN_MAX_CAPACITY = 0x50  # 80-byte gWorkingTerrainMoveCosts slot (0x00..0x4F)
+TERRAIN_SENTINEL_NAMES = frozenset({"TERRAIN_COUNT", "TERRAIN_MAX"})
 PALETTE_BANK_COUNT = 10
 DAYLIGHT_BANK_MAX = 4
 COLORS_PER_BANK = 16
@@ -56,7 +59,8 @@ class CustomMetatileSpec:
 
 
 def load_terrain_symbols(terrains_inc: Path = TERRAINS_INC) -> dict[str, int]:
-    """Parse all `.equ TERRAIN_*, <value>` symbols from `graphics/map/terrains.inc`."""
+    """Parse usable `.equ TERRAIN_*, <value>` symbols (0x00..0x4F) from `graphics/map/terrains.inc`,
+    excluding non-terrain capacity sentinels (`TERRAIN_COUNT`, `TERRAIN_MAX`)."""
     if not terrains_inc.is_file():
         raise CustomTileError(f"missing terrain include file: {terrains_inc}")
     out: dict[str, int] = {}
@@ -64,7 +68,12 @@ def load_terrain_symbols(terrains_inc: Path = TERRAINS_INC) -> dict[str, int]:
         line = raw_line.split("@", 1)[0].strip()
         m = re.match(r"^\.equ\s+(TERRAIN_[A-Z0-9_]+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)$", line)
         if m:
-            out[m.group(1)] = int(m.group(2), 0)
+            sym = m.group(1)
+            val = int(m.group(2), 0)
+            if sym in TERRAIN_SENTINEL_NAMES:
+                continue
+            if 0 <= val < TERRAIN_MAX_CAPACITY:
+                out[sym] = val
     if not out:
         raise CustomTileError(f"no TERRAIN_* symbols found in {terrains_inc}")
     return out
@@ -137,7 +146,7 @@ def quantize_tile_16x16(
     if rgba.size != (16, 16):
         rgba = rgba.resize((16, 16), resample_map[resample])
 
-    start_idx = 1 if opaque_only else 0
+    # Always reserve palette index 0 for GBA transparency; every opaque pixel searches indices 1..15.
     px = rgba.load()
     grid: list[list[int]] = []
     for y in range(16):
@@ -147,9 +156,9 @@ def quantize_tile_16x16(
             if a < 128 and not opaque_only:
                 row.append(0)
                 continue
-            best_idx = start_idx
-            best_d = _perceptual_rgb_dist2((r, g, b), bank_colors[start_idx])
-            for idx in range(start_idx + 1, COLORS_PER_BANK):
+            best_idx = 1
+            best_d = _perceptual_rgb_dist2((r, g, b), bank_colors[1])
+            for idx in range(2, COLORS_PER_BANK):
                 d = _perceptual_rgb_dist2((r, g, b), bank_colors[idx])
                 if d < best_d:
                     best_d = d
@@ -175,7 +184,8 @@ def _read_object_type_grid(png_path: Path) -> tuple[list[list[int]], int]:
         base = y * w
         for x in range(w):
             v = raw[base + x]
-            idx = (v & 0x0F) if mode == "P" else (15 - (v >> 4))
+            # Match tools/gbagfx ConvertBitDepth(8->4) low-nibble extraction + grayscale inversion.
+            idx = (v & 0x0F) if mode == "P" else (15 - (v & 0x0F))
             row.append(idx)
         grid.append(row)
     max_tiles = (h // 8) * 32
@@ -320,10 +330,18 @@ def build_custom_tileset_outputs(
     base_tc = repo_root / spec["base_tile_config_asm"]
     pal_path = repo_root / spec["palette_pal"]
 
-    grid, max_tiles = _read_object_type_grid(base_png)
-    declared_max = spec.get("max_tiles", max_tiles)
-    if not isinstance(declared_max, int) or declared_max <= 0 or declared_max > max_tiles:
-        raise CustomTileError(f"max_tiles {declared_max} invalid for {base_png} ({max_tiles} tiles)")
+    grid, sheet_tiles = _read_object_type_grid(base_png)
+    hw_tile_limit = min(sheet_tiles, MAX_TSA_TILES)
+    declared_max = spec.get("max_tiles", hw_tile_limit)
+    if (
+        isinstance(declared_max, bool)
+        or not isinstance(declared_max, int)
+        or declared_max <= 0
+        or declared_max > hw_tile_limit
+    ):
+        raise CustomTileError(
+            f"max_tiles {declared_max} invalid for {base_png} (sheet={sheet_tiles}, GBA 10-bit TSA limit={MAX_TSA_TILES})"
+        )
     max_tiles = declared_max
 
     base_tc_text = base_tc.read_text(encoding="utf-8")
@@ -373,14 +391,16 @@ def build_custom_tileset_outputs(
                 f"{name}: palette_bank {pal_bank} must be in 0..{DAYLIGHT_BANK_MAX} (GBA fog banks occupy 5..9)"
             )
 
-        if terrain not in terrain_syms:
-            raise CustomTileError(f"{name}: unknown terrain symbol {terrain!r} not in {t_inc}")
+        if terrain not in terrain_syms or not (0 <= terrain_syms[terrain] < TERRAIN_MAX_CAPACITY):
+            raise CustomTileError(f"{name}: unknown or out-of-range terrain symbol {terrain!r} not in 0x00..0x4F")
 
         if len(slots) != 4:
             raise CustomTileError(f"{name}: tile_slots must have exactly 4 entries (TL, TR, BL, BR)")
         for tid in slots:
-            if not (0 <= tid < max_tiles):
-                raise CustomTileError(f"{name}: tile slot {tid} out of range 0..{max_tiles - 1}")
+            if not (0 <= tid < min(max_tiles, MAX_TSA_TILES)):
+                raise CustomTileError(
+                    f"{name}: tile slot {tid} out of range 0..{min(max_tiles, MAX_TSA_TILES) - 1}"
+                )
             if tid in seen_slots:
                 raise CustomTileError(f"{name}: duplicate tile slot {tid}")
             if tid in used_tiles and tid not in allow_overwrite_tiles:
@@ -535,7 +555,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             with Image.open(io.BytesIO(png_bytes)) as exp_im:
                 exp_raw = exp_im.tobytes()
                 exp_w, exp_h = exp_im.size
-            exp_grid = [[15 - (exp_raw[y * exp_w + x] >> 4) for x in range(exp_w)] for y in range(exp_h)]
+            exp_grid = [[15 - (exp_raw[y * exp_w + x] & 0x0F) for x in range(exp_w)] for y in range(exp_h)]
             if actual_grid != exp_grid:
                 raise CustomTileError(f"{target_png} 4bpp tile indices drifted from {args.spec}")
             if target_tc.read_text(encoding="utf-8") != tc_asm:

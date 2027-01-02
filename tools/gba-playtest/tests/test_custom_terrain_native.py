@@ -21,7 +21,7 @@ from host_mode import live_artifact_testcase  # noqa: E402
 from probe_bindings import resolve_elf_symbol, resolve_elf_symbol_address  # noqa: E402
 
 
-PROBE_STRUCT_FMT = "<14I6i5I"
+PROBE_STRUCT_FMT = "<14I6i8I"
 PROBE_FIELDS = (
     "phase",
     "unexpectedCalls",
@@ -47,6 +47,9 @@ PROBE_FIELDS = (
     "nameMsgDesk",
     "banimFallbackBookshelf",
     "banimFallbackDesk",
+    "healAmountCustom2",
+    "healsStatusCustom2",
+    "healRecoveredHp",
     "iwramGuardIntact",
 )
 
@@ -71,16 +74,12 @@ class CustomTerrainNativeTests(unittest.TestCase):
         library_flags: list[str],
         c_flags: list[str],
         *,
-        use_grado_provider: bool,
+        case_name: str,
+        data_src: Path,
     ) -> dict[str, int]:
-        case_dir = work / ("grado" if use_grado_provider else "default")
+        case_dir = work / case_name
         case_dir.mkdir(parents=True, exist_ok=True)
 
-        data_src = (
-            ROOT / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c"
-            if use_grado_provider
-            else ROOT / "src/data/expansion_custom_terrain_data.c"
-        )
         data_obj = case_dir / "custom_terrain_data.o"
         _run([tools["MODERN_CC"], *c_flags, "-c", data_src, "-o", data_obj])
 
@@ -111,7 +110,7 @@ class CustomTerrainNativeTests(unittest.TestCase):
         scenario = case_dir / "scenario.json"
         scenario.write_text(json.dumps({
             "schema_version": 1,
-            "name": "custom-terrain-" + ("grado" if use_grado_provider else "default"),
+            "name": "custom-terrain-" + case_name,
             "frames": [],
             "checkpoints": [{
                 "name": "custom-terrain-probe",
@@ -310,7 +309,9 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
 
             # 1. Positive control: Restoration of Grado custom terrain provider on real ARM7TDMI hardware
             grado_res = self._build_and_run_case(
-                work, tools, driver_flags, library_flags, c_flags, use_grado_provider=True,
+                work, tools, driver_flags, library_flags, c_flags,
+                case_name="grado",
+                data_src=ROOT / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c",
             )
             self.assertEqual(grado_res["phase"], 2, f"Grado ARM probe did not finish: {grado_res}")
             self.assertEqual(grado_res["unexpectedCalls"], 0)
@@ -333,11 +334,44 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             self.assertEqual(grado_res["nameMsgDesk"], expected_desk_msg)
             self.assertEqual(grado_res["banimFallbackBookshelf"], 0x1A)
             self.assertEqual(grado_res["banimFallbackDesk"], 0x17)
+            self.assertEqual((grado_res["healAmountCustom2"], grado_res["healsStatusCustom2"], grado_res["healRecoveredHp"]), (0, 0, 25))
             self.assertEqual(grado_res["iwramGuardIntact"], 1)
 
-            # 2. Negative control: FE8_PROJECT=default empty custom terrain table on real ARM7TDMI hardware
+            # 2. Active nonzero custom-terrain healing fixture through real linked src/bmmap.c on ARM7TDMI
+            heal_data = work / "healing_custom_terrain_data.c"
+            heal_data.write_text(
+                '#include "global.h"\n'
+                '#include "expansion_custom_terrain.h"\n'
+                'const struct ExpansionCustomTerrainDef '
+                'gExpansionCustomTerrainTable[EXPANSION_TERRAIN_CUSTOM_SLOTS] = {\n'
+                '    [2] = {\n'
+                '        .active = 1,\n'
+                '        .banimFallbackTerrain = TERRAIN_FORT,\n'
+                '        .nameMsgId = 0x01CE,\n'
+                '        .healAmount = 15,\n'
+                '        .healsStatus = 1,\n'
+                '        .defaultMoveCost = 1,\n'
+                '    },\n'
+                '};\n',
+                encoding="ascii",
+            )
+            heal_res = self._build_and_run_case(
+                work, tools, driver_flags, library_flags, c_flags,
+                case_name="healing",
+                data_src=heal_data,
+            )
+            self.assertEqual(heal_res["phase"], 2, f"Healing ARM probe did not finish: {heal_res}")
+            self.assertEqual(heal_res["unexpectedCalls"], 0)
+            self.assertEqual(heal_res["healAmountCustom2"], 15)
+            self.assertEqual(heal_res["healsStatusCustom2"], 1)
+            self.assertEqual(heal_res["healRecoveredHp"], 31)
+            self.assertEqual(heal_res["iwramGuardIntact"], 1)
+
+            # 3. Negative control: FE8_PROJECT=default empty custom terrain table on real ARM7TDMI hardware
             default_res = self._build_and_run_case(
-                work, tools, driver_flags, library_flags, c_flags, use_grado_provider=False,
+                work, tools, driver_flags, library_flags, c_flags,
+                case_name="default",
+                data_src=ROOT / "src/data/expansion_custom_terrain_data.c",
             )
             self.assertEqual(default_res["phase"], 2, f"Default ARM probe did not finish: {default_res}")
             self.assertEqual(default_res["unexpectedCalls"], 0)
@@ -350,6 +384,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             self.assertEqual(default_res["nameMsgDesk"], 0x01C4)
             self.assertEqual(default_res["banimFallbackBookshelf"], 0x00)
             self.assertEqual(default_res["banimFallbackDesk"], 0x00)
+            self.assertEqual((default_res["healAmountCustom2"], default_res["healsStatusCustom2"], default_res["healRecoveredHp"]), (0, 0, 25))
             self.assertEqual(default_res["iwramGuardIntact"], 1)
 
 

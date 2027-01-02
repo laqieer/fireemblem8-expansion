@@ -76,7 +76,9 @@ def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
         sym = slot_tc[tc_slot]
         if sym not in tc_cache:
             vals: list[int] = []
-            for raw in _pick(f"graphics/map/{sym}.S").read_text(encoding="utf-8").splitlines():
+            grado_tc = _pick(f"graphics/map/grado/{sym}.S")
+            tc_path = grado_tc if grado_tc.is_file() else _pick(f"graphics/map/{sym}.S")
+            for raw in tc_path.read_text(encoding="utf-8").splitlines():
                 ln = raw.split("@", 1)[0].strip()
                 if not ln.startswith(".byte"):
                     continue
@@ -315,6 +317,7 @@ def check_maps(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         tmap["TERRAIN_CLIFF"],
         tmap["TERRAIN_SEA"],
         tmap["TERRAIN_LAKE"],
+        tmap["TERRAIN_CUSTOM_0"],
     }
     cp_git = subprocess.run(["git", "ls-files", "graphics/map/layout/grado/*.bin"], cwd=repo_root, capture_output=True, text=True, check=False)
     stray = [ln.strip() for ln in cp_git.stdout.splitlines() if ln.strip()]

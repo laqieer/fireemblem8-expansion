@@ -339,11 +339,11 @@ void ExpansionAutoplay_RecordRelationCheck(int leftSlot, int rightSlot, bool all
 }
 int GetTerrainHealAmount(int terrainId)
 {
-    return TerrainTable_HealAmount[terrainId];
+    return ExpansionTerrain_GetHealAmount(terrainId);
 }
 s8 GetTerrainHealsStatus(int terrainId)
 {
-    return TerrainTable_HealsStatus[terrainId];
+    return ExpansionTerrain_GetHealsStatus(terrainId);
 }
 void PidStatsRecordBattleRes(void) {}
 void PidStatsAddBattleAmt(struct Unit * unit) { (void)unit; }
@@ -9113,7 +9113,7 @@ after_self_medicine:
                            - healerD * 16 + deg * 25
                            - ((deg <= 1) ? 200 : 0)
                            - ((x <= 2 || x >= gBmMapSize.x - 3 || y <= 3 || y >= gBmMapSize.y - 2) ? 140 : 0)
-                           + u->pClassData->pTerrainAvoidLookup[gBmMapTerrain[y][x]];
+                           + ExpansionTerrain_GetAvoid(u->pClassData->pTerrainAvoidLookup, gBmMapTerrain[y][x]);
                     }
                     if (sc > bestScore)
                     {
@@ -9601,7 +9601,7 @@ after_self_medicine:
                             ed = LegalManhattan(x, y, foe->xPos, foe->yPos);
                             if (ed < minEd) minEd = ed;
                         }
-                        avo = u->pClassData->pTerrainAvoidLookup[gBmMapTerrain[y][x]];
+                        avo = ExpansionTerrain_GetAvoid(u->pClassData->pTerrainAvoidLookup, gBmMapTerrain[y][x]);
                         retSc = minEd * 20 + avo;
                         if (isAmelia && threat >= u->curHP - 2
                             && LegalIsAmeliaRescueHandoffTile(u, x, y))

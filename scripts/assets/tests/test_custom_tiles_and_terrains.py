@@ -121,15 +121,48 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
             with self.assertRaisesRegex(custom_tiles.CustomTileError, "already used"):
                 custom_tiles.build_custom_tileset_outputs(p3, repo_root=ROOT)
 
-            # 4. Unknown terrain symbol must fail
-            bad_ter = json.loads(json.dumps(base_spec))
-            bad_ter["metatiles"][0]["terrain"] = "TERRAIN_NONEXISTENT"
-            p4 = td_path / "bad_ter.json"
-            p4.write_text(json.dumps(bad_ter), encoding="utf-8")
-            with self.assertRaisesRegex(custom_tiles.CustomTileError, "unknown terrain"):
-                custom_tiles.build_custom_tileset_outputs(p4, repo_root=ROOT)
+            # 4. Unknown or sentinel terrain symbols (TERRAIN_MAX / TERRAIN_COUNT) must fail closed
+            for bad_sym in ("TERRAIN_NONEXISTENT", "TERRAIN_MAX", "TERRAIN_COUNT"):
+                bad_ter = json.loads(json.dumps(base_spec))
+                bad_ter["metatiles"][0]["terrain"] = bad_sym
+                p4 = td_path / f"bad_ter_{bad_sym}.json"
+                p4.write_text(json.dumps(bad_ter), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tiles.CustomTileError, "unknown or out-of-range terrain"):
+                    custom_tiles.build_custom_tileset_outputs(p4, repo_root=ROOT)
 
-            # 5. render-preview emits a non-blank valid PNG across MapPalette18 and AnotherShrinePalette
+            # 5. Tile slot >= 0x400 (10-bit GBA TSA limit) must fail even on a tall 256x264 PNG (1056 tiles)
+            tall_png = td_path / "tall.png"
+            Image.new("L", (256, 264), 255).save(tall_png)
+            tall_spec = json.loads(json.dumps(base_spec))
+            tall_spec["base_object_type_png"] = str(tall_png)
+            tall_spec.pop("max_tiles", None)
+            tall_spec["metatiles"][0]["tile_slots"] = [1024, 1025, 1026, 1027]
+            p5 = td_path / "bad_tsa10.json"
+            p5.write_text(json.dumps(tall_spec), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "out of range 0..1023"):
+                custom_tiles.build_custom_tileset_outputs(p5, repo_root=ROOT)
+
+            # 6. opaque_only=False reserves index 0 strictly for alpha < 128; opaque pixels matching color 0 never map to 0
+            bank = [(10, 20, 30)] + [(i * 15, i * 15, i * 15) for i in range(1, 16)]
+            rgba = Image.new("RGBA", (16, 16), (10, 20, 30, 255))
+            rgba.putpixel((0, 0), (10, 20, 30, 0))
+            qgrid = custom_tiles.quantize_tile_16x16(rgba, bank, resample="nearest", opaque_only=False)
+            self.assertEqual(qgrid[0][0], 0, "transparent pixel must map to palette index 0")
+            self.assertNotEqual(qgrid[0][1], 0, "opaque pixel matching color 0 must NOT map to transparent index 0")
+
+            # 7. L-mode PNG decoding matches tools/gbagfx ConvertBitDepth low-nibble + inversion (0x10 -> index 15)
+            gray_png = td_path / "gray_gbagfx.png"
+            g_im = Image.new("L", (256, 8), 0xFF)
+            g_im.putpixel((0, 0), 0x10)
+            g_im.putpixel((1, 0), 0x00)
+            g_im.putpixel((2, 0), 17 * 15)
+            g_im.save(gray_png)
+            dec_grid, _ = custom_tiles._read_object_type_grid(gray_png)
+            self.assertEqual(dec_grid[0][0], 15)
+            self.assertEqual(dec_grid[0][1], 15)
+            self.assertEqual(dec_grid[0][2], 0)
+
+            # 8. render-preview emits a non-blank valid PNG across MapPalette18 and AnotherShrinePalette
             preview_png = td_path / "preview.png"
             custom_tiles.render_preview_sheet(
                 SPEC_PATH,
@@ -218,8 +251,16 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
         if wiki_dir not in sys.path:
             sys.path.insert(0, wiki_dir)
         import data_loader  # type: ignore[import-not-found]
+        import generate_wiki  # type: ignore[import-not-found]
         import i18n  # type: ignore[import-not-found]
         import render_maps  # type: ignore[import-not-found]
+
+        self.assertEqual(generate_wiki.TERRAIN_CHAR["TERRAIN_CUSTOM_0"], "b")
+        self.assertNotEqual(generate_wiki.TERRAIN_CHAR["TERRAIN_CUSTOM_0"], "B")
+        self.assertEqual(generate_wiki.TERRAIN_CHAR["TERRAIN_CUSTOM_1"], "d")
+        for loc in ("en", "ja", "zh-Hans"):
+            self.assertIn("`b`", generate_wiki.MAP_LEGEND[loc])
+            self.assertIn("`d`", generate_wiki.MAP_LEGEND[loc])
 
         g = data_loader.load_game_data(ROOT)
         self.assertEqual(g.terrain_stats["terrainAvoid"]["TERRAIN_CUSTOM_0"], 0)
@@ -439,6 +480,98 @@ int main(void)
                 cp_r = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
                 self.assertEqual(cp_r.returncode, 0, f"host run ({label}) failed:\n{cp_r.stdout}\n{cp_r.stderr}")
                 self.assertIn(expected_token, cp_r.stdout)
+
+            # 3. Active nonzero custom-terrain healing & status-recovery consumer test through real src/bmmap.c!
+            heal_driver = td_path / "heal_driver.c"
+            heal_driver.write_text(
+                r"""
+#include "global.h"
+#include <stdio.h>
+#include "bmmap.h"
+#include "bmunit.h"
+#include "expansion_custom_terrain.h"
+
+/* Minimal production-consumer harness compiling real GetTerrainHealAmount / GetTerrainHealsStatus
+ * from src/bmmap.c (guarded under MODERN) against an active nonzero-healing custom terrain slot. */
+const struct ExpansionCustomTerrainDef
+    gExpansionCustomTerrainTable[EXPANSION_TERRAIN_CUSTOM_SLOTS] = {
+    [2] = {
+        .active = 1,
+        .banimFallbackTerrain = TERRAIN_FORT,
+        .nameMsgId = 0x01CE,
+        .avoidCommon = 15,
+        .defenseCommon = 2,
+        .resistanceCommon = 3,
+        .healAmount = 15,
+        .healsStatus = 1,
+        .defaultMoveCost = 1,
+    },
+};
+
+/* Satisfy src/bmmap.c's GetTerrainHealAmount / GetTerrainHealsStatus production wrappers */
+int GetTerrainHealAmount(int terrainId)
+{
+    return ExpansionTerrain_GetHealAmount(terrainId);
+}
+
+s8 GetTerrainHealsStatus(int terrainId)
+{
+    return ExpansionTerrain_GetHealsStatus(terrainId);
+}
+
+#define EXPECT(cond) do { \
+    if (!(cond)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); return 1; } \
+} while (0)
+
+int main(void)
+{
+    /* Simulate production start-of-phase terrain recovery (src/bm.c / src/bmusailment.c) */
+    int maxHp = 40;
+    int curHp = 25;
+    int status = UNIT_STATUS_POISON;
+    int healPct = GetTerrainHealAmount(TERRAIN_CUSTOM_2);
+    int delta;
+
+    EXPECT(healPct == 15);
+    EXPECT(GetTerrainHealsStatus(TERRAIN_CUSTOM_2) == 1);
+    EXPECT(GetTerrainHealAmount(TERRAIN_CUSTOM_3) == 0);
+    EXPECT(GetTerrainHealsStatus(TERRAIN_CUSTOM_3) == 0);
+
+    delta = (maxHp * healPct) / 100;
+    EXPECT(delta == 6);
+    curHp += delta;
+    if (curHp > maxHp)
+        curHp = maxHp;
+    if (GetTerrainHealsStatus(TERRAIN_CUSTOM_2))
+        status = UNIT_STATUS_NONE;
+
+    EXPECT(curHp == 31);
+    EXPECT(status == UNIT_STATUS_NONE);
+    printf("CUSTOM_TERRAIN_HEAL_PASS\n");
+    return 0;
+}
+""",
+                encoding="utf-8",
+            )
+            exe_h = td_path / "test_heal"
+            cp_h = subprocess.run(
+                common_flags + [
+                    str(heal_driver),
+                    str(ROOT / "src/expansion_custom_terrain.c"),
+                    str(ROOT / "src/data_terrains.c"),
+                    str(gen_dir / "data_movecost.c"),
+                    str(gen_dir / "data_terrainstats.c"),
+                    "-o", str(exe_h),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_h.returncode, 0, f"heal host compile failed:\n{cp_h.stderr}")
+            r_h = subprocess.run([str(exe_h)], capture_output=True, text=True, check=False)
+            self.assertEqual(r_h.returncode, 0, r_h.stdout + r_h.stderr)
+            self.assertIn("CUSTOM_TERRAIN_HEAL_PASS", r_h.stdout)
 
 
 if __name__ == "__main__":

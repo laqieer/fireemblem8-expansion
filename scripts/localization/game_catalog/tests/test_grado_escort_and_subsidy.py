@@ -94,6 +94,7 @@ HOST_HARNESS_C = r"""
 #include "constants/event-flags.h"
 #include "constants/items.h"
 #include "constants/terrains.h"
+#include "expansion_custom_terrain.h"
 
 #include "examples/restoration-of-grado/include/grado_campaign_state.h"
 #include "examples/restoration-of-grado/include/grado_roster.h"
@@ -106,7 +107,7 @@ extern s8 AiEscapeAction(struct CpPerformProc * proc);
 extern s8 AiTryExecScriptB(void);
 
 u8 ** gWorkingBmMap;
-u8 gWorkingTerrainMoveCosts[TERRAIN_COUNT];
+u8 gWorkingTerrainMoveCosts[EXPANSION_TERRAIN_MAX];
 struct MovMapFillStateExt gMovMapFillStPool1[0x400];
 struct MovMapFillStateExt gMovMapFillStPool2[0x400];
 struct MovMapFillState gMovMapFillState;
