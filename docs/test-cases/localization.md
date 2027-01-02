@@ -2130,6 +2130,102 @@ style, and character voice/pronoun consistency were validated through autonomous
 editorial polishing and independent AI review as authorized under `#534` (distinct from human
 native-speaker playtesting, which may continue asynchronously on refreshed bundles).
 
+## TC-GRADO-HIDDEN-TREASURE-HINT-001: Remind players of hidden desert treasures and thief search in pre-prep chapter opening dialogue
+
+- **Feature / originating issue:** `grado-m3-mid-campaign` /
+  [#729](https://github.com/laqieer/fireemblem8-expansion/issues/729).
+- **Supported configuration or artifact:** `FE8_PROJECT=restoration-of-grado`
+  `FE8_PROJECT_PROFILE=primary` (`en`, `ja`, `zh-Hans`; default `en`; 32 MiB;
+  epoch 256; plus `en-backup`, `ja-backup`, `zh-Hans-backup`), with negative
+  controls `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`.
+- **Prerequisites and clean starting state:** clean repository checkout with
+  Python 3 and a host C compiler (`cc`/`gcc`); optional live ARM7TDMI
+  verification uses a freshly built `primary` 32 MiB ROM and `libmGBA`.
+
+### Actions
+
+1. Validate Restoration of Grado bindings, trilingual catalogs (`en`, `ja`,
+   `zh-Hans`), zero-new-CJK-glyph coverage, release providers, and the
+   22-chapter hidden-treasure audit:
+
+   ```sh
+   python3 examples/restoration-of-grado/text/adapter.py validate
+   python3 examples/restoration-of-grado/text/adapter.py check-release
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_hidden_treasure_opening_hint_001 -v
+   ```
+
+2. Run the compiled C M10 22-chapter opening/AREA runtime suite, M3 native
+   mid-campaign suite, M0B native render probe, and trilingual Wiki verification:
+
+   ```sh
+   python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native
+   python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-native
+   python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v
+   python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v
+   ```
+
+3. Optionally, start **CH-08 (The Salt Road)** on a built `primary` ROM in
+   `en`, `ja`, and `zh-Hans` without pressing START: confirm that after Gerik,
+   Marisa, and Tethys join and `UI-NOTICE-CH08-JOIN-MERCS` closes, Gerik and
+   Amelia exchange `SCN-CH08-OPEN-TREASURE-HINT` warning of buried desert
+   treasures and reminding the player to bring a thief before the Preparation
+   Screen opens.
+
+### Expected result
+
+- Across all 22 Restoration of Grado chapters, **CH-08** is the sole chapter
+  with Thief-guaranteed buried-treasure `AREA` events (5 sand zones: Killing
+  Edge, Speedwings, Elfire, Dracoshield, Physic).
+- `EventScr_GradoCh08_Opening` displays `GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT`
+  (`0x0427`, `CHAR-AMELIA` + `CHAR-GERIK`, both guaranteed alive at CH-08 start)
+  strictly after `GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS` (preserving the
+  `MUSS(SONG_COMRADES)` / `MURE(0x2)` BGM sequence) and strictly before
+  `CALL(EventScr_CommonPrep)` so players can deploy Rein or Colm on the
+  Preparation Screen.
+- All three locales (`en`, `ja`, `zh-Hans`) pass `adapter.py validate`
+  (`<= 208px` map talk-bubble width, portrait/control bindings, narrative
+  hygiene, zero new CJK glyphs), `check-release` (`1,063` segments / `4,477`
+  release target slots), the native C M0B render probe (`3,189` records / `1,128`
+  talk records), and trilingual Wiki CH-08 Story page generation.
+
+### Negative control
+
+- Omitting `GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT` or moving it after
+  `CALL(EventScr_CommonPrep)` fails both the compiled C M10 runtime trace and
+  the Python 22-chapter audit closed.
+- Adding a hidden-treasure `AREA` handler to another chapter without a pre-prep
+  trilingual thief-search opening dialogue fails the 22-chapter audit closed.
+- Omitting `CHAR-GERIK` from `SCN-CH08-OPEN-TREASURE-HINT` speaker bindings
+  fails `adapter.py validate` closed.
+- `FE8_PROJECT=default`, `FE8_PROJECT_PROFILE=reference`, and archival
+  `fireemblem8.gba` builds are untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/` (`src/ch08_events.c`,
+`text/`, `m10/`, `wiki/`); dependencies: none; conflicts: none. Adds no
+compile-time flag, zero new CJK glyphs, zero EWRAM/IWRAM delta, and preserves
+Grado save schema v1 at `EXPANSION_SAVE_COMPAT_EPOCH=256`.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings.GradoNarrativeHostTests.test_tc_grado_hidden_treasure_opening_hint_001 -v`
+  — `scripts/localization/game_catalog/tests/test_grado_narrative_bindings.py`.
+- `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native`
+  — `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`.
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v`
+  — `scripts/localization/game_catalog/tests/test_grado_m0b_qualification.py`.
+- `python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v`
+  — `examples/restoration-of-grado/wiki/test_generate_wiki.py`.
+
+### Cleanup and limitations
+
+Temporary build and unittest scratch directories are removed automatically on
+test exit. Automated compiled C M10 runtime execution, native M0B text/glyph
+render probing, 22-chapter structural auditing, and trilingual Wiki validation
+deterministically cover every acceptance criterion.
+
+
 
 
 

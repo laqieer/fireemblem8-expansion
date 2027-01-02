@@ -681,7 +681,8 @@ int BattleEventEngineExists(void) { return 0; }
 void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
 void RefreshAllies(void) {}
 void RefreshTerrainBmMap(void) {}
-int NextRN_100(void) { return 50; }
+static int sTestNextRn100 = 50;
+int NextRN_100(void) { return sTestNextRn100; }
 int GetUnitLuck(struct Unit * unit) { return unit != NULL ? (int)unit->lck : 0; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void CallGameOverEvent(void) { sGameOverEventCalled++; SetFlag(EVFLAG_GAMEOVER); }
@@ -6806,6 +6807,212 @@ static void RunCompiledAllRecruitJoinBgmContract(void)
     EXPECT(sRecruitJoinBgmNegControlsVerified == 15);
 }
 
+static int sHiddenTreasureOpeningHintsVerified = 0;
+static int sHiddenTreasureOpeningHintNegControlsVerified = 0;
+
+static int FindMsgIndexBeforePrep(const struct ExecTrace * tr, u16 msgId)
+{
+    int i;
+    int limit = (tr->prepHit > 0) ? tr->textCountBeforePrep : tr->textCount;
+
+    for (i = 0; i < limit; i++)
+        if (tr->textShown[i] == msgId)
+            return i;
+    return -1;
+}
+
+static int EvalPrePrepTreasureHintTrace(const struct ExecTrace * tr, u16 hintMsg, u16 afterNoticeMsg)
+{
+    int idxNotice;
+    int idxHint;
+
+    if (tr == NULL || tr->prepHit != 1)
+        return 0;
+    idxHint = FindMsgIndexBeforePrep(tr, hintMsg);
+    if (idxHint < 0)
+        return 0;
+    if (afterNoticeMsg != 0)
+    {
+        idxNotice = FindMsgIndexBeforePrep(tr, afterNoticeMsg);
+        if (idxNotice < 0 || idxHint <= idxNotice)
+            return 0;
+    }
+    return 1;
+}
+
+static CONST_DATA EventScr EventScr_NegCtrl_Ch08MissingTreasureHint[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH08_JOIN_MERCS)
+    TEXTEND
+    REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS)
+    TEXTEND
+    REMA
+    CALL(EventScr_CommonPrep)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_NegCtrl_Ch08PostPrepTreasureHint[] = {
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH08_JOIN_MERCS)
+    TEXTEND
+    REMA
+    SVAL(EVT_SLOT_B, 0xFFFFFFFF)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS)
+    TEXTEND
+    REMA
+    CALL(EventScr_CommonPrep)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)
+    TEXTEND
+    REMA
+    ENDA
+};
+
+/*
+ * TC-GRADO-HIDDEN-TREASURE-HINT-001 (#729):
+ * Probe all 22 compiled chapter event groups to discover every chapter with
+ * Thief-guaranteed hidden-treasure AREA events, and prove each such chapter
+ * plays its hidden-treasure + thief-search opening dialogue strictly before
+ * CALL(EventScr_CommonPrep).
+ */
+static void RunCompiledHiddenTreasureOpeningHintsContract(void)
+{
+    static const u8 kAll22Chapters[22] = {
+        CHAPTER_L_PROLOGUE,     CHAPTER_L_1,            CHAPTER_L_2,
+        CHAPTER_L_3,            CHAPTER_L_4,            GRADO_CHAPTER_CH05,
+        GRADO_CHAPTER_CH05X,    GRADO_CHAPTER_CH06,     GRADO_CHAPTER_CH07,
+        GRADO_CHAPTER_CH08,     GRADO_CHAPTER_CH09,     GRADO_CHAPTER_CH10,
+        GRADO_CHAPTER_CH11,     GRADO_CHAPTER_CH12,     GRADO_CHAPTER_CH13,
+        GRADO_CHAPTER_CH14,     GRADO_CHAPTER_CH15,     GRADO_CHAPTER_CH16,
+        GRADO_CHAPTER_CH17,     GRADO_CHAPTER_CH18,     GRADO_CHAPTER_CH18X,
+        GRADO_CHAPTER_CHFINAL,
+    };
+    int ci;
+    int savedRn = sTestNextRn100;
+    int hiddenTreasureChapters = 0;
+    int ch08HiddenAreas = 0;
+    struct ExecTrace tr;
+
+    sHiddenTreasureOpeningHintsVerified = 0;
+    sHiddenTreasureOpeningHintNegControlsVerified = 0;
+
+    for (ci = 0; ci < 22; ci++)
+    {
+        u8 ch = kAll22Chapters[ci];
+        const struct ChapterEventGroup * grp = GetChapterEventDataPointer(ch);
+        const EventListScr * mev;
+        int chapterHiddenAreas = 0;
+
+        EXPECT(grp != NULL);
+        mev = grp->miscBasedEvents;
+        while (mev != NULL && (mev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+        {
+            if ((mev[0] & 0xFFFFu) == EVT_LIST_CMD_AREA)
+            {
+                u16 flg = (u16)((mev[0] >> 16) & 0xFFFFu);
+                const EventScr * scr = (const EventScr *)(uintptr_t)mev[1];
+                if (flg != 0 && scr != NULL)
+                {
+                    struct Unit * amelia;
+                    int nonThiefMissedAndRearmed = 0;
+                    int thiefFoundItem = 0;
+
+                    ResetCampaignStart();
+                    gPlaySt.chapterIndex = ch;
+                    EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+                    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+                    EXPECT(amelia != NULL);
+                    amelia->pClassData = GetClassData(CLASS_RECRUIT);
+                    amelia->lck = 0;
+                    memset(amelia->items, 0, sizeof(amelia->items));
+                    gActiveUnit = amelia;
+                    sTestNextRn100 = 99;
+
+                    /* Pass 1: non-thief with Lck=0 and RN=99 misses and clears flag to re-arm AREA. */
+                    SetFlag(flg);
+                    memset(&tr, 0, sizeof(tr));
+                    tr.mnc2Target = -1;
+                    RunEventScr(scr, &tr);
+                    nonThiefMissedAndRearmed = (!CheckFlag(flg) && tr.itemsGiven == 0);
+
+                    /* Pass 2: CLASS_THIEF with Lck=0 and RN=99 finds hidden item at 100% and keeps flag set. */
+                    amelia->pClassData = GetClassData(CLASS_THIEF);
+                    memset(amelia->items, 0, sizeof(amelia->items));
+                    SetFlag(flg);
+                    memset(&tr, 0, sizeof(tr));
+                    tr.mnc2Target = -1;
+                    RunEventScr(scr, &tr);
+                    thiefFoundItem = (CheckFlag(flg) && tr.itemsGiven == 1);
+
+                    if (nonThiefMissedAndRearmed && thiefFoundItem)
+                        chapterHiddenAreas++;
+                }
+            }
+            mev += 3;
+        }
+
+        if (chapterHiddenAreas > 0)
+        {
+            hiddenTreasureChapters++;
+            EXPECT(ch == GRADO_CHAPTER_CH08);
+            ch08HiddenAreas = chapterHiddenAreas;
+
+            /* Positive control: CH-08 opening plays SCN-CH08-OPEN-TREASURE-HINT after join notice
+             * and strictly before CALL(EventScr_CommonPrep). */
+            ResetCampaignStart();
+            gPlaySt.chapterIndex = ch;
+            EnsureBlueUnitAlive(GRADO_CHAR_AMELIA);
+            memset(&tr, 0, sizeof(tr));
+            tr.mnc2Target = -1;
+            tr.stopAtPrep = 1;
+            RunEventScr(grp->beginningSceneEvents, &tr);
+            EXPECT(EvalPrePrepTreasureHintTrace(
+                &tr,
+                GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT,
+                GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS) == 1);
+            EXPECT(GetUnitFromCharId(GRADO_CHAR_GERIK) != NULL);
+            sHiddenTreasureOpeningHintsVerified++;
+        }
+    }
+
+    sTestNextRn100 = savedRn;
+    EXPECT(hiddenTreasureChapters == 1);
+    EXPECT(ch08HiddenAreas == 5);
+
+    /* Negative control 1: opening script omitting GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT fails closed. */
+    memset(&tr, 0, sizeof(tr));
+    tr.mnc2Target = -1;
+    tr.stopAtPrep = 1;
+    RunEventScr(EventScr_NegCtrl_Ch08MissingTreasureHint, &tr);
+    EXPECT(tr.prepHit == 1);
+    EXPECT(EvalPrePrepTreasureHintTrace(
+        &tr,
+        GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT,
+        GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS) == 0);
+    sHiddenTreasureOpeningHintNegControlsVerified++;
+
+    /* Negative control 2: hint placed AFTER CALL(EventScr_CommonPrep) fails pre-prep contract closed
+     * (even when the script runs past Prep Screen with stopAtPrep == 0). */
+    memset(&tr, 0, sizeof(tr));
+    tr.mnc2Target = -1;
+    tr.stopAtPrep = 0;
+    RunEventScr(EventScr_NegCtrl_Ch08PostPrepTreasureHint, &tr);
+    EXPECT(tr.prepHit == 1);
+    EXPECT(tr.textCount > tr.textCountBeforePrep);
+    EXPECT(EvalPrePrepTreasureHintTrace(
+        &tr,
+        GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT,
+        GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS) == 0);
+    sHiddenTreasureOpeningHintNegControlsVerified++;
+
+    EXPECT(sHiddenTreasureOpeningHintsVerified == 1);
+    EXPECT(sHiddenTreasureOpeningHintNegControlsVerified == 2);
+}
+
 int main(void)
 {
     int i;
@@ -6822,6 +7029,7 @@ int main(void)
     RunCompiledAllChaptersReinforceWarnConsistencyContract();
     RunCompiledAllChaptersVisibleCursorContract();
     RunCompiledAllRecruitJoinBgmContract();
+    RunCompiledHiddenTreasureOpeningHintsContract();
 
     printf("{\n");
     printf("  \"status\": \"ok\",\n");
@@ -6888,6 +7096,8 @@ int main(void)
     printf("  \"recruit_join_bgm_scripts_verified\": %d,\n", sRecruitJoinBgmScriptsVerified);
     printf("  \"recruit_join_bgm_allies_verified\": %d,\n", sRecruitJoinBgmAlliesVerified);
     printf("  \"recruit_join_bgm_neg_controls_verified\": %d,\n", sRecruitJoinBgmNegControlsVerified);
+    printf("  \"hidden_treasure_opening_hints_verified\": %d,\n", sHiddenTreasureOpeningHintsVerified);
+    printf("  \"hidden_treasure_opening_hint_neg_controls_verified\": %d,\n", sHiddenTreasureOpeningHintNegControlsVerified);
     printf("  \"chapters\": [\n");
     for (i = 0; i < 22; i++)
     {
