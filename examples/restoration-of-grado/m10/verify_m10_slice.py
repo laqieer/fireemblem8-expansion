@@ -285,9 +285,11 @@ def _load_terrain_constants(repo_root: Path) -> tuple[dict[str, int], dict[int, 
             continue
         src = p.read_text(encoding="utf-8")
         for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
+            name = m.group(1)
             val = int(m.group(2), 0)
-            by_name[m.group(1)] = val
-            by_id.setdefault(val, m.group(1))
+            by_name[name] = val
+            if name not in {"TERRAIN_COUNT", "TERRAIN_MAX"}:
+                by_id.setdefault(val, name)
     if not by_name:
         raise M10VerificationError("failed to parse TERRAIN_* constants from include/constants/terrains.h")
     return by_name, by_id

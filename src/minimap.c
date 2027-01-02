@@ -15,6 +15,12 @@
 
 #include "minimap.h"
 #include "constants/songs.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#define MINIMAP_TERRAIN_AT(x, y) ((int)ExpansionTerrain_GetBanimFallbackTerrain(gBmMapTerrain[(y)][(x)]))
+#else
+#define MINIMAP_TERRAIN_AT(x, y) (gBmMapTerrain[(y)][(x)])
+#endif
 
 struct MinimapProc {
     /* 00 */ PROC_HEADER;
@@ -91,27 +97,27 @@ struct ProcCmd CONST_DATA gProcScr_Minimap[] = {
 int GetMinimapConnectKindAt(int x, int y) {
     int index = 0;
 
-    int terrainId = gBmMapTerrain[y][x];
+    int terrainId = MINIMAP_TERRAIN_AT(x, y);
 
-    if (gBmMapTerrain[y + 1][x] == terrainId) {
+    if (MINIMAP_TERRAIN_AT(x, y + 1) == terrainId) {
         index += 1;
     }
 
     index *= 2;
 
-    if (gBmMapTerrain[y - 1][x] == terrainId) {
+    if (MINIMAP_TERRAIN_AT(x, y - 1) == terrainId) {
         index += 1;
     }
 
     index *= 2;
 
-    if (gBmMapTerrain[y][x + 1] == terrainId) {
+    if (MINIMAP_TERRAIN_AT(x + 1, y) == terrainId) {
         index += 1;
     }
 
     index *= 2;
 
-    if (gBmMapTerrain[y][x - 1] == terrainId) {
+    if (MINIMAP_TERRAIN_AT(x - 1, y) == terrainId) {
         index += 1;
     }
 
@@ -137,8 +143,8 @@ int GetMinimapSeaKindAt(int x, int y) {
 
     int index = 0;
 
-    terrainIdA = NormalizeSeaMinimapTerrain(gBmMapTerrain[y][x]);
-    terrainIdB = NormalizeSeaMinimapTerrain(gBmMapTerrain[y + 1][x]);
+    terrainIdA = NormalizeSeaMinimapTerrain(MINIMAP_TERRAIN_AT(x, y));
+    terrainIdB = NormalizeSeaMinimapTerrain(MINIMAP_TERRAIN_AT(x, y + 1));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -146,7 +152,7 @@ int GetMinimapSeaKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainIdB = NormalizeSeaMinimapTerrain(gBmMapTerrain[y - 1][x]);
+    terrainIdB = NormalizeSeaMinimapTerrain(MINIMAP_TERRAIN_AT(x, y - 1));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -154,7 +160,7 @@ int GetMinimapSeaKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainIdB = NormalizeSeaMinimapTerrain(gBmMapTerrain[y][x + 1]);
+    terrainIdB = NormalizeSeaMinimapTerrain(MINIMAP_TERRAIN_AT(x + 1, y));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -162,7 +168,7 @@ int GetMinimapSeaKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainIdB = NormalizeSeaMinimapTerrain(gBmMapTerrain[y][x - 1]);
+    terrainIdB = NormalizeSeaMinimapTerrain(MINIMAP_TERRAIN_AT(x - 1, y));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -191,8 +197,8 @@ int GetMinimapWaterKindAt(int x, int y) {
 
     int index = 0;
 
-    terrainIdA = NormalizeWaterMinimapTerrain(gBmMapTerrain[y][x]);
-    terrainIdB = NormalizeWaterMinimapTerrain(gBmMapTerrain[y + 1][x]);
+    terrainIdA = NormalizeWaterMinimapTerrain(MINIMAP_TERRAIN_AT(x, y));
+    terrainIdB = NormalizeWaterMinimapTerrain(MINIMAP_TERRAIN_AT(x, y + 1));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -200,7 +206,7 @@ int GetMinimapWaterKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainIdB = NormalizeWaterMinimapTerrain(gBmMapTerrain[y - 1][x]);
+    terrainIdB = NormalizeWaterMinimapTerrain(MINIMAP_TERRAIN_AT(x, y - 1));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -208,7 +214,7 @@ int GetMinimapWaterKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainIdB = NormalizeWaterMinimapTerrain(gBmMapTerrain[y][x + 1]);
+    terrainIdB = NormalizeWaterMinimapTerrain(MINIMAP_TERRAIN_AT(x + 1, y));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -216,7 +222,7 @@ int GetMinimapWaterKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainIdB = NormalizeWaterMinimapTerrain(gBmMapTerrain[y][x - 1]);
+    terrainIdB = NormalizeWaterMinimapTerrain(MINIMAP_TERRAIN_AT(x - 1, y));
 
     if (terrainIdB == terrainIdA) {
         index += 1;
@@ -231,7 +237,7 @@ int GetMinimapRiverKindAt(int x, int y) {
 
     int index = 0;
 
-    terrainId = gBmMapTerrain[y + 1][x];
+    terrainId = MINIMAP_TERRAIN_AT(x, y + 1);
 
     if ((terrainId == TERRAIN_RIVER) ||
         (terrainId == TERRAIN_SEA) ||
@@ -243,7 +249,7 @@ int GetMinimapRiverKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainId = gBmMapTerrain[y - 1][x];
+    terrainId = MINIMAP_TERRAIN_AT(x, y - 1);
 
     if ((terrainId == TERRAIN_RIVER) ||
         (terrainId == TERRAIN_SEA) ||
@@ -255,7 +261,7 @@ int GetMinimapRiverKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainId = gBmMapTerrain[y][x + 1];
+    terrainId = MINIMAP_TERRAIN_AT(x + 1, y);
 
     if ((terrainId == TERRAIN_RIVER) ||
         (terrainId == TERRAIN_SEA) ||
@@ -267,7 +273,7 @@ int GetMinimapRiverKindAt(int x, int y) {
 
     index *= 2;
 
-    terrainId = gBmMapTerrain[y][x - 1];
+    terrainId = MINIMAP_TERRAIN_AT(x - 1, y);
 
     if ((terrainId == TERRAIN_RIVER) ||
         (terrainId == TERRAIN_SEA) ||
@@ -283,46 +289,46 @@ int GetMinimapRiverKindAt(int x, int y) {
 //! FE8U = 0x080A77D4
 int GetMinimapCliffKindAt(int x, int y) {
 
-    int terrainId = gBmMapTerrain[y][x];
+    int terrainId = MINIMAP_TERRAIN_AT(x, y);
 
-    if ((gBmMapTerrain[y][x - 1] == terrainId) ||
-        (gBmMapTerrain[y][x + 1] == terrainId)) {
+    if ((MINIMAP_TERRAIN_AT(x - 1, y) == terrainId) ||
+        (MINIMAP_TERRAIN_AT(x + 1, y) == terrainId)) {
 
-        if ((gBmMapTerrain[y - 1][x] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y - 1][x] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y - 1][x] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_LAKE)) {
             return 4;
         }
 
-        if ((gBmMapTerrain[y + 1][x] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y + 1][x] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y + 1][x] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_LAKE)) {
             return 0;
         }
 
-        if (gBmMapTerrain[y - 1][x] == TERRAIN_DESERT) {
+        if (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_DESERT) {
             return 0xC;
         }
 
         return 8;
     }
 
-    if ((gBmMapTerrain[y - 1][x] == terrainId) ||
-        (gBmMapTerrain[y + 1][x] == terrainId)) {
+    if ((MINIMAP_TERRAIN_AT(x, y - 1) == terrainId) ||
+        (MINIMAP_TERRAIN_AT(x, y + 1) == terrainId)) {
 
-        if ((gBmMapTerrain[y][x + 1] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y][x + 1] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y][x + 1] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_LAKE)) {
             return 2;
         }
 
-        if ((gBmMapTerrain[y][x - 1] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y][x - 1] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y][x - 1] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_LAKE)) {
             return 6;
         }
 
-        if (gBmMapTerrain[y][x + 1] == TERRAIN_DESERT) {
+        if (MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_DESERT) {
             return 0xD;
         }
 
@@ -330,44 +336,44 @@ int GetMinimapCliffKindAt(int x, int y) {
 
     }
 
-    if ((gBmMapTerrain[y + 1][x - 1] == terrainId) ||
-        (gBmMapTerrain[y - 1][x + 1] == terrainId)) {
+    if ((MINIMAP_TERRAIN_AT(x - 1, y + 1) == terrainId) ||
+        (MINIMAP_TERRAIN_AT(x + 1, y - 1) == terrainId)) {
 
-        if ((gBmMapTerrain[y - 1][x - 1] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y - 1][x - 1] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y - 1][x - 1] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x - 1, y - 1) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x - 1, y - 1) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x - 1, y - 1) == TERRAIN_LAKE)) {
             return 5;
         }
 
-        if ((gBmMapTerrain[y + 1][x + 1] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y + 1][x + 1] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y + 1][x + 1] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x + 1, y + 1) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x + 1, y + 1) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x + 1, y + 1) == TERRAIN_LAKE)) {
             return 1;
         }
 
-        if (gBmMapTerrain[y - 1][x - 1] == TERRAIN_DESERT) {
+        if (MINIMAP_TERRAIN_AT(x - 1, y - 1) == TERRAIN_DESERT) {
             return 0xE;
         }
 
         return 10;
     }
 
-    if ((gBmMapTerrain[y + 1][x + 1] == terrainId) ||
-        (gBmMapTerrain[y - 1][x - 1] == terrainId)) {
+    if ((MINIMAP_TERRAIN_AT(x + 1, y + 1) == terrainId) ||
+        (MINIMAP_TERRAIN_AT(x - 1, y - 1) == terrainId)) {
 
-        if ((gBmMapTerrain[y - 1][x + 1] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y - 1][x + 1] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y - 1][x + 1] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x + 1, y - 1) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x + 1, y - 1) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x + 1, y - 1) == TERRAIN_LAKE)) {
             return 3;
         }
 
-        if ((gBmMapTerrain[y + 1][x - 1] == TERRAIN_SEA) ||
-            (gBmMapTerrain[y + 1][x - 1] == TERRAIN_DEEPS) ||
-            (gBmMapTerrain[y + 1][x - 1] == TERRAIN_LAKE)) {
+        if ((MINIMAP_TERRAIN_AT(x - 1, y + 1) == TERRAIN_SEA) ||
+            (MINIMAP_TERRAIN_AT(x - 1, y + 1) == TERRAIN_DEEPS) ||
+            (MINIMAP_TERRAIN_AT(x - 1, y + 1) == TERRAIN_LAKE)) {
             return 7;
         }
 
-        if (gBmMapTerrain[y - 1][x + 1] == TERRAIN_DESERT) {
+        if (MINIMAP_TERRAIN_AT(x + 1, y - 1) == TERRAIN_DESERT) {
             return 0xF;
         }
 
@@ -379,19 +385,19 @@ int GetMinimapCliffKindAt(int x, int y) {
 
 //! FE8U = 0x080A78FC
 int GetMinimapStairTileAt(int x, int y) {
-    if (gBmMapTerrain[y - 1][x] == TERRAIN_STAIRS) {
+    if (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_STAIRS) {
         return 0x12;
     }
 
-    if (gBmMapTerrain[y + 1][x] == TERRAIN_STAIRS) {
+    if (MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_STAIRS) {
         return 0x12;
     }
 
-    if (gBmMapTerrain[y][x - 1] == TERRAIN_STAIRS) {
+    if (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_STAIRS) {
         return 0x12;
     }
 
-    if (gBmMapTerrain[y][x + 1] != TERRAIN_STAIRS) {
+    if (MINIMAP_TERRAIN_AT(x + 1, y) != TERRAIN_STAIRS) {
         return 0x11;
     }
 
@@ -401,11 +407,11 @@ int GetMinimapStairTileAt(int x, int y) {
 //! FE8U = 0x080A7940
 int GetMinimapDoorTileAt(int x, int y) {
 
-    if (gBmMapTerrain[y][x + 1] == TERRAIN_DOOR) {
+    if (MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_DOOR) {
         return 0x16;
     }
 
-    if (gBmMapTerrain[y][x - 1] == TERRAIN_DOOR) {
+    if (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_DOOR) {
         return 0x17;
     }
 
@@ -414,43 +420,43 @@ int GetMinimapDoorTileAt(int x, int y) {
 
 //! FE8U = 0x080A7970
 int GetMinimapBridgeKindAt(int x, int y) {
-    if ((gBmMapTerrain[y][x + 1] == TERRAIN_BRIDGE_REGULAR) ||
-        (gBmMapTerrain[y][x - 1] == TERRAIN_BRIDGE_REGULAR)) {
+    if ((MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_BRIDGE_REGULAR) ||
+        (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_BRIDGE_REGULAR)) {
         return 0x10;
     }
 
-    if ((gBmMapTerrain[y + 1][x] == TERRAIN_BRIDGE_REGULAR) ||
-        (gBmMapTerrain[y - 1][x] == TERRAIN_BRIDGE_REGULAR)) {
+    if ((MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_BRIDGE_REGULAR) ||
+        (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_BRIDGE_REGULAR)) {
         return 0x18;
     }
 
-    if ((gBmMapTerrain[y][x + 1] == TERRAIN_RIVER) ||
-        (gBmMapTerrain[y][x - 1] == TERRAIN_RIVER)) {
+    if ((MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_RIVER) ||
+        (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_RIVER)) {
         return 0x18;
     }
 
-    if ((gBmMapTerrain[y + 1][x] == TERRAIN_RIVER) ||
-        (gBmMapTerrain[y - 1][x] == TERRAIN_RIVER)) {
+    if ((MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_RIVER) ||
+        (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_RIVER)) {
         return 0x10;
     }
 
-    if ((gBmMapTerrain[y][x + 1] == TERRAIN_LAKE) ||
-        (gBmMapTerrain[y][x - 1] == TERRAIN_LAKE)) {
+    if ((MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_LAKE) ||
+        (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_LAKE)) {
         return 0x18;
     }
 
-    if ((gBmMapTerrain[y + 1][x] == TERRAIN_LAKE) ||
-        (gBmMapTerrain[y - 1][x] == TERRAIN_LAKE)) {
+    if ((MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_LAKE) ||
+        (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_LAKE)) {
         return 0x10;
     }
 
-    if ((gBmMapTerrain[y][x + 1] == TERRAIN_WATER) ||
-        (gBmMapTerrain[y][x - 1] == TERRAIN_WATER)) {
+    if ((MINIMAP_TERRAIN_AT(x + 1, y) == TERRAIN_WATER) ||
+        (MINIMAP_TERRAIN_AT(x - 1, y) == TERRAIN_WATER)) {
         return 0x18;
     }
 
-    if ((gBmMapTerrain[y + 1][x] == TERRAIN_WATER) ||
-        (gBmMapTerrain[y - 1][x] == TERRAIN_WATER)) {
+    if ((MINIMAP_TERRAIN_AT(x, y + 1) == TERRAIN_WATER) ||
+        (MINIMAP_TERRAIN_AT(x, y - 1) == TERRAIN_WATER)) {
         return 0x10;
     }
 
@@ -459,7 +465,7 @@ int GetMinimapBridgeKindAt(int x, int y) {
 
 //! FE8U = 0x080A7A0C
 int GetMinimapTileAt(int x, int y) {
-    switch (gBmMapTerrain[y][x]) {
+    switch (MINIMAP_TERRAIN_AT(x, y)) {
         case TERRAIN_PLAINS:
             return 1;
 

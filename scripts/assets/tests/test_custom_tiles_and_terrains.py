@@ -958,6 +958,152 @@ int main(void)
                 self.assertEqual(r_hud.returncode, 0, r_hud.stdout + r_hud.stderr)
                 self.assertIn(marker, r_hud.stdout)
 
+            # Verify verify_m10_slice._load_terrain_constants maps 0x41 -> TERRAIN_CUSTOM_0 (never TERRAIN_COUNT)
+            import importlib.util
+            m10_spec = importlib.util.spec_from_file_location(
+                "verify_m10_slice", ROOT / "examples/restoration-of-grado/m10/verify_m10_slice.py"
+            )
+            assert m10_spec is not None and m10_spec.loader is not None
+            m10_mod = importlib.util.module_from_spec(m10_spec)
+            m10_spec.loader.exec_module(m10_mod)
+            _, by_id = m10_mod._load_terrain_constants(ROOT)
+            self.assertEqual(by_id[0x41], "TERRAIN_CUSTOM_0")
+            self.assertEqual(by_id[0x42], "TERRAIN_CUSTOM_1")
+
+            # Exercise REAL src/minimap.c GetMinimapTileAt + GetMinimapConnectKindAt under BOTH Grado and default providers!
+            minimap_driver = td_path / "minimap_driver.c"
+            minimap_driver.write_text(
+                r"""
+#include "global.h"
+#include <stdio.h>
+#include <string.h>
+#include "bm.h"
+#include "bmmap.h"
+#include "bmunit.h"
+#include "hardware.h"
+#include "minimap.h"
+#include "expansion_custom_terrain.h"
+
+struct PlaySt gPlaySt;
+struct BmSt gBmSt;
+struct Vec2 gBmMapSize;
+static u8 sGrid[8][8];
+static u8 * sRows[8];
+u8 ** gBmMapTerrain = sRows;
+u8 ** gBmMapUnit = NULL;
+u8 ** gBmMapFog = NULL;
+u8 gGenericBuffer[0x2000];
+u16 gPaletteBuffer[0x200];
+struct LCDControlBuffer gLCDControlBuffer;
+u16 gBG0TilemapBuffer[0x400];
+u16 gBG1TilemapBuffer[0x400];
+u16 gBG2TilemapBuffer[0x400];
+u16 gBG3TilemapBuffer[0x400];
+u8 gGfx_MinimapTiles[16] = { 0 };
+u16 gPal_MinimapTiles[16] = { 0 };
+struct KeyStatusBuffer * gKeyStatusPtr = NULL;
+
+void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
+void CopyToPaletteBuffer(const void * src, int off, int sz) { (void)src; (void)off; (void)sz; }
+void BG_Fill(void * dst, int val) { (void)dst; (void)val; }
+void BG_EnableSyncByMask(int mask) { (void)mask; }
+void BG_SetPosition(u16 bg, u16 x, u16 y) { (void)bg; (void)x; (void)y; }
+void SetBlendConfig(u16 a, u8 b, u8 c, u8 d) { (void)a; (void)b; (void)c; (void)d; }
+void SetBlendTargetA(int a, int b, int c, int d, int e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
+void SetBlendTargetB(int a, int b, int c, int d, int e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
+void SetBlendBackdropA(int a) { (void)a; }
+void SetBlendBackdropB(int b) { (void)b; }
+void LockGame(void) {}
+void UnlockGame(void) {}
+void Proc_Break(ProcPtr p) { (void)p; }
+ProcPtr Proc_Start(const struct ProcCmd * scr, ProcPtr p) { (void)scr; (void)p; return NULL; }
+void PlaySoundEffect(int s) { (void)s; }
+void CpuFastSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
+struct Unit * GetUnit(int id) { (void)id; return NULL; }
+void PutSprite(int l, int x, int y, const u16 * o, int o2) { (void)l; (void)x; (void)y; (void)o; (void)o2; }
+void SetBackgroundTileDataOffset(int bg, int off) { (void)bg; (void)off; }
+void SetBackgroundMapDataOffset(int bg, int off) { (void)bg; (void)off; }
+void BG_SetControlBit(int bg, int bit) { (void)bg; (void)bit; }
+int GetUnitFogViewRange(struct Unit * u) { (void)u; return 0; }
+int GetChapterVisionRange(void) { return 0; }
+
+#define EXPECT(cond) do { \
+    if (!(cond)) { fprintf(stderr, "MINIMAP FAIL line %d: %s\n", __LINE__, #cond); return 1; } \
+} while (0)
+
+int main(void)
+{
+    int i;
+    memset(sGrid, TERRAIN_FLOOR_REGULAR, sizeof(sGrid));
+    for (i = 0; i < 8; ++i)
+        sRows[i] = sGrid[i];
+
+    /* Place Bookshelf (TERRAIN_CUSTOM_0) adjacent to a vanilla Wall (TERRAIN_WALL_REGULAR) on the right
+     * and another Bookshelf below; place Study Desk (TERRAIN_CUSTOM_1) and inactive TERRAIN_CUSTOM_2. */
+    sGrid[2][2] = TERRAIN_CUSTOM_0;
+    sGrid[2][3] = TERRAIN_WALL_REGULAR;
+    sGrid[3][2] = TERRAIN_CUSTOM_0;
+    sGrid[4][4] = TERRAIN_CUSTOM_1;
+    sGrid[5][5] = TERRAIN_CUSTOM_2;
+
+#ifdef TEST_GRADO_PROVIDER
+    /* Bookshelf connects to Wall at (3,2) [+2] and Bookshelf at (2,3) [+8] -> mask 10 (0x0A), tile = 0x2A! */
+    EXPECT(GetMinimapTileAt(2, 2) == 0x20 + 0x0A);
+    /* Adjacent vanilla Wall at (3,2) connects left to Bookshelf at (2,2) [+1] -> tile = 0x21! */
+    EXPECT(GetMinimapTileAt(3, 2) == 0x20 + 0x01);
+    /* Study Desk renders as Floor (0x0C)! */
+    EXPECT(GetMinimapTileAt(4, 4) == 0x0C);
+    /* Inactive slot renders as TERRAIN_NONE (0)! */
+    EXPECT(GetMinimapTileAt(5, 5) == 0);
+    printf("CUSTOM_TERRAIN_MINIMAP_GRADO_PASS\n");
+#else
+    /* Default empty control: custom slots fall back to TERRAIN_NONE (tile 0) and do not connect to vanilla wall */
+    EXPECT(GetMinimapTileAt(2, 2) == 0);
+    EXPECT(GetMinimapTileAt(3, 2) == 0x20);
+    EXPECT(GetMinimapTileAt(4, 4) == 0);
+    printf("CUSTOM_TERRAIN_MINIMAP_DEFAULT_CONTROL_PASS\n");
+#endif
+    return 0;
+}
+""",
+                encoding="utf-8",
+            )
+            for mode, extra_defs, data_tu, marker in (
+                (
+                    "grado_minimap",
+                    ["-DTEST_GRADO_PROVIDER=1"],
+                    ROOT / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c",
+                    "CUSTOM_TERRAIN_MINIMAP_GRADO_PASS",
+                ),
+                (
+                    "default_minimap",
+                    [],
+                    ROOT / "src/data/expansion_custom_terrain_data.c",
+                    "CUSTOM_TERRAIN_MINIMAP_DEFAULT_CONTROL_PASS",
+                ),
+            ):
+                exe_mm = td_path / f"test_{mode}"
+                cp_mm = subprocess.run(
+                    common_flags + extra_defs + [
+                        "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                        str(minimap_driver),
+                        str(ROOT / "src/minimap.c"),
+                        str(ROOT / "src/expansion_custom_terrain.c"),
+                        str(data_tu),
+                        str(gen_dir / "data_movecost.c"),
+                        str(gen_dir / "data_terrainstats.c"),
+                        "-o", str(exe_mm),
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cp_mm.returncode, 0, f"{mode} minimap compile failed:\n{cp_mm.stderr}")
+                r_mm = subprocess.run([str(exe_mm)], capture_output=True, text=True, check=False)
+                self.assertEqual(r_mm.returncode, 0, r_mm.stdout + r_mm.stderr)
+                self.assertIn(marker, r_mm.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
