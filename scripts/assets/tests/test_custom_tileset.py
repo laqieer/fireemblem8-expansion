@@ -332,10 +332,11 @@ class CustomTilesetPipelineTests(unittest.TestCase):
                 with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "15x10 viewport"):
                     custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
 
-            # 13b. BmMapInit runtime pool overflow directly verified (e.g. 16x95 -> (95+4)*(16+6)=2178 > 0x7B8)
-            #      and 15x68 vs 16x63 boundary! Also verify _validate_map_dimensions rejects BmMapInit overflow:
-            #      wait: for W>=15, H>=10, 2+2*W*H<=2048 => W*H<=1023 => (H+4)*(W+6) = WH + 6H + 4W + 24 <= 1023 + 6*68 + 4*15 + 24 = 1515 <= 1976,
-            #      and explicitly verify our pool guard still catches any oversized dimensions!
+            # 13b. Near-capacity boundary for InitBaseTilesBmMap's extra source row read:
+            #      15x68 -> 2 + 2*15*69 = 2072 > 2048 (rejected), while 15x67 -> 2 + 2*15*68 = 2042 <= 2048 (accepted)!
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "gBmMapBuffer"):
+                custom_tileset._validate_map_dimensions(15, 68)
+            custom_tileset._validate_map_dimensions(15, 67)
             with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "gBmMapBuffer"):
                 custom_tileset._validate_map_dimensions(16, 65)
 

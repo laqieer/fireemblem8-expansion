@@ -50,7 +50,7 @@ COLORS_PER_BANK = 16
 TOTAL_PALETTE_COLORS = TOTAL_BANK_COUNT * COLORS_PER_BANK  # 160 colors = 320 bytes .gbapal
 MAX_HARDWARE_TILES = 1024
 SINGLE_BANK_TILES = 512
-MAX_MAP_BUFFER_BYTES = 0x800  # gBmMapBuffer in src/bmmap.c: 2048 bytes (2B header + 2*W*H <= 2048 -> <= 1023 cells)
+MAX_MAP_BUFFER_BYTES = 0x800  # gBmMapBuffer in src/bmmap.c: 2048 bytes (InitBaseTilesBmMap reads 2B header + 2*W*(H+1) <= 2048)
 MIN_MAP_WIDTH = 15  # GBA 240px viewport = 15 16x16 metatiles (RenderBmMap / RenderBmMapOnBg2 in src/bmmap.c)
 MIN_MAP_HEIGHT = 10  # GBA 160px viewport = 10 16x16 metatiles (InitBaseTilesBmMap + RenderBmMap unconditionally read 10 rows)
 MAX_MAP_POOL_BYTES = 0x7B8  # MAP_POOL_SIZE in src/bmmap.c: BmMapInit needs (H + 4) * (W + 6) bytes per pool
@@ -358,11 +358,13 @@ def _validate_map_dimensions(w: int, h: int, *, context: str = "map") -> None:
             f"{context} dimensions {w}x{h} smaller than GBA {MIN_MAP_WIDTH}x{MIN_MAP_HEIGHT} viewport "
             f"(RenderBmMap / InitBaseTilesBmMap require >= {MIN_MAP_WIDTH}x{MIN_MAP_HEIGHT})"
         )
-    decompressed_bytes = 2 + 2 * w * h
-    if decompressed_bytes > MAX_MAP_BUFFER_BYTES:
+    # InitBaseTilesBmMap() increments gBmMapSize.y++ and reads W*(H+1) halfwords from gBmMapBuffer + 1
+    # before zeroing the final bottom row, so total source read spans 2 + 2 * W * (H + 1) bytes.
+    source_read_bytes = 2 + 2 * w * (h + 1)
+    if source_read_bytes > MAX_MAP_BUFFER_BYTES:
         raise CustomTilesetError(
-            f"{context} dimensions {w}x{h} require {decompressed_bytes} bytes, "
-            f"exceeding gBmMapBuffer limit of {MAX_MAP_BUFFER_BYTES} bytes (<= 1023 cells)"
+            f"{context} dimensions {w}x{h} cause InitBaseTilesBmMap to read {source_read_bytes} bytes, "
+            f"exceeding gBmMapBuffer limit of {MAX_MAP_BUFFER_BYTES} bytes (require W*(H+1) <= 1023)"
         )
     runtime_pool_bytes = (h + 4) * (w + 6)
     if runtime_pool_bytes > MAX_MAP_POOL_BYTES:
