@@ -14,6 +14,7 @@
 #include "constants/chapters.h"
 #ifdef MODERN
 #include "expansion_custom_terrain.h"
+#include "expansion_custom_tileset.h"
 #endif
 static void BmMapInit(void* buffer, u8*** outHandle, int width, int height);
 
@@ -98,6 +99,14 @@ void InitMapForMinimap(int chapterId) {
 
 void ApplyWaterShadowsBmMap(void) {
     int ix, iy;
+
+#ifdef MODERN
+    /* Vanilla water-shadow substitutions write fixed metatiles 182/183/214/215
+     * (0x2D8/0x2DC/0x358/0x35C) that only exist in vanilla water-shadow tilesets.
+     * Skip them when the active chapter uses a custom tile configuration (slots 236..255). */
+    if (GetROMChapterStruct(gPlaySt.chapterIndex)->map.tileConfigId >= EXPANSION_CHAPTER_ASSET_CUSTOM_BASE)
+        return;
+#endif
 
     // Automatic water shadows?
 
@@ -240,8 +249,13 @@ void UnpackChapterMap(void* into, int chapterId) {
     gBmMapSize.y = ((u8*)(into))[1];
 
     // Decompress tileset config
+#ifdef MODERN
+    Decompress(
+        ExpansionChapterAsset_Get(GetROMChapterStruct(chapterId)->map.tileConfigId), sTilesetConfig);
+#else
     Decompress(
         gChapterDataAssetTable[GetROMChapterStruct(chapterId)->map.tileConfigId], sTilesetConfig);
+#endif
 
     // Setting max camera offsets (?) TODO: figure out
     gBmSt.cameraMax.x = gBmMapSize.x*16 - 240;
@@ -250,6 +264,22 @@ void UnpackChapterMap(void* into, int chapterId) {
 
 void UnpackChapterMapGraphics(int chapterId) {
     // Decompress tileset graphics (part 1)
+#ifdef MODERN
+    Decompress(
+        ExpansionChapterAsset_Get(GetROMChapterStruct(chapterId)->map.obj1Id),
+        (void*)(BG_VRAM + 0x20 * 0x400)); // TODO: tile id constant?
+
+    // Decompress tileset graphics (part 2, if it exists)
+    if (ExpansionChapterAsset_Get(GetROMChapterStruct(chapterId)->map.obj2Id))
+        Decompress(
+            ExpansionChapterAsset_Get(GetROMChapterStruct(chapterId)->map.obj2Id),
+            (void*)(BG_VRAM + 0x20 * 0x600)); // TODO: tile id constant?
+
+    // Apply tileset palette
+    ApplyPalettes(
+        ExpansionChapterAsset_Get(GetROMChapterStruct(chapterId)->map.paletteId),
+        6, 10); // TODO: palette id constant?
+#else
     Decompress(
         gChapterDataAssetTable[GetROMChapterStruct(chapterId)->map.obj1Id],
         (void*)(BG_VRAM + 0x20 * 0x400)); // TODO: tile id constant?
@@ -264,12 +294,19 @@ void UnpackChapterMapGraphics(int chapterId) {
     ApplyPalettes(
         gChapterDataAssetTable[GetROMChapterStruct(chapterId)->map.paletteId],
         6, 10); // TODO: palette id constant?
+#endif
 }
 
 void UnpackChapterMapPalette(void) {
+#ifdef MODERN
+    ApplyPalettes(
+        ExpansionChapterAsset_Get(GetROMChapterStruct(gPlaySt.chapterIndex)->map.paletteId),
+        6, 10); // TODO: palette id constant?
+#else
     ApplyPalettes(
         gChapterDataAssetTable[GetROMChapterStruct(gPlaySt.chapterIndex)->map.paletteId],
         6, 10); // TODO: palette id constant?
+#endif
 }
 
 void InitBaseTilesBmMap(void) {

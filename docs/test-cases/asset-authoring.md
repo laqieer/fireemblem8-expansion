@@ -1954,6 +1954,74 @@ MapChanges, Wiki rendering, M9/M10 clearability, and live `libmGBA` rendering;
 subjective aesthetic taste across the 9 Grado indoor halls remains supplementary
 visual inspection.
 
+## TC-MAPS-CUSTOM-TILESET-001: Author, validate, and render a brand-new custom map tileset
+
+- **Feature / originating issue:** `custom-map-tileset-pipeline` /
+  [#709](https://github.com/laqieer/fireemblem8-expansion/issues/709)
+- **Supported profile / artifact:** Modern `arm-none-eabi` build with
+  `scripts/assets/custom_tileset.py` (`fe8.custom-tileset.v1`) and prototype
+  `graphics/map/custom_tilesets/astral_sanctum/`, plus default control `FE8_PROJECT=default`
+
+### Prerequisites
+
+Clean repository checkout with Python 3, Pillow, host C compiler (`gcc`/`cc`),
+`tools/gbagfx/gbagfx`, modern `arm-none-eabi` toolchain, and `libmGBA`.
+
+### Actions
+
+1. Run `python3 -m scripts.assets.custom_tileset check --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json`.
+2. Run `python3 -B -m unittest scripts.assets.tests.test_custom_tileset -v`.
+3. Run `python3 -m scripts.assets.map_lint graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.mar --width 15 --height 12 --tileset 100 --rules graphics/map/custom_tilesets/astral_sanctum/astral_sanctum_rules.json --check --fail-on-warning`
+   and the matching check on `sample_sanctum.tmx`.
+4. Run `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_tileset_native.py -v`.
+
+### Expected result
+
+`graphics/map/custom_tilesets/astral_sanctum/` compiles deterministically into a
+256px-wide 4bpp `ObjectTypeAstralSanctum.png`, 160-color CRLF RGB555
+`MapPaletteAstralSanctum.pal` (5 daylight + 5 darkened fog banks), 1024-entry
+`TileConfigurationAstralSanctum.S`, `astral_sanctum_rules.json`, Tiled
+`astral_sanctum.tsx` + preview atlas, and 15×12 `sample_sanctum.{mar,json,tmx}`
+conforming to `tmx-safe-v1` and passing `map_lint` with 0 errors and 0 warnings.
+Real `tools/gbagfx/gbagfx`, `arm-none-eabi-gcc`, and headless `libmGBA` prove
+`ExpansionChapterAsset_Get` resolves custom slots `236..239`, `UnpackChapterMap`
+and `UnpackChapterMapGraphics` decompress tiles/config into VRAM/EWRAM and load
+all 10 palette banks (`6..15`), `GetTrueTerrainAt` resolves all 13 terrains, and
+all 30 daylight + 30 fog-of-war GBA PPU framebuffer pixels match expected RGB555
+output with distinct daylight vs fog framebuffer hashes.
+
+### Negative control
+
+`custom_tileset` rejects fog-reserved palette banks (`>= 5`), `max_tiles`
+overflow, reserved metatile `0`, unknown terrain symbols, duplicate chapter
+asset slots, and undeclared sample-map metatiles fail-closed. Injecting
+`TERRAIN_NONE` into `sample_sanctum.mar` fails `map_lint` closed. Under
+`FE8_PROJECT=default` (`src/data/expansion_custom_tileset_data.c`), both host
+and live ARM7TDMI `libmGBA` prove extension slots `236..255` remain `NULL` and
+vanilla chapter slots `0..235` remain completely untouched.
+
+### Interactions and save compatibility
+
+Generic `#ifdef MODERN` seam under `include/expansion_custom_tileset.h`,
+`src/expansion_custom_tileset.c`, and `src/data/expansion_custom_tileset_data.c`
+(`src/data/data_8B363C.c`, `struct ChapterMap`, and archival `make legacy`
+untouched). Dependencies: `none`. Conflicts: `none`. Zero IWRAM/EWRAM static
+shift and zero save-format or `EXPANSION_SAVE_COMPAT_EPOCH` change.
+
+### Automation
+
+- `python3 -m scripts.assets.custom_tileset check --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json`
+- `python3 -B -m unittest scripts.assets.tests.test_custom_tileset -v`
+- `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_tileset_native.py -v`
+
+### Cleanup and limitations
+
+Temporary build, preview, and emulator capture directories are removed
+automatically on test exit. Automated checks prove GBA hardware binary specs,
+quantization determinism, Tiled/TMX/MAR compatibility, map linting, and live
+ARM7TDMI `libmGBA` PPU rendering; subjective artistic direction remains
+supplementary visual inspection.
+
 ## TC-MAPS-CUSTOM-TERRAIN-001: Insert custom map tiles and execute custom terrain semantics
 
 - **Feature / originating issue:** `custom-map-tiles-and-terrains` /

@@ -117,6 +117,7 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | 安全な TMX 章マップ (issue #64) | フェイルクローズな Tiled 1.10 マップレイアウト部分集合とソースワークフロー | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) |
 | マップ品質 Lint・自動修正 CLI (issue #617) | `python3 -m scripts.assets.map_lint` (`check`/`dry-run`/`autofix`) + 宣言的ルールセット `scripts/assets/fe8_map_rules.json` | [`../map_quality_lint.md`](../map_quality_lint.md) |
 | カスタムマップタイル＆カスタム地形 (issue #708) | `include/expansion_custom_terrain.h` (`TERRAIN_CUSTOM_0..14`) + `python3 -m scripts.assets.custom_tiles` | [`../custom_terrains.md`](../custom_terrains.md) |
+| 新規カスタムマップタイルセット構築パイプライン (issue #709) | `python3 -m scripts.assets.custom_tileset` (`fe8.custom-tileset.v1`) + `include/expansion_custom_tileset.h` (スロット `236..255`) | [`../custom_map_tilesets.md`](../custom_map_tilesets.md) |
 | ローカライズ (issue #18) | `ExpansionLocaleId`/`ExpansionMsgId`、`texts/expansion/`、設定永続化 + 選択／設定 API | [`localization.md`](localization.md), [`../save_format.md`](../save_format.md) |
 | ランタイムテストハーネス (issue #13) | JSON シナリオ形式 + フィンガープリント、`GBA_PLAYTEST_HOST_ONLY` | [`gba-playtest.md`](gba-playtest.md) |
 | アップストリーム移植レビューツール | `python3 -m scripts.upstream_port {scan,drift,verify,update-state}` | [`../upstream-porting.md`](../upstream-porting.md) |
@@ -181,6 +182,7 @@ GCC/AAPCS リリースフレームワーク**であり、従来の agbcc ベー�
 | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) | Current | フェイルクローズ TMX マップレイアウトアダプタと Tiled 作成境界 (issue #64) |
 | [`../map_quality_lint.md`](../map_quality_lint.md) | Current | 宣言的ルール駆動マップ品質 Linter・自動修正 CLI (`check`/`dry-run`/`autofix`, issue #617) |
 | [`../custom_terrains.md`](../custom_terrains.md) | Current | カスタムマップタイル量子化 CLI と汎用カスタム地形拡張シーム `TERRAIN_CUSTOM_0..14` (issue #708) |
+| [`../custom_map_tilesets.md`](../custom_map_tilesets.md) | Current | GBA FE8 タイルセットハードウェア仕様・新規カスタムタイルセット作成パイプライン・章アセット拡張スロット `236..255` (issue #709) |
 | [`localization.md`](localization.md) | Current | 安定ロケール／メッセージ ID、カタログ作成、設定／UI、予算とマトリクス (issue #18) |
 | [`../patch_release.md`](../patch_release.md) | Current | 信頼済み BPS 専用最大プロファイル成果物とローカル検証契約 (issue #49) |
 | [`../ui_presentation_registry.md`](../ui_presentation_registry.md) | Current | 型付き戦闘アニメ、章／画面マニフェスト、ユーティリティ設定レジストリ (issues #41/#43/#44) |

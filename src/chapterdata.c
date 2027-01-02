@@ -2,6 +2,9 @@
 #include "chapterdata.h"
 #include "agb_sram.h"
 #include "bmsave.h"
+#ifdef MODERN
+#include "expansion_custom_tileset.h"
+#endif
 
 #include "src/data/chapter_settings.h"
 
@@ -13,23 +16,38 @@ const struct ROMChapterData* GetROMChapterStruct(unsigned chIndex) {
 }
 
 const void* GetChapterMapPointer(unsigned chIndex) {
-    if (chIndex != 0x7F)
+    if (chIndex != 0x7F) {
+#ifdef MODERN
+        return ExpansionChapterAsset_Get(GetROMChapterStruct(chIndex)->map.mainLayerId);
+#else
         return gChapterDataAssetTable[GetROMChapterStruct(chIndex)->map.mainLayerId];
+#endif
+    }
 
     ReadSramFast(GetExtraMapMapReadAddr(), gGenericBuffer, GetExtraMapMapSize());
     return gGenericBuffer;
 }
 
 const void* GetChapterMapChangesPointer(unsigned chIndex) {
-    if (chIndex != 0x7F)
+    if (chIndex != 0x7F) {
+#ifdef MODERN
+        return ExpansionChapterAsset_Get(GetROMChapterStruct(chIndex)->map.changeLayerId);
+#else
         return gChapterDataAssetTable[GetROMChapterStruct(chIndex)->map.changeLayerId];
+#endif
+    }
 
     return gExtraMapInfo->map_change_info;
 }
 
 const struct ChapterEventGroup* GetChapterEventDataPointer(unsigned chIndex) {
-    if (chIndex != 0x7F)
+    if (chIndex != 0x7F) {
+#ifdef MODERN
+        return ExpansionChapterAsset_Get(GetROMChapterStruct(chIndex)->mapEventDataId);
+#else
         return gChapterDataAssetTable[GetROMChapterStruct(chIndex)->mapEventDataId];
+#endif
+    }
 
     return gExtraMapInfo->event_info;
 }
