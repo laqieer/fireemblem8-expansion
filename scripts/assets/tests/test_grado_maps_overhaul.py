@@ -3833,7 +3833,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         heapq.heappush(pq, (nd, nx, ny))
             return dist
 
-        def _audit_blue_turn1_safety(ch, reds) -> list[str]:
+        def _audit_blue_turn1_safety(
+            ch, reds, *, max_min_hit: int = 0
+        ) -> list[str]:
             terr = ch.terrain_grid
             h, w = len(terr), len(terr[0])
             red_coords = {(r.x, r.y) for r in reds}
@@ -3858,10 +3860,6 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 for cell in covered:
                     hitters[cell] = hitters.get(cell, 0) + 1
             traps: list[str] = []
-            # Pre-existing canonical 1-hitter openings on CH02 Hard and CH18X isolated corners
-            # must never worsen to >= 2 overlapping Turn-1 hitters; all other scaled chapters
-            # must guarantee >= 1 zero-hitter safe Turn-1 tile for every Blue deploy slot.
-            max_min_hit = 1 if ch.key in ("CH02", "CH18X") else 0
             for bu in ch.player_start_units:
                 b_reach = _reach(terr, bu.class_index, bu.x, bu.y, blocked=red_coords)
                 min_hit = min(hitters.get(cell, 0) for cell in b_reach)
@@ -3869,16 +3867,49 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {max_min_hit}")
             return traps
 
+        # Audit every reachable Turn-1 opening-state variant on Normal and Hard using
+        # each chapter's opening waves (explicitly excluding waves that arrive after Turn 1).
+        # Choice-conditional opening waves:
+        #   CH03: sGradoCh03LocalExtraHoldout (STATE-LEGITIMACY == LOCAL)
+        #   CH14: sGradoCh14HostileExtra (STATE-SALTROAD == SUPPRESS)
+        #   CH16: sGradoCh16RetainedDataExtra (STATE-RAUSTEN-DATA == RETAIN; pre-existing
+        #         Shadowshot Gorgon at (22,10) causes a single 1-hitter zone on Amelia/Natasha)
+        #   CHFINAL: 4 independent consequence waves (Witness/Abandon/DataNode/Martyr -> 16 states)
+        import itertools
+
         t1_traps: list[str] = []
+        opening_variants_checked = 0
         for ch in gd.chapters:
-            norm_reds = list(ch.initial_enemies_normal)
-            hard_reds = norm_reds + [
-                u for w in ch.reinforcement_waves
-                if "HardExtra" in w.array_name
-                for u in w.units
+            opening_hard = [
+                w for w in ch.reinforcement_waves
+                if "Opening" in w.phase_labels.get("en", "") and "Hard" in w.array_name
             ]
-            t1_traps.extend(_audit_blue_turn1_safety(ch, norm_reds))
-            t1_traps.extend(_audit_blue_turn1_safety(ch, hard_reds))
+            opening_cond = [
+                w for w in ch.reinforcement_waves
+                if "Opening" in w.phase_labels.get("en", "") and "Hard" not in w.array_name
+            ]
+            for diff_label, hard_waves in (("Normal", []), ("Hard", opening_hard)):
+                for mask in itertools.product((False, True), repeat=len(opening_cond)):
+                    active_cond = [w for w, on in zip(opening_cond, mask) if on]
+                    reds = (
+                        list(ch.initial_enemies_normal)
+                        + [u for w in hard_waves for u in w.units]
+                        + [u for w in active_cond for u in w.units]
+                    )
+                    has_retained_shadowshot = any(
+                        w.array_name == "sGradoCh16RetainedDataExtra" for w in active_cond
+                    )
+                    # Pre-existing canonical 1-hitter openings on CH18X isolated corners and
+                    # CH16 RetainedDataExtra Shadowshot Gorgon must never worsen to >= 2;
+                    # all other reachable opening states across all 22 chapters require 0 hitters.
+                    allowed_min_hit = 1 if (ch.key == "CH18X" or has_retained_shadowshot) else 0
+                    errs = _audit_blue_turn1_safety(ch, reds, max_min_hit=allowed_min_hit)
+                    if errs:
+                        tag = f"{diff_label}:{'+'.join(w.array_name for w in active_cond) or 'base'}"
+                        t1_traps.extend(f"[{tag}] {e}" for e in errs)
+                    opening_variants_checked += 1
+        # Verify all conditional opening variants (CH03×2, CH14×2, CH16×2, CHFINAL×16, others×1) × 2 diffs = 80
+        self.assertGreaterEqual(opening_variants_checked, 80)
         self.assertEqual(t1_traps, [], f"Turn-1 Blue deploy-slot traps detected: {t1_traps}")
 
         # Negative control 1: pre-#705 sparse mid/late chapters (3-4 enemies) MUST fail closed.
@@ -3940,10 +3971,26 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 item_drop=False,
             ),
         ]
-        ch16_trap_errs = _audit_blue_turn1_safety(ch16, trap_reds)
+        ch16_trap_errs = _audit_blue_turn1_safety(ch16, trap_reds, max_min_hit=0)
         self.assertTrue(
             any("GRADO_CHAR_AMELIA" in e for e in ch16_trap_errs),
             f"Expected CH-16 Turn-1 Blue trap negative control to fail for Amelia, got {ch16_trap_errs}",
+        )
+
+        # Negative control 5: overlapping CH-16 RetainedDataExtra Shadowshot Gorgon with an extra
+        # pinch enemy (>= 2 Turn-1 hitters on Amelia) MUST fail closed.
+        ch16_retained_units = [
+            u for w in ch16.reinforcement_waves
+            if w.array_name == "sGradoCh16RetainedDataExtra"
+            for u in w.units
+        ]
+        self.assertEqual(len(ch16_retained_units), 1)
+        ch16_retained_trap_errs = _audit_blue_turn1_safety(
+            ch16, trap_reds + ch16_retained_units, max_min_hit=1
+        )
+        self.assertTrue(
+            any("GRADO_CHAR_AMELIA" in e for e in ch16_retained_trap_errs),
+            f"Expected CH-16 RetainedDataExtra overlap negative control to fail for Amelia, got {ch16_retained_trap_errs}",
         )
 
 
