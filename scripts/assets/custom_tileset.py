@@ -784,8 +784,10 @@ def compile_custom_tileset(
             if role not in slots or slots[role] is None:
                 continue
             sid = _require_int(slots[role], f"asset_slots.{role}")
-            if not (0 <= sid <= 255):
-                raise CustomTilesetError(f"asset_slots.{role} must be an integer in 0..255, got {sid!r}")
+            if sid != 0 and not (236 <= sid <= 255):
+                raise CustomTilesetError(
+                    f"asset_slots.{role} must be 0 (unused) or in reserved custom range 236..255, got {sid!r}"
+                )
             if sid != 0:
                 if sid in seen_slot_ids:
                     raise CustomTilesetError(f"duplicate chapter asset slot {sid} in asset_slots")

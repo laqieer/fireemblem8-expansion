@@ -206,13 +206,21 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "unknown terrain"):
                 custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
 
-            # 6. Duplicate chapter asset slot fails closed
+            # 6. Duplicate chapter asset slot and non-reserved vanilla slot IDs (1..235) fail closed
             bad = json.loads(json.dumps(base_spec))
             bad["asset_slots"]["palette_id"] = bad["asset_slots"]["obj1_id"]
             p = td_path / "bad_slot.json"
             p.write_text(json.dumps(bad), encoding="utf-8")
             with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "duplicate chapter asset slot"):
                 custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            for bad_sid in (1, 100, 235, 256):
+                bad = json.loads(json.dumps(base_spec))
+                bad["asset_slots"]["obj1_id"] = bad_sid
+                p = td_path / f"bad_slot_{bad_sid}.json"
+                p.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "236\\.\\.255"):
+                    custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
 
             # 7. Sample map using undeclared metatile fails closed
             bad = json.loads(json.dumps(base_spec))
