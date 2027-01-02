@@ -1580,7 +1580,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
                             if sub_scr not in scr_visited:
                                 scr_queue.append(sub_scr)
                     full_scr = "\n".join(combined_scr)
-                    if "GIVEITEMTO(" not in full_scr:
+                    if not re.search(r"\bGIVEITEMTO\s*\(", full_scr):
                         continue
                     asmcs = re.findall(r"\bASMC\s*\(\s*(\w+)\s*\)", full_scr)
                     reachable_c = _collect_reachable_c_bodies(clean, asmcs)
@@ -1601,10 +1601,10 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 if not open_m:
                     raise AssertionError(f"{fname}: hidden-treasure chapter missing Opening EventScr")
                 open_body = open_m.group(1)
-                prep_pos = open_body.find("CALL(EventScr_CommonPrep)")
-                if prep_pos < 0:
+                prep_m = re.search(r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)", open_body)
+                if prep_m is None:
                     raise AssertionError(f"{fname}: hidden-treasure chapter missing CALL(EventScr_CommonPrep)")
-                pre_prep_macros = re.findall(r"\bTEXTSHOW\s*\(\s*(GRADO_MSG_[A-Z0-9_]+)\s*\)", open_body[:prep_pos])
+                pre_prep_macros = re.findall(r"\bTEXTSHOW\s*\(\s*(GRADO_MSG_[A-Z0-9_]+)\s*\)", open_body[:prep_m.start()])
                 hint_sids: list[str] = []
                 for mac in pre_prep_macros:
                     seg = segs_by_macro.get(mac)
@@ -1650,13 +1650,35 @@ class GradoNarrativeHostTests(unittest.TestCase):
         )
         assert ch08_open is not None
         open_body = ch08_open.group(1)
-        self.assertLess(
-            open_body.index("TEXTSHOW(GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS)"),
-            open_body.index("TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)"),
+        m_notice = re.search(r"\bTEXTSHOW\s*\(\s*GRADO_MSG_UI_NOTICE_CH08_JOIN_MERCS\s*\)", open_body)
+        m_hint = re.search(r"\bTEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)", open_body)
+        m_prep = re.search(r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)", open_body)
+        assert m_notice is not None and m_hint is not None and m_prep is not None
+        self.assertLess(m_notice.start(), m_hint.start())
+        self.assertLess(m_hint.start(), m_prep.start())
+
+        # Whitespace-only positive control: reformatting EventScr macros with extra spaces/newlines
+        # preserves acceptance of CH-08 without falsely flagging missing Prep or missing hint.
+        mut_ws_valid = dict(all_chapters)
+        ws_ch08 = re.sub(
+            r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)",
+            "CALL ( EventScr_CommonPrep )",
+            ch08_src,
         )
-        self.assertLess(
-            open_body.index("TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)"),
-            open_body.index("CALL(EventScr_CommonPrep)"),
+        ws_ch08 = re.sub(
+            r"\bGIVEITEMTO\s*\(\s*CHAR_EVT_ACTIVE_UNIT\s*\)",
+            "GIVEITEMTO (\n        CHAR_EVT_ACTIVE_UNIT\n    )",
+            ws_ch08,
+        )
+        ws_ch08 = re.sub(
+            r"\bTEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)",
+            "TEXTSHOW ( GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT )",
+            ws_ch08,
+        )
+        mut_ws_valid["ch08_events.c"] = ws_ch08
+        self.assertEqual(
+            _audit_hidden_treasure_chapters(mut_ws_valid),
+            {"ch08_events.c": ["SCN-CH08-OPEN-TREASURE-HINT"]},
         )
 
         # Zero new CJK glyphs required against committed talk font corpora.
@@ -1672,35 +1694,53 @@ class GradoNarrativeHostTests(unittest.TestCase):
         rel_info = self.adapter.check_grado_release_providers(GRADO_TEXT_DIR, repo_root=ROOT)
         self.assertEqual(rel_info["release_target_count"], 4477)
 
-        # Negative control 1: removing CH-08's hint TEXTSHOW fails the 22-chapter audit closed.
+        # Negative control 1: removing CH-08's hint TEXTSHOW (including whitespace-reformatted form)
+        # fails the 22-chapter audit closed.
         mut_removed = dict(all_chapters)
-        mut_removed["ch08_events.c"] = ch08_src.replace("TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)", "")
+        removed_src, n_removed = re.subn(
+            r"\bTEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)",
+            "",
+            ws_ch08,
+        )
+        self.assertGreaterEqual(n_removed, 1)
+        mut_removed["ch08_events.c"] = removed_src
         with self.assertRaisesRegex(AssertionError, "lacks pre-prep trilingual thief-search opening dialogue"):
             _audit_hidden_treasure_chapters(mut_removed)
 
-        # Negative control 2: moving CH-08's hint TEXTSHOW after EventScr_CommonPrep fails closed.
+        # Negative control 2: moving CH-08's hint TEXTSHOW after EventScr_CommonPrep fails closed
+        # independently of formatting/indentation.
         mut_post_prep = dict(all_chapters)
-        mut_post_prep["ch08_events.c"] = ch08_src.replace(
-            "TEXTSTART\n    TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)\n    TEXTEND\n    REMA\n    CALL(EventScr_CommonPrep)",
-            "CALL(EventScr_CommonPrep)\n    TEXTSTART\n    TEXTSHOW(GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT)\n    TEXTEND\n    REMA",
+        post_prep_src, n_swapped = re.subn(
+            r"(TEXTSTART\s+TEXTSHOW\s*\(\s*GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT\s*\)\s+TEXTEND\s+REMA)"
+            r"(\s+)"
+            r"(CALL\s*\(\s*EventScr_CommonPrep\s*\))",
+            r"\3\2\1",
+            ws_ch08,
         )
+        self.assertEqual(n_swapped, 1)
+        mut_post_prep["ch08_events.c"] = post_prep_src
         with self.assertRaisesRegex(AssertionError, "lacks pre-prep trilingual thief-search opening dialogue"):
             _audit_hidden_treasure_chapters(mut_post_prep)
 
         # Negative control 3: a second chapter gaining a hidden-treasure AREA event via a
         # wrapper ASMC calling a braced chapter-local helper (matching GradoCh08_TryFindDesertTreasure's
-        # nested-brace shape) without a pre-prep hint fails closed.
+        # nested-brace shape) with whitespace-spaced GIVEITEMTO / CALL macros without a pre-prep hint
+        # still fails closed.
         mut_extra_ch = dict(all_chapters)
         mut_extra_ch["ch09_events.c"] = (
-            all_chapters["ch09_events.c"]
+            re.sub(
+                r"\bCALL\s*\(\s*EventScr_CommonPrep\s*\)",
+                "CALL ( EventScr_CommonPrep )",
+                all_chapters["ch09_events.c"],
+            )
             + "\nstatic int Synth_TryFindBuried(u16 flag) {\n"
             + "    if (gActiveUnit == NULL) { ClearFlag(flag); return 0; }\n"
             + "    if ((UNIT_CATTRIBUTES(gActiveUnit) & CA_THIEF) != 0 || NextRN_100() < 10) { return 1; }\n"
             + "    ClearFlag(flag); return 0;\n"
             + "}\n"
             + "static void Synth_CheckHiddenWrapper(void) { Synth_TryFindBuried(EVFLAG_TMP(30)); }\n"
-            + "static CONST_DATA EventScr EventScr_SynthHidden[] = { ASMC(Synth_CheckHiddenWrapper) GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT) ENDA };\n"
-            + "AREA(EVFLAG_TMP(30), EventScr_SynthHidden, 1, 1, 2, 2)\n"
+            + "static CONST_DATA EventScr EventScr_SynthHidden[] = { ASMC ( Synth_CheckHiddenWrapper ) GIVEITEMTO ( CHAR_EVT_ACTIVE_UNIT ) ENDA };\n"
+            + "AREA ( EVFLAG_TMP(30), EventScr_SynthHidden, 1, 1, 2, 2 )\n"
         )
         with self.assertRaisesRegex(AssertionError, r"ch09_events\.c: hidden-treasure chapter lacks pre-prep"):
             _audit_hidden_treasure_chapters(mut_extra_ch)
