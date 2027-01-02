@@ -3187,3 +3187,9 @@ The People's Shield wyvern corps swoops[NL]overhead, dropping 500 gold in aid![A
 
 ## GRADO_MSG_SCN_CH02_OPEN_STIPEND
 The provisional council issues 1,500[NL]gold in early reconstruction funds.[A][X]
+
+## GRADO_MSG_UI_NAME_TERRAIN_BOOKSHELF
+Shelf[X]
+
+## GRADO_MSG_UI_NAME_TERRAIN_STUDY_DESK
+Desk[X]

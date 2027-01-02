@@ -1065,6 +1065,8 @@
     "SCN-CH11-RENAIS-SUBSIDY": "[OpenMidRight][LoadFace][FID_Soldier1]阿米莉娅大人！鲁内斯王室闻知[NL]古拉德寒冬告急，依两国全面协定[A][NL2]星夜送来1000金币救灾补贴！[A][OpenMidLeft][LoadFace][FID_Amelia]真是雪中送炭……请替我向鲁内斯[NL]道谢！有了这笔补贴，我们更有[A][NL2]把握把冬粮平安送到百姓手中了！[A][X]",
     "UI-NOTICE-CH11-GRAIN-DELIVERED": "粮车已安全抵达东侧配给营！[NL]由阿米莉娅制压粮仓即可过关。[A][X]",
     "SCN-CH16-WYVERN-BONUS": "“人民之盾”飞龙救灾队掠空而[NL]过，投下500金应急撤离支援金！[A][X]",
-    "SCN-CH02-OPEN-STIPEND": "帝都临时议事厅拨付1500金币，[NL]作为停战与重建的初期军费。[A][X]"
+    "SCN-CH02-OPEN-STIPEND": "帝都临时议事厅拨付1500金币，[NL]作为停战与重建的初期军费。[A][X]",
+    "UI-NAME-TERRAIN-BOOKSHELF": "书架[X]",
+    "UI-NAME-TERRAIN-STUDY-DESK": "书桌[X]"
   }
 }

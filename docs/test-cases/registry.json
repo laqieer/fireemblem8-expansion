@@ -15,6 +15,7 @@
       "aoe-reference-module",
       "optional-gameplay-combinations",
       "map-quality-lint",
+      "custom-map-tiles-and-terrains",
       "transient-blue-computer-control",
       "one-phase-blue-delegation",
       "bounded-semantic-run-until",
@@ -245,6 +246,18 @@
       "status": "current",
       "required_cases": [
         "TC-ASSETS-MAP-LINT-001"
+      ]
+    },
+    {
+      "id": "custom-map-tiles-and-terrains",
+      "title": "Custom map-tile quantization CLI and generic custom terrain extension seam (TERRAIN_CUSTOM_0..14)",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/708"
+      ],
+      "reference": "docs/custom_terrains.md",
+      "status": "current",
+      "required_cases": [
+        "TC-MAPS-CUSTOM-TERRAIN-001"
       ]
     },
     {
@@ -9536,6 +9549,43 @@
         {
           "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-MAPS-CUSTOM-TERRAIN-001",
+      "title": "Insert custom map tiles and execute custom terrain semantics",
+      "feature_id": "custom-map-tiles-and-terrains",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/708"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-maps-custom-terrain-001-insert-custom-map-tiles-and-execute-custom-terrain-semantics",
+      "profiles": [
+        "Modern arm-none-eabi build with FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; 32 MiB; epoch 256)",
+        "Default negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Prove deterministic custom 4bpp map-tile quantization and insertion into existing tilesets plus generic custom terrain extension slots TERRAIN_CUSTOM_0..14 (0x41..0x4F) supporting localized names, per-class movement costs, combat bonuses, healing, battle-animation fallbacks, map_lint rules, Wiki rendering, and real ARM7TDMI libmGBA execution inside existing IWRAM without disturbing default vanilla ROM behavior.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, host C compiler (gcc/cc), modern arm-none-eabi toolchain, and libmGBA.",
+      "actions": "Run custom_tiles check on grado_tc10_custom_tiles.json, test_custom_tiles_and_terrains, map_lint --grado-all --check --fail-on-warning, live ARM7TDMI libmGBA test_custom_terrain_native, wiki generate_wiki.py --validate, and Grado M9 native clearability.",
+      "expected_result": "Grado ObjectType10.png and TileConfiguration10.S match grado_tc10_custom_tiles.json deterministically (1016-1017 Bookshelf TERRAIN_CUSTOM_0, 1018-1019 Study Desk TERRAIN_CUSTOM_1, Armory 1020 intact); CH05 and CH05X pass map_lint with 0 errors and 0 warnings; trilingual HUD names fit within 40px and propagate to Wiki; host C and live ARM7TDMI libmGBA prove asm/arm.s MapFloodCoreStep blocks TERRAIN_CUSTOM_0, charges 1 vs 2 movement on TERRAIN_CUSTOM_1, applies +10 Avo/+1 Def/+2 Res for Common vs 0/0/0 for Fly, and leaves gStatGainSimUnit intact.",
+      "negative_control": "Vanilla ObjectType10.png and TileConfiguration10.S remain byte-identical (1016-1020 == TERRAIN_NONE); custom_tiles rejects fog banks >=5, tile slot overflow, active-tile clobbering, and unknown terrains; map_lint fails closed when custom_terrains is omitted; FE8_PROJECT=default leaves slots 0x41..0x4F inactive (-1 impassable, 0 bonuses, 0x01C4).",
+      "interactions": "Generic #ifdef MODERN seam in include/expansion_custom_terrain.h, src/expansion_custom_terrain.c, src/data/expansion_custom_terrain_data.c, and graphics/map/terrains.inc; project-scoped Grado binding in examples/restoration-of-grado/. Dependencies: none. Conflicts: none. Archival make legacy is untouched.",
+      "save_compatibility": "Zero save-format, SRAM layout, or EXPANSION_SAVE_COMPAT_EPOCH change; zero IWRAM/EWRAM static shift.",
+      "cleanup": "Temporary build, preview, and emulator capture directories are cleaned up automatically on test exit.",
+      "limitations": "Automates deterministic quantization, movement, combat, localization, lint, Wiki, and live ARM7TDMI libmGBA checks; subjective pixel-art taste remains supplementary visual inspection.",
+      "automation": [
+        {
+          "command": "python3 -m scripts.assets.custom_tiles check --spec examples/restoration-of-grado/assets/tiles/grado_tc10_custom_tiles.json",
+          "evidence": "scripts/assets/custom_tiles.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_custom_tiles_and_terrains -v",
+          "evidence": "scripts/assets/tests/test_custom_tiles_and_terrains.py"
+        },
+        {
+          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_terrain_native.py -v",
+          "evidence": "tools/gba-playtest/tests/test_custom_terrain_native.py"
         }
       ]
     }

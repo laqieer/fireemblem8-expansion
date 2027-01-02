@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Restoration of Grado map-lint ruleset extending FE8 TC10 with project-scoped Grado Keep + Armory tileset (metatile 1020).",
+  "description": "Restoration of Grado map-lint ruleset extending FE8 TC10 with project-scoped Grado Keep Armory (metatile 1020) and Lyon's Library Bookshelf/Study Desk props (metatiles 1016-1019, TERRAIN_CUSTOM_0..1).",
   "tilesets": {
     "1": {
       "name": "Fields / Plains",
@@ -203,12 +203,24 @@
       "palette_pal": "graphics/map/MapPalette18.pal",
       "anim_png": null,
       "open_ground_groups": {
-        "FLOOR10": [514, 515, 516, 546, 547, 548, 417, 481, 482]
+        "FLOOR10": [
+          514,
+          515,
+          516,
+          546,
+          547,
+          548,
+          417,
+          481,
+          482
+        ]
       },
       "default_by_terrain": {
         "TERRAIN_FLOOR_REGULAR": 515,
         "TERRAIN_WALL_REGULAR": 256,
-        "TERRAIN_PILLAR": 12
+        "TERRAIN_PILLAR": 12,
+        "TERRAIN_CUSTOM_0": 1016,
+        "TERRAIN_CUSTOM_1": 1018
       }
     }
   },
@@ -512,7 +524,8 @@
             "TERRAIN_PILLAR",
             "TERRAIN_STAIRS",
             "TERRAIN_CHEST_FULL",
-            "TERRAIN_CHEST_EMPTY"
+            "TERRAIN_CHEST_EMPTY",
+            "TERRAIN_CUSTOM_0"
           ],
           "west_shadow_mts": [
             416
@@ -527,7 +540,8 @@
             "TERRAIN_PILLAR",
             "TERRAIN_STAIRS",
             "TERRAIN_CHEST_FULL",
-            "TERRAIN_CHEST_EMPTY"
+            "TERRAIN_CHEST_EMPTY",
+            "TERRAIN_CUSTOM_0"
           ],
           "north_shadow_mts": [
             418
@@ -1011,5 +1025,19 @@
         ]
       }
     }
-  ]
+  ],
+  "custom_terrains": {
+    "TERRAIN_CUSTOM_0": {
+      "name": "Bookshelf",
+      "landmark": true,
+      "impassable_foot": true,
+      "casts_shadow": true
+    },
+    "TERRAIN_CUSTOM_1": {
+      "name": "Study Desk",
+      "landmark": true,
+      "impassable_foot": false,
+      "casts_shadow": false
+    }
+  }
 }

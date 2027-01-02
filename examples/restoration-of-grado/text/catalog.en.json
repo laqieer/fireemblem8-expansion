@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1062,
+  "segment_count": 1064,
   "strings": {
     "UI-TITLE-CH-00": "Prologue: Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "Ch.2: An Empire Without an Emperor[X]",
@@ -1066,6 +1066,8 @@
     "SCN-CH11-RENAIS-SUBSIDY": "[OpenMidRight][LoadFace][FID_Soldier1]Lady Amelia! Word of the frost[NL]reached Renais. Under the Full[A][NL2]Accord, our crown sent 1,000 gold[NL]for winter famine relief![A][OpenMidLeft][LoadFace][FID_Amelia]You kept your word when we needed[NL]it most! Thank Renais for us--this[A][NL2]coin will help see the grain through![A][X]",
     "UI-NOTICE-CH11-GRAIN-DELIVERED": "A grain wagon reached the east depot![NL]Have Amelia seize the fort.[A][X]",
     "SCN-CH16-WYVERN-BONUS": "The People's Shield wyvern corps swoops[NL]overhead, dropping 500 gold in aid![A][X]",
-    "SCN-CH02-OPEN-STIPEND": "The provisional council issues 1,500[NL]gold in early reconstruction funds.[A][X]"
+    "SCN-CH02-OPEN-STIPEND": "The provisional council issues 1,500[NL]gold in early reconstruction funds.[A][X]",
+    "UI-NAME-TERRAIN-BOOKSHELF": "Shelf[X]",
+    "UI-NAME-TERRAIN-STUDY-DESK": "Desk[X]"
   }
 }

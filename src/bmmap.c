@@ -12,6 +12,9 @@
 
 #include "constants/terrains.h"
 #include "constants/chapters.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 static void BmMapInit(void* buffer, u8*** outHandle, int width, int height);
 
 static void RenderBmMapColumn(u16 xOffset);
@@ -659,15 +662,27 @@ void RefreshEntityBmMaps(void) {
 }
 
 char* GetTerrainName(int terrainId) {
+#ifdef MODERN
+    return GetStringFromIndex(ExpansionTerrain_GetNameMsgId(terrainId));
+#else
     return GetStringFromIndex(gTerrains_0[terrainId]);
+#endif
 }
 
 int GetTerrainHealAmount(int terrainId) {
+#ifdef MODERN
+    return ExpansionTerrain_GetHealAmount(terrainId);
+#else
     return TerrainTable_HealAmount[terrainId];
+#endif
 }
 
 s8 GetTerrainHealsStatus(int terrainId) {
+#ifdef MODERN
+    return ExpansionTerrain_GetHealsStatus(terrainId);
+#else
     return TerrainTable_HealsStatus[terrainId];
+#endif
 }
 
 void BlankTilesetConfigTiles(void) {

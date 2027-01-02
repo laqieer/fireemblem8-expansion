@@ -118,6 +118,7 @@ numbers mark merged (closed) contracts only:
 | Formatted portrait packages (issue #63) | Strict sheet contract, generated FaceData registration, and tester procedure | [`portrait_packages.md`](portrait_packages.md) |
 | Safe TMX chapter maps (issue #64) | Fail-closed Tiled 1.10 map-layout subset and source workflow | [`tmx_map_layouts.md`](tmx_map_layouts.md) |
 | Map quality lint and auto-fix CLI (issue #617) | `python3 -m scripts.assets.map_lint` (`check`/`dry-run`/`autofix`) + declarative ruleset `scripts/assets/fe8_map_rules.json` | [`map_quality_lint.md`](map_quality_lint.md) |
+| Custom map tiles & custom terrains (issue #708) | `include/expansion_custom_terrain.h` (`TERRAIN_CUSTOM_0..14`) + `python3 -m scripts.assets.custom_tiles` | [`custom_terrains.md`](custom_terrains.md) |
 | Localization (issue #18) | `ExpansionLocaleId`/`ExpansionMsgId`, `texts/expansion/`, prefs + selector/settings APIs | [`localization.md`](localization.md), [`save_format.md`](save_format.md) |
 | Runtime test harness (issue #13) | JSON scenario format + fingerprints, `GBA_PLAYTEST_HOST_ONLY` | [`../tools/gba-playtest/README.md`](../tools/gba-playtest/README.md) |
 | Upstream-port review tooling | `python3 -m scripts.upstream_port {scan,drift,verify,update-state}` | [`upstream-porting.md`](upstream-porting.md) |
@@ -182,6 +183,7 @@ and
 | [`portrait_packages.md`](portrait_packages.md) | Current | Strict formatted portrait package, generated FaceData registration, and tester procedure (issue #63) |
 | [`tmx_map_layouts.md`](tmx_map_layouts.md) | Current | Fail-closed TMX map-layout adapter and Tiled authoring boundary (issue #64) |
 | [`map_quality_lint.md`](map_quality_lint.md) | Current | Declarative rule-driven map quality linter and auto-fixer CLI (`check`/`dry-run`/`autofix`, issue #617) |
+| [`custom_terrains.md`](custom_terrains.md) | Current | Custom map-tile quantization CLI and generic custom terrain extension seam `TERRAIN_CUSTOM_0..14` (issue #708) |
 | [`localization.md`](localization.md) | Current | Stable locale/message IDs, authoring, prefs/UI, budgets and matrices (issue #18) |
 | [`patch_release.md`](patch_release.md) | Current | Trusted BPS-only maximal-profile artifact and local verification contract (issue #49) |
 | [`ui_presentation_registry.md`](ui_presentation_registry.md) | Current | Typed battle-animation, chapter/screen manifest, and utility-preference registries (issues #41/#43/#44) |

@@ -748,6 +748,8 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "src/data_itemuse.c",
             repo_root / "src/data_classes.c",
             repo_root / "src/data_terrains.c",
+            repo_root / "src/expansion_custom_terrain.c",
+            repo_root / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c",
             gen_dir / "data_movecost.c",
             gen_dir / "data_terrainstats.c",
             banim_stub,

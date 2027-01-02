@@ -23,6 +23,9 @@
 #ifndef FE8_ARCHIVAL_BUILD
 #include "constants/items.h"
 #endif
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 #include "constants/terrains.h"
 
 struct Unit* EWRAM_DATA gSubjectUnit = NULL;
@@ -1621,7 +1624,11 @@ void TryAddToLightRuneTargetList(int x, int y) {
         return;
     }
 
+#ifdef MODERN
+    if (ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_FlyNormal, gBmMapTerrain[y][x]) <= 0) {
+#else
     if (TerrainTable_MovCost_FlyNormal[gBmMapTerrain[y][x]] <= 0) {
+#endif
         return;
     }
 #endif

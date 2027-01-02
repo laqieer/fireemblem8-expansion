@@ -84,6 +84,7 @@ IMPASSABLE_FOOT_TERRAINS = frozenset({
     "TERRAIN_CLIFF", "TERRAIN_PEAK", "TERRAIN_SEA", "TERRAIN_LAKE", "TERRAIN_WATER",
     "TERRAIN_FENCE_REGULAR", "TERRAIN_FENCE_32", "TERRAIN_THICKET", "TERRAIN_DOOR",
     "TERRAIN_BRACE", "TERRAIN_TILE_2C", "TERRAIN_TILE_2E", "TERRAIN_BONE",
+    "TERRAIN_CUSTOM_0",
 })
 
 
@@ -811,7 +812,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         stamp_landmarks = frozenset({
             "TERRAIN_HOUSE", "TERRAIN_CHEST_FULL", "TERRAIN_FORT", "TERRAIN_THRONE", "TERRAIN_PILLAR",
             "TERRAIN_GATE_CASTLE", "TERRAIN_TILE_2E", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_VENDOR",
-            "TERRAIN_ARMORY", "TERRAIN_ARENA_REGULAR",
+            "TERRAIN_ARMORY", "TERRAIN_ARENA_REGULAR", "TERRAIN_CUSTOM_0", "TERRAIN_CUSTOM_1",
         })
 
         def _audit_landmark_grid(
@@ -1263,6 +1264,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             "TERRAIN_ROOF", "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_GATE_CASTLE",
             "TERRAIN_TILE_2C", "TERRAIN_TILE_2E", "TERRAIN_FENCE_REGULAR", "TERRAIN_FENCE_32",
             "TERRAIN_DARK", "TERRAIN_STAIRS", "TERRAIN_CHEST_FULL", "TERRAIN_CHEST_EMPTY",
+            "TERRAIN_CUSTOM_0",
         })
 
         def _audit_maps_003(grids: dict[str, list[list[int]]]) -> list[str]:
@@ -1651,6 +1653,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             "TERRAIN_THRONE", "TERRAIN_PILLAR", "TERRAIN_GATE_CASTLE", "TERRAIN_TILE_2C",
             "TERRAIN_TILE_2E", "TERRAIN_VILLAGE_REGULAR", "TERRAIN_VENDOR", "TERRAIN_ARMORY",
             "TERRAIN_ARENA_REGULAR", "TERRAIN_STAIRS", "TERRAIN_BRACE",
+            "TERRAIN_CUSTOM_0", "TERRAIN_CUSTOM_1",
         })
 
         def _tc2_emits_grass(mt: int, side: str) -> bool:

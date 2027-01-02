@@ -17,6 +17,9 @@
 #include "constants/classes.h"
 #include "constants/items.h"
 #include "constants/terrains.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 
 s8 AiFindReachableDoorPosition(struct Unit*, struct Vec2*);
@@ -337,6 +340,9 @@ void AiSetMovCostTableWithPassableWalls(const s8* cost) {
             gWorkingTerrainMoveCosts[i] = 1;
         }
     }
+#ifdef MODERN
+    ExpansionTerrain_FillWorkingMoveCostsPassableWalls(cost, gWorkingTerrainMoveCosts);
+#endif
     
     return;
 }
@@ -347,6 +353,9 @@ void AiSetMovCostTableWithPassableTerrain(const s8* cost, int terrainId) {
     for (i = 1; i < TERRAIN_COUNT; i++) {
         gWorkingTerrainMoveCosts[i] = cost[i];
     }
+#ifdef MODERN
+    ExpansionTerrain_FillWorkingMoveCosts(cost, gWorkingTerrainMoveCosts);
+#endif
 
     gWorkingTerrainMoveCosts[terrainId] = 1;
 
@@ -359,6 +368,9 @@ void AiSetMovCostTableWithTwoPassableTerrains(const s8* cost, int terrainIdA, in
     for (i = 1; i < TERRAIN_COUNT; i++) {
         gWorkingTerrainMoveCosts[i] = cost[i];
     }
+#ifdef MODERN
+    ExpansionTerrain_FillWorkingMoveCosts(cost, gWorkingTerrainMoveCosts);
+#endif
 
     gWorkingTerrainMoveCosts[terrainIdA] = 1;
     gWorkingTerrainMoveCosts[terraidIdB] = 1;

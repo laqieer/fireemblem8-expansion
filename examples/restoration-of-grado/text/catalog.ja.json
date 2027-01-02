@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 1062,
+  "segment_count": 1064,
   "strings": {
     "UI-TITLE-CH-00": "序章 帝国の葬儀[X]",
     "UI-TITLE-CH-02": "第2章 皇帝のいない帝国[X]",
@@ -1066,6 +1066,8 @@
     "SCN-CH11-RENAIS-SUBSIDY": "[OpenMidRight][LoadFace][FID_Soldier1]アメリア様！グラドの飢饉を知り、[NL]ルネス王家より全面協定に基づく[A][NL2]冬の救済金1000ゴールドが届きました！[A][OpenMidLeft][LoadFace][FID_Amelia]この寒空に本当にありがたい……[NL]ルネスの皆さんにお礼を伝えて！[A][NL2]この支援で必ず糧車を守り抜きます！[A][X]",
     "UI-NOTICE-CH11-GRAIN-DELIVERED": "糧車が東の配給営に到着した！[NL]アメリアで砦を制圧せよ。[A][X]",
     "SCN-CH16-WYVERN-BONUS": "民の盾・飛竜救護隊が上空から駆けつ[NL]け、500ゴールドの緊急支援を投下した！[A][X]",
-    "SCN-CH02-OPEN-STIPEND": "帝都の臨時議会から停戦と再建の[NL]初期軍費1500ゴールドが支給された。[A][X]"
+    "SCN-CH02-OPEN-STIPEND": "帝都の臨時議会から停戦と再建の[NL]初期軍費1500ゴールドが支給された。[A][X]",
+    "UI-NAME-TERRAIN-BOOKSHELF": "本棚[X]",
+    "UI-NAME-TERRAIN-STUDY-DESK": "書机[X]"
   }
 }

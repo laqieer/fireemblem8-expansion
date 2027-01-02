@@ -59,6 +59,9 @@ def _load_terrains(repo_root: Path) -> tuple[dict[str, int], dict[str, bytes]]:
         return cand if cand.exists() else REPO_ROOT / rel
 
     ter_src = _pick("include/constants/terrains.h").read_text(encoding="utf-8")
+    ct_path = _pick("include/expansion_custom_terrain.h")
+    if ct_path.is_file():
+        ter_src += "\n" + ct_path.read_text(encoding="utf-8")
     tmap = {m.group(1): int(m.group(2), 0) for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", ter_src)}
     asset_src = re.sub(r"/\*.*?\*/", " ", _pick("src/data/data_8B363C.c").read_text(encoding="utf-8"), flags=re.S)
     tbl_m = re.search(r"gChapterDataAssetTable\s*\[\s*\]\s*=\s*\{(.*?)\};", asset_src, re.S)

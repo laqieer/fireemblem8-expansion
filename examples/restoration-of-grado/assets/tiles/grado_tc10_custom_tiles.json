@@ -1,0 +1,126 @@
+{
+  "$schema": "fe8.custom-tiles.v1",
+  "description": "Restoration of Grado custom library prop metatiles (Bookshelf A/B, Study Desk, Archive Lectern) extending Grado Keep TileConfiguration10 (issue #708).",
+  "base_object_type_png": "graphics/map/grado/ObjectType10.png",
+  "base_tile_config_asm": "graphics/map/grado/TileConfiguration10.S",
+  "target_object_type_png": "graphics/map/grado/ObjectType10.png",
+  "target_tile_config_asm": "graphics/map/grado/TileConfiguration10.S",
+  "palette_pal": "graphics/map/MapPalette18.pal",
+  "max_tiles": 768,
+  "allow_overwrite_tiles": [
+    352,
+    353,
+    354,
+    355,
+    356,
+    357,
+    358,
+    359,
+    360,
+    361,
+    362,
+    363,
+    364,
+    365,
+    366,
+    367
+  ],
+  "allow_overwrite_metatiles": [
+    1016,
+    1017,
+    1018,
+    1019
+  ],
+  "preview_reference_metatiles": [
+    417,
+    12,
+    33,
+    1020
+  ],
+  "metatiles": [
+    {
+      "name": "grado_bookshelf_vertical",
+      "metatile_id": 1016,
+      "tile_slots": [
+        352,
+        353,
+        354,
+        355
+      ],
+      "palette_bank": 2,
+      "terrain": "TERRAIN_CUSTOM_0",
+      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "crop": [
+        0,
+        0,
+        16,
+        16
+      ],
+      "resample": "nearest",
+      "opaque_only": true
+    },
+    {
+      "name": "grado_bookshelf_scrolls",
+      "metatile_id": 1017,
+      "tile_slots": [
+        356,
+        357,
+        358,
+        359
+      ],
+      "palette_bank": 2,
+      "terrain": "TERRAIN_CUSTOM_0",
+      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "crop": [
+        16,
+        0,
+        32,
+        16
+      ],
+      "resample": "nearest",
+      "opaque_only": true
+    },
+    {
+      "name": "grado_study_desk",
+      "metatile_id": 1018,
+      "tile_slots": [
+        360,
+        361,
+        362,
+        363
+      ],
+      "palette_bank": 4,
+      "terrain": "TERRAIN_CUSTOM_1",
+      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "crop": [
+        0,
+        16,
+        16,
+        32
+      ],
+      "resample": "nearest",
+      "opaque_only": true
+    },
+    {
+      "name": "grado_archive_lectern",
+      "metatile_id": 1019,
+      "tile_slots": [
+        364,
+        365,
+        366,
+        367
+      ],
+      "palette_bank": 4,
+      "terrain": "TERRAIN_CUSTOM_1",
+      "source_image": "examples/restoration-of-grado/assets/tiles/grado_library_props.png",
+      "crop": [
+        16,
+        16,
+        32,
+        32
+      ],
+      "resample": "nearest",
+      "opaque_only": true
+    }
+  ]
+}

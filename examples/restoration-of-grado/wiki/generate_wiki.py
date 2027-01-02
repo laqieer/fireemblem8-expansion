@@ -102,6 +102,8 @@ TERRAIN_CHAR: dict[str, str] = {
     "TERRAIN_TILE_2E": "#",
     "TERRAIN_BONE": "#",
     "TERRAIN_DARK": "#",
+    "TERRAIN_CUSTOM_0": "B",
+    "TERRAIN_CUSTOM_1": "d",
 }
 
 MAP_LEGEND: dict[str, str] = {

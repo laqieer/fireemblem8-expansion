@@ -276,6 +276,22 @@ def validate_and_load_rules(rules_path: Path) -> dict[str, Any]:
         raise RulesetError(f"{rules_path}: ruleset 'version' must be 1")
     if "description" in raw and not isinstance(raw["description"], str):
         raise RulesetError(f"{rules_path}: 'description' must be a string")
+    if "custom_terrains" in raw:
+        custom_terrains = raw["custom_terrains"]
+        if not isinstance(custom_terrains, dict):
+            raise RulesetError(f"{rules_path}: 'custom_terrains' must be an object")
+        for tr_sym, tr_meta in custom_terrains.items():
+            if not isinstance(tr_sym, str) or not re.fullmatch(r"TERRAIN_CUSTOM_(?:[0-9]|1[0-4])", tr_sym):
+                raise RulesetError(
+                    f"{rules_path}: custom_terrains key '{tr_sym}' must match TERRAIN_CUSTOM_0..14"
+                )
+            if not isinstance(tr_meta, dict):
+                raise RulesetError(f"{rules_path}: custom_terrains['{tr_sym}'] must be an object")
+            if "name" in tr_meta and (not isinstance(tr_meta["name"], str) or not tr_meta["name"].strip()):
+                raise RulesetError(f"{rules_path}: custom_terrains['{tr_sym}'].name must be a non-empty string")
+            for bfield in ("landmark", "impassable_foot", "casts_shadow"):
+                if bfield in tr_meta and not isinstance(tr_meta[bfield], bool):
+                    raise RulesetError(f"{rules_path}: custom_terrains['{tr_sym}'].{bfield} must be a boolean")
     if "tilesets" in raw:
         tilesets = raw["tilesets"]
         if not isinstance(tilesets, dict):
@@ -433,6 +449,11 @@ class Fe8CorpusContext:
         self.full_quads: dict[int, list[tuple[int, int, int, int]]] = {}
         self.ot_bytes: dict[int, bytes] = {}
         self.default_by_terrain: dict[int, dict[str, int]] = {}
+        custom_terrains_cfg = rules_doc.get("custom_terrains", {})
+        self.declared_custom_terrains: frozenset[str] = frozenset(custom_terrains_cfg.keys())
+        self.custom_landmark_terrains: frozenset[str] = frozenset(
+            k for k, v in custom_terrains_cfg.items() if isinstance(v, dict) and v.get("landmark", False)
+        )
 
         effective_tilesets = (
             rules_doc["tilesets"]
@@ -906,6 +927,8 @@ class Fe8CorpusContext:
         tr = self.terrains[tc_num][mt]
         if tr == "TERRAIN_NONE":
             return False
+        if tr.startswith("TERRAIN_CUSTOM_") and tr not in self.declared_custom_terrains:
+            return False
         for rule in self.rules_doc.get("rules", []):
             if not rule.get("enabled", True) or rule.get("kind") != "allowed_metatiles":
                 continue
@@ -965,7 +988,7 @@ class Fe8CorpusContext:
                     cells.add((cx, cy))
                     continue
                 tr = tcs[mt]
-                if tr in STAMP_LANDMARK_TERRAINS:
+                if tr in STAMP_LANDMARK_TERRAINS or tr in self.custom_landmark_terrains:
                     cells.add((cx, cy))
                 if tr == "TERRAIN_THRONE" and tc_num in (2, 3):
                     for dy in range(-2, 1):
@@ -1312,6 +1335,20 @@ def evaluate_and_optionally_fix(
                         _record_or_fix(x, y, rule, f"invalid or TERRAIN_NONE metatile {mt}", sugs, True)
                         continue
                     tr = tcs[mt]
+                    if tr.startswith("TERRAIN_CUSTOM_") and tr not in ctx.declared_custom_terrains:
+                        fallback_tr = next(iter(ctx.default_by_terrain.get(tc_num, {})), "TERRAIN_PLAINS")
+                        sugs = ctx.suggest_candidates(
+                            tc_num, work, x, y, fallback_tr, disallowed, whitelists.get(fallback_tr)
+                        )
+                        _record_or_fix(
+                            x,
+                            y,
+                            rule,
+                            f"undeclared custom terrain {tr} on metatile {mt} (register in ruleset custom_terrains)",
+                            sugs,
+                            True,
+                        )
+                        continue
                     wl = whitelists.get(tr)
                     if mt in disallowed or (wl is not None and mt not in wl):
                         sugs_all = ctx.suggest_candidates(tc_num, work, x, y, tr, disallowed, wl, limit=1024)

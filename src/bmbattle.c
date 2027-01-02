@@ -19,6 +19,9 @@
 #include "ekrbattle.h"
 #include "bmbattle.h"
 #include "expansion_mechanics.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 #include "mapanim.h"
 #include "worldmap.h"
 
@@ -353,17 +356,29 @@ void InitBattleUnitWithoutBonuses(struct BattleUnit* bu, struct Unit* unit) {
 void SetBattleUnitTerrainBonuses(struct BattleUnit* bu, int terrain) {
     bu->terrainId = terrain;
 
+#ifdef MODERN
+    bu->terrainAvoid      = ExpansionTerrain_GetAvoid(bu->unit.pClassData->pTerrainAvoidLookup, bu->terrainId);
+    bu->terrainDefense    = ExpansionTerrain_GetDefense(bu->unit.pClassData->pTerrainDefenseLookup, bu->terrainId);
+    bu->terrainResistance = ExpansionTerrain_GetResistance(bu->unit.pClassData->pTerrainResistanceLookup, bu->terrainId);
+#else
     bu->terrainAvoid      = bu->unit.pClassData->pTerrainAvoidLookup[bu->terrainId];
     bu->terrainDefense    = bu->unit.pClassData->pTerrainDefenseLookup[bu->terrainId];
     bu->terrainResistance = bu->unit.pClassData->pTerrainResistanceLookup[bu->terrainId];
+#endif
 }
 
 void SetBattleUnitTerrainBonusesAuto(struct BattleUnit* bu) {
     bu->terrainId = gBmMapTerrain[bu->unit.yPos][bu->unit.xPos];
 
+#ifdef MODERN
+    bu->terrainAvoid      = ExpansionTerrain_GetAvoid(bu->unit.pClassData->pTerrainAvoidLookup, bu->terrainId);
+    bu->terrainDefense    = ExpansionTerrain_GetDefense(bu->unit.pClassData->pTerrainDefenseLookup, bu->terrainId);
+    bu->terrainResistance = ExpansionTerrain_GetResistance(bu->unit.pClassData->pTerrainResistanceLookup, bu->terrainId);
+#else
     bu->terrainAvoid      = bu->unit.pClassData->pTerrainAvoidLookup[bu->terrainId];
     bu->terrainDefense    = bu->unit.pClassData->pTerrainDefenseLookup[bu->terrainId];
     bu->terrainResistance = bu->unit.pClassData->pTerrainResistanceLookup[bu->terrainId];
+#endif
 }
 
 void SetBattleUnitWeapon(struct BattleUnit* bu, int itemSlot) {

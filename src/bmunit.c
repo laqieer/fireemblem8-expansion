@@ -1,6 +1,9 @@
 #include "global.h"
 
 #include "expansion_portraits.h"
+#ifdef MODERN
+#include "expansion_custom_terrain.h"
+#endif
 
 #include <string.h>
 
@@ -1046,7 +1049,11 @@ void UnitChangeFaction(struct Unit* unit, int faction) {
 
 inline s8 CanUnitCrossTerrain(struct Unit* unit, int terrain) {
     const s8* lookup = GetUnitMovementCost(unit);
+#ifdef MODERN
+    return (ExpansionTerrain_GetMoveCost(lookup, terrain) > 0) ? TRUE : FALSE;
+#else
     return (lookup[terrain] > 0) ? TRUE : FALSE;
+#endif
 }
 
 void UnitFinalizeMovement(struct Unit* unit) {
@@ -1386,7 +1393,11 @@ s8 CanUnitMove(void) {
         if (gBmMapUnit[yLocal][xLocal] & FACTION_RED)
             continue;
 
+#ifdef MODERN
+        cost = ExpansionTerrain_GetMoveCost(GetUnitMovementCost(gActiveUnit), gBmMapTerrain[yLocal][xLocal]);
+#else
         cost = GetUnitMovementCost(gActiveUnit)[gBmMapTerrain[yLocal][xLocal]];
+#endif
 
         if ((cost < 0) || (cost > move))
             continue;

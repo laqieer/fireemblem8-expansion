@@ -277,13 +277,17 @@ def _eval_make_vars(repo_root: Path, vars_: Sequence[str], project: str, profile
 
 
 def _load_terrain_constants(repo_root: Path) -> tuple[dict[str, int], dict[int, str]]:
-    src = (repo_root / "include/constants/terrains.h").read_text(encoding="utf-8")
     by_name: dict[str, int] = {}
     by_id: dict[int, str] = {}
-    for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
-        val = int(m.group(2), 0)
-        by_name[m.group(1)] = val
-        by_id.setdefault(val, m.group(1))
+    for rel in ("include/constants/terrains.h", "include/expansion_custom_terrain.h"):
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        src = p.read_text(encoding="utf-8")
+        for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
+            val = int(m.group(2), 0)
+            by_name[m.group(1)] = val
+            by_id.setdefault(val, m.group(1))
     if not by_name:
         raise M10VerificationError("failed to parse TERRAIN_* constants from include/constants/terrains.h")
     return by_name, by_id
@@ -369,6 +373,22 @@ def _load_movecost_and_class_tables(
                 movecost_by_sym[entry["symbol"]] = {
                     str(k): int(v) for k, v in entry["values"].items()
                 }
+
+    ct_path = repo_root / "examples/restoration-of-grado/data/custom_terrains.json"
+    if ct_path.is_file():
+        ct_doc = json.loads(ct_path.read_text(encoding="utf-8"))
+        for entry in ct_doc.get("terrains", []):
+            sym = str(entry["symbol"])
+            for weather, suffix in (("normal", "Normal"), ("rain", "Rain"), ("snow", "Snow")):
+                for prof_name, cost_val in entry.get("move_costs", {}).get(weather, {}).items():
+                    if prof_name == "DemonKing":
+                        mc_sym = "TerrainTable_MovCost_DemonKing"
+                    elif prof_name == "Ballista":
+                        mc_sym = "TerrainMoveCost_Ballista"
+                    else:
+                        mc_sym = f"TerrainTable_MovCost_{prof_name}{suffix}"
+                    if mc_sym in movecost_by_sym:
+                        movecost_by_sym[mc_sym][sym] = int(cost_val)
 
     classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
     class_to_movecost_sym: dict[str, str] = {}
@@ -893,6 +913,8 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "src/data_itemuse.c",
             repo_root / "src/data_classes.c",
             repo_root / "src/data_terrains.c",
+            repo_root / "src/expansion_custom_terrain.c",
+            repo_root / "examples/restoration-of-grado/providers/expansion_custom_terrain_data.c",
             repo_root / "src/bmtrick.c",
             repo_root / "src/bmudisp.c",
             gen_dir / "data_movecost.c",

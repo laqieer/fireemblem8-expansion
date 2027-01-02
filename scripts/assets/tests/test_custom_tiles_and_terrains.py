@@ -1,0 +1,445 @@
+"""Regression tests for custom map tiles and custom terrain extension seam (issue #708, TC-MAPS-CUSTOM-TERRAIN-001)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from PIL import Image
+
+from scripts.assets import custom_tiles, map_lint
+
+
+ROOT = Path(__file__).resolve().parents[3]
+GRADO = ROOT / "examples/restoration-of-grado"
+SPEC_PATH = GRADO / "assets/tiles/grado_tc10_custom_tiles.json"
+CUSTOM_TERRAINS_JSON = GRADO / "data/custom_terrains.json"
+GRADO_RULES = GRADO / "assets/map_rules.json"
+VANILLA_RULES = ROOT / "scripts/assets/fe8_map_rules.json"
+
+
+def _find_host_cc() -> str:
+    for cand in ("cc", "gcc", "clang"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    raise RuntimeError("host C compiler not found")
+
+
+class CustomTilesAndTerrainsTests(unittest.TestCase):
+    def test_custom_tiles_cli_check_and_idempotent_roundtrip(self) -> None:
+        """Grado ObjectType10.png & TileConfiguration10.S match grado_tc10_custom_tiles.json deterministically."""
+        cp = subprocess.run(
+            [sys.executable, "-m", "scripts.assets.custom_tiles", "check", "--spec", str(SPEC_PATH)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cp.returncode, 0, f"custom_tiles check failed:\n{cp.stdout}\n{cp.stderr}")
+        payload = json.loads(cp.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["metatile_count"], 4)
+        ids = [m["metatile_id"] for m in payload["metatiles"]]
+        self.assertEqual(ids, [1016, 1017, 1018, 1019])
+        terrains = [m["terrain"] for m in payload["metatiles"]]
+        self.assertEqual(
+            terrains,
+            ["TERRAIN_CUSTOM_0", "TERRAIN_CUSTOM_0", "TERRAIN_CUSTOM_1", "TERRAIN_CUSTOM_1"],
+        )
+
+    def test_vanilla_object_type_10_and_tile_config_10_untouched_negative_control(self) -> None:
+        """Vanilla graphics/map/{ObjectType10.png,TileConfiguration10.S} keep metatiles 1016..1020 as TERRAIN_NONE."""
+        vanilla_quads, vanilla_terrains = custom_tiles._parse_tile_config_asm(
+            (ROOT / "graphics/map/TileConfiguration10.S").read_text(encoding="utf-8")
+        )
+        grado_quads, grado_terrains = custom_tiles._parse_tile_config_asm(
+            (ROOT / "graphics/map/grado/TileConfiguration10.S").read_text(encoding="utf-8")
+        )
+        for mt in (1016, 1017, 1018, 1019, 1020):
+            self.assertEqual(vanilla_terrains[mt], "TERRAIN_NONE", f"vanilla TC10 mt {mt} must remain TERRAIN_NONE")
+            self.assertEqual(vanilla_quads[mt], (0x000E, 0x000E, 0x000E, 0x000E))
+        self.assertEqual(grado_terrains[1016], "TERRAIN_CUSTOM_0")
+        self.assertEqual(grado_terrains[1017], "TERRAIN_CUSTOM_0")
+        self.assertEqual(grado_terrains[1018], "TERRAIN_CUSTOM_1")
+        self.assertEqual(grado_terrains[1019], "TERRAIN_CUSTOM_1")
+        self.assertEqual(grado_terrains[1020], "TERRAIN_ARMORY")
+
+        # Every non-extended metatile (outside 1016..1020) matches vanilla byte-for-byte
+        for mt in range(1024):
+            if mt not in (1016, 1017, 1018, 1019, 1020):
+                self.assertEqual(grado_quads[mt], vanilla_quads[mt], f"TC10 mt {mt} quad drifted")
+                self.assertEqual(grado_terrains[mt], vanilla_terrains[mt], f"TC10 mt {mt} terrain drifted")
+
+        # Every non-extended 8x8 tile outside 0x160..0x16F (custom props) & 0x174..0x177 (Armory) matches vanilla
+        v_grid, v_max = custom_tiles._read_object_type_grid(ROOT / "graphics/map/ObjectType10.png")
+        g_grid, g_max = custom_tiles._read_object_type_grid(ROOT / "graphics/map/grado/ObjectType10.png")
+        self.assertEqual((v_max, g_max), (768, 768))
+        extended_tiles = set(range(0x160, 0x170)) | set(range(0x174, 0x178))
+        for tid in range(768):
+            if tid not in extended_tiles:
+                self.assertEqual(
+                    custom_tiles._extract_subtile(g_grid, tid),
+                    custom_tiles._extract_subtile(v_grid, tid),
+                    f"ObjectType10 tile 0x{tid:03X} unexpectedly modified",
+                )
+
+    def test_custom_tiles_fail_closed_negative_controls(self) -> None:
+        """custom_tiles rejects bad palette banks, tile overflows, clobbered base tiles, and unknown terrains."""
+        base_spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+
+            # 1. Palette bank 5 (reserved for fog-of-war) must fail
+            bad_bank = json.loads(json.dumps(base_spec))
+            bad_bank["metatiles"][0]["palette_bank"] = 5
+            p1 = td_path / "bad_bank.json"
+            p1.write_text(json.dumps(bad_bank), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "palette_bank"):
+                custom_tiles.build_custom_tileset_outputs(p1, repo_root=ROOT)
+
+            # 2. Tile slot >= max_tiles (768) must fail
+            bad_slot = json.loads(json.dumps(base_spec))
+            bad_slot["metatiles"][0]["tile_slots"] = [768, 769, 770, 771]
+            p2 = td_path / "bad_slot.json"
+            p2.write_text(json.dumps(bad_slot), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "out of range"):
+                custom_tiles.build_custom_tileset_outputs(p2, repo_root=ROOT)
+
+            # 3. Overwriting an active vanilla tile slot (tile 0x001) without allow_overwrite_tiles must fail
+            bad_clobber = json.loads(json.dumps(base_spec))
+            bad_clobber["metatiles"][0]["tile_slots"] = [1, 353, 354, 355]
+            p3 = td_path / "bad_clobber.json"
+            p3.write_text(json.dumps(bad_clobber), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "already used"):
+                custom_tiles.build_custom_tileset_outputs(p3, repo_root=ROOT)
+
+            # 4. Unknown terrain symbol must fail
+            bad_ter = json.loads(json.dumps(base_spec))
+            bad_ter["metatiles"][0]["terrain"] = "TERRAIN_NONEXISTENT"
+            p4 = td_path / "bad_ter.json"
+            p4.write_text(json.dumps(bad_ter), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tiles.CustomTileError, "unknown terrain"):
+                custom_tiles.build_custom_tileset_outputs(p4, repo_root=ROOT)
+
+            # 5. render-preview emits a non-blank valid PNG across MapPalette18 and AnotherShrinePalette
+            preview_png = td_path / "preview.png"
+            custom_tiles.render_preview_sheet(
+                SPEC_PATH,
+                preview_png,
+                extra_palettes=[ROOT / "graphics/map/AnotherShrinePalette.pal"],
+                scale=4,
+                repo_root=ROOT,
+            )
+            with Image.open(preview_png) as im:
+                self.assertGreater(im.width, 200)
+                self.assertGreater(im.height, 200)
+
+    def test_ch05_and_ch05x_place_custom_library_tiles_and_lint_with_negative_control(self) -> None:
+        """CH05 & CH05X place both TERRAIN_CUSTOM_0 & TERRAIN_CUSTOM_1; Grado rules pass, vanilla rules fail closed."""
+        _, grado_terrains = custom_tiles._parse_tile_config_asm(
+            (ROOT / "graphics/map/grado/TileConfiguration10.S").read_text(encoding="utf-8")
+        )
+        for ch_key, (w, h) in (("CH05", (17, 12)), ("CH05X", (15, 11))):
+            raw = (ROOT / f"graphics/map/layout/grado/{ch_key}.mar").read_bytes()
+            mts = [struct.unpack_from("<H", raw, 2 * i)[0] >> 5 for i in range(w * h)]
+            trs = [grado_terrains[m] for m in mts]
+            self.assertGreater(trs.count("TERRAIN_CUSTOM_0"), 0, f"{ch_key} must place Bookshelf tiles")
+            self.assertGreater(trs.count("TERRAIN_CUSTOM_1"), 0, f"{ch_key} must place Study Desk tiles")
+
+        # Positive: Grado ruleset lints CH05 & CH05X cleanly (0 errors, 0 warnings)
+        grado_rules_doc = map_lint.validate_and_load_rules(GRADO_RULES)
+        ctx_grado = map_lint.Fe8CorpusContext(ROOT, grado_rules_doc)
+        for ch_key, (w, h) in (("CH05", (17, 12)), ("CH05X", (15, 11))):
+            rep = map_lint.lint_map(
+                ctx_grado,
+                ROOT / f"graphics/map/layout/grado/{ch_key}.mar",
+                tileset=10,
+                width=w,
+                height=h,
+                mode="check",
+            )
+            self.assertEqual(rep.final_error_count, 0, f"{ch_key} unexpected errors: {rep.final_findings}")
+            self.assertEqual(rep.final_warning_count, 0, f"{ch_key} unexpected warnings: {rep.final_findings}")
+
+        # Negative control: ruleset pointing at Grado TC10 WITHOUT declaring custom_terrains fails closed!
+        undeclared_doc = json.loads(GRADO_RULES.read_text(encoding="utf-8"))
+        undeclared_doc.pop("custom_terrains", None)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "no_custom.json"
+            p.write_text(json.dumps(undeclared_doc), encoding="utf-8")
+            ctx_bad = map_lint.Fe8CorpusContext(ROOT, map_lint.validate_and_load_rules(p))
+            rep_bad = map_lint.lint_map(
+                ctx_bad,
+                ROOT / "graphics/map/layout/grado/CH05.mar",
+                tileset=10,
+                width=17,
+                height=12,
+                mode="check",
+            )
+            self.assertGreater(rep_bad.final_error_count, 0)
+            self.assertTrue(
+                any("undeclared custom terrain TERRAIN_CUSTOM_" in f.message for f in rep_bad.final_findings),
+                f"Expected undeclared custom terrain error, got {rep_bad.final_findings}",
+            )
+
+    def test_trilingual_localization_and_wiki_integration_parity(self) -> None:
+        """Localized names exist in en/ja/zh-Hans within 40px HUD width and propagate into Wiki data & renders."""
+        ct_doc = json.loads(CUSTOM_TERRAINS_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(ct_doc["$schema"], "fe8.custom-terrains.v1")
+        self.assertEqual(len(ct_doc["terrains"]), 2)
+
+        from scripts.localization.game_locales.ending_metrics import _ascii_widths
+        widths = _ascii_widths(ROOT)
+
+        expected_msgs = {
+            "UI-NAME-TERRAIN-BOOKSHELF": {"en": "Shelf[X]", "ja": "本棚[X]", "zh-Hans": "书架[X]"},
+            "UI-NAME-TERRAIN-STUDY-DESK": {"en": "Desk[X]", "ja": "書机[X]", "zh-Hans": "书桌[X]"},
+        }
+        for loc in ("en", "ja", "zh-Hans"):
+            cat = json.loads((GRADO / f"text/catalog.{loc}.json").read_text(encoding="utf-8"))["strings"]
+            for seg_id, vals in expected_msgs.items():
+                self.assertEqual(cat.get(seg_id), vals[loc], f"{loc} {seg_id} mismatch")
+            if loc == "en":
+                for seg_id, vals in expected_msgs.items():
+                    plain = vals["en"].replace("[X]", "")
+                    px = sum(widths[ord(c)] for c in plain)
+                    self.assertLessEqual(px, 40, f"English HUD terrain label {plain!r} ({px}px) exceeds 40px")
+
+        # Verify Wiki data_loader & i18n surface both custom terrains and render non-blank CH05 PNG
+        wiki_dir = str(GRADO / "wiki")
+        if wiki_dir not in sys.path:
+            sys.path.insert(0, wiki_dir)
+        import data_loader  # type: ignore[import-not-found]
+        import i18n  # type: ignore[import-not-found]
+        import render_maps  # type: ignore[import-not-found]
+
+        g = data_loader.load_game_data(ROOT)
+        self.assertEqual(g.terrain_stats["terrainAvoid"]["TERRAIN_CUSTOM_0"], 0)
+        self.assertEqual(g.terrain_stats["terrainAvoid"]["TERRAIN_CUSTOM_1"], 10)
+        self.assertEqual(g.terrain_stats["terrainDefense"]["TERRAIN_CUSTOM_1"], 1)
+        self.assertEqual(g.terrain_stats["terrainResistance"]["TERRAIN_CUSTOM_1"], 2)
+        self.assertEqual(g.move_costs["CommonT1"]["TERRAIN_CUSTOM_0"], -1)
+        self.assertEqual(g.move_costs["CommonT1"]["TERRAIN_CUSTOM_1"], 1)
+        self.assertEqual(g.move_costs["HorseT1"]["TERRAIN_CUSTOM_1"], 2)
+        for loc in ("en", "ja", "zh-Hans"):
+            self.assertIn(loc, i18n.TERRAIN_NAMES["TERRAIN_CUSTOM_0"])
+            self.assertIn(loc, i18n.TERRAIN_NAMES["TERRAIN_CUSTOM_1"])
+
+        im = render_maps.ChapterMapRenderer(g).render_chapter_image(g.chapters_by_key["CH05"])
+        self.assertGreater(im.width, 400)
+        self.assertGreater(im.height, 400)
+
+    def test_host_compiled_custom_terrain_c_seam_positive_and_default_control(self) -> None:
+        """Compile and run real src/expansion_custom_terrain.c under both Grado provider and default empty control."""
+        cc = _find_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # Generate real Grado constants/msg.h from release_texts.txt so GRADO_MSG_UI_NAME_TERRAIN_* resolve!
+            inc_dir = td_path / "inc"
+            (inc_dir / "constants").mkdir(parents=True)
+            cp_txt = subprocess.run(
+                [
+                    sys.executable, "-B", str(ROOT / "scripts/texttools/textprocess.py"),
+                    str(GRADO / "text/release_texts.txt"),
+                    str(GRADO / "text/textdefs.txt"),
+                    str(td_path / "msg_data.c"),
+                    str(inc_dir / "constants/msg.h"),
+                    "utf8",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_txt.returncode, 0, cp_txt.stderr)
+
+            # Generate real data_movecost.c & data_terrainstats.c so all 47 movecost + 8 terrainstats tables are real!
+            gen_dir = td_path / "gen"
+            gen_dir.mkdir()
+            for tbl in ("movecost", "terrainstats"):
+                cp_g = subprocess.run(
+                    [
+                        sys.executable, "-m", "scripts.generated_data", "generate",
+                        "--table", tbl, "--out-dir", str(gen_dir),
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cp_g.returncode, 0, cp_g.stderr)
+
+            driver = td_path / "driver.c"
+            driver.write_text(
+                r"""
+#include "global.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include "constants/msg.h"
+#include "expansion_custom_terrain.h"
+
+#define EXPECT(cond) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); \
+        return 1; \
+    } \
+} while (0)
+
+int main(void)
+{
+    u8 working[EXPANSION_TERRAIN_MAX + 8];
+    int i;
+
+    /* Vanilla fast-path invariant holds identically in BOTH default and Grado builds */
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_CommonT1Normal, TERRAIN_PLAINS) == 1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_CommonT1Normal, TERRAIN_WALL_REGULAR) == -1);
+    EXPECT(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Common, TERRAIN_FORT) == 20);
+    EXPECT(ExpansionTerrain_GetDefense(TerrainTable_Def_Common, TERRAIN_FORT) == 2);
+    EXPECT(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Fly, TERRAIN_FORT) == 0);
+    EXPECT(ExpansionTerrain_GetHealAmount(TERRAIN_FORT) == 20);
+    EXPECT(ExpansionTerrain_GetNameMsgId(TERRAIN_PLAINS) == 0x01C5);
+    EXPECT(ExpansionTerrain_GetBanimFallbackTerrain(TERRAIN_PILLAR) == TERRAIN_PILLAR);
+
+    /* Guard bytes past EXPANSION_TERRAIN_MAX (0x50) must NEVER be touched */
+    for (i = 0; i < (int)sizeof(working); ++i)
+        working[i] = 0xA5;
+
+#ifdef TEST_GRADO_PROVIDER
+    /* Bookshelf (TERRAIN_CUSTOM_0 = 0x41): impassable for all 17 profiles across Normal/Rain/Snow */
+    EXPECT(ExpansionCustomTerrain_GetDef(TERRAIN_CUSTOM_0) != NULL);
+    EXPECT(ExpansionTerrain_GetNameMsgId(TERRAIN_CUSTOM_0) == GRADO_MSG_UI_NAME_TERRAIN_BOOKSHELF);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_CommonT1Normal, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_FlyNormal, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_FlyRain, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_FlySnow, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_DemonKing, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainMoveCost_Ballista, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_BerserkerNormal, TERRAIN_CUSTOM_0) == -1);
+    EXPECT(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Common, TERRAIN_CUSTOM_0) == 0);
+    EXPECT(ExpansionTerrain_GetDefense(TerrainTable_Def_Common, TERRAIN_CUSTOM_0) == 0);
+    EXPECT(ExpansionTerrain_GetResistance(TerrainTable_Res_Common, TERRAIN_CUSTOM_0) == 0);
+    EXPECT(ExpansionTerrain_GetBanimFallbackTerrain(TERRAIN_CUSTOM_0) == TERRAIN_WALL_REGULAR);
+
+    /* Study Desk (TERRAIN_CUSTOM_1 = 0x42): distinct per-class movement costs & combat bonuses */
+    EXPECT(ExpansionCustomTerrain_GetDef(TERRAIN_CUSTOM_1) != NULL);
+    EXPECT(ExpansionTerrain_GetNameMsgId(TERRAIN_CUSTOM_1) == GRADO_MSG_UI_NAME_TERRAIN_STUDY_DESK);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_CommonT1Normal, TERRAIN_CUSTOM_1) == 1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_MagicNormal, TERRAIN_CUSTOM_1) == 1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_ThiefNormal, TERRAIN_CUSTOM_1) == 1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_FlyNormal, TERRAIN_CUSTOM_1) == 1);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_ArmorNormal, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_HorseT1Normal, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_HorseT2Rain, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_AnimalT2Snow, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_BerserkerNormal, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetMoveCost(TerrainMoveCost_Ballista, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Common, TERRAIN_CUSTOM_1) == 10);
+    EXPECT(ExpansionTerrain_GetDefense(TerrainTable_Def_Common, TERRAIN_CUSTOM_1) == 1);
+    EXPECT(ExpansionTerrain_GetResistance(TerrainTable_Res_Common, TERRAIN_CUSTOM_1) == 2);
+    EXPECT(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Fly, TERRAIN_CUSTOM_1) == 0);
+    EXPECT(ExpansionTerrain_GetDefense(TerrainTable_Def_Fly, TERRAIN_CUSTOM_1) == 0);
+    EXPECT(ExpansionTerrain_GetResistance(TerrainTable_Res_Fly, TERRAIN_CUSTOM_1) == 0);
+    EXPECT(ExpansionTerrain_GetBanimFallbackTerrain(TERRAIN_CUSTOM_1) == TERRAIN_FLOOR_REGULAR);
+
+    /* FillWorkingMoveCosts populates 0x41..0x4F cleanly without touching guard bytes >= 0x50 */
+    ExpansionTerrain_FillWorkingMoveCosts(TerrainTable_MovCost_HorseT1Normal, working);
+    EXPECT(working[TERRAIN_CUSTOM_0] == (u8)-1);
+    EXPECT(working[TERRAIN_CUSTOM_1] == 2);
+    EXPECT(working[TERRAIN_CUSTOM_2] == (u8)-1);
+    for (i = EXPANSION_TERRAIN_MAX; i < (int)sizeof(working); ++i)
+        EXPECT(working[i] == 0xA5);
+
+    /* Passable-walls AI helper converts impassable custom slots to cost 1 while preserving passable costs */
+    ExpansionTerrain_FillWorkingMoveCostsPassableWalls(TerrainTable_MovCost_HorseT1Normal, working);
+    EXPECT(working[TERRAIN_CUSTOM_0] == 1);
+    EXPECT(working[TERRAIN_CUSTOM_1] == 2);
+    EXPECT(working[TERRAIN_CUSTOM_2] == 1);
+    for (i = EXPANSION_TERRAIN_MAX; i < (int)sizeof(working); ++i)
+        EXPECT(working[i] == 0xA5);
+
+    /* Inactive / out-of-range slots fail closed */
+    EXPECT(ExpansionCustomTerrain_GetDef(TERRAIN_CUSTOM_2) == NULL);
+    EXPECT(ExpansionCustomTerrain_GetDef(EXPANSION_TERRAIN_MAX) == NULL);
+    EXPECT(ExpansionCustomTerrain_GetDef(-1) == NULL);
+    EXPECT(ExpansionTerrain_GetNameMsgId(TERRAIN_CUSTOM_2) == 0x01C4);
+    EXPECT(ExpansionTerrain_GetBanimFallbackTerrain(TERRAIN_CUSTOM_2) == TERRAIN_NONE);
+    printf("CUSTOM_TERRAIN_GRADO_PASS\n");
+#else
+    /* Negative control: default FE8_PROJECT=default ships 0 active custom terrains */
+    for (i = EXPANSION_TERRAIN_CUSTOM_BASE; i < EXPANSION_TERRAIN_MAX; ++i)
+    {
+        EXPECT(ExpansionCustomTerrain_GetDef(i) == NULL);
+        EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_CommonT1Normal, i) == -1);
+        EXPECT(ExpansionTerrain_GetMoveCost(TerrainTable_MovCost_FlyNormal, i) == -1);
+        EXPECT(ExpansionTerrain_GetAvoid(TerrainTable_Avo_Common, i) == 0);
+        EXPECT(ExpansionTerrain_GetDefense(TerrainTable_Def_Common, i) == 0);
+        EXPECT(ExpansionTerrain_GetResistance(TerrainTable_Res_Common, i) == 0);
+        EXPECT(ExpansionTerrain_GetHealAmount(i) == 0);
+        EXPECT(ExpansionTerrain_GetHealsStatus(i) == 0);
+        EXPECT(ExpansionTerrain_GetNameMsgId(i) == 0x01C4);
+        EXPECT(ExpansionTerrain_GetBanimFallbackTerrain((u16)i) == TERRAIN_NONE);
+    }
+    ExpansionTerrain_FillWorkingMoveCosts(TerrainTable_MovCost_CommonT1Normal, working);
+    for (i = EXPANSION_TERRAIN_CUSTOM_BASE; i < EXPANSION_TERRAIN_MAX; ++i)
+        EXPECT(working[i] == (u8)-1);
+    for (i = EXPANSION_TERRAIN_MAX; i < (int)sizeof(working); ++i)
+        EXPECT(working[i] == 0xA5);
+    printf("CUSTOM_TERRAIN_DEFAULT_CONTROL_PASS\n");
+#endif
+    return 0;
+}
+""",
+                encoding="utf-8",
+            )
+
+            common_flags = [
+                cc, "-std=gnu89", "-O2", "-DMODERN=1",
+                "-I", str(inc_dir), "-I", str(ROOT / "include"), "-I", str(ROOT / "include/gba"),
+                "-Wno-pointer-sign",
+            ]
+            base_srcs = [
+                str(driver),
+                str(ROOT / "src/expansion_custom_terrain.c"),
+                str(ROOT / "src/data_terrains.c"),
+                str(gen_dir / "data_movecost.c"),
+                str(gen_dir / "data_terrainstats.c"),
+            ]
+
+            for label, data_src, extra_define, expected_token in (
+                (
+                    "grado",
+                    str(GRADO / "providers/expansion_custom_terrain_data.c"),
+                    ["-DTEST_GRADO_PROVIDER=1"],
+                    "CUSTOM_TERRAIN_GRADO_PASS",
+                ),
+                (
+                    "default",
+                    str(ROOT / "src/data/expansion_custom_terrain_data.c"),
+                    [],
+                    "CUSTOM_TERRAIN_DEFAULT_CONTROL_PASS",
+                ),
+            ):
+                exe = td_path / f"test_{label}"
+                cp_c = subprocess.run(
+                    common_flags + extra_define + base_srcs + [data_src, "-o", str(exe)],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cp_c.returncode, 0, f"host compile ({label}) failed:\n{cp_c.stderr}")
+                cp_r = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
+                self.assertEqual(cp_r.returncode, 0, f"host run ({label}) failed:\n{cp_r.stdout}\n{cp_r.stderr}")
+                self.assertIn(expected_token, cp_r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

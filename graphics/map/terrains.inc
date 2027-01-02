@@ -67,3 +67,22 @@
 	.equ TERRAIN_BRACE, 0x3F
 	.equ TERRAIN_MAST, 0x40
 	.equ TERRAIN_COUNT, 0x41
+
+@ Modern-framework custom terrain extension slots (include/expansion_custom_terrain.h).
+@ Fit inside gWorkingTerrainMoveCosts's 0x50-byte IWRAM buffer (0x004BB0..0x004BFF).
+	.equ TERRAIN_CUSTOM_0, 0x41
+	.equ TERRAIN_CUSTOM_1, 0x42
+	.equ TERRAIN_CUSTOM_2, 0x43
+	.equ TERRAIN_CUSTOM_3, 0x44
+	.equ TERRAIN_CUSTOM_4, 0x45
+	.equ TERRAIN_CUSTOM_5, 0x46
+	.equ TERRAIN_CUSTOM_6, 0x47
+	.equ TERRAIN_CUSTOM_7, 0x48
+	.equ TERRAIN_CUSTOM_8, 0x49
+	.equ TERRAIN_CUSTOM_9, 0x4A
+	.equ TERRAIN_CUSTOM_10, 0x4B
+	.equ TERRAIN_CUSTOM_11, 0x4C
+	.equ TERRAIN_CUSTOM_12, 0x4D
+	.equ TERRAIN_CUSTOM_13, 0x4E
+	.equ TERRAIN_CUSTOM_14, 0x4F
+	.equ TERRAIN_MAX, 0x50

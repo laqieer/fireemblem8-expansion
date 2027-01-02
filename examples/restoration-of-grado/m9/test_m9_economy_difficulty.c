@@ -26,6 +26,7 @@
 #include "eventinfo.h"
 #include "eventscript.h"
 #include "expansion_autoplay_internal.h"
+#include "expansion_custom_terrain.h"
 #include "fontgrp.h"
 #include "hardware.h"
 #include "proc.h"
@@ -1262,12 +1263,12 @@ static void PlaceAttackerAtRange(struct Unit * actor, const struct Unit * foe, i
             if (ax < 0 || ay < 0 || ax >= gBmMapSize.x || ay >= gBmMapSize.y)
                 continue;
             terrain = gBmMapTerrain[ay][ax];
-            if (terrain == TERRAIN_NONE || terrain >= TERRAIN_COUNT)
+            if (terrain == TERRAIN_NONE || terrain >= EXPANSION_TERRAIN_MAX)
                 continue;
-            cost = (movCost != NULL) ? (int)movCost[terrain] : 1;
+            cost = (movCost != NULL) ? (int)ExpansionTerrain_GetMoveCost(movCost, terrain) : 1;
             if (cost <= 0 || cost >= 20)
                 continue;
-            avo = actor->pClassData->pTerrainAvoidLookup[terrain];
+            avo = ExpansionTerrain_GetAvoid(actor->pClassData->pTerrainAvoidLookup, terrain);
             score = avo * 10 + cost;
             if (score < bestScore)
             {
@@ -5987,12 +5988,12 @@ static int LegalTerrainStepCost(const struct Unit * u, int x, int y)
     if (!LegalInBounds(x, y) || u == NULL || u->pClassData == NULL)
         return -1;
     terrain = gBmMapTerrain[y][x];
-    if (terrain == TERRAIN_NONE || terrain >= TERRAIN_COUNT)
+    if (terrain == TERRAIN_NONE || terrain >= EXPANSION_TERRAIN_MAX)
         return -1;
     movCost = u->pClassData->pMovCostTable[0];
     if (movCost == NULL)
         return -1;
-    step = (int)movCost[terrain];
+    step = (int)ExpansionTerrain_GetMoveCost(movCost, terrain);
     if (step <= 0 || step >= 15)
         return -1;
     return step;

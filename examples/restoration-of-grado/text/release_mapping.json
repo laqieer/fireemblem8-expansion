@@ -20187,6 +20187,44 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OPEN-STIPEND.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x117C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-TERRAIN-BOOKSHELF"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#708:examples/restoration-of-grado/data/custom_terrains.json#TERRAIN_CUSTOM_0",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_TERRAIN_BOOKSHELF",
+        "source_key": "UI-NAME-TERRAIN-BOOKSHELF",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-TERRAIN-BOOKSHELF.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x117D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-TERRAIN-STUDY-DESK"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#708:examples/restoration-of-grado/data/custom_terrains.json#TERRAIN_CUSTOM_1",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_TERRAIN_STUDY_DESK",
+        "source_key": "UI-NAME-TERRAIN-STUDY-DESK",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-TERRAIN-STUDY-DESK.",
+        "confidence": "explicit"
+      }
     }
   ]
 }
