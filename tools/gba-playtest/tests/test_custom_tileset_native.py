@@ -13,7 +13,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SANCTUM_DIR = ROOT / "assets/custom_tilesets/astral_sanctum"
+SANCTUM_DIR = ROOT / "graphics/map/custom_tilesets/astral_sanctum"
 sys.path.insert(0, str(ROOT / "tools/gba-playtest"))
 sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
 

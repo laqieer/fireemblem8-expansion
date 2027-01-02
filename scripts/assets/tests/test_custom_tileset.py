@@ -18,7 +18,7 @@ from scripts.assets import custom_tileset, map_lint, tmx as tmx_adapter
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SANCTUM_DIR = ROOT / "assets/custom_tilesets/astral_sanctum"
+SANCTUM_DIR = ROOT / "graphics/map/custom_tilesets/astral_sanctum"
 SANCTUM_SPEC = SANCTUM_DIR / "tileset_spec.json"
 SANCTUM_RULES = SANCTUM_DIR / "astral_sanctum_rules.json"
 
@@ -349,7 +349,7 @@ class CustomTilesetPipelineTests(unittest.TestCase):
                 [
                     sys.executable, "-B", "-m", "scripts.assets.map_lint",
                     "--check", "--json",
-                    "--rules", "assets/custom_tilesets/astral_sanctum/astral_sanctum_rules.json",
+                    "--rules", "graphics/map/custom_tilesets/astral_sanctum/astral_sanctum_rules.json",
                     "--tileset", "100",
                     str(dmg_mar),
                 ],
@@ -410,13 +410,13 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             ])
             self.assertEqual(rc_tmx, 1)
 
-            # 18. Makefile provides a real build rule for assets/custom_tilesets/*.S -> *.bin -> *.bin.lz
+            # 18. Makefile provides a real build rule for graphics/map/custom_tilesets/*.S -> *.bin -> *.bin.lz
             #     (-W forces the prerequisite newer so the recipe prints even in an already-built checkout)
             cp_mk = subprocess.run(
                 [
                     "make", "-n",
-                    "-W", "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
-                    "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.bin.lz",
+                    "-W", "graphics/map/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
+                    "graphics/map/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.bin.lz",
                 ],
                 cwd=ROOT,
                 capture_output=True,

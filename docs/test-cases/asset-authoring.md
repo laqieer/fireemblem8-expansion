@@ -1960,7 +1960,7 @@ visual inspection.
   [#709](https://github.com/laqieer/fireemblem8-expansion/issues/709)
 - **Supported profile / artifact:** Modern `arm-none-eabi` build with
   `scripts/assets/custom_tileset.py` (`fe8.custom-tileset.v1`) and prototype
-  `assets/custom_tilesets/astral_sanctum/`, plus default control `FE8_PROJECT=default`
+  `graphics/map/custom_tilesets/astral_sanctum/`, plus default control `FE8_PROJECT=default`
 
 ### Prerequisites
 
@@ -1969,15 +1969,15 @@ Clean repository checkout with Python 3, Pillow, host C compiler (`gcc`/`cc`),
 
 ### Actions
 
-1. Run `python3 -m scripts.assets.custom_tileset check --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json`.
+1. Run `python3 -m scripts.assets.custom_tileset check --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json`.
 2. Run `python3 -B -m unittest scripts.assets.tests.test_custom_tileset -v`.
-3. Run `python3 -m scripts.assets.map_lint assets/custom_tilesets/astral_sanctum/sample_sanctum.mar --width 15 --height 12 --tileset 100 --rules assets/custom_tilesets/astral_sanctum/astral_sanctum_rules.json --check --fail-on-warning`
+3. Run `python3 -m scripts.assets.map_lint graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.mar --width 15 --height 12 --tileset 100 --rules graphics/map/custom_tilesets/astral_sanctum/astral_sanctum_rules.json --check --fail-on-warning`
    and the matching check on `sample_sanctum.tmx`.
 4. Run `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_tileset_native.py -v`.
 
 ### Expected result
 
-`assets/custom_tilesets/astral_sanctum/` compiles deterministically into a
+`graphics/map/custom_tilesets/astral_sanctum/` compiles deterministically into a
 256px-wide 4bpp `ObjectTypeAstralSanctum.png`, 160-color CRLF RGB555
 `MapPaletteAstralSanctum.pal` (5 daylight + 5 darkened fog banks), 1024-entry
 `TileConfigurationAstralSanctum.S`, `astral_sanctum_rules.json`, Tiled
@@ -2010,7 +2010,7 @@ shift and zero save-format or `EXPANSION_SAVE_COMPAT_EPOCH` change.
 
 ### Automation
 
-- `python3 -m scripts.assets.custom_tileset check --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json`
+- `python3 -m scripts.assets.custom_tileset check --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json`
 - `python3 -B -m unittest scripts.assets.tests.test_custom_tileset -v`
 - `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_tileset_native.py -v`
 

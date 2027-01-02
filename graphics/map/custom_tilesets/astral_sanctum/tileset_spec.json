@@ -16,12 +16,12 @@
     "palette_anim_id": 0
   },
   "outputs": {
-    "object_type_png": "assets/custom_tilesets/astral_sanctum/ObjectTypeAstralSanctum.png",
-    "palette_pal": "assets/custom_tilesets/astral_sanctum/MapPaletteAstralSanctum.pal",
-    "tile_config_asm": "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
-    "map_rules_json": "assets/custom_tilesets/astral_sanctum/astral_sanctum_rules.json",
-    "tiled_tsx": "assets/custom_tilesets/astral_sanctum/astral_sanctum.tsx",
-    "tiled_atlas_png": "assets/custom_tilesets/astral_sanctum/astral_sanctum_atlas_preview.png"
+    "object_type_png": "graphics/map/custom_tilesets/astral_sanctum/ObjectTypeAstralSanctum.png",
+    "palette_pal": "graphics/map/custom_tilesets/astral_sanctum/MapPaletteAstralSanctum.pal",
+    "tile_config_asm": "graphics/map/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
+    "map_rules_json": "graphics/map/custom_tilesets/astral_sanctum/astral_sanctum_rules.json",
+    "tiled_tsx": "graphics/map/custom_tilesets/astral_sanctum/astral_sanctum.tsx",
+    "tiled_atlas_png": "graphics/map/custom_tilesets/astral_sanctum/astral_sanctum_atlas_preview.png"
   },
   "tiled_atlas_columns": 4,
   "open_ground_groups": {
@@ -33,7 +33,7 @@
       "name": "marble_flagstone",
       "terrain": "TERRAIN_FLOOR_REGULAR",
       "palette_bank": 0,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [0, 0, 64, 64],
       "resample": "box"
     },
@@ -42,7 +42,7 @@
       "name": "marble_inlaid_floor",
       "terrain": "TERRAIN_FLOOR_REGULAR",
       "palette_bank": 0,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [64, 0, 128, 64],
       "resample": "box"
     },
@@ -51,7 +51,7 @@
       "name": "royal_crimson_carpet",
       "terrain": "TERRAIN_FLOOR_REGULAR",
       "palette_bank": 2,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [128, 0, 192, 64],
       "resample": "box"
     },
@@ -60,7 +60,7 @@
       "name": "astral_magic_seal",
       "terrain": "TERRAIN_FLOOR_MAGIC",
       "palette_bank": 2,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [192, 0, 256, 64],
       "resample": "box"
     },
@@ -69,7 +69,7 @@
       "name": "temple_wall_facade",
       "terrain": "TERRAIN_WALL_REGULAR",
       "palette_bank": 1,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [0, 64, 64, 128],
       "resample": "box"
     },
@@ -78,7 +78,7 @@
       "name": "temple_wall_parapet",
       "terrain": "TERRAIN_ROOF",
       "palette_bank": 1,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [64, 64, 128, 128],
       "resample": "box"
     },
@@ -87,7 +87,7 @@
       "name": "fluted_marble_pillar",
       "terrain": "TERRAIN_PILLAR",
       "palette_bank": 0,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [128, 64, 192, 128],
       "resample": "box"
     },
@@ -96,7 +96,7 @@
       "name": "sanctum_stairs",
       "terrain": "TERRAIN_STAIRS",
       "palette_bank": 0,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [192, 64, 256, 128],
       "resample": "box"
     },
@@ -105,7 +105,7 @@
       "name": "royal_throne_dais",
       "terrain": "TERRAIN_THRONE",
       "palette_bank": 2,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [0, 128, 64, 192],
       "resample": "box"
     },
@@ -114,7 +114,7 @@
       "name": "closed_chest",
       "terrain": "TERRAIN_CHEST_FULL",
       "palette_bank": 3,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [64, 128, 128, 192],
       "resample": "box"
     },
@@ -123,7 +123,7 @@
       "name": "open_chest",
       "terrain": "TERRAIN_CHEST_EMPTY",
       "palette_bank": 3,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [128, 128, 192, 192],
       "resample": "box"
     },
@@ -132,7 +132,7 @@
       "name": "sanctuary_door",
       "terrain": "TERRAIN_DOOR",
       "palette_bank": 3,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [192, 128, 256, 192],
       "resample": "box"
     },
@@ -141,7 +141,7 @@
       "name": "archive_bookcase",
       "terrain": "TERRAIN_BRACE",
       "palette_bank": 3,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [0, 192, 64, 256],
       "resample": "box"
     },
@@ -150,7 +150,7 @@
       "name": "marble_balustrade",
       "terrain": "TERRAIN_FENCE_REGULAR",
       "palette_bank": 0,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [64, 192, 128, 256],
       "resample": "box"
     },
@@ -159,7 +159,7 @@
       "name": "cracked_temple_wall",
       "terrain": "TERRAIN_WALL_DAMAGED",
       "palette_bank": 1,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [128, 192, 192, 256],
       "resample": "box"
     },
@@ -168,7 +168,7 @@
       "name": "cerulean_water_basin",
       "terrain": "TERRAIN_WATER",
       "palette_bank": 1,
-      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "source_image": "graphics/map/custom_tilesets/astral_sanctum/source_atlas.png",
       "crop": [192, 192, 256, 256],
       "resample": "box"
     }
@@ -178,8 +178,8 @@
       "name": "sample_sanctum",
       "width": 15,
       "height": 12,
-      "mar_output": "assets/custom_tilesets/astral_sanctum/sample_sanctum.mar",
-      "tmx_output": "assets/custom_tilesets/astral_sanctum/sample_sanctum.tmx",
+      "mar_output": "graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.mar",
+      "tmx_output": "graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.tmx",
       "grid": [
         [ 6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6],
         [ 6,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  6],

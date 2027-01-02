@@ -58,27 +58,27 @@ tags and daylight palette banks (`0..4`):
 # 1. Compile ObjectType PNG, 160-color CRLF JASC-PAL, 1024-entry TileConfiguration .S,
 #    map_rules.json, Tiled .tsx + atlas preview, and sample .mar/.json/.tmx maps
 python3 -m scripts.assets.custom_tileset build \
-  --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json
+  --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json
 
 # 2. Verify committed outputs match the declarative spec deterministically
 python3 -m scripts.assets.custom_tileset check \
-  --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json
+  --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json
 
 # 3. Lint custom-tileset .mar and tmx-safe-v1 .tmx maps via scripts/assets/map_lint.py
 python3 -m scripts.assets.map_lint \
-  assets/custom_tilesets/astral_sanctum/sample_sanctum.tmx \
+  graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.tmx \
   --tileset 100 \
-  --rules assets/custom_tilesets/astral_sanctum/astral_sanctum_rules.json \
+  --rules graphics/map/custom_tilesets/astral_sanctum/astral_sanctum_rules.json \
   --check --fail-on-warning
 
 # 4. Render Wiki-compatible daylight and fog-of-war GBA map previews
 python3 -m scripts.assets.custom_tileset render-map \
-  --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json \
-  --map assets/custom_tilesets/astral_sanctum/sample_sanctum.tmx \
+  --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json \
+  --map graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.tmx \
   --scale 3 --output build/sanctum_day.png
 python3 -m scripts.assets.custom_tileset render-map \
-  --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json \
-  --map assets/custom_tilesets/astral_sanctum/sample_sanctum.tmx \
+  --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json \
+  --map graphics/map/custom_tilesets/astral_sanctum/sample_sanctum.tmx \
   --fog --scale 3 --output build/sanctum_fog.png
 ```
 
@@ -96,9 +96,9 @@ python3 -m scripts.assets.custom_tileset render-map \
 - `sample_sanctum.mar` + `sample_sanctum.json` are directly consumable by
   `scripts/mar_to_map.py`, `Makefile` `.bin.lz` rules, and FEMapCreator.
 
-## 4. Reference prototype: Astral Sanctum (`assets/custom_tilesets/astral_sanctum/`)
+## 4. Reference prototype: Astral Sanctum (`graphics/map/custom_tilesets/astral_sanctum/`)
 
-`assets/custom_tilesets/astral_sanctum/` demonstrates a complete 16-metatile,
+`graphics/map/custom_tilesets/astral_sanctum/` demonstrates a complete 16-metatile,
 4-daylight-bank + 5-fog-bank custom sanctuary tileset (`ObjectTypeAstralSanctum.png`,
 `MapPaletteAstralSanctum.pal`, `TileConfigurationAstralSanctum.S`,
 `astral_sanctum_rules.json`, `astral_sanctum.tsx`, and 15×12

@@ -9605,7 +9605,7 @@
       "document": "docs/test-cases/asset-authoring.md",
       "anchor": "tc-maps-custom-tileset-001-author-validate-and-render-a-brand-new-custom-map-tileset",
       "profiles": [
-        "Modern arm-none-eabi build with scripts/assets/custom_tileset.py and assets/custom_tilesets/astral_sanctum/",
+        "Modern arm-none-eabi build with scripts/assets/custom_tileset.py and graphics/map/custom_tilesets/astral_sanctum/",
         "Default negative control FE8_PROJECT=default"
       ],
       "purpose": "Prove the end-to-end brand-new GBA FE8 custom map tileset specification, deterministic multi-bank RGB555 daylight+fog quantization, 4bpp H/V flip-deduplicated ObjectType packing, 1024-metatile TileConfiguration generation, Tiled/TMX/MAR/map_lint/preview rendering, and modern chapter-asset registration slots 236..255 on real ARM7TDMI libmGBA hardware without disturbing default vanilla chapters.",
@@ -9619,7 +9619,7 @@
       "limitations": "Automates hardware binary spec checks, quantization determinism, Tiled/TMX/MAR compatibility, map linting, and live ARM7TDMI libmGBA PPU rendering; subjective artistic direction remains supplementary visual inspection.",
       "automation": [
         {
-          "command": "python3 -m scripts.assets.custom_tileset check --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json",
+          "command": "python3 -m scripts.assets.custom_tileset check --spec graphics/map/custom_tilesets/astral_sanctum/tileset_spec.json",
           "evidence": "scripts/assets/custom_tileset.py"
         },
         {

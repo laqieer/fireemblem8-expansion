@@ -4,9 +4,9 @@
   "tilesets": {
     "100": {
       "name": "AstralSanctum",
-      "object_type_png": "assets/custom_tilesets/astral_sanctum/ObjectTypeAstralSanctum.png",
-      "tile_config_asm": "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
-      "palette_pal": "assets/custom_tilesets/astral_sanctum/MapPaletteAstralSanctum.pal",
+      "object_type_png": "graphics/map/custom_tilesets/astral_sanctum/ObjectTypeAstralSanctum.png",
+      "tile_config_asm": "graphics/map/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
+      "palette_pal": "graphics/map/custom_tilesets/astral_sanctum/MapPaletteAstralSanctum.pal",
       "anim_png": null,
       "open_ground_groups": {
         "MARBLE": [
