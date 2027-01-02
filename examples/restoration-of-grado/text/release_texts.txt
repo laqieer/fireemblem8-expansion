@@ -3188,6 +3188,9 @@ The People's Shield wyvern corps swoops[NL]overhead, dropping 500 gold in aid![A
 ## GRADO_MSG_SCN_CH02_OPEN_STIPEND
 The provisional council issues 1,500[NL]gold in early reconstruction funds.[A][X]
 
+## GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Gerik]One more tip before we move out.[NL]Old caravans and skirmishes left[A][NL2]fine gear buried under these sands.[NL]Most folks only find it by luck,[A][NL2]but a sharp-eyed thief never misses.[NL]Bring a thief to search the desert![A][OpenMidLeft]Hidden treasure under the sand?[NL]Thank you, Gerik! I will make sure[A][NL2]we bring a thief to comb the dunes![A][X]
+
 ## GRADO_MSG_UI_NAME_TERRAIN_BOOKSHELF
 Shelf[X]
 

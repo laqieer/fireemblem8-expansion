@@ -1626,7 +1626,7 @@
       "graphic_carrier": false
     }
   ],
-  "target_count": 1065,
+  "target_count": 1066,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -20693,10 +20693,26 @@
       "lqa_status": "ai-lqa-accepted"
     },
     {
+      "segment_id": "SCN-CH08-OPEN-TREASURE-HINT",
+      "kind": "scene",
+      "chapter": "CH-08",
+      "msg_id": "0x0427",
+      "macro": "GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/fireemblem8-expansion#729:examples/restoration-of-grado/src/ch08_events.c#EventScr_GradoCh08_Opening",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
       "segment_id": "UI-NAME-TERRAIN-BOOKSHELF",
       "kind": "ui_name",
       "chapter": "CH-05",
-      "msg_id": "0x0427",
+      "msg_id": "0x0428",
       "macro": "GRADO_MSG_UI_NAME_TERRAIN_BOOKSHELF",
       "renderer": "character_name_40",
       "continuations": 0,
@@ -20712,7 +20728,7 @@
       "segment_id": "UI-NAME-TERRAIN-STUDY-DESK",
       "kind": "ui_name",
       "chapter": "CH-05",
-      "msg_id": "0x0428",
+      "msg_id": "0x0429",
       "macro": "GRADO_MSG_UI_NAME_TERRAIN_STUDY_DESK",
       "renderer": "character_name_40",
       "continuations": 0,

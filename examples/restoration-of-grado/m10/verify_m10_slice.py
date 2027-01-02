@@ -1001,6 +1001,8 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("recruit_join_bgm_scripts_verified") != 18
             or res.get("recruit_join_bgm_allies_verified") != 23
             or res.get("recruit_join_bgm_neg_controls_verified") != 15
+            or res.get("hidden_treasure_opening_hints_verified") != 1
+            or res.get("hidden_treasure_opening_hint_neg_controls_verified") != 2
         ):
             raise M10VerificationError(f"M10 native C Alpha results failed contract assertions: {res}")
 

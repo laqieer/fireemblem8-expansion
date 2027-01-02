@@ -90,7 +90,7 @@ def _baseline_sections(*, rom_used: int = 19_000_000, ewram_used: int = 260_000,
 def _baseline_symbols(
     prof: str,
     *,
-    msg_count: int = 4478,
+    msg_count: int = 4479,
     floating_end: int = 0x08B80000,
     locale_end: int | None = None,
 ) -> dict[str, tuple[int, int]]:
@@ -204,14 +204,14 @@ class GradoM0bQualificationTests(unittest.TestCase):
         self.assertIn("contradicting_epoch_override", prof_rep["negative_controls"])
 
         corpus_rep = self.mod.check_corpus_and_glyphs(ROOT)
-        self.assertEqual(corpus_rep["segment_count"], 1064)
+        self.assertEqual(corpus_rep["segment_count"], 1065)
         self.assertEqual(corpus_rep["lqa_status"], "ai-lqa-accepted")
         self.assertEqual(
             corpus_rep["authored_original_portraits"],
             ["CHAR-ODO", "CHAR-PERRIN", "CHAR-RODERICH", "NPC-CH02-INGRID"],
         )
         for loc in ("en", "ja", "zh-Hans"):
-            self.assertEqual(corpus_rep["huffman_roundtrip"][loc]["segments"], 1064)
+            self.assertEqual(corpus_rep["huffman_roundtrip"][loc]["segments"], 1065)
             self.assertGreater(corpus_rep["huffman_roundtrip"][loc]["compressed_bytes"], 0)
 
     def test_rom_budget_parity_and_negative_controls(self):
@@ -244,7 +244,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
             self.assertTrue(rep["profiles"]["primary"]["has_ja_cjk_font"])
             self.assertTrue(rep["profiles"]["primary"]["has_zh_hans_cjk_font"])
             self.assertEqual(rep["profiles"]["primary"]["compiled_save_compat_epoch"], 256)
-            self.assertEqual(rep["profiles"]["primary"]["msg_table_entries"], 4478)
+            self.assertEqual(rep["profiles"]["primary"]["msg_table_entries"], 4479)
             self.assertTrue(rep["profiles"]["primary"]["elf_rom_bound"])
 
             # 1b. Positive control with complete --design-repo + render_probe_passed=False
@@ -823,8 +823,8 @@ class GradoM0bQualificationTests(unittest.TestCase):
         # Positive control: compiled real engine src/scene.c + src/helpbox.c + src/cgtext.c +
         # src/text_utf8.c + src/localized_font.c + Grado font data across all 390 real Grado segments.
         rep = self.mod.check_native_render_probe(ROOT)
-        self.assertEqual(rep["probed_records"], 3192)
-        self.assertEqual(rep["talk_records"], 1125)
+        self.assertEqual(rep["probed_records"], 3195)
+        self.assertEqual(rep["talk_records"], 1128)
         self.assertEqual(rep["box_records"], 1671)
         self.assertEqual(rep["system_records"], 396)
         self.assertEqual(rep["authored_original_face_mask"], 0xF)

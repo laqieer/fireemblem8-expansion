@@ -20193,6 +20193,25 @@
       "state": "verified",
       "source": {
         "kind": "authored",
+        "translation_key": "SCN-CH08-OPEN-TREASURE-HINT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/fireemblem8-expansion#729:examples/restoration-of-grado/src/ch08_events.c#EventScr_GradoCh08_Opening",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH08_OPEN_TREASURE_HINT",
+        "source_key": "SCN-CH08-OPEN-TREASURE-HINT",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH08-OPEN-TREASURE-HINT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x117D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
         "translation_key": "UI-NAME-TERRAIN-BOOKSHELF"
       },
       "verification": {
@@ -20208,7 +20227,7 @@
       }
     },
     {
-      "target_id": "0x117D",
+      "target_id": "0x117E",
       "state": "verified",
       "source": {
         "kind": "authored",
