@@ -144,29 +144,68 @@ s8 ExpansionCustomTerrain_GetMoveCost(const s8 * mct, int terrainId)
     return def->defaultMoveCost;
 }
 
+/* 0 = uninitialized, 1 = inactive & gWorkingTerrainMoveCosts[0x41..0x4F] == 0xFF,
+ * 2 = inactive & gWorkingTerrainMoveCosts[0x41..0x4F] == 1,
+ * 3 = >=1 active custom terrain (always resolve per-unit/weather). */
+EWRAM_DATA u8 gExpansionCustomTerrainInactiveState = 0;
+
+static int AnyCustomTerrainActive(void)
+{
+    int slot;
+
+    if (gExpansionCustomTerrainInactiveState == 3)
+        return 1;
+    if (gExpansionCustomTerrainInactiveState == 1 || gExpansionCustomTerrainInactiveState == 2)
+        return 0;
+
+    for (slot = 0; slot < EXPANSION_TERRAIN_CUSTOM_SLOTS; ++slot)
+    {
+        if (gExpansionCustomTerrainTable[slot].active)
+        {
+            gExpansionCustomTerrainInactiveState = 3;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 void ExpansionCustomTerrain_FillWorkingMoveCosts(const s8 * mct, u8 * workingCosts)
 {
     int slot;
     u8 profile = 0;
     u8 weather = 0;
-    int matched;
+    int resolved = 0;
+    int matched = 0;
 
     if (workingCosts == NULL)
         return;
 
-    matched = ResolveMoveCostTable(mct, &profile, &weather);
+    if (!AnyCustomTerrainActive())
+    {
+        for (slot = 0; slot < EXPANSION_TERRAIN_CUSTOM_SLOTS; ++slot)
+            workingCosts[EXPANSION_TERRAIN_CUSTOM_BASE + slot] = (u8)-1;
+        if (gWorkingTerrainMoveCosts != NULL && workingCosts == gWorkingTerrainMoveCosts)
+            gExpansionCustomTerrainInactiveState = 1;
+        return;
+    }
+
     for (slot = 0; slot < EXPANSION_TERRAIN_CUSTOM_SLOTS; ++slot)
     {
         const struct ExpansionCustomTerrainDef * def = &gExpansionCustomTerrainTable[slot];
         s8 cost;
 
         if (!def->active)
-            cost = -1;
-        else if (matched)
-            cost = def->movCost[weather][profile];
-        else
-            cost = def->defaultMoveCost;
-
+        {
+            workingCosts[EXPANSION_TERRAIN_CUSTOM_BASE + slot] = (u8)-1;
+            continue;
+        }
+        if (!resolved)
+        {
+            matched = ResolveMoveCostTable(mct, &profile, &weather);
+            resolved = 1;
+        }
+        cost = matched ? def->movCost[weather][profile] : def->defaultMoveCost;
         workingCosts[EXPANSION_TERRAIN_CUSTOM_BASE + slot] = (u8)cost;
     }
 }
@@ -176,24 +215,37 @@ void ExpansionCustomTerrain_FillWorkingMoveCostsPassableWalls(const s8 * mct, u8
     int slot;
     u8 profile = 0;
     u8 weather = 0;
-    int matched;
+    int resolved = 0;
+    int matched = 0;
 
     if (workingCosts == NULL)
         return;
 
-    matched = ResolveMoveCostTable(mct, &profile, &weather);
+    if (!AnyCustomTerrainActive())
+    {
+        for (slot = 0; slot < EXPANSION_TERRAIN_CUSTOM_SLOTS; ++slot)
+            workingCosts[EXPANSION_TERRAIN_CUSTOM_BASE + slot] = 1;
+        if (gWorkingTerrainMoveCosts != NULL && workingCosts == gWorkingTerrainMoveCosts)
+            gExpansionCustomTerrainInactiveState = 2;
+        return;
+    }
+
     for (slot = 0; slot < EXPANSION_TERRAIN_CUSTOM_SLOTS; ++slot)
     {
         const struct ExpansionCustomTerrainDef * def = &gExpansionCustomTerrainTable[slot];
         s8 cost;
 
         if (!def->active)
-            cost = -1;
-        else if (matched)
-            cost = def->movCost[weather][profile];
-        else
-            cost = def->defaultMoveCost;
-
+        {
+            workingCosts[EXPANSION_TERRAIN_CUSTOM_BASE + slot] = 1;
+            continue;
+        }
+        if (!resolved)
+        {
+            matched = ResolveMoveCostTable(mct, &profile, &weather);
+            resolved = 1;
+        }
+        cost = matched ? def->movCost[weather][profile] : def->defaultMoveCost;
         workingCosts[EXPANSION_TERRAIN_CUSTOM_BASE + slot] = (cost >= 1) ? (u8)cost : 1;
     }
 }

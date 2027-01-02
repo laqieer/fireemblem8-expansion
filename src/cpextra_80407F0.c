@@ -358,6 +358,9 @@ void AiSetMovCostTableWithPassableTerrain(const s8* cost, int terrainId) {
 #endif
 
     gWorkingTerrainMoveCosts[terrainId] = 1;
+#ifdef MODERN
+    ExpansionTerrain_InvalidateWorkingMoveCostsCache(terrainId);
+#endif
 
     return;
 }
@@ -374,6 +377,10 @@ void AiSetMovCostTableWithTwoPassableTerrains(const s8* cost, int terrainIdA, in
 
     gWorkingTerrainMoveCosts[terrainIdA] = 1;
     gWorkingTerrainMoveCosts[terraidIdB] = 1;
+#ifdef MODERN
+    ExpansionTerrain_InvalidateWorkingMoveCostsCache(terrainIdA);
+    ExpansionTerrain_InvalidateWorkingMoveCostsCache(terraidIdB);
+#endif
 
     return;
 }

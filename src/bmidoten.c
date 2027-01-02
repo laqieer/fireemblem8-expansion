@@ -13,9 +13,6 @@
 #include "bmmind.h"
 
 #include "bmidoten.h"
-#ifdef MODERN
-#include "expansion_custom_terrain.h"
-#endif
 
 static void RevertMovementScript(u8* begin, u8* end);
 
@@ -77,9 +74,6 @@ void SetWorkingMoveCosts(const s8 mct[TERRAIN_COUNT])
 
     for (i = 0; i < TERRAIN_COUNT; ++i)
         gWorkingTerrainMoveCosts[i] = mct[i];
-#ifdef MODERN
-    ExpansionTerrain_FillWorkingMoveCosts(mct, gWorkingTerrainMoveCosts);
-#endif
 }
 
 void GenerateMovementMap(int x, int y, int movement, int unitId)

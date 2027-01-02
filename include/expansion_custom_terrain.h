@@ -103,6 +103,13 @@ extern const struct ExpansionCustomTerrainDef
 #define EXPANSION_CUSTOM_TERRAIN_WEAK
 #endif
 
+extern u8 gExpansionCustomTerrainInactiveState EXPANSION_CUSTOM_TERRAIN_WEAK;
+#if defined(__GNUC__)
+extern u8 gWorkingTerrainMoveCosts[] __attribute__((weak));
+#else
+extern u8 gWorkingTerrainMoveCosts[];
+#endif
+
 const struct ExpansionCustomTerrainDef * ExpansionCustomTerrain_GetDef(int terrainId)
     EXPANSION_CUSTOM_TERRAIN_WEAK;
 s8 ExpansionCustomTerrain_GetMoveCost(const s8 * mct, int terrainId)
@@ -129,6 +136,11 @@ u16 ExpansionCustomTerrain_GetBanimFallbackTerrain(u16 terrainId)
 #undef EXPANSION_CUSTOM_TERRAIN_WEAK
 
 #ifndef EXPANSION_CUSTOM_TERRAIN_IMPL
+#if defined(__GNUC__)
+#define EXPANSION_CUSTOM_TERRAIN_INLINE static inline __attribute__((always_inline))
+#else
+#define EXPANSION_CUSTOM_TERRAIN_INLINE static inline
+#endif
 /*
  * Fast-path inline wrappers for engine call sites under #ifdef MODERN.
  * Vanilla terrain IDs (0..0x40) incur a single unsigned range check and never
@@ -136,7 +148,7 @@ u16 ExpansionCustomTerrain_GetBanimFallbackTerrain(u16 terrainId)
  * engine translation unit without linking src/expansion_custom_terrain.c also
  * link cleanly via the weak declarations above.
  */
-static inline s8 ExpansionTerrain_GetMoveCost(const s8 * mct, int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetMoveCost(const s8 * mct, int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return mct[terrainId];
@@ -147,10 +159,15 @@ static inline s8 ExpansionTerrain_GetMoveCost(const s8 * mct, int terrainId)
     return -1;
 }
 
-static inline void ExpansionTerrain_FillWorkingMoveCosts(const s8 * mct, u8 * workingCosts)
+EXPANSION_CUSTOM_TERRAIN_INLINE void ExpansionTerrain_FillWorkingMoveCosts(const s8 * mct, u8 * workingCosts)
 {
     if (ExpansionCustomTerrain_FillWorkingMoveCosts != NULL)
     {
+        if (gWorkingTerrainMoveCosts != NULL
+            && workingCosts == gWorkingTerrainMoveCosts
+            && &gExpansionCustomTerrainInactiveState != NULL
+            && gExpansionCustomTerrainInactiveState == 1)
+            return;
         ExpansionCustomTerrain_FillWorkingMoveCosts(mct, workingCosts);
     }
     else
@@ -162,12 +179,17 @@ static inline void ExpansionTerrain_FillWorkingMoveCosts(const s8 * mct, u8 * wo
     }
 }
 
-static inline void ExpansionTerrain_FillWorkingMoveCostsPassableWalls(
+EXPANSION_CUSTOM_TERRAIN_INLINE void ExpansionTerrain_FillWorkingMoveCostsPassableWalls(
     const s8 * mct,
     u8 * workingCosts)
 {
     if (ExpansionCustomTerrain_FillWorkingMoveCostsPassableWalls != NULL)
     {
+        if (gWorkingTerrainMoveCosts != NULL
+            && workingCosts == gWorkingTerrainMoveCosts
+            && &gExpansionCustomTerrainInactiveState != NULL
+            && gExpansionCustomTerrainInactiveState == 2)
+            return;
         ExpansionCustomTerrain_FillWorkingMoveCostsPassableWalls(mct, workingCosts);
     }
     else
@@ -179,7 +201,15 @@ static inline void ExpansionTerrain_FillWorkingMoveCostsPassableWalls(
     }
 }
 
-static inline s8 ExpansionTerrain_GetAvoid(const s8 * lookup, int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE void ExpansionTerrain_InvalidateWorkingMoveCostsCache(int terrainId)
+{
+    if (terrainId >= EXPANSION_TERRAIN_CUSTOM_BASE
+        && &gExpansionCustomTerrainInactiveState != NULL
+        && (gExpansionCustomTerrainInactiveState == 1 || gExpansionCustomTerrainInactiveState == 2))
+        gExpansionCustomTerrainInactiveState = 0;
+}
+
+EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetAvoid(const s8 * lookup, int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return lookup[terrainId];
@@ -190,7 +220,7 @@ static inline s8 ExpansionTerrain_GetAvoid(const s8 * lookup, int terrainId)
     return 0;
 }
 
-static inline s8 ExpansionTerrain_GetDefense(const s8 * lookup, int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetDefense(const s8 * lookup, int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return lookup[terrainId];
@@ -201,7 +231,7 @@ static inline s8 ExpansionTerrain_GetDefense(const s8 * lookup, int terrainId)
     return 0;
 }
 
-static inline s8 ExpansionTerrain_GetResistance(const s8 * lookup, int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetResistance(const s8 * lookup, int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return lookup[terrainId];
@@ -212,7 +242,7 @@ static inline s8 ExpansionTerrain_GetResistance(const s8 * lookup, int terrainId
     return 0;
 }
 
-static inline int ExpansionTerrain_GetHealAmount(int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE int ExpansionTerrain_GetHealAmount(int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return TerrainTable_HealAmount[terrainId];
@@ -223,7 +253,7 @@ static inline int ExpansionTerrain_GetHealAmount(int terrainId)
     return 0;
 }
 
-static inline s8 ExpansionTerrain_GetHealsStatus(int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE s8 ExpansionTerrain_GetHealsStatus(int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return TerrainTable_HealsStatus[terrainId];
@@ -234,7 +264,7 @@ static inline s8 ExpansionTerrain_GetHealsStatus(int terrainId)
     return 0;
 }
 
-static inline u16 ExpansionTerrain_GetNameMsgId(int terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE u16 ExpansionTerrain_GetNameMsgId(int terrainId)
 {
     if ((unsigned)terrainId < (unsigned)TERRAIN_COUNT)
         return gTerrains_0[terrainId];
@@ -245,7 +275,7 @@ static inline u16 ExpansionTerrain_GetNameMsgId(int terrainId)
     return 0x01C4;
 }
 
-static inline u16 ExpansionTerrain_GetBanimFallbackTerrain(u16 terrainId)
+EXPANSION_CUSTOM_TERRAIN_INLINE u16 ExpansionTerrain_GetBanimFallbackTerrain(u16 terrainId)
 {
     if (terrainId < (u16)TERRAIN_COUNT)
         return terrainId;
