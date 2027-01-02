@@ -1,0 +1,314 @@
+"""Regression tests for brand-new custom map tileset pipeline & chapter asset seam (issue #709, TC-MAPS-CUSTOM-TILESET-001)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from PIL import Image
+
+from scripts.assets import custom_tileset, map_lint, tmx as tmx_adapter
+
+
+ROOT = Path(__file__).resolve().parents[3]
+SANCTUM_DIR = ROOT / "assets/custom_tilesets/astral_sanctum"
+SANCTUM_SPEC = SANCTUM_DIR / "tileset_spec.json"
+SANCTUM_RULES = SANCTUM_DIR / "astral_sanctum_rules.json"
+
+
+def _find_host_cc() -> str:
+    for cand in ("cc", "gcc", "clang"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    raise RuntimeError("host C compiler not found")
+
+
+class CustomTilesetPipelineTests(unittest.TestCase):
+    def test_astral_sanctum_prototype_check_and_hardware_invariants(self) -> None:
+        """Committed Astral Sanctum prototype matches tileset_spec.json deterministically and obeys FE8 hardware specs."""
+        cp = subprocess.run(
+            [sys.executable, "-m", "scripts.assets.custom_tileset", "check", "--spec", str(SANCTUM_SPEC)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cp.returncode, 0, f"custom_tileset check failed:\n{cp.stdout}\n{cp.stderr}")
+        payload = json.loads(cp.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["name"], "AstralSanctum")
+        self.assertEqual(payload["active_metatiles"], 16)
+        self.assertLessEqual(payload["unique_8x8_tiles"], 512)
+        self.assertEqual(payload["palette_colors"], 160)
+
+        # Verify 10-bank 160-color RGB555 JASC-PAL daylight vs darkened fog banks
+        banks = custom_tileset.parse_jasc_palette(
+            (SANCTUM_DIR / "MapPaletteAstralSanctum.pal").read_text(encoding="utf-8")
+        )
+        self.assertEqual(len(banks), 10)
+        for b_idx, bank in enumerate(banks):
+            self.assertEqual(len(bank), 16)
+            for r, g, b in bank:
+                self.assertEqual((r & 7, g & 7, b & 7), (0, 0, 0), f"bank {b_idx} color {(r,g,b)} not RGB555 aligned")
+        # Fog banks 5..9 must be strictly darker on average than daylight banks 0..4
+        day_sum = sum(sum(c) for bank in banks[:4] for c in bank[1:])
+        fog_sum = sum(sum(c) for bank in banks[5:9] for c in bank[1:])
+        self.assertLess(fog_sum, day_sum)
+
+        # Verify ObjectType PNG is 256px-wide L-mode gbagfx 4bpp grayscale
+        with Image.open(SANCTUM_DIR / "ObjectTypeAstralSanctum.png") as im:
+            self.assertEqual(im.mode, "L")
+            self.assertEqual(im.width, 256)
+            self.assertEqual(im.height % 8, 0)
+
+        # Verify sample .tmx passes tmx-safe-v1 and matches sample .mar cell-for-cell
+        w, h, tmx_vals = tmx_adapter.parse_tmx(str(SANCTUM_DIR / "sample_sanctum.tmx"))
+        self.assertEqual((w, h), (15, 12))
+        mar_bytes = (SANCTUM_DIR / "sample_sanctum.mar").read_bytes()
+        self.assertEqual(len(mar_bytes), 2 * w * h)
+        for i in range(w * h):
+            mar_mt = struct.unpack_from("<H", mar_bytes, 2 * i)[0] >> 5
+            tmx_mt = tmx_vals[i] >> 2
+            self.assertEqual(mar_mt, tmx_mt, f"cell {i} .mar mt {mar_mt} != .tmx mt {tmx_mt}")
+
+    def test_map_lint_and_daylight_vs_fog_map_rendering_with_negative_control(self) -> None:
+        """Custom tileset maps pass map_lint (0 errors/warnings), render distinct daylight/fog PNGs, and reject TERRAIN_NONE."""
+        rules_doc = map_lint.validate_and_load_rules(SANCTUM_RULES)
+        ctx = map_lint.Fe8CorpusContext(ROOT, rules_doc)
+
+        for map_path, kwargs in (
+            (SANCTUM_DIR / "sample_sanctum.mar", {"tileset": 100, "width": 15, "height": 12}),
+            (SANCTUM_DIR / "sample_sanctum.tmx", {"tileset": 100}),
+        ):
+            rep = map_lint.lint_map(ctx, map_path, mode="check", **kwargs)
+            self.assertEqual(rep.final_error_count, 0, f"{map_path.name} errors: {rep.final_findings}")
+            self.assertEqual(rep.final_warning_count, 0, f"{map_path.name} warnings: {rep.final_findings}")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # Negative control: injecting unused metatile 0 (TERRAIN_NONE) fails map_lint closed
+            bad_mar = bytearray((SANCTUM_DIR / "sample_sanctum.mar").read_bytes())
+            struct.pack_into("<H", bad_mar, 2 * (3 * 15 + 3), 0)
+            bad_path = td_path / "bad_sanctum.mar"
+            bad_path.write_bytes(bytes(bad_mar))
+            rep_bad = map_lint.lint_map(ctx, bad_path, tileset=100, width=15, height=12, mode="check")
+            self.assertGreater(rep_bad.final_error_count, 0)
+            self.assertTrue(any("TERRAIN_NONE" in f.message for f in rep_bad.final_findings))
+
+            # Render both daylight and fog PNGs via CLI and prove pixel difference & darkening
+            day_png = td_path / "day.png"
+            fog_png = td_path / "fog.png"
+            for flag, out_p in (([], day_png), (["--fog"], fog_png)):
+                cp = subprocess.run(
+                    [
+                        sys.executable, "-m", "scripts.assets.custom_tileset", "render-map",
+                        "--spec", str(SANCTUM_SPEC),
+                        "--map", str(SANCTUM_DIR / "sample_sanctum.tmx"),
+                        "--scale", "2", "--output", str(out_p), *flag,
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cp.returncode, 0, cp.stderr)
+            with Image.open(day_png) as im_d, Image.open(fog_png) as im_f:
+                self.assertEqual(im_d.size, (15 * 32, 12 * 32))
+                self.assertEqual(im_f.size, (15 * 32, 12 * 32))
+                self.assertNotEqual(im_d.tobytes(), im_f.tobytes())
+                self.assertLess(sum(im_f.tobytes()), sum(im_d.tobytes()))
+
+    def test_flip_deduplication_and_fail_closed_hardware_negative_controls(self) -> None:
+        """H/V flip deduplication reduces tile count; hardware limit violations fail closed."""
+        base_spec = json.loads(SANCTUM_SPEC.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+
+            # 1. Symmetric tile proves deterministic H/V flip deduplication
+            sym = Image.new("RGB", (16, 16), (200, 200, 200))
+            px = sym.load()
+            for y in range(8):
+                for x in range(8):
+                    c = (240, 240, 240) if x < y else (80, 96, 160)
+                    px[x, y] = c
+                    px[15 - x, y] = c
+                    px[x, 15 - y] = c
+                    px[15 - x, 15 - y] = c
+            sym_path = td_path / "sym.png"
+            sym.save(sym_path)
+            sym_spec = {
+                "$schema": custom_tileset.SCHEMA_ID,
+                "name": "SymTest",
+                "tileset_id": 101,
+                "max_tiles": 32,
+                "outputs": {
+                    "object_type_png": "out/ot.png",
+                    "palette_pal": "out/pal.pal",
+                    "tile_config_asm": "out/tc.S",
+                },
+                "metatiles": [
+                    {
+                        "metatile_id": 1,
+                        "name": "sym_floor",
+                        "terrain": "TERRAIN_FLOOR_REGULAR",
+                        "palette_bank": 0,
+                        "source_image": "sym.png",
+                        "resample": "nearest",
+                    }
+                ],
+            }
+            p_sym = td_path / "sym_spec.json"
+            p_sym.write_text(json.dumps(sym_spec), encoding="utf-8")
+            _, summary = custom_tileset.compile_custom_tileset(
+                p_sym, repo_root=td_path, terrains_inc=ROOT / "graphics/map/terrains.inc"
+            )
+            # 1 blank sentinel tile + 1 unique 8x8 tile reused via H/V/HV flips across all 4 corners!
+            self.assertEqual(summary["unique_8x8_tiles"], 2)
+            self.assertEqual(summary["subtile_dedup_hits"], 3)
+
+            # 2. Fog-reserved palette bank (>= 5) fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["metatiles"][0]["palette_bank"] = 5
+            p = td_path / "bad_bank.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "palette_bank"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 3. max_tiles budget overflow fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["max_tiles"] = 8
+            p = td_path / "bad_cap.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "exceeded max_tiles"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 4. Reserved metatile_id 0 fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["metatiles"][0]["metatile_id"] = 0
+            p = td_path / "bad_mt0.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "1..1023"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 5. Unknown terrain symbol fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["metatiles"][0]["terrain"] = "TERRAIN_FAKE_INVALID"
+            p = td_path / "bad_ter.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "unknown terrain"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 6. Duplicate chapter asset slot fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["asset_slots"]["palette_id"] = bad["asset_slots"]["obj1_id"]
+            p = td_path / "bad_slot.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "duplicate chapter asset slot"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 7. Sample map using undeclared metatile fails closed
+            bad = json.loads(json.dumps(base_spec))
+            bad["sample_maps"][0]["grid"][0][0] = 999
+            p = td_path / "bad_map_mt.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "undeclared metatile"):
+                custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+    def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
+        """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""
+        cc = _find_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            driver = td_path / "driver.c"
+            driver.write_text(
+                r"""
+#include "global.h"
+#include <stdio.h>
+#include "expansion_custom_tileset.h"
+
+static const int sVanillaSentinel = 0x1111;
+static const int sCustomObj = 0x2222;
+static const int sCustomPal = 0x3333;
+static const int sCustomTc = 0x4444;
+
+const void * gChapterDataAssetTable[EXPANSION_CHAPTER_ASSET_VANILLA_COUNT] = {
+    [1] = &sVanillaSentinel,
+};
+
+#ifdef TEST_CUSTOM_PROVIDER
+const void * const gExpansionCustomChapterAssetTable[EXPANSION_CHAPTER_ASSET_CUSTOM_SLOTS] = {
+    [0] = &sCustomObj, /* slot 236 */
+    [1] = &sCustomPal, /* slot 237 */
+    [2] = &sCustomTc,  /* slot 238 */
+};
+#endif
+
+#define EXPECT(cond) do { \
+    if (!(cond)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); return 1; } \
+} while (0)
+
+int main(void)
+{
+    unsigned i;
+    EXPECT(ExpansionChapterAsset_Get(0) == NULL);
+    EXPECT(ExpansionChapterAsset_Get(1) == &sVanillaSentinel);
+    EXPECT(ExpansionChapterAsset_Get(256) == NULL);
+    EXPECT(ExpansionChapterAsset_Get(999) == NULL);
+#ifdef TEST_CUSTOM_PROVIDER
+    EXPECT(ExpansionChapterAsset_Get(236) == &sCustomObj);
+    EXPECT(ExpansionChapterAsset_Get(237) == &sCustomPal);
+    EXPECT(ExpansionChapterAsset_Get(238) == &sCustomTc);
+    for (i = 239; i < 256; ++i)
+        EXPECT(ExpansionChapterAsset_Get(i) == NULL);
+    printf("CUSTOM_TILESET_SEAM_PROVIDER_PASS\n");
+#else
+    for (i = 236; i < 256; ++i)
+        EXPECT(ExpansionChapterAsset_Get(i) == NULL);
+    printf("CUSTOM_TILESET_SEAM_DEFAULT_PASS\n");
+#endif
+    return 0;
+}
+""",
+                encoding="utf-8",
+            )
+            common = [
+                cc, "-std=gnu89", "-O2", "-DMODERN=1",
+                "-I", str(ROOT / "include"), "-I", str(ROOT / "include/gba"),
+            ]
+            # Positive provider case
+            exe_p = td_path / "test_provider"
+            cp = subprocess.run(
+                common + ["-DTEST_CUSTOM_PROVIDER=1", str(driver), str(ROOT / "src/expansion_custom_tileset.c"), "-o", str(exe_p)],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            r = subprocess.run([str(exe_p)], capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("CUSTOM_TILESET_SEAM_PROVIDER_PASS", r.stdout)
+
+            # Negative default control (uses real src/data/expansion_custom_tileset_data.c)
+            exe_d = td_path / "test_default"
+            cp = subprocess.run(
+                common + [
+                    str(driver),
+                    str(ROOT / "src/expansion_custom_tileset.c"),
+                    str(ROOT / "src/data/expansion_custom_tileset_data.c"),
+                    "-o", str(exe_d),
+                ],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            r = subprocess.run([str(exe_d)], capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("CUSTOM_TILESET_SEAM_DEFAULT_PASS", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

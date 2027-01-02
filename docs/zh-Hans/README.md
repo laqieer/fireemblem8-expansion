@@ -113,6 +113,7 @@ GCC/AAPCS 发布框架**；原有基于 agbcc 的反编译工作流作为显式�
 | 格式化头像资源包（issue #63） | 严格图集契约、生成的 FaceData 注册与测试步骤 | [`../portrait_packages.md`](../portrait_packages.md) |
 | 安全 TMX 章节地图（issue #64） | 快速失败的 Tiled 1.10 地图布局子集与源码工作流 | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) |
 | 地图质量检查与自动修复 CLI（issue #617） | `python3 -m scripts.assets.map_lint` (`check`/`dry-run`/`autofix`) + 声明式规则集 `scripts/assets/fe8_map_rules.json` | [`../map_quality_lint.md`](../map_quality_lint.md) |
+| 全新自定义地图图块集制作流水线（issue #709） | `python3 -m scripts.assets.custom_tileset` (`fe8.custom-tileset.v1`) + `include/expansion_custom_tileset.h`（槽位 `236..255`） | [`../custom_map_tilesets.md`](../custom_map_tilesets.md) |
 | 本地化（issue #18） | `ExpansionLocaleId`/`ExpansionMsgId`、`texts/expansion/`、偏好设置与选择/设置 API | [`localization.md`](localization.md), [`../save_format.md`](../save_format.md) |
 | 运行时测试套件（issue #13） | JSON 场景格式 + 指纹、`GBA_PLAYTEST_HOST_ONLY` | [`gba-playtest.md`](gba-playtest.md) |
 | 上游移植追踪工具 | `python3 -m scripts.upstream_port {scan,drift,verify,update-state}` | [`../upstream-porting.md`](../upstream-porting.md) |
@@ -171,6 +172,7 @@ GCC/AAPCS 发布框架**；原有基于 agbcc 的反编译工作流作为显式�
 | [`../portrait_packages.md`](../portrait_packages.md) | Current | 严格格式化头像包、生成的 FaceData 注册与测试步骤（issue #63） |
 | [`../tmx_map_layouts.md`](../tmx_map_layouts.md) | Current | 快速失败的 TMX 地图布局适配器与 Tiled 制作边界（issue #64） |
 | [`../map_quality_lint.md`](../map_quality_lint.md) | Current | 声明式规则驱动地图质量检查与自动修复 CLI（`check`/`dry-run`/`autofix`，issue #617） |
+| [`../custom_map_tilesets.md`](../custom_map_tilesets.md) | Current | GBA FE8 地图图块集硬件规范、全新自定义图块集流水线与章节资源扩展槽位 `236..255`（issue #709） |
 | [`localization.md`](localization.md) | Current | 稳定语言/消息 ID、目录编写、偏好/界面、预算与矩阵（issue #18） |
 | [`../patch_release.md`](../patch_release.md) | Current | 可信纯 BPS 全功能产物与本地校验契约（issue #49） |
 | [`../ui_presentation_registry.md`](../ui_presentation_registry.md) | Current | 带类型战斗动画、章节/界面清单与实用偏好注册表（issues #41/#43/#44） |

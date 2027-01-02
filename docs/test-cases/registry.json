@@ -15,6 +15,7 @@
       "aoe-reference-module",
       "optional-gameplay-combinations",
       "map-quality-lint",
+      "custom-map-tileset-pipeline",
       "transient-blue-computer-control",
       "one-phase-blue-delegation",
       "bounded-semantic-run-until",
@@ -245,6 +246,18 @@
       "status": "current",
       "required_cases": [
         "TC-ASSETS-MAP-LINT-001"
+      ]
+    },
+    {
+      "id": "custom-map-tileset-pipeline",
+      "title": "Brand-new custom 2D map tileset hardware spec, deterministic authoring pipeline, and chapter asset slots 236..255",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/709"
+      ],
+      "reference": "docs/custom_map_tilesets.md",
+      "status": "current",
+      "required_cases": [
+        "TC-MAPS-CUSTOM-TILESET-001"
       ]
     },
     {
@@ -9536,6 +9549,43 @@
         {
           "command": "python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native",
           "evidence": "examples/restoration-of-grado/m10/test_m10_playable_alpha.c"
+        }
+      ]
+    },
+    {
+      "id": "TC-MAPS-CUSTOM-TILESET-001",
+      "title": "Author, validate, and render a brand-new custom map tileset",
+      "feature_id": "custom-map-tileset-pipeline",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/709"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-maps-custom-tileset-001-author-validate-and-render-a-brand-new-custom-map-tileset",
+      "profiles": [
+        "Modern arm-none-eabi build with scripts/assets/custom_tileset.py and assets/custom_tilesets/astral_sanctum/",
+        "Default negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Prove the end-to-end brand-new GBA FE8 custom map tileset specification, deterministic multi-bank RGB555 daylight+fog quantization, 4bpp H/V flip-deduplicated ObjectType packing, 1024-metatile TileConfiguration generation, Tiled/TMX/MAR/map_lint/preview rendering, and modern chapter-asset registration slots 236..255 on real ARM7TDMI libmGBA hardware without disturbing default vanilla chapters.",
+      "prerequisites": "Clean repository checkout with Python 3, Pillow, host C compiler (gcc/cc), tools/gbagfx/gbagfx, modern arm-none-eabi toolchain, and libmGBA.",
+      "actions": "Run custom_tileset check on astral_sanctum/tileset_spec.json, test_custom_tileset, map_lint on sample_sanctum.mar and sample_sanctum.tmx, and live ARM7TDMI libmGBA test_custom_tileset_native.",
+      "expected_result": "Astral Sanctum outputs match tileset_spec.json deterministically (160-color CRLF RGB555 palette with 5 daylight and 5 darkened fog banks, 256px L-mode ObjectType PNG, 1024-entry TileConfiguration .S, Tiled .tsx + preview atlas, and 15x12 .mar/.json/.tmx passing tmx-safe-v1 and map_lint with 0 errors and 0 warnings); real gbagfx/arm-none-eabi-gcc/libmGBA decompress VRAM/config/palettes via slots 236..239, decode all 13 terrains, and match all 30 daylight and 30 fog-of-war GBA PPU framebuffer pixels.",
+      "negative_control": "custom_tileset rejects fog palette banks >=5, max_tiles overflow, reserved metatile 0, unknown terrains, duplicate asset slots, and undeclared sample-map metatiles; map_lint rejects TERRAIN_NONE; FE8_PROJECT=default keeps extension slots 236..255 NULL while vanilla slots 0..235 remain untouched.",
+      "interactions": "Generic #ifdef MODERN chapter-asset seam in include/expansion_custom_tileset.h, src/expansion_custom_tileset.c, and src/data/expansion_custom_tileset_data.c (src/data/data_8B363C.c and archival make legacy untouched). Dependencies: none. Conflicts: none.",
+      "save_compatibility": "Zero save-format, SRAM layout, or EXPANSION_SAVE_COMPAT_EPOCH change; zero IWRAM/EWRAM static shift.",
+      "cleanup": "Temporary build, preview, and emulator capture directories are cleaned up automatically on test exit.",
+      "limitations": "Automates hardware binary spec checks, quantization determinism, Tiled/TMX/MAR compatibility, map linting, and live ARM7TDMI libmGBA PPU rendering; subjective artistic direction remains supplementary visual inspection.",
+      "automation": [
+        {
+          "command": "python3 -m scripts.assets.custom_tileset check --spec assets/custom_tilesets/astral_sanctum/tileset_spec.json",
+          "evidence": "scripts/assets/custom_tileset.py"
+        },
+        {
+          "command": "python3 -B -m unittest scripts.assets.tests.test_custom_tileset -v",
+          "evidence": "scripts/assets/tests/test_custom_tileset.py"
+        },
+        {
+          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_custom_tileset_native.py -v",
+          "evidence": "tools/gba-playtest/tests/test_custom_tileset_native.py"
         }
       ]
     }

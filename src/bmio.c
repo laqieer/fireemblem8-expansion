@@ -15,6 +15,9 @@
 #include "fontgrp.h"
 #include "uiutils.h"
 #include "chapterdata.h"
+#ifdef MODERN
+#include "expansion_custom_tileset.h"
+#endif
 #include "rng.h"
 #include "ctc.h"
 #include "bmunit.h"
@@ -285,11 +288,19 @@ void BMapVSync_InitMapAnimations(struct BMVSyncProc* proc) {
     proc->tileGfxAnimClock = 0;
     proc->tilePalAnimClock = 0;
 
+#ifdef MODERN
+    proc->tileGfxAnimStart = proc->tileGfxAnimCurrent =
+        ExpansionChapterAsset_Get(GetROMChapterStruct(gPlaySt.chapterIndex)->map.objAnimId);
+
+    proc->tilePalAnimStart = proc->tilePalAnimCurrent =
+        ExpansionChapterAsset_Get(GetROMChapterStruct(gPlaySt.chapterIndex)->map.paletteAnimId);
+#else
     proc->tileGfxAnimStart = proc->tileGfxAnimCurrent =
         gChapterDataAssetTable[GetROMChapterStruct(gPlaySt.chapterIndex)->map.objAnimId];
 
     proc->tilePalAnimStart = proc->tilePalAnimCurrent =
         gChapterDataAssetTable[GetROMChapterStruct(gPlaySt.chapterIndex)->map.paletteAnimId];
+#endif
 }
 
 void BMapVSync_OnEnd(struct BMVSyncProc* proc) {
@@ -920,8 +931,13 @@ void ResetMapPaletteAnimations(void) {
     struct BMVSyncProc* proc = Proc_Find(sProc_BMVSync);
 
     if (proc)
+#ifdef MODERN
+        proc->tilePalAnimStart = proc->tilePalAnimCurrent =
+            ExpansionChapterAsset_Get(GetROMChapterStruct(gPlaySt.chapterIndex)->map.paletteAnimId);
+#else
         proc->tilePalAnimStart = proc->tilePalAnimCurrent =
             gChapterDataAssetTable[GetROMChapterStruct(gPlaySt.chapterIndex)->map.paletteAnimId];
+#endif
 }
 
 void SetWeather(unsigned weatherId) {

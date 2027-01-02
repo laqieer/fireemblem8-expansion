@@ -1,0 +1,199 @@
+{
+  "$schema": "fe8.custom-tileset.v1",
+  "name": "AstralSanctum",
+  "description": "Prototype brand-new GBA FE8 custom map tileset authored from GPT-Image pixel art via scripts/assets/custom_tileset.py (issue #709).",
+  "tileset_id": 100,
+  "max_tiles": 512,
+  "transparent_rgb": [152, 168, 144],
+  "fog_scale": [0.56, 0.58, 0.68],
+  "asset_slots": {
+    "obj1_id": 236,
+    "obj2_id": 0,
+    "palette_id": 237,
+    "tile_config_id": 238,
+    "main_layer_id": 239,
+    "obj_anim_id": 0,
+    "palette_anim_id": 0
+  },
+  "outputs": {
+    "object_type_png": "assets/custom_tilesets/astral_sanctum/ObjectTypeAstralSanctum.png",
+    "palette_pal": "assets/custom_tilesets/astral_sanctum/MapPaletteAstralSanctum.pal",
+    "tile_config_asm": "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
+    "map_rules_json": "assets/custom_tilesets/astral_sanctum/astral_sanctum_rules.json",
+    "tiled_tsx": "assets/custom_tilesets/astral_sanctum/astral_sanctum.tsx",
+    "tiled_atlas_png": "assets/custom_tilesets/astral_sanctum/astral_sanctum_atlas_preview.png"
+  },
+  "tiled_atlas_columns": 4,
+  "open_ground_groups": {
+    "MARBLE": [1, 2]
+  },
+  "metatiles": [
+    {
+      "metatile_id": 1,
+      "name": "marble_flagstone",
+      "terrain": "TERRAIN_FLOOR_REGULAR",
+      "palette_bank": 0,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [0, 0, 64, 64],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 2,
+      "name": "marble_inlaid_floor",
+      "terrain": "TERRAIN_FLOOR_REGULAR",
+      "palette_bank": 0,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [64, 0, 128, 64],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 3,
+      "name": "royal_crimson_carpet",
+      "terrain": "TERRAIN_FLOOR_REGULAR",
+      "palette_bank": 2,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [128, 0, 192, 64],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 4,
+      "name": "astral_magic_seal",
+      "terrain": "TERRAIN_FLOOR_MAGIC",
+      "palette_bank": 2,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [192, 0, 256, 64],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 5,
+      "name": "temple_wall_facade",
+      "terrain": "TERRAIN_WALL_REGULAR",
+      "palette_bank": 1,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [0, 64, 64, 128],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 6,
+      "name": "temple_wall_parapet",
+      "terrain": "TERRAIN_ROOF",
+      "palette_bank": 1,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [64, 64, 128, 128],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 7,
+      "name": "fluted_marble_pillar",
+      "terrain": "TERRAIN_PILLAR",
+      "palette_bank": 0,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [128, 64, 192, 128],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 8,
+      "name": "sanctum_stairs",
+      "terrain": "TERRAIN_STAIRS",
+      "palette_bank": 0,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [192, 64, 256, 128],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 9,
+      "name": "royal_throne_dais",
+      "terrain": "TERRAIN_THRONE",
+      "palette_bank": 2,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [0, 128, 64, 192],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 10,
+      "name": "closed_chest",
+      "terrain": "TERRAIN_CHEST_FULL",
+      "palette_bank": 3,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [64, 128, 128, 192],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 11,
+      "name": "open_chest",
+      "terrain": "TERRAIN_CHEST_EMPTY",
+      "palette_bank": 3,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [128, 128, 192, 192],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 12,
+      "name": "sanctuary_door",
+      "terrain": "TERRAIN_DOOR",
+      "palette_bank": 3,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [192, 128, 256, 192],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 13,
+      "name": "archive_bookcase",
+      "terrain": "TERRAIN_BRACE",
+      "palette_bank": 3,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [0, 192, 64, 256],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 14,
+      "name": "marble_balustrade",
+      "terrain": "TERRAIN_FENCE_REGULAR",
+      "palette_bank": 0,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [64, 192, 128, 256],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 15,
+      "name": "cracked_temple_wall",
+      "terrain": "TERRAIN_WALL_DAMAGED",
+      "palette_bank": 1,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [128, 192, 192, 256],
+      "resample": "box"
+    },
+    {
+      "metatile_id": 16,
+      "name": "cerulean_water_basin",
+      "terrain": "TERRAIN_WATER",
+      "palette_bank": 1,
+      "source_image": "assets/custom_tilesets/astral_sanctum/source_atlas.png",
+      "crop": [192, 192, 256, 256],
+      "resample": "box"
+    }
+  ],
+  "sample_maps": [
+    {
+      "name": "sample_sanctum",
+      "width": 15,
+      "height": 12,
+      "mar_output": "assets/custom_tilesets/astral_sanctum/sample_sanctum.mar",
+      "tmx_output": "assets/custom_tilesets/astral_sanctum/sample_sanctum.tmx",
+      "grid": [
+        [ 6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6],
+        [ 6,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  5,  6],
+        [ 6, 13, 13, 10,  1,  2,  4,  9,  4,  2,  1, 11, 13, 13,  6],
+        [ 6,  1,  1,  1,  7,  1,  2,  3,  2,  1,  7,  1,  1,  1,  6],
+        [ 6,  1, 16, 16,  1,  1,  1,  3,  1,  1,  1, 16, 16,  1,  6],
+        [ 6,  1,  1,  1,  1, 14,  2,  3,  2, 14,  1,  1,  1,  1,  6],
+        [ 6,  2,  1,  7,  1,  1,  1,  3,  1,  1,  1,  7,  1,  2,  6],
+        [ 6,  1,  1,  1,  1,  1,  2,  3,  2,  1,  1,  1,  1,  1,  6],
+        [ 6,  8,  1,  1,  7,  1,  1,  3,  1,  1,  7,  1,  1,  8,  6],
+        [ 6,  1,  2,  1,  1,  1,  2,  3,  2,  1,  1,  1,  2,  1,  6],
+        [ 6,  5,  5,  5,  5,  5,  5, 12,  5,  5,  5,  5,  5,  5,  6],
+        [ 6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6]
+      ]
+    }
+  ]
+}

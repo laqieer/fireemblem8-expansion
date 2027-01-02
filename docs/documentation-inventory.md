@@ -140,6 +140,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - docs/portrait_packages.md | laqieer | current | Strict formatted portrait package, generated FaceData registration, and tester procedure (issue #63)
 - docs/tmx_map_layouts.md | laqieer | current | Fail-closed Tiled TMX map-layout subset, source workflow, and compatibility boundary (issue #64)
 - docs/map_quality_lint.md | laqieer | current | Declarative rule-driven map quality linter and auto-fixer CLI for .mar/.tmx maps (issue #617)
+- docs/custom_map_tilesets.md | laqieer | current | GBA FE8 map tileset hardware specification, brand-new custom tileset authoring pipeline, and chapter asset slots 236..255 (issue #709)
 - docs/bgm_routing.md | laqieer | current | Typed BGM context routing, action selectors, and preserve/continue policy
 - docs/audio.md | laqieer | current | Default-off HQ MP2K PCM mixer configuration, resource, and runtime contract (issue #83)
 - docs/flashcart.md | laqieer | current | Flashcart-safety gates for autosave suppression, ROM header masking, and EZ-FLASH OMEGA builds (issue #558)
