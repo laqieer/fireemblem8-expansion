@@ -462,12 +462,27 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             self.assertEqual(vals_s[2 * 15 + 1], 2 << 2)
             self.assertEqual(vals_s[2 * 15 + 13], 14 << 2)
 
-            # Negative controls for import-tmx: flipped GID, blank GID 0, unmapped GID 99
+            # Negative controls for import-tmx: flipped GID, blank GID 0, unmapped GID 99,
+            # non-orthogonal orientation, mismatched layer dimensions, and nonzero layer offsets
             for label, bad_cell in (("flipped", str(0x80000001)), ("blank", "0"), ("unmapped", "99")):
                 bad_tmx = td_path / f"bad_authored_{label}.tmx"
                 bad_tmx.write_text(authored_tmx.read_text(encoding="utf-8").replace("1,2,3", f"{bad_cell},2,3", 1), encoding="utf-8")
                 with self.assertRaises(custom_tileset.CustomTilesetError):
                     custom_tileset.import_authored_tmx(tsx_path, bad_tmx, tmx_out=td_path / f"out_{label}.tmx")
+
+            base_authored = authored_tmx.read_text(encoding="utf-8")
+            for label, old_frag, new_frag, err_pat in (
+                ("isometric", 'orientation="orthogonal"', 'orientation="isometric"', "orientation"),
+                ("renderorder", 'renderorder="right-down"', 'renderorder="left-up"', "renderorder"),
+                ("infinite", 'infinite="0"', 'infinite="1"', "infinite"),
+                ("layer_dims", '<layer id="1" name="Tile Layer 1" width="15" height="10">', '<layer id="1" name="Tile Layer 1" width="10" height="15">', "layer dimensions"),
+                ("offsetx", '<layer id="1" name="Tile Layer 1" width="15" height="10">', '<layer id="1" name="Tile Layer 1" width="15" height="10" offsetx="16">', "offsetx"),
+                ("layer_x", '<layer id="1" name="Tile Layer 1" width="15" height="10">', '<layer id="1" name="Tile Layer 1" width="15" height="10" x="1">', "nonzero layer x"),
+            ):
+                bad_tmx = td_path / f"bad_geom_{label}.tmx"
+                bad_tmx.write_text(base_authored.replace(old_frag, new_frag, 1), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, err_pat):
+                    custom_tileset.import_authored_tmx(tsx_path, bad_tmx, tmx_out=td_path / f"out_geom_{label}.tmx")
 
     def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
         """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""

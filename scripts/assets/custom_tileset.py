@@ -564,6 +564,21 @@ def import_authored_tmx(
         raise CustomTilesetError(f"{authored_tmx_path}: malformed TMX XML: {exc}") from exc
     if root.tag != "map":
         raise CustomTilesetError(f"{authored_tmx_path}: root element must be <map>")
+    if root.attrib.get("orientation") != "orthogonal":
+        raise CustomTilesetError(
+            f"{authored_tmx_path}: unsupported map orientation {root.attrib.get('orientation')!r} (expected 'orthogonal')"
+        )
+    if root.attrib.get("renderorder", "right-down") != "right-down":
+        raise CustomTilesetError(
+            f"{authored_tmx_path}: unsupported renderorder {root.attrib.get('renderorder')!r} (expected 'right-down')"
+        )
+    if root.attrib.get("tilewidth") != "16" or root.attrib.get("tileheight") != "16":
+        raise CustomTilesetError(
+            f"{authored_tmx_path}: unsupported tile dimensions "
+            f"{root.attrib.get('tilewidth')!r}x{root.attrib.get('tileheight')!r} (expected 16x16)"
+        )
+    if root.attrib.get("infinite", "0") != "0":
+        raise CustomTilesetError(f"{authored_tmx_path}: infinite TMX maps are unsupported")
 
     w = int(root.attrib["width"])
     h = int(root.attrib["height"])
@@ -588,9 +603,28 @@ def import_authored_tmx(
     layers = root.findall("./layer")
     if len(layers) != 1:
         raise CustomTilesetError(f"{authored_tmx_path}: expected exactly 1 <layer>, got {len(layers)}")
-    data_el = layers[0].find("./data")
-    if data_el is None or data_el.attrib.get("encoding") != "csv" or data_el.text is None:
-        raise CustomTilesetError(f"{authored_tmx_path}: layer must use CSV <data encoding=\"csv\">")
+    layer_el = layers[0]
+    layer_w = int(layer_el.attrib.get("width", "-1"))
+    layer_h = int(layer_el.attrib.get("height", "-1"))
+    if layer_w != w or layer_h != h:
+        raise CustomTilesetError(
+            f"{authored_tmx_path}: layer dimensions {layer_w}x{layer_h} do not match map dimensions {w}x{h}"
+        )
+    for pos_attr in ("x", "y", "offsetx", "offsety"):
+        if pos_attr in layer_el.attrib:
+            try:
+                pos_val = float(layer_el.attrib[pos_attr])
+            except ValueError as exc:
+                raise CustomTilesetError(
+                    f"{authored_tmx_path}: invalid layer {pos_attr}={layer_el.attrib[pos_attr]!r}"
+                ) from exc
+            if pos_val != 0.0:
+                raise CustomTilesetError(
+                    f"{authored_tmx_path}: nonzero layer {pos_attr}={layer_el.attrib[pos_attr]!r} is unsupported"
+                )
+    data_el = layer_el.find("./data")
+    if data_el is None or data_el.attrib.get("encoding") != "csv" or data_el.text is None or list(data_el):
+        raise CustomTilesetError(f"{authored_tmx_path}: layer must use flat CSV <data encoding=\"csv\">")
 
     tokens = [tok.strip() for tok in data_el.text.strip().split(",") if tok.strip() != ""]
     if len(tokens) != w * h:
