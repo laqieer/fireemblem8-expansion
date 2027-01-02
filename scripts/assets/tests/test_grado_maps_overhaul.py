@@ -3777,76 +3777,42 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertEqual(_audit_enemy_pacing(live_summary), [])
 
         # Turn-1 Blue deploy-slot safety audit across all 22 chapters on Normal and Hard
-        # (exact FE8 terrain movement costs + weapon ranges + #724 AI_A_00 vs AI_A_03).
+        # using canonical src/data/{classes,movecost,items}.json (exact FE8 mov, per-class
+        # terrain movement costs, weapon ranges including monster attacks, and #724 AI).
         import heapq
 
-        mov_info: dict[str, tuple[int, bool, bool, bool]] = {
-            "CLASS_RECRUIT": (4, False, False, False), "CLASS_RECRUIT_T1": (4, False, False, False),
-            "CLASS_RECRUIT_T2": (5, False, False, False), "CLASS_CLERIC": (5, False, False, False),
-            "CLASS_PRIEST": (5, False, False, False), "CLASS_BISHOP": (6, False, False, False),
-            "CLASS_BISHOP_F": (6, False, False, False), "CLASS_MAGE": (5, False, False, False),
-            "CLASS_MAGE_F": (5, False, False, False), "CLASS_SAGE": (6, False, False, False),
-            "CLASS_SAGE_F": (6, False, False, False), "CLASS_SHAMAN": (5, False, False, False),
-            "CLASS_DRUID": (6, False, False, False), "CLASS_ARCHER": (5, False, False, False),
-            "CLASS_ARCHER_F": (5, False, False, False), "CLASS_SNIPER": (6, False, False, False),
-            "CLASS_SOLDIER": (5, False, False, False), "CLASS_FIGHTER": (5, False, False, False),
-            "CLASS_WARRIOR": (6, False, False, False), "CLASS_MERCENARY": (5, False, False, False),
-            "CLASS_HERO": (6, False, False, False), "CLASS_MYRMIDON": (5, False, False, False),
-            "CLASS_MYRMIDON_F": (5, False, False, False), "CLASS_SWORDMASTER": (6, False, False, False),
-            "CLASS_BRIGAND": (5, False, False, False), "CLASS_PIRATE": (5, False, False, False),
-            "CLASS_BERSERKER": (6, False, False, False), "CLASS_THIEF": (6, False, False, False),
-            "CLASS_ROGUE": (6, False, False, False), "CLASS_DANCER": (5, False, False, False),
-            "CLASS_KNIGHT": (4, False, False, True), "CLASS_GENERAL": (5, False, False, True),
-            "CLASS_CAVALIER": (7, False, True, False), "CLASS_PALADIN": (8, False, True, False),
-            "CLASS_GREAT_KNIGHT": (6, False, True, True), "CLASS_MAGE_KNIGHT": (7, False, True, False),
-            "CLASS_MAGE_KNIGHT_F": (7, False, True, False), "CLASS_VALKYRIE": (7, False, True, False),
-            "CLASS_TROUBADOUR": (7, False, True, False), "CLASS_RANGER": (7, False, True, False),
-            "CLASS_PEGASUS_KNIGHT": (7, True, False, False), "CLASS_FALCON_KNIGHT": (8, True, False, False),
-            "CLASS_WYVERN_RIDER": (7, True, False, False), "CLASS_WYVERN_LORD": (8, True, False, False),
-            "CLASS_WYVERN_KNIGHT": (8, True, False, False), "CLASS_REVENANT": (4, False, False, False),
-            "CLASS_ENTOMBED": (5, False, False, False), "CLASS_BONEWALKER": (5, False, False, False),
-            "CLASS_BONEWALKER_BOW": (5, False, False, False), "CLASS_WIGHT": (6, False, False, False),
-            "CLASS_WIGHT_BOW": (6, False, False, False), "CLASS_BAEL": (4, False, False, False),
-            "CLASS_ELDER_BAEL": (6, False, False, False), "CLASS_CYCLOPS": (5, False, False, False),
-            "CLASS_MAUTHEDOOG": (7, False, True, False), "CLASS_GWYLLGI": (8, False, True, False),
-            "CLASS_TARVOS": (7, False, True, False), "CLASS_MAELDUIN": (7, False, True, False),
-            "CLASS_MOGALL": (5, True, False, False), "CLASS_ARCH_MOGALL": (6, True, False, False),
-            "CLASS_GORGON": (5, False, False, False), "CLASS_GARGOYLE": (7, True, False, False),
-            "CLASS_DEATHGOYLE": (7, True, False, False), "CLASS_DRACO_ZOMBIE": (5, True, False, False),
-            "CLASS_NECROMANCER": (5, False, False, False), "CLASS_PHANTOM": (5, True, False, False),
+        movecost_doc = json.loads((ROOT / "src/data/movecost.json").read_text(encoding="utf-8"))
+        mov_by_sym: dict[str, dict[str, int]] = {
+            p["normal"]["symbol"]: p["normal"]["values"] for p in movecost_doc["profiles"]
         }
-        always_blocked = {
-            "TERRAIN_NONE", "TERRAIN_WALL_REGULAR", "TERRAIN_WALL_DAMAGED", "TERRAIN_WALL_1B",
-            "TERRAIN_BRACE", "TERRAIN_FENCE_19", "TERRAIN_FENCE_32", "TERRAIN_DOOR",
-            "TERRAIN_ROOF", "TERRAIN_BARREL", "TERRAIN_SNAG", "TERRAIN_WALL_34",
-        }
-        ground_blocked = {
-            "TERRAIN_PEAK", "TERRAIN_CLIFF", "TERRAIN_SEA", "TERRAIN_LAKE",
-            "TERRAIN_DEEP", "TERRAIN_SKY", "TERRAIN_WATER",
-        }
+        classes_doc = json.loads((ROOT / "src/data/classes.json").read_text(encoding="utf-8"))
+        class_by_id: dict[str, dict] = {c["class"]: c for c in classes_doc["classes"]}
+        items_doc = json.loads((ROOT / "src/data/items.json").read_text(encoding="utf-8"))
+        item_by_id: dict[str, dict] = {it["item"]: it for it in items_doc["items"] if "item" in it}
 
         def _wpn_range(items) -> tuple[int, int] | None:
             lo, hi = 99, 0
             for it in items:
                 if not it or it == "ITEM_NONE":
                     continue
-                if any(k in it for k in ("VULNERARY", "ELIXIR", "KEY", "LOCKPICK", "SEAL", "CREST", "WHIP", "BOLT", "RING", "BOOSTER", "STAFF_")):
+                row = item_by_id.get(it)
+                if row is None:
+                    raise AssertionError(f"Unknown item symbol in Turn-1 safety audit: {it}")
+                attrs = row.get("attributes") or []
+                if "IA_WEAPON" not in attrs:
                     continue
-                if any(k in it for k in ("SHADOWSHT", "SHADOWSHOT", "BOLTING", "PURGE", "ECLIPSE")):
-                    r = (3, 10)
-                elif "LONGBOW" in it:
-                    r = (2, 3)
-                elif "BOW_" in it or "BALLISTA" in it:
-                    r = (2, 2)
-                elif any(k in it for k in ("ANIMA_", "LIGHT_", "DARK_", "JAVELIN", "HANDAXE", "SPEAR", "TOMAHAWK", "EVILEYE", "CRIMSONEYE", "DEMONSURGE", "RAVAGER", "WRETCHEDAIR", "STONE")):
-                    r = (1, 2)
-                else:
-                    r = (1, 1)
-                lo = min(lo, r[0])
-                hi = max(hi, r[1])
+                rng = row.get("range") or {}
+                r_min = int(rng.get("min", 0))
+                r_max = int(rng.get("max", 0))
+                if r_max > 0:
+                    lo = min(lo, r_min)
+                    hi = max(hi, r_max)
             return (lo, hi) if hi > 0 else None
 
-        def _reach(terr, sx: int, sy: int, mov: int, fl: bool, cv: bool, ar: bool, blocked=()):
+        def _reach(terr: list[list[str]], cls_id: str, sx: int, sy: int, blocked=()) -> dict[tuple[int, int], int]:
+            cl = class_by_id[cls_id]
+            mov = int(cl["base"]["mov"])
+            costs = mov_by_sym[cl["movCostTable"][0]]
             h, w = len(terr), len(terr[0])
             dist = {(sx, sy): 0}
             pq = [(0, sx, sy)]
@@ -3858,25 +3824,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     nx, ny = x + dx, y + dy
                     if not (0 <= nx < w and 0 <= ny < h) or (nx, ny) in blocked:
                         continue
-                    tn = terr[ny][nx]
-                    if tn in always_blocked:
+                    c = costs.get(terr[ny][nx], -1)
+                    if c <= 0:
                         continue
-                    if fl:
-                        c = 1
-                    elif tn in ground_blocked:
-                        continue
-                    elif tn in ("TERRAIN_FOREST", "TERRAIN_THICKET", "TERRAIN_SAND", "TERRAIN_PILLAR", "TERRAIN_RUINS_25"):
-                        c = 3 if cv else 2
-                    elif tn == "TERRAIN_MOUNTAIN":
-                        if cv or ar:
-                            continue
-                        c = 4
-                    elif tn == "TERRAIN_RIVER":
-                        if cv or ar:
-                            continue
-                        c = 5
-                    else:
-                        c = 1
                     nd = d + c
                     if nd <= mov and nd < dist.get((nx, ny), 999):
                         dist[(nx, ny)] = nd
@@ -3894,8 +3844,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     continue
                 lo, hi = rng
                 stationary = (r.ai[0] == "AI_A_03")
-                mov, fl, cv, ar = mov_info.get(r.class_index, (5, False, False, False))
-                origins = {(r.x, r.y): 0} if stationary else _reach(terr, r.x, r.y, mov, fl, cv, ar)
+                origins = {(r.x, r.y): 0} if stationary else _reach(terr, r.class_index, r.x, r.y)
                 covered: set[tuple[int, int]] = set()
                 for ox, oy in origins:
                     if (ox, oy) != (r.x, r.y) and (ox, oy) in red_coords:
@@ -3914,8 +3863,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             # must guarantee >= 1 zero-hitter safe Turn-1 tile for every Blue deploy slot.
             max_min_hit = 1 if ch.key in ("CH02", "CH18X") else 0
             for bu in ch.player_start_units:
-                mov, fl, cv, ar = mov_info.get(bu.class_index, (5, False, False, False))
-                b_reach = _reach(terr, bu.x, bu.y, mov, fl, cv, ar, blocked=red_coords)
+                b_reach = _reach(terr, bu.class_index, bu.x, bu.y, blocked=red_coords)
                 min_hit = min(hitters.get(cell, 0) for cell in b_reach)
                 if min_hit > max_min_hit:
                     traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {max_min_hit}")
