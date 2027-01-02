@@ -98,7 +98,7 @@ static const struct UnitDefinition sGradoCh08Enemies[] = {
         .xPosition = 8,
         .yPosition = 6,
         .items = { ITEM_AXE_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_CH08_SALT_REBEL,
@@ -131,7 +131,7 @@ static const struct UnitDefinition sGradoCh08Enemies[] = {
         .xPosition = 17,
         .yPosition = 6,
         .items = { ITEM_BOW_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_KRAHL,

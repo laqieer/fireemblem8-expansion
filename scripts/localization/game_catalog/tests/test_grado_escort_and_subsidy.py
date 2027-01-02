@@ -152,11 +152,6 @@ void CallARM_FillMovementMap(void)
     }
 }
 
-void GenerateExtendedMovementMapOnRangeNeglectWallSnag(struct Unit * u)
-{
-    (void)u;
-}
-
 u8 * GetChapterFlagBits(void) { return gChapterFlagBits; }
 int GetChapterFlagBitsSize(void) { return 0x40; }
 u8 * GetPermanentFlagBits(void) { return gPermanentFlagBits; }
@@ -274,13 +269,6 @@ void BmMapFill(u8 ** map, int val)
             map[y][x] = (u8)val;
 }
 
-void GenerateUnitExtendedMovementMapOnRangeAt(int x, int y, struct Unit * unit)
-{
-    SetWorkingMoveCosts(GetUnitMovementCost(unit));
-    SetWorkingBmMap(gBmMapRange);
-    GenerateMovementMap(x, y, MAP_MOVEMENT_EXTENDED, unit->index);
-}
-
 s8 CanUnitUseWeapon(struct Unit * unit, int item)
 {
     u8 idx = ITEM_INDEX(item);
@@ -385,6 +373,7 @@ s8 AiTryGetNearestHealPoint(struct Vec2 * out)
         {
             if (gBmMapTerrain[y][x] == TERRAIN_FORT)
             {
+                sHealHijackCount++;
                 out->x = (s16)x;
                 out->y = (s16)y;
                 return 1;
@@ -394,17 +383,8 @@ s8 AiTryGetNearestHealPoint(struct Vec2 * out)
     return 0;
 }
 
-void AiTryMoveTowards(s16 x, s16 y, u8 a, u8 d, u8 u)
-{
-    (void)d;
-    (void)u;
-    sHealHijackCount++;
-    AiSetDecision(x, y, a, 0, 0, 0, 0);
-}
-
 void AiTryActionAfterMove(void) {}
 void AiTryDanceOrStealAfterMove(void) {}
-s8 AiTryDoSpecialItems(void) { return 0; }
 void AiDecisionMaker_AiScript1(void) { AiTryExecScriptA(); }
 void AiDecisionMaker_AiScript2(void) { AiTryExecScriptB(); }
 void AiDecisionMaker_HealEscape(void) {}
@@ -421,35 +401,61 @@ void UpdatePlayMapMusic(void) {}
 s8 IsChapterPlayable(void) { return 1; }
 struct ProcCmd gProcScr_E_PHASE[1];
 struct Trap * GetRiddenBallistaAt(int x, int y) { (void)x;(void)y; return NULL; }
-s8 AiAttemptBallistaCombat(s8 (*f)(struct Unit *), struct AiCombatSimulationSt * b) { (void)f;(void)b; return 0; }
 
-s8 AiCompare(const u8 * a, u8 b, u32 c) { (void)a;(void)b;(void)c; return 0; }
 s8 AiTryDoStaff(s8(*f)(struct Unit*)) { (void)f; return 0; }
-s8 AiAttemptOffensiveAction(s8(*f)(struct Unit*)) { (void)f; return 0; }
-s8 AiUnitWithCharIdExists(u16 id) { (void)id; return 0; }
-s8 AiIsInShortList(const u16 * l, u16 v) { (void)l;(void)v; return 0; }
-s8 AiIsInByteList(const u8 * l, u8 v) { (void)l;(void)v; return 0; }
-s8 AiFindTargetInReachByCharId(int id, struct Vec2 * out) { (void)id;(void)out; return 0; }
-s8 AiIsWithinRectDistance(s16 a, s16 b, u8 c, u8 d, u8 e) { (void)a;(void)b;(void)c;(void)d;(void)e; return 0; }
-s8 AiFindTargetInReachByClassId(int id, struct Vec2 * out) { (void)id;(void)out; return 0; }
-s8 AiFindPillageLocation(struct Vec2 * out, u8 * s) { (void)out;(void)s; return 0; }
-s8 AiLocationIsPillageTarget(u8 x, u8 y) { (void)x;(void)y; return 0; }
-s8 AiFindSafestReachableLocation(struct Unit * u, struct Vec2 * out) { (void)u;(void)out; return 0; }
-s8 AiFindTargetInReachByFunc(s8(*f)(struct Unit*), struct Vec2 * out) { (void)f;(void)out; return 0; }
-s8 AiFindTargetInReachNeglectWallByFunc(s8(*f)(struct Unit*), struct Vec2 * out) { (void)f;(void)out; return 0; }
-void AiTryMoveTowardsNeglectWall(s16 x, s16 y, u8 a, u8 d, u8 u) { (void)x;(void)y;(void)a;(void)d;(void)u; }
-void AiRandomMove(void) {}
 s8 AiTryMoveTowardsEscape(void) { return 0; }
+/* Real production src/cp_battle.c, src/cp_utility.c, and src/cpextra_80407F0.c are linked directly below;
+ * provide only unrelated battle-sim / ballista / phase / item helpers so CharStoreAI, AiUpdateNoMoveFlag,
+ * AiAttemptOffensiveAction, and AiTryMoveTowards execute unmodified production FE8 code. */
+struct BattleUnit gBattleActor;
+struct BattleUnit gBattleTarget;
+static u8 sHiddenBuf[32][32];
+static u8 * sHiddenRows[32];
+u8 ** gBmMapHidden = sHiddenRows;
+int Div(int a, int b) { return b ? (a / b) : 0; }
+int GetCurrentPhase(void) { return gPlaySt.faction; }
+s8 AiCheckDangerAt(int x, int y, u8 maxDanger) { (void)x;(void)y;(void)maxDanger; return 1; }
+s8 CanUnitUseStaff(struct Unit * u, int item) { (void)u;(void)item; return 0; }
+int GetItemUseEffect(int item) { (void)item; return 0; }
+int GetItemIndex(int item) { return item & 0xFF; }
+int GetItemAttributes(int item) { (void)item; return IA_WEAPON; }
+int GetUnitPower(struct Unit * u) { return u ? u->pow : 5; }
+void BattleGenerateSimulation(struct Unit * actor, struct Unit * target, int x, int y, int itemSlot)
+{
+    memset(&gBattleActor, 0, sizeof(gBattleActor));
+    memset(&gBattleTarget, 0, sizeof(gBattleTarget));
+    gBattleActor.unit = *actor;
+    gBattleActor.unit.xPos = (s8)x;
+    gBattleActor.unit.yPos = (s8)y;
+    gBattleActor.weapon = (itemSlot >= 0 && itemSlot < UNIT_ITEM_COUNT) ? actor->items[itemSlot] : actor->items[0];
+    gBattleActor.battleAttack = 15;
+    gBattleActor.battleDefense = 5;
+    gBattleActor.battleEffectiveHitRate = 85;
+    gBattleTarget.unit = *target;
+    gBattleTarget.weapon = target->items[0];
+    gBattleTarget.battleAttack = 8;
+    gBattleTarget.battleDefense = 3;
+    gBattleTarget.battleEffectiveHitRate = 70;
+}
+void BattleGenerateBallistaSimulation(struct Unit * actor, struct Unit * target, int x, int y)
+{
+    BattleGenerateSimulation(actor, target, x, y, 0);
+}
+u16 GetBallistaItemAt(int x, int y) { (void)x;(void)y; return 0; }
+s8 UnitHasMagicRank(struct Unit * u) { (void)u; return 0; }
+int GetUnitItemCount(struct Unit * u)
+{
+    int i, n = 0;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++)
+        if (u->items[i] != 0)
+            n++;
+    return n;
+}
+u16 GetUnitEquippedWeapon(struct Unit * u) { return u ? u->items[0] : 0; }
 int NextRN_N(int max) { (void)max; return 0; }
-int AiGetTerrainCombatPositionScoreComponent(int x, int y) { (void)x;(void)y; return 0; }
-int AiGetFriendZoneCombatPositionScoreComponent(int x, int y) { (void)x;(void)y; return 0; }
 int GetItemMight(int item) { (void)item; return 5; }
-int AiCountNearbyEnemyUnits(s16 x, s16 y) { (void)x;(void)y; return 0; }
-s8 AiFindClosestTerrainPosition(const u8 * l, int f, struct Vec2 * out) { (void)l;(void)f;(void)out; return 0; }
-s8 AiTryUseNightmareStaff(const void * p) { (void)p; return 0; }
-s8 AiDecideNightmareStaff(const void * p) { (void)p; return 0; }
-s8 AiTryDKSummon(const void * p) { (void)p; return 0; }
-s8 AiDecideDKSummon(const void * p) { (void)p; return 0; }
+int GetItemType(int item) { (void)item; return ITYPE_AXE; }
+int GetOffensiveStaffAccuracy(struct Unit * a, struct Unit * t) { (void)a;(void)t; return 0; }
 s8 AiCountEnemyInRangeOrTryMoveToSpecificPosition(const void * p) { (void)p; return 0; }
 s8 AiFunc_RestartDecisionState(const void * p) { (void)p; return 0; }
 s8 AiFunc_CountEnemiesInRange(const void * p) { (void)p; return 0; }
@@ -601,13 +607,19 @@ static void InitTablesAndMap(u8 chapter, int w, int h, const u8 * flatTerrain)
         sRangeRows[i] = sRangeBuf[i];
         sOtherRows[i] = sOtherBuf[i];
         sFogRows[i] = sFogBuf[i];
+        sHiddenRows[i] = sHiddenBuf[i];
     }
+    memset(sHiddenBuf, 0, sizeof(sHiddenBuf));
+    static const s8 sZeroTerrainBonus[65] = { 0 };
     for (i = 0; i < 256; i++)
     {
         sChars[i].number = (u8)i;
         sClasses[i].number = (u8)i;
         sClasses[i].baseMov = 5;
         sClasses[i].pMovCostTable[0] = TerrainTable_MovCost_CommonT1Normal;
+        sClasses[i].pTerrainAvoidLookup = sZeroTerrainBonus;
+        sClasses[i].pTerrainDefenseLookup = sZeroTerrainBonus;
+        sClasses[i].pTerrainResistanceLookup = sZeroTerrainBonus;
     }
     InitProductionClassTables(sClasses);
 
@@ -1153,13 +1165,177 @@ static void TestEscortReviewEdgeCases(void)
     EXPECT(!(envoy->xPos == 21 && envoy->yPos == 7));
 }
 
+static void StepRedUnitThroughRealAi(struct Unit * u)
+{
+    gActiveUnit = u;
+    gActiveUnitId = (u8)u->index;
+    gAiState.flags = 0;
+    gAiState.decideState = 0;
+    memset(&gAiDecision, 0, sizeof(gAiDecision));
+    RefreshEntityBmMaps();
+    /* Mirror src/cp_decide.c::CpDecide_Main (AiUpdateNoMoveFlag -> AiDecideMain). */
+    AiUpdateNoMoveFlag(gActiveUnit);
+    for (int step = 0; step < 6 && !gAiDecision.actionPerformed; step++)
+        AiDecideMain();
+}
+
+static void TestRangeGuardVsStationaryAi(void)
+{
+    struct Unit * amelia;
+    struct Unit * foe;
+    struct Unit * w0;
+
+    /* Real compiled FE8 cp_script.c + cp_data.c (gAiScript_ActionInRange / gAiScript_ActionStanding /
+     * AiScr_AiB_NeverMove) + cp_decide.c + bmidoten.c regression for #724:
+     *   1. Range Guard { AI_A_00, AI_B_03 }:
+     *      - Target outside mov + weapon range -> holds tile (actionPerformed == 0, AI_FLAG_STAY == 0).
+     *      - Target inside mov + weapon range (NOT adjacent) -> moves onto reachable attack tile & attacks!
+     *      - Escort danger map treats { AI_A_00, AI_B_03 } as mobile (gBmMapOther covers mov + weapon range).
+     *   2. Stationary Guard { AI_A_03, AI_B_03 } (bosses, gate/door/ballista/NPC-protection guards):
+     *      - Target inside mov + weapon range (NOT adjacent) -> sets AI_FLAG_STAY, NEVER moves or attacks!
+     *      - Target in standing weapon range (adjacent) -> attacks WITHOUT leaving its tile!
+     *      - Escort danger map treats { AI_A_03, AI_B_03 } as strictly immobile (standing weapon range only). */
+    InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
+    GradoCh11_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
+    gUnitArrayGreen[1].state |= US_DEAD;
+
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    w0 = &gUnitArrayGreen[0];
+    w0->state |= US_DEAD;
+
+    foe->pClassData = &sClasses[CLASS_FIGHTER]; /* MOV 5 */
+    foe->xPos = 10;
+    foe->yPos = 8;
+    foe->items[0] = ITEM_AXE_STEEL; /* range 1 */
+    foe->items[1] = 0;
+    {
+        struct UnitDefinition rgDef = { .ai = { AI_A_00, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &rgDef);
+    }
+
+    /* 1A. Range Guard { AI_A_00, AI_B_03 }: target at (2,8) -> dist 8 > mov 5 + range 1 -> holds tile!
+     *     Negative control { AI_A_00, AI_B_00 } (Aggressive): advances toward (2,8) via AiScr_AiB_MoveToEnemy! */
+    amelia->xPos = 2;
+    amelia->yPos = 8;
+    StepRedUnitThroughRealAi(foe);
+    EXPECT((gAiState.flags & AI_FLAG_STAY) == 0);
+    EXPECT(gAiDecision.actionPerformed == 0);
+
+    foe->ai1 = AI_A_00;
+    foe->ai2 = AI_B_00;
+    StepRedUnitThroughRealAi(foe);
+    EXPECT((gAiState.flags & AI_FLAG_STAY) == 0);
+    EXPECT(gAiDecision.actionPerformed == 1);
+    {
+        int disp = abs(gAiDecision.xMove - foe->xPos) + abs(gAiDecision.yMove - foe->yPos);
+        EXPECT(disp >= 1 && disp <= UNIT_MOV(foe));
+        EXPECT(gBmMapMovement[gAiDecision.yMove][gAiDecision.xMove] <= UNIT_MOV(foe));
+        EXPECT(gAiDecision.xMove < foe->xPos);
+        EXPECT(abs(gAiDecision.xMove - amelia->xPos) + abs(gAiDecision.yMove - amelia->yPos)
+               < abs(foe->xPos - amelia->xPos) + abs(foe->yPos - amelia->yPos));
+    }
+    foe->ai1 = AI_A_00;
+    foe->ai2 = AI_B_03;
+
+    /* 1B. Range Guard { AI_A_00, AI_B_03 }: target enters mov+range at (6,8) (dist 4 <= 6, NOT adjacent!)
+     *     -> real gAiScript_ActionInRange moves foe to (7,8) and chooses AI_ACTION_COMBAT! */
+    amelia->xPos = 6;
+    amelia->yPos = 8;
+    StepRedUnitThroughRealAi(foe);
+    EXPECT((gAiState.flags & AI_FLAG_STAY) == 0);
+    EXPECT(gAiDecision.actionPerformed == 1);
+    EXPECT(gAiDecision.actionId == AI_ACTION_COMBAT);
+    EXPECT(gAiDecision.unitId == (u8)foe->index);
+    EXPECT(gAiDecision.targetId == (u8)amelia->index);
+    EXPECT(abs(gAiDecision.xMove - amelia->xPos) + abs(gAiDecision.yMove - amelia->yPos) == 1);
+    EXPECT(!(gAiDecision.xMove == foe->xPos && gAiDecision.yMove == foe->yPos));
+
+    /* 2A. Stationary Guard { AI_A_03, AI_B_03 }: target at (6,8) (dist 4, inside mov+range, NOT adjacent)
+     *     -> real gAiScript_ActionStanding sets AI_FLAG_STAY and NEVER moves or attacks! */
+    foe->ai1 = AI_A_03;
+    foe->ai2 = AI_B_03;
+    StepRedUnitThroughRealAi(foe);
+    EXPECT((gAiState.flags & AI_FLAG_STAY) != 0);
+    EXPECT(gAiDecision.actionPerformed == 0);
+
+    /* 2B. Stationary Guard { AI_A_03, AI_B_03 }: target steps adjacent at (9,8) (dist 1)
+     *     -> attacks from (10,8) WITHOUT moving! */
+    amelia->xPos = 9;
+    amelia->yPos = 8;
+    StepRedUnitThroughRealAi(foe);
+    EXPECT((gAiState.flags & AI_FLAG_STAY) != 0);
+    EXPECT(gAiDecision.actionPerformed == 1);
+    EXPECT(gAiDecision.actionId == AI_ACTION_COMBAT);
+    EXPECT(gAiDecision.xMove == 10 && gAiDecision.yMove == 8);
+
+    /* 2C. Config-Stay Negative Control { AI_A_00, AI_B_03, 0, 0x20 }:
+     *     real production CharStoreAI sets AI_UNIT_CONFIG_FLAG_STAY (1 << 13), so even with
+     *     AI_A_00, AiUpdateNoMoveFlag locks movement for dist-4 target (6,8)! */
+    {
+        struct UnitDefinition stayDef = { .ai = { AI_A_00, AI_B_03, 0, 0x20 } };
+        struct UnitDefinition cleanRg = { .ai = { AI_A_00, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &stayDef);
+        EXPECT((foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0);
+        amelia->xPos = 6;
+        amelia->yPos = 8;
+        StepRedUnitThroughRealAi(foe);
+        EXPECT((gAiState.flags & AI_FLAG_STAY) != 0);
+        EXPECT(gAiDecision.actionPerformed == 0);
+        /* Reset via CharStoreAI to clean { AI_A_00, AI_B_03, 0, 0 } for danger-map check below. */
+        foe->ai_config = 0;
+        CharStoreAI(foe, &cleanRg);
+    }
+
+    /* 3. Escort danger map agreement (providers/cp_script.c::GradoAi_IsEnemyStrictlyImmobile):
+     *    { AI_A_00, AI_B_03, 0, 0 } projects mov+range onto (6,8), while { AI_A_03, AI_B_03, 0, 0 }
+     *    and { AI_A_00, AI_B_03, 0, 0x20 } leave (6,8) safe! */
+    amelia->state |= US_DEAD;
+    w0->state &= ~US_DEAD;
+    w0->xPos = 2;
+    w0->yPos = 8;
+    {
+        struct UnitDefinition cleanRg = { .ai = { AI_A_00, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &cleanRg);
+    }
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[8][6] >= 1);
+
+    w0->xPos = 2;
+    w0->yPos = 8;
+    {
+        struct UnitDefinition statDef = { .ai = { AI_A_03, AI_B_03, 0, 0 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &statDef);
+    }
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[8][6] == 0 && gBmMapOther[8][9] >= 1);
+
+    w0->xPos = 2;
+    w0->yPos = 8;
+    {
+        struct UnitDefinition stayDef = { .ai = { AI_A_00, AI_B_03, 0, 0x20 } };
+        foe->ai_config = 0;
+        CharStoreAI(foe, &stayDef);
+    }
+    StepGreenUnit(w0);
+    EXPECT(gBmMapOther[8][6] == 0 && gBmMapOther[8][9] >= 1);
+}
+
 int main(void)
 {
     TestCh11AutonomousEscortAndDangerAvoidance();
     TestCh15EnvoyAutonomousEscort();
     TestCh16EvacueesAutonomousEscape();
     TestEscortReviewEdgeCases();
-    printf("{\"status\":\"ok\",\"tests\":[\"CH11-ESCORT-SAFE\",\"CH15-ENVOY-ESCORT\",\"CH16-EVAC-ESCAPE\",\"ESCORT-REVIEW-EDGE-CASES\"]}\n");
+    TestRangeGuardVsStationaryAi();
+    printf("{\"status\":\"ok\",\"tests\":[\"CH11-ESCORT-SAFE\",\"CH15-ENVOY-ESCORT\",\"CH16-EVAC-ESCAPE\",\"ESCORT-REVIEW-EDGE-CASES\",\"RANGE-GUARD-VS-STATIONARY-AI\"]}\n");
     return 0;
 }
 """
@@ -1332,6 +1508,9 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                 cp_perform_host,
                 cp_data_host,
                 cp_decide_host,
+                ROOT / "src/cp_battle.c",
+                ROOT / "src/cp_utility.c",
+                ROOT / "src/cpextra_80407F0.c",
                 ROOT / "src/bmidoten.c",
                 gen_data / "data_movecost.c",
                 GRADO / "src/ch11_events.c",
@@ -1374,7 +1553,13 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(
                 payload["tests"],
-                ["CH11-ESCORT-SAFE", "CH15-ENVOY-ESCORT", "CH16-EVAC-ESCAPE", "ESCORT-REVIEW-EDGE-CASES"],
+                [
+                    "CH11-ESCORT-SAFE",
+                    "CH15-ENVOY-ESCORT",
+                    "CH16-EVAC-ESCAPE",
+                    "ESCORT-REVIEW-EDGE-CASES",
+                    "RANGE-GUARD-VS-STATIONARY-AI",
+                ],
             )
 
     def test_opening_subsidies_have_guarded_narrative_text_before_gold_popup(self) -> None:
@@ -1612,6 +1797,140 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
             _assert_guarded_subsidy(ch02_src, "EventScr_GradoCh02_Opening", "GradoCh02_ClaimOpeningStipend", "GRADO_MSG_SCN_CH02_OPEN_STIPEND", 1500, "pos")
             _assert_guarded_subsidy(ch11_src, "EventScr_GradoCh11_Opening", "GradoCh11_ClaimPostPrepSubsidy", "GRADO_MSG_SCN_CH11_RENAIS_SUBSIDY", 1000, "pos")
             _assert_guarded_subsidy(ch16_src, "EventScr_GradoCh16_Opening", "GradoCh16_ClaimOpeningBonus", "GRADO_MSG_SCN_CH16_WYVERN_BONUS", 500, "pos")
+
+    def test_tc_grado_enemy_ai_range_001_all_22_chapters_range_guard_vs_stationary_audit(self) -> None:
+        """TC-GRADO-ENEMY-AI-RANGE-001 (#724): verify all 11 safe field range-guards use
+        {AI_A_00, AI_B_03} while the complete 60-entry set of bosses, gate/door/dais/altar/
+        depot/ballista/Shadowshot/wavering/NPC-protection guards across all 22 chapters and
+        difficulty variants strictly preserves {AI_A_03, AI_B_03}."""
+        game = load_game_data(ROOT)
+        expected_range_guards = {
+            ("CH00", "sGradoCh00EnemyUnitsNormal", "GRADO_CHAR_CH00_FLAG_RAIDER", "CLASS_ARCHER", 13, 7),
+            ("CH00", "sGradoCh00EnemyUnitsEasy", "GRADO_CHAR_CH00_FLAG_RAIDER", "CLASS_ARCHER", 13, 7),
+            ("CH01", "sGradoCh01EnemiesNormal", "GRADO_CHAR_CH01_BRIGAND", "CLASS_BRIGAND", 14, 5),
+            ("CH01", "sGradoCh01EnemiesEasy", "GRADO_CHAR_CH01_BRIGAND", "CLASS_BRIGAND", 14, 5),
+            ("CH03", "sGradoCh03HoldoutsNormal", "GRADO_CHAR_CH03_CAMP_ARCHER", "CLASS_ARCHER", 4, 4),
+            ("CH03", "sGradoCh03HoldoutsNormal", "GRADO_CHAR_CH03_CAMP_ARCHER", "CLASS_ARCHER", 11, 4),
+            ("CH03", "sGradoCh03HoldoutsEasy", "GRADO_CHAR_CH03_CAMP_ARCHER", "CLASS_ARCHER", 11, 4),
+            ("CH05", "sGradoCh05EnemiesNormal", "GRADO_CHAR_CH05_ARSONIST", "CLASS_ARCHER", 12, 4),
+            ("CH08", "sGradoCh08Enemies", "GRADO_CHAR_CH08_SALT_REBEL", "CLASS_FIGHTER", 8, 6),
+            ("CH08", "sGradoCh08Enemies", "GRADO_CHAR_CH08_SALT_REBEL", "CLASS_ARCHER", 17, 6),
+            ("CH14", "sGradoCh14Enemies", "GRADO_CHAR_CH14_RESTORATIONIST", "CLASS_SWORDMASTER", 19, 3),
+        }
+        expected_stationary_guards = {
+            ("CH00", "sGradoCh00EnemyUnitsNormal", "GRADO_CHAR_BOSS_CH00_RAIDER", "CLASS_FIGHTER", 14, 5),
+            ("CH00", "sGradoCh00EnemyUnitsEasy", "GRADO_CHAR_BOSS_CH00_RAIDER", "CLASS_FIGHTER", 14, 5),
+            ("CH01", "sGradoCh01EnemiesNormal", "GRADO_CHAR_BOSS_CH01_GARR", "CLASS_BRIGAND", 15, 4),
+            ("CH01", "sGradoCh01EnemiesEasy", "GRADO_CHAR_BOSS_CH01_GARR", "CLASS_BRIGAND", 15, 4),
+            ("CH02", "sGradoCh02RoderichGroup", "GRADO_CHAR_RODERICH", "CLASS_GENERAL", 13, 2),
+            ("CH02", "sGradoCh02RoderichGroup", "GRADO_CHAR_CH02_RODERICH_GUARD", "CLASS_ARMOR_KNIGHT", 12, 2),
+            ("CH02", "sGradoCh02RoderichGroup", "GRADO_CHAR_CH02_RODERICH_GUARD", "CLASS_MYRMIDON", 14, 2),
+            ("CH02", "sGradoCh02WaveringUnits", "GRADO_CHAR_CH02_WAVERING_GARRISON", "CLASS_SOLDIER", 9, 4),
+            ("CH02", "sGradoCh02WaveringUnits", "GRADO_CHAR_CH02_WAVERING_GARRISON", "CLASS_CAVALIER", 9, 2),
+            ("CH02", "sGradoCh02EnemyUnitsNormal", "GRADO_CHAR_CH02_OATHSWORN", "CLASS_FIGHTER", 13, 3),
+            ("CH02", "sGradoCh02EnemyUnitsNormal", "GRADO_CHAR_CH02_OATHSWORN", "CLASS_ARCHER", 5, 6),
+            ("CH02", "sGradoCh02EnemyUnitsNormal", "GRADO_CHAR_BOSS_CH02_DRUS", "CLASS_ARMOR_KNIGHT", 14, 1),
+            ("CH02", "sGradoCh02EnemyUnitsEasy", "GRADO_CHAR_CH02_OATHSWORN", "CLASS_ARCHER", 5, 6),
+            ("CH02", "sGradoCh02EnemyUnitsEasy", "GRADO_CHAR_BOSS_CH02_DRUS", "CLASS_ARMOR_KNIGHT", 14, 1),
+            ("CH03", "sGradoCh03WaveringGroup", "GRADO_CHAR_CH03_WAVERING_WYVERN", "CLASS_WYVERN_RIDER", 5, 4),
+            ("CH03", "sGradoCh03WaveringGroup", "GRADO_CHAR_CH03_WAVERING_WYVERN", "CLASS_WYVERN_RIDER", 12, 4),
+            ("CH03", "sGradoCh03WaveringGroup", "GRADO_CHAR_NPC_CH03_KAHN", "CLASS_WYVERN_RIDER", 3, 2),
+            ("CH03", "sGradoCh03HoldoutsNormal", "GRADO_CHAR_BALDRIC", "CLASS_WYVERN_RIDER", 8, 1),
+            ("CH03", "sGradoCh03HoldoutsEasy", "GRADO_CHAR_BALDRIC", "CLASS_WYVERN_RIDER", 8, 1),
+            ("CH04", "sGradoCh04EnemiesNormal", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_FIGHTER", 8, 2),
+            ("CH04", "sGradoCh04EnemiesNormal", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_MERCENARY", 10, 2),
+            ("CH04", "sGradoCh04EnemiesNormal", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_SOLDIER", 8, 1),
+            ("CH04", "sGradoCh04EnemiesNormal", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_ARCHER", 10, 1),
+            ("CH04", "sGradoCh04EnemiesNormal", "GRADO_CHAR_BOSS_CH04_HAGEN", "CLASS_FIGHTER", 9, 1),
+            ("CH04", "sGradoCh04EnemiesEasy", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_FIGHTER", 8, 2),
+            ("CH04", "sGradoCh04EnemiesEasy", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_MERCENARY", 10, 2),
+            ("CH04", "sGradoCh04EnemiesEasy", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_SOLDIER", 8, 1),
+            ("CH04", "sGradoCh04EnemiesEasy", "GRADO_CHAR_CH04_GUARD_TROOP", "CLASS_ARCHER", 10, 1),
+            ("CH04", "sGradoCh04EnemiesEasy", "GRADO_CHAR_BOSS_CH04_HAGEN", "CLASS_FIGHTER", 9, 1),
+            ("CH05", "sGradoCh05EnemiesNormal", "GRADO_CHAR_CH05_ARSONIST", "CLASS_SOLDIER", 4, 4),
+            ("CH05", "sGradoCh05EnemiesNormal", "GRADO_CHAR_BOSS_CH05_CORBIN", "CLASS_MERCENARY", 14, 5),
+            ("CH05X", "sGradoCh05xEnemies", "GRADO_CHAR_BOSS_CH05X_ECHO", "CLASS_SHAMAN", 10, 2),
+            ("CH06", "sGradoCh06Enemies", "GRADO_CHAR_BOSS_CH06_SELAS", "CLASS_ARCHER", 20, 8),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_BOSS_CH07_DELVIN", "CLASS_WYVERN_RIDER", 10, 3),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_NPC_CH07_ORAN", "CLASS_WYVERN_RIDER", 8, 10),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_CH07_WAVERING_GUARD", "CLASS_WYVERN_RIDER", 7, 9),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_CH07_WAVERING_GUARD", "CLASS_WYVERN_RIDER", 9, 9),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_CH07_HARDLINE_WYVERN", "CLASS_ARCHER", 7, 2),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_CH07_HARDLINE_WYVERN", "CLASS_ARCHER", 13, 2),
+            ("CH07", "sGradoCh07Enemies", "GRADO_CHAR_BALDRIC", "CLASS_WYVERN_RIDER", 10, 1),
+            ("CH08", "sGradoCh08Enemies", "GRADO_CHAR_CH08_SALT_REBEL", "CLASS_BRIGAND", 12, 12),
+            ("CH08", "sGradoCh08Enemies", "GRADO_CHAR_KRAHL", "CLASS_WARRIOR", 15, 6),
+            ("CH09", "sGradoCh09Enemies", "GRADO_CHAR_CH09_RIOTER", "CLASS_FIGHTER", 11, 2),
+            ("CH09", "sGradoCh09Enemies", "GRADO_CHAR_BOSS_CH09_AGITATOR", "CLASS_MERCENARY", 17, 3),
+            ("CH10", "sGradoCh10Enemies", "GRADO_CHAR_WEISS", "CLASS_DRUID", 10, 13),
+            ("CH11", "sGradoCh11Enemies", "GRADO_CHAR_KRAHL", "CLASS_WARRIOR", 14, 8),
+            ("CH12", "sGradoCh12Enemies", "GRADO_CHAR_BOSS_NEWLYON", "CLASS_NECROMANCER", 12, 2),
+            ("CH13", "sGradoCh13Enemies", "GRADO_CHAR_CH13_WYVERN_OLD", "CLASS_WYVERN_RIDER", 11, 3),
+            ("CH13", "sGradoCh13Enemies", "GRADO_CHAR_CH13_WYVERN_OLD", "CLASS_WYVERN_RIDER", 13, 3),
+            ("CH13", "sGradoCh13Enemies", "GRADO_CHAR_BALDRIC", "CLASS_WYVERN_LORD", 20, 2),
+            ("CH14", "sGradoCh14Enemies", "GRADO_CHAR_BOSS_CH14_VOSK", "CLASS_PALADIN", 22, 2),
+            ("CH15", "sGradoCh15Enemies", "GRADO_CHAR_BOSS_CH15_HOLK", "CLASS_WARRIOR", 21, 7),
+            ("CH16", "sGradoCh16Enemies", "GRADO_CHAR_WEISS", "CLASS_DRUID", 23, 8),
+            ("CH16", "sGradoCh16RetainedDataExtra", "GRADO_CHAR_CH16_FISSURE_FOE", "CLASS_GORGON", 22, 10),
+            ("CH17", "sGradoCh17Enemies", "GRADO_CHAR_PHANTOM_GLEN", "CLASS_WYVERN_LORD", 13, 4),
+            ("CH17", "sGradoCh17Enemies", "GRADO_CHAR_RODERICH", "CLASS_GENERAL", 12, 3),
+            ("CH18", "sGradoCh18Enemies", "GRADO_CHAR_LUND", "CLASS_SAGE", 21, 15),
+            ("CH18X", "sGradoCh18xEnemies", "GRADO_CHAR_CH18X_ECHO", "CLASS_PHANTOM", 12, 2),
+            ("CHFINAL", "sGradoChFinalEnemies", "GRADO_CHAR_BOSS_DREAM", "CLASS_NECROMANCER", 14, 2),
+            ("CHFINAL", "sGradoChFinalWitnessWave", "GRADO_CHAR_CHFINAL_ECHO_FOE", "CLASS_GORGON", 4, 2),
+        }
+
+        def _parse_ai_cfg_byte(tok: str) -> int:
+            return int(tok.strip(), 0)
+
+        def _audit_guard_ai(records: list[tuple[tuple[str, str, str, str, int, int], list[str]]]) -> list[str]:
+            errs: list[str] = []
+            actual_rg: set[tuple[str, str, str, str, int, int]] = set()
+            actual_st: set[tuple[str, str, str, str, int, int]] = set()
+            for entry, ai in records:
+                ai2 = tuple(ai[:2])
+                ai_cfg_l = _parse_ai_cfg_byte(ai[2]) if len(ai) >= 3 else 0
+                ai_cfg_h = _parse_ai_cfg_byte(ai[3]) if len(ai) >= 4 else 0
+                if ai2 == ("AI_A_00", "AI_B_03"):
+                    if len(ai) != 4 or ai_cfg_l != 0 or ai_cfg_h != 0:
+                        errs.append(f"range-guard {entry} has non-zero AI config bytes {ai}")
+                    else:
+                        actual_rg.add(entry)
+                elif ai2 == ("AI_A_03", "AI_B_03"):
+                    if len(ai) != 4 or ai_cfg_l != 0 or ai_cfg_h != 0:
+                        errs.append(f"stationary-guard {entry} has non-zero AI config bytes {ai}")
+                    else:
+                        actual_st.add(entry)
+            if actual_rg != expected_range_guards:
+                errs.append(f"range-guard mismatch: extra={actual_rg - expected_range_guards}, missing={expected_range_guards - actual_rg}")
+            if actual_st != expected_stationary_guards:
+                errs.append(f"stationary-guard mismatch: extra={actual_st - expected_stationary_guards}, missing={expected_stationary_guards - actual_st}")
+            return errs
+
+        live_records: list[tuple[tuple[str, str, str, str, int, int], list[str]]] = []
+        for ch in game.chapters:
+            for arr_name, units in ch.unit_arrays.items():
+                for u in units:
+                    if u.allegiance != "FACTION_ID_RED":
+                        continue
+                    live_records.append(((ch.key, arr_name, u.char_index, u.class_index, u.x, u.y), list(u.ai)))
+
+        self.assertEqual(_audit_guard_ai(live_records), [])
+        self.assertEqual(len(expected_range_guards), 11)
+        self.assertEqual(len(expected_stationary_guards), 60)
+
+        # Negative control: setting ai[3] = 0x20 (AI_UNIT_CONFIG_FLAG_STAY) on a registered range-guard
+        # must fail the audit closed!
+        sample_rg = next(e for e in sorted(expected_range_guards) if e[0] == "CH01")
+        mutated_stay = [
+            (entry, [ai[0], ai[1], ai[2], "0x20"] if entry == sample_rg else ai)
+            for entry, ai in live_records
+        ]
+        stay_errs = _audit_guard_ai(mutated_stay)
+        self.assertTrue(
+            any("non-zero AI config bytes" in e and "CH01" in e for e in stay_errs),
+            f"Expected AI_UNIT_CONFIG_FLAG_STAY mutation to fail closed, got {stay_errs}",
+        )
 
 
 if __name__ == "__main__":

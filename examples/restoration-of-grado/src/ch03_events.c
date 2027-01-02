@@ -269,7 +269,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsNormal[] = {
         .xPosition = 4,
         .yPosition = 4,
         .items = { ITEM_BOW_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     /* X6: Camp Archer 2 (drops Hand Axe) */
     {
@@ -282,7 +282,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsNormal[] = {
         .yPosition = 4,
         .itemDrop = TRUE,
         .items = { ITEM_BOW_STEEL, ITEM_AXE_HANDAXE },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     /* X7: Holdout Wyvern 3 */
     {
@@ -343,7 +343,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .yPosition = 4,
         .itemDrop = TRUE,
         .items = { ITEM_BOW_IRON, ITEM_AXE_HANDAXE },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_BALDRIC,

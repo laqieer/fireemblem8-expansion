@@ -227,7 +227,7 @@ static const struct UnitDefinition sGradoCh01EnemiesNormal[] = {
         .xPosition = 14,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     /* X6: Residue Fighter Lv3 (Imperial Dream omen carrier) */
     {
@@ -325,7 +325,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .xPosition = 14,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_CH01_RESIDUE_SOLDIER,

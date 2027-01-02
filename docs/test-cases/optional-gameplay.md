@@ -814,3 +814,94 @@ segments or CJK glyphs, and zero changes to `FE8_PROJECT=default`,
 Disposable build artifacts stay under gitignored `build/`. Automated host C
 combat checks, roster checks, and trilingual Wiki validation cover all numeric
 contracts; subjective playtest feel remains supplementary human playtesting.
+
+---
+
+## TC-GRADO-ENEMY-AI-RANGE-001: Separate range-guard enemy AI from stationary no-move guards
+
+- **Feature ID:** `grado-m9-economy-difficulty`
+- **Issue:** [#724](https://github.com/laqieer/fireemblem8-expansion/issues/724)
+- **Profiles:**
+  - `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` (plus `en-backup`, `ja-backup`, `zh-Hans-backup`; `release`/`debug`; standard & EZ-FLASH OMEGA)
+  - Negative controls: `FE8_PROJECT=default` and `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=reference`
+
+### Purpose
+
+Verify that open-field range-guard enemies in *Restoration of Grado* use FE8's
+true range-guard AI `{ AI_A_00, AI_B_03, 0, 0 }` (`gAiScript_ActionInRange` +
+`AiScr_AiB_NeverMove` — moving up to `mov + weapon range` to attack when a
+target enters range and holding tile otherwise), while bosses, throne/gate/door/
+altar/depot guards, ballista archers, Shadowshot Gorgons, wavering squads, and
+NPC-protection guards strictly preserve stationary `{ AI_A_03, AI_B_03, 0, 0 }`
+(`gAiScript_ActionStanding` + `AiScr_AiB_NeverMove`), with synchronized Wiki
+trilingual AI labels and M9/M10 immobility checks.
+
+### Prerequisites
+
+Clean repository checkout with Python 3, host C compiler (`gcc`/`cc`), modern
+`arm-none-eabi` toolchain, and headless `libmGBA` for optional target-ROM runs.
+
+### Actions
+
+1. Run
+   `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v`.
+2. Run `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`.
+3. Run
+   `python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v`
+   and `python3 examples/restoration-of-grado/wiki/generate_wiki.py --validate`.
+4. Optionally boot CH-00/CH-01/CH-14 on the rebuilt `primary` ROM and step a
+   player unit into a range-guard's `mov + weapon range` (not adjacent) to
+   observe the enemy move and attack, then test a throne/gate boss (e.g. CH-02
+   Drus or CH-04 Hagen) and verify it holds its tile until a player unit enters
+   standing weapon range.
+
+### Expected result
+
+- In compiled real FE8 `cp_script.c` + `cp_data.c` + `cp_decide.c` + `cp_battle.c` + `bmidoten.c`,
+  `{ AI_A_00, AI_B_03 }` holds its tile when targets are beyond `mov + range`,
+  moves and attacks when a target enters `mov + range` (not adjacent), and is
+  treated as mobile by `providers/cp_script.c::GradoAi_IsEnemyStrictlyImmobile`,
+  M9's `LegalEstimateEnemyThreatAt`/`LegalActEnemyUnit`, and M10's danger map.
+- All 11 verified open-field range-guards across `CH-00`, `CH-01`, `CH-03`,
+  `CH-05`, `CH-08`, and `CH-14` use `{ AI_A_00, AI_B_03, 0, 0 }`.
+- All 60 stationary bosses/commanders, gate/door/dais/altar/depot/ballista/
+  Shadowshot/wavering/NPC-protection guards across all 22 chapters strictly
+  preserve `{ AI_A_03, AI_B_03, 0, 0 }`.
+- Wiki `fmt_ai()` and all 178 generated trilingual Wiki pages render distinct
+  labels for `{ AI_A_00, AI_B_03 }` (`范围迎击` / `Attack in Range` / `範囲内迎撃`)
+  versus `{ AI_A_03, AI_B_03 }` (`原地待机（不移动）` / `Stationary (No Move)` /
+  `その場待機（移動しない）`).
+- M9 clears all 20/20 mandatory chapters legally with 0 violations.
+
+### Negative control
+
+In compiled real FE8 AI (`gAiScript_ActionStanding`), pre-fix `{ AI_A_03, AI_B_03 }`
+sets `AI_FLAG_STAY` and refuses to move or attack when a target stands inside
+`mov + range` (dist 4, not adjacent), attacking only at standing range (dist 1)
+without leaving its tile. `fmt_ai(["AI_A_03", "AI_B_03", "0", "0"], locale)`
+never renders the range-guard label. `FE8_PROJECT=default` and `reference` remain
+untouched.
+
+### Interactions and save compatibility
+
+Project-scoped under `examples/restoration-of-grado/`. Preserves Grado save
+schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`), zero EWRAM/IWRAM delta, zero ROM
+format or archival-lane impact. Dependencies: stacked on #707 map coordinates.
+Conflicts: none.
+
+### Automation
+
+- `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_escort_and_subsidy -v`
+  — `scripts/localization/game_catalog/tests/test_grado_escort_and_subsidy.py`.
+- `python3 examples/restoration-of-grado/m9/verify_m9_slice.py check-native`
+  — `examples/restoration-of-grado/m9/test_m9_economy_difficulty.c`.
+- `python3 -B -m unittest examples.restoration-of-grado.wiki.test_generate_wiki -v`
+  — `examples/restoration-of-grado/wiki/test_generate_wiki.py`.
+
+### Cleanup and limitations
+
+Temporary compile and wiki directories are removed automatically on test exit.
+Automated host C execution against real FE8 AI scripts, 22-chapter source audits,
+M9 legal-turn verification, and trilingual Wiki checks prove every deterministic
+contract.
+

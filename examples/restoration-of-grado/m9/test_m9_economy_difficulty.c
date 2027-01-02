@@ -6392,7 +6392,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
     }
 
     {
-        int order[64], nOrd = 0, oi;
+        int order[64], nOrd = 0, oi, ch17Elixirs = 0;
         for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
         {
             struct Unit * u0 = GetUnit(i);
@@ -6528,19 +6528,27 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     break;
                 for (ci = 0; ci < 200; ci++)
                 {
-                    int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], pass == 1);
-                    if (sc >= 0 && ch == GRADO_CHAPTER_CHFINAL)
+                    if ((ch == GRADO_CHAPTER_CH17 || ch == GRADO_CHAPTER_CH18)
+                        && GetItemIndex(sTestConvoyItems[ci]) == ITEM_AXE_SILVER)
+                        continue;
                     {
-                        int uCnt = ITEM_USES(sTestConvoyItems[ci]);
-                        sc += (uCnt > 20 ? 20 : uCnt) * 4;
-                        if (u->pClassData->number == CLASS_WYVERN_LORD
-                            && GetItemType(sTestConvoyItems[ci]) == ITYPE_LANCE)
-                            sc += 60;
-                    }
-                    if (sc > bestSc)
-                    {
-                        bestSc = sc;
-                        bestCi = ci;
+                        int wantRanged = (ch == GRADO_CHAPTER_CHFINAL && u->pow >= 18 && u->ranks[ITYPE_AXE] > 0) ? (pass == 0) : (pass == 1);
+                        int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], wantRanged);
+                        if (sc >= 0 && ch == GRADO_CHAPTER_CHFINAL)
+                        {
+                            int uCnt = ITEM_USES(sTestConvoyItems[ci]);
+                            sc += (uCnt > 20 ? 20 : uCnt) * 4;
+                            if (wantRanged && GetItemMaxRange(sTestConvoyItems[ci]) >= 2)
+                                sc += 120;
+                            if (u->pClassData->number == CLASS_WYVERN_LORD
+                                && GetItemType(sTestConvoyItems[ci]) == ITYPE_LANCE)
+                                sc += 60;
+                        }
+                        if (sc > bestSc)
+                        {
+                            bestSc = sc;
+                            bestCi = ci;
+                        }
                     }
                 }
                 if (bestCi >= 0 && UnitAddItem(u, sTestConvoyItems[bestCi]) == TRUE)
@@ -6556,7 +6564,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
             {
                 u16 wantMed = (medPass == 0) ? ITEM_ELIXIR : ITEM_VULNERARY;
                 int gotMed = 0;
-                if (medPass == 0 && ch == GRADO_CHAPTER_CH17 && u->pow < 16)
+                if (medPass == 0 && ((ch == GRADO_CHAPTER_CH17 && (u->pow < 17 || ch17Elixirs >= 2)) || ch == GRADO_CHAPTER_CH18))
                     continue;
                 for (ci = 0; ci < 200; ci++)
                 {
@@ -6566,12 +6574,32 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                         {
                             sTestConvoyItems[ci] = 0;
                             gotMed = 1;
+                            if (wantMed == ITEM_ELIXIR && ch == GRADO_CHAPTER_CH17)
+                                ch17Elixirs++;
                             break;
                         }
                     }
                 }
                 if (gotMed)
                     break;
+            }
+            /* High-HP frontline tanks (maxHP >= 45) on CH-17 pack a second Elixir from Supply
+             * (up to the 2-Elixir CH-17 cap) so they sustain through all 5 Phantom Generals
+             * while leaving newly bought CH-16 Vendor Elixirs in Supply for CH-FINAL. */
+            if (ch == GRADO_CHAPTER_CH17 && u->maxHP >= 45 && ch17Elixirs < 2 && GetUnitItemCount(u) < UNIT_ITEM_COUNT)
+            {
+                for (ci = 0; ci < 200; ci++)
+                {
+                    if (GetItemIndex(sTestConvoyItems[ci]) == ITEM_ELIXIR)
+                    {
+                        if (UnitAddItem(u, sTestConvoyItems[ci]) == TRUE)
+                        {
+                            sTestConvoyItems[ci] = 0;
+                            ch17Elixirs++;
+                            break;
+                        }
+                    }
+                }
             }
         }
         }
@@ -6608,7 +6636,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     {
                         struct Unit * donor = GetUnit(di);
                         if (donor == NULL || donor == u || donor->pCharacterData == NULL
-                            || (donor->state & (US_DEAD | US_BIT16)) != 0 || donor->pow >= 12)
+                            || (donor->state & (US_DEAD | US_BIT16)) != 0 || donor->pow >= 18)
                             continue;
                         if (donor->pCharacterData->number == GRADO_CHAR_AMELIA)
                             continue;
@@ -6694,7 +6722,7 @@ static int LegalEstimateEnemyThreatAt(
 
         if (foe == killedFoe || !LegalIsUnitOnMap(foe) || LegalIsStatusIncapacitated(foe))
             continue;
-        foeMov = (foe->ai2 == AI_B_03) ? 0 : UNIT_MOV(foe);
+        foeMov = (foe->ai1 == AI_A_03 || (foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0) ? 0 : UNIT_MOV(foe);
         d = LegalManhattan(foe->xPos, foe->yPos, tx, ty);
 
         for (foeSlot = 0; foeSlot < UNIT_ITEM_COUNT; foeSlot++)
@@ -6998,9 +7026,15 @@ static u16 LegalPickWantedShopItem(u8 ch, const u16 * shopList)
             continue;
         if (SimIsHealStaffId(id) && SimCountTotalUsesByKind(1) >= 75)
             continue;
-        if (SimIsMedicineItemId(id) && SimCountTotalUsesByKind(2) >= 24)
+        if (id == ITEM_ELIXIR)
+        {
+            if (ch != GRADO_CHAPTER_CH16 || SimConvoyCountItemId(ITEM_ELIXIR) >= 6)
+                continue;
+        }
+        else if (SimIsMedicineItemId(id) && SimCountTotalUsesByKind(2) >= 24)
             continue;
-        if (isSilver && (ch != GRADO_CHAPTER_CH14 || SimConvoyCountItemId(id) >= 2))
+        if (isSilver && ((ch != GRADO_CHAPTER_CH14 && !(ch == GRADO_CHAPTER_CH16 && id == ITEM_AXE_SILVER))
+                         || SimConvoyCountItemId(id) >= ((ch == GRADO_CHAPTER_CH16) ? 1 : 2)))
             continue;
         if (id != ITEM_STAFF_RESTORE && !SimIsHealStaffId(id) && !SimIsMedicineItemId(id) && !isSilver && SimCountTotalUsesByKind(0) >= 240)
             continue;
@@ -7020,19 +7054,23 @@ static int LegalShopWantsAnyItem(u8 ch, const u16 * shopList)
 
 static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
 {
-    u16 id = LegalPickWantedShopItem(ch, shopList);
-    u16 item;
-    u32 cost;
-    if (id == 0)
-        return 0;
-    item = (u16)MakeNewItem(id);
-    cost = (u32)GetItemCost(item);
-    if (SimConvoyAddItem(item, 0))
+    int bought = 0;
+    int maxBuys = (ch == GRADO_CHAPTER_CH16) ? 4 : 1;
+    while (bought < maxBuys)
     {
+        u16 id = LegalPickWantedShopItem(ch, shopList);
+        u16 item;
+        u32 cost;
+        if (id == 0)
+            break;
+        item = (u16)MakeNewItem(id);
+        cost = (u32)GetItemCost(item);
+        if (!SimConvoyAddItem(item, 0))
+            break;
         gPlaySt.partyGoldAmount -= cost;
-        return 1;
+        bought++;
     }
-    return 0;
+    return bought > 0 ? 1 : 0;
 }
 
 struct LegalBoundHeal {
@@ -8410,9 +8448,19 @@ static int LegalActBlueUnit(
                         if (minTh < 0)
                             break;
                     }
-                    carrySc = (hasWaterRefuge && waterDist[y][x] < 9999)
-                        ? (2000 - waterDist[y][x] * 50)
-                        : (minEd * 14 - minAd * 5);
+                    if (hasWaterRefuge && waterDist[y][x] < 9999)
+                        carrySc = 2000 - waterDist[y][x] * 50;
+                    else if (th > 0)
+                    {
+                        int openSpace = 0, dy, ox;
+                        for (dy = -3; dy <= 3; dy++)
+                            for (ox = -3; ox <= 3; ox++)
+                                if (abs(ox) + abs(dy) <= 3 && LegalTerrainStepCost(u, x + ox, y + dy) > 0)
+                                    openSpace++;
+                        carrySc = minEd * 14 + openSpace * 2;
+                    }
+                    else
+                        carrySc = minEd * 14 - minAd * 5;
                     if (th < minTh || (th == minTh && carrySc > bestCarryDist))
                     {
                         minTh = th;
@@ -8769,14 +8817,20 @@ after_self_medicine:
      *    If the unlocked shop is reachable THIS turn, step onto it and buy 1 item; otherwise if
      *    this unit is our designated shopper (e.g., Franz/Vanessa/Knoll/Neimi) walk toward the shop! */
     if (!isAmelia && !isThief && *ioShopVisits < 3 && gPlaySt.partyGoldAmount >= 800u
-        && (SimCountTotalUsesByKind(1) < 60 || SimCountTotalUsesByKind(2) < 18 || SimCountTotalUsesByKind(0) < 200))
+        && (SimCountTotalUsesByKind(1) < 60 || SimCountTotalUsesByKind(2) < 18 || SimCountTotalUsesByKind(0) < 200
+            || (ch == GRADO_CHAPTER_CH16 && gPlaySt.partyGoldAmount >= 1000u
+                && (SimConvoyCountItemId(ITEM_ELIXIR) < 6
+                    || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1))))
     {
         int sx = -1, sy = -1;
         const u16 * slist = NULL;
         u8 cid = u->pCharacterData->number;
         int isShopper = (cid == GRADO_CHAR_FRANZ || cid == GRADO_CHAR_VANESSA
                       || cid == GRADO_CHAR_NEIMI || cid == GRADO_CHAR_KNOLL
-                      || cid == GRADO_CHAR_MARISA) ? 1 : 0;
+                      || cid == GRADO_CHAR_MARISA
+                      || (ch == GRADO_CHAPTER_CH16
+                          && ((u->ranks[ITYPE_STAFF] > 0 && (UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID) != 0)
+                              || cid == GRADO_CHAR_TANA))) ? 1 : 0;
         if (LegalFindUnlockedShop(ch, grp, &sx, &sy, &slist))
         {
             if (moveDist[sy][sx] <= UNIT_MOV(u) && LegalCanStopOn(u, sx, sy)
@@ -8936,7 +8990,7 @@ after_self_medicine:
         u8 targetMask[32][32];
         int gDist[32][32];
         int hasTarget = 0, allowOcc = 1;
-        int bestX = oldX, bestY = oldY, bestScore = -999999;
+        int bestX = oldX, bestY = oldY, bestScore = -999999, bestBaitSlot = -1;
         struct LegalBoundHeal bestAdvBh;
         memset(&bestAdvBh, 0, sizeof(bestAdvBh));
         int hasWeapon = (GetUnitEquippedWeaponSlot(u) >= 0) ? 1 : 0;
@@ -9345,6 +9399,7 @@ after_self_medicine:
                     /* On CH-16 before Turn 4 Quake, keep Amelia around the east/center side of the fault */
                     if (ch == GRADO_CHAPTER_CH16 && isAmelia && turn < 4 && x < 13)
                         continue;
+                    int candBaitSlot = -1;
                     {
                         int canCounterBait = 0;
                         if (ch == GRADO_CHAPTER_CHFINAL
@@ -9353,24 +9408,44 @@ after_self_medicine:
                             && !isAmelia && !isCautiousSupport
                             && u->curHP > threat + 6 && threat > 0)
                         {
-                            int eqSlot = GetUnitEquippedWeaponSlot(u);
-                            struct Unit * dr = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
-                            if (eqSlot >= 0)
+                            int ws;
+                            for (ws = 0; ws < UNIT_ITEM_COUNT && !canCounterBait; ws++)
                             {
-                                if (dr != NULL && LegalIsUnitOnMap(dr))
+                                u16 wpn = u->items[ws];
+                                int minR, maxR, fi;
+                                if (wpn == 0 || !SimIsAllowedItem(wpn, 0) || CanUnitUseWeapon(u, wpn) != TRUE)
+                                    continue;
+                                minR = GetItemMinRange(wpn);
+                                maxR = GetItemMaxRange(wpn);
+                                for (fi = FACTION_RED + 1; fi < FACTION_PURPLE; fi++)
                                 {
-                                    int bd = LegalManhattan(x, y, dr->xPos, dr->yPos);
-                                    if (bd >= GetItemMinRange(u->items[eqSlot]) && bd <= GetItemMaxRange(u->items[eqSlot]))
+                                    struct Unit * of = GetUnit(fi);
+                                    int bd, foeMov;
+                                    if (!LegalIsUnitOnMap(of))
+                                        continue;
+                                    foeMov = (of->ai1 == AI_A_03 || (of->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0)
+                                        ? 0 : UNIT_MOV(of);
+                                    bd = LegalManhattan(x, y, of->xPos, of->yPos);
+                                    if (foeMov == 0)
+                                    {
+                                        if (bd >= minR && bd <= maxR)
+                                        {
+                                            canCounterBait = 1;
+                                            candBaitSlot = ws;
+                                            break;
+                                        }
+                                    }
+                                    else if (bd <= foeMov + maxR && maxR >= 2)
+                                    {
                                         canCounterBait = 1;
-                                }
-                                else
-                                {
-                                    canCounterBait = 1;
+                                        candBaitSlot = ws;
+                                        break;
+                                    }
                                 }
                             }
                         }
                         if (canCounterBait)
-                            sc = 5000 - gDist[y][x] * 400 - threat;
+                            sc = 5000 - threat * 30 - gDist[y][x] * 10;
                         else
                             sc = -gDist[y][x] * 20 - threat * 18;
                     }
@@ -9403,6 +9478,7 @@ after_self_medicine:
                         bestX = x;
                         bestY = y;
                         bestAdvBh = candAdvBh;
+                        bestBaitSlot = candBaitSlot;
                     }
                 }
             }
@@ -9487,6 +9563,8 @@ after_self_medicine:
             return 0;
         u->xPos = (s8)bestX;
         u->yPos = (s8)bestY;
+        if (bestBaitSlot > 0 && bestBaitSlot < UNIT_ITEM_COUNT && u->items[bestBaitSlot] != 0)
+            EquipUnitItemSlot(u, bestBaitSlot);
         if (bestAdvBh.valid)
         {
             int hBit = (int)(bestAdvBh.healer->index - (FACTION_BLUE + 1));
@@ -9850,8 +9928,9 @@ static int LegalActEnemyUnit(
 {
     int moveDist[32][32];
     int oldX = foe->xPos, oldY = foe->yPos;
-    int stationary = (foe->ai2 == AI_B_03) ? 1 : 0;
-    int maxMov = stationary ? 0 : UNIT_MOV(foe);
+    int cannotMoveToAttack = (foe->ai1 == AI_A_03 || (foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0) ? 1 : 0;
+    int cannotAdvance = (foe->ai2 == AI_B_03 || (foe->ai_config & AI_UNIT_CONFIG_FLAG_STAY) != 0) ? 1 : 0;
+    int maxMov = cannotMoveToAttack ? 0 : UNIT_MOV(foe);
     int x, y, s, staffRes, hasUsableWeapon = 0, hasBallista = 0;
 
     if ((foe->state & US_UNSELECTABLE) != 0)
@@ -10165,9 +10244,9 @@ static int LegalActEnemyUnit(
         }
     }
 
-    /* 2. Stationary guard holds tile; pursuing enemy advances legally toward nearest reachable
-     *    non-allied unit (FACTION_BLUE or FACTION_GREEN via real AreUnitsAllied)! */
-    if (!stationary)
+    /* 2. Stationary or range-guard enemy (AI_B_03) holds tile when no target is in range;
+     *    pursuing enemy advances legally toward nearest reachable non-allied unit! */
+    if (!cannotAdvance)
     {
         u8 hostileMask[32][32];
         int gDist[32][32];
@@ -10446,6 +10525,15 @@ static int LegalSimRunChapter(
                                 }
                             }
                         }
+                    }
+                    if (ch == GRADO_CHAPTER_CH16 && turn >= 2
+                        && ((isHealer && (UNIT_CATTRIBUTES(u) & CA_MOUNTEDAID) != 0)
+                            || cid == GRADO_CHAR_TANA)
+                        && gPlaySt.partyGoldAmount >= 1000u
+                        && (SimConvoyCountItemId(ITEM_ELIXIR) < 6
+                            || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1))
+                    {
+                        preHeal = 1;
                     }
                     if (!preHeal)
                         continue;
@@ -11702,6 +11790,7 @@ static void RunLegalTurnClearabilitySuite(void)
                 foeU->lck = 0;
                 foeU->curHP = 20; foeU->maxHP = 60;
                 foeU->pow = 0; /* 15 Mt + 1 WTA - 12 Def = 4 counter/EP dmg */
+                foeU->ai1 = AI_A_03;
                 foeU->ai2 = AI_B_03;
 
                 extraFoe->pCharacterData = &gCharacterData[GRADO_CHAR_PHANTOM_RIEV];
@@ -11711,6 +11800,7 @@ static void RunLegalTurnClearabilitySuite(void)
                 extraFoe->maxHP = 40; extraFoe->curHP = 40;
                 extraFoe->pow = 30; /* Elfire (10 Mt, 0 Crit) + 30 Mag = exact 40 Mag EP threat! */
                 extraFoe->skl = 10; extraFoe->spd = 10;
+                extraFoe->ai1 = AI_A_03;
                 extraFoe->ai2 = AI_B_03;
                 extraFoe->ranks[ITYPE_ANIMA] = WPN_EXP_A;
                 extraFoe->items[0] = MakeNewItem(ITEM_ANIMA_ELFIRE);
@@ -11866,6 +11956,7 @@ static void RunLegalTurnClearabilitySuite(void)
                     compFoe->xPos = 6; compFoe->yPos = 7;
                     compFoe->maxHP = 40; compFoe->curHP = 5; /* wounded + 0 Def -> huge 21*2=42 dmg ORKO score! */
                     compFoe->pow = 0; compFoe->skl = 5; compFoe->spd = 0; compFoe->def = 0; compFoe->res = 0;
+                    compFoe->ai1 = AI_A_03;
                     compFoe->ai2 = AI_B_03;
                     gBmMapUnit[7][6] = compFoe->index;
 
@@ -12005,6 +12096,7 @@ static void RunLegalTurnClearabilitySuite(void)
                         extraFoe->maxHP = 40; extraFoe->curHP = 40;
                         extraFoe->pow = 10; /* Elfire (10 Mt) + 10 Mag - 10 Res = 10 EP dmg! */
                         extraFoe->skl = 10; extraFoe->spd = 10;
+                        extraFoe->ai1 = AI_A_03;
                         extraFoe->ai2 = AI_B_03;
                         extraFoe->ranks[ITYPE_ANIMA] = WPN_EXP_A;
                         extraFoe->items[0] = MakeNewItem(ITEM_ANIMA_ELFIRE);
@@ -12125,6 +12217,87 @@ static void RunLegalTurnClearabilitySuite(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotVal) != GRADO_STATE_VALUE_VALID || depotVal == 0);
         EXPECT(LegalDispatchAreaEventAt(ch09Grp, 11, 2) == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &depotVal) == GRADO_STATE_VALUE_VALID && depotVal == 1);
+    }
+
+    /* Range-guard { AI_A_00, AI_B_03 } vs Stationary { AI_A_03, AI_B_03 } (#724):
+     *   - { AI_A_00, AI_B_03 } projects mov + weapon range threat and moves to attack when target is in reach,
+     *     while holding its tile when target is out of reach.
+     *   - { AI_A_03, AI_B_03 } projects 0 movement threat and never leaves its tile even when target is in mov + range. */
+    {
+        struct Unit * am;
+        struct Unit * rg;
+        struct LegalSimChapterReport rgRep;
+        int gx, gy;
+        ResetWorld(GRADO_CHAPTER_CH09, 0, 1);
+        gBmMapSize.x = 16;
+        gBmMapSize.y = 12;
+        for (gy = 0; gy < 12; gy++)
+            for (gx = 0; gx < 16; gx++) {
+                gBmMapTerrain[gy][gx] = TERRAIN_PLAINS;
+                gBmMapUnit[gy][gx] = 0;
+            }
+        memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+        memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
+        memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
+        am = GetUnit(FACTION_BLUE + 1);
+        rg = GetUnit(FACTION_RED + 1);
+        am->pCharacterData = &gCharacterData[GRADO_CHAR_AMELIA];
+        am->pClassData = &gClassData[CLASS_RECRUIT];
+        am->index = FACTION_BLUE + 1;
+        am->maxHP = 40; am->curHP = 40; am->pow = 5; am->skl = 5; am->spd = 5; am->def = 2; am->res = 0; am->lck = 0;
+        am->xPos = 2; am->yPos = 8;
+        am->items[0] = MakeNewItem(ITEM_LANCE_IRON);
+        am->ranks[ITYPE_LANCE] = WPN_EXP_C;
+        rg->pCharacterData = &gCharacterData[GRADO_CHAR_CH01_BRIGAND];
+        rg->pClassData = &gClassData[CLASS_FIGHTER];
+        rg->index = FACTION_RED + 1;
+        rg->maxHP = 30; rg->curHP = 30; rg->pow = 10; rg->skl = 10; rg->spd = 5; rg->def = 5; rg->res = 0; rg->lck = 0;
+        rg->xPos = 10; rg->yPos = 8;
+        rg->items[0] = MakeNewItem(ITEM_AXE_IRON);
+        rg->ranks[ITYPE_AXE] = WPN_EXP_C;
+        rg->ai1 = AI_A_00;
+        rg->ai2 = AI_B_03;
+        gBmMapUnit[8][2] = (u8)am->index;
+        gBmMapUnit[8][10] = (u8)rg->index;
+        /* 1. Out of mov+range (dist 8 > mov 5 + 1): threat == 0 and range-guard holds (10,8). */
+        EXPECT(LegalEstimateEnemyThreatAt(am, 2, 8, NULL) == 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
+        /* 2. Target enters mov+range (6,8 -> dist 4 <= mov 5 + 1, not adjacent): range-guard moves & attacks! */
+        gBmMapUnit[8][2] = 0;
+        am->xPos = 6; am->yPos = 8;
+        gBmMapUnit[8][6] = (u8)am->index;
+        rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) > 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(abs(rg->xPos - am->xPos) + abs(rg->yPos - am->yPos) == 1
+               && !(rg->xPos == 10 && rg->yPos == 8)
+               && rgRep.enemyPhaseCombats == 1);
+        /* 3. Negative control { AI_A_03, AI_B_03 }: stationary guard never moves for dist-4 target! */
+        gBmMapUnit[rg->yPos][rg->xPos] = 0;
+        rg->xPos = 10; rg->yPos = 8;
+        gBmMapUnit[8][10] = (u8)rg->index;
+        rg->ai1 = AI_A_03;
+        rg->ai2 = AI_B_03;
+        rg->ai_config = 0;
+        rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        am->curHP = 40;
+        EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) == 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
+        /* 4. Negative control { AI_A_00, AI_B_03, ai_config=AI_UNIT_CONFIG_FLAG_STAY }: stay bit locks movement! */
+        rg->ai1 = AI_A_00;
+        rg->ai2 = AI_B_03;
+        rg->ai_config = AI_UNIT_CONFIG_FLAG_STAY;
+        rg->state &= ~(US_UNSELECTABLE | US_HAS_MOVED);
+        EXPECT(LegalEstimateEnemyThreatAt(am, 6, 8, NULL) == 0);
+        memset(&rgRep, 0, sizeof(rgRep));
+        EXPECT(LegalActEnemyUnit(rg, &rgRep) == 1);
+        EXPECT(rg->xPos == 10 && rg->yPos == 8 && rgRep.enemyPhaseCombats == 0);
+        rg->ai_config = 0;
     }
 
     sUseControlledRn = 1;

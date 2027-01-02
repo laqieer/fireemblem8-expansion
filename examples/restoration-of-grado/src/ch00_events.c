@@ -330,7 +330,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsNormal[] = {
         .xPosition = 13,
         .yPosition = 7,
         .items = { ITEM_BOW_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     /* X7: Flag Raider Fighter Lv 2 */
     {
@@ -425,7 +425,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .xPosition = 13,
         .yPosition = 7,
         .items = { ITEM_BOW_IRON },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
+        .ai = { AI_A_00, AI_B_03, 0, 0 },
     },
     {
         .charIndex = GRADO_CHAR_BOSS_CH00_RAIDER,
