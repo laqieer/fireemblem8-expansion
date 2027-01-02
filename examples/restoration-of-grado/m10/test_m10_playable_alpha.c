@@ -3543,8 +3543,11 @@ static void RunArmoryShoppingPlanRegressions(void)
     int buys = 0;
 
     /* Verify shared header item/PID constants match real FE8 constants. */
+    EXPECT(M10_SHOP_ITEM_LANCE_STEEL == ITEM_LANCE_STEEL);
     EXPECT(M10_SHOP_ITEM_LANCE_SILVER == ITEM_LANCE_SILVER);
     EXPECT(M10_SHOP_ITEM_LANCE_KILLER == ITEM_LANCE_KILLER);
+    EXPECT(M10_SHOP_ITEM_LANCE_JAVELIN == ITEM_LANCE_JAVELIN);
+    EXPECT(M10_SHOP_ITEM_AXE_STEEL == ITEM_AXE_STEEL);
     EXPECT(M10_SHOP_ITEM_AXE_SILVER == ITEM_AXE_SILVER);
     EXPECT(M10_SHOP_ITEM_CHESTKEY == ITEM_CHESTKEY);
     EXPECT(M10_SHOP_ITEM_ELIXIR == ITEM_ELIXIR);
@@ -3555,6 +3558,27 @@ static void RunArmoryShoppingPlanRegressions(void)
     EXPECT(M10_SHOP_PID_DOZLA == GRADO_CHAR_DOZLA);
     EXPECT(M10_SHOP_PID_DUESSEL == GRADO_CHAR_DUESSEL);
     EXPECT(M10_SHOP_PID_TANA == GRADO_CHAR_TANA);
+
+    /* Partial-budget regressions across CH-02, CH-08, and CH-14 Armories:
+     * when the 1st item is already held, remaining budget must not over-reserve its price. */
+    {
+        uint8_t inv_du[5] = { ITEM_LANCE_STEEL, 0, 0, 0, 0 };
+        uint8_t inv_cm[5] = { ITEM_LANCE_STEEL, ITEM_LANCE_STEEL, 0, 0, 0 };
+        uint8_t inv_du14[5] = { ITEM_LANCE_SILVER, 0, 0, 0, 0 };
+        uint8_t want[4];
+        int n_want;
+
+        n_want = m10_build_armory_shopping_list(GRADO_CHAR_DUESSEL, 2, 500u, 181u, 181u, 1, 8, inv_du, want);
+        EXPECT(n_want == 1 && want[0] == ITEM_AXE_STEEL);
+        n_want = m10_build_armory_shopping_list(GRADO_CHAR_DUESSEL, 2, 359u, 181u, 181u, 1, 8, inv_du, want);
+        EXPECT(n_want == 0);
+        n_want = m10_build_armory_shopping_list(GRADO_CHAR_CORMAG, 9, 500u, 121u, 0u, 0, 14, inv_cm, want);
+        EXPECT(n_want == 1 && want[0] == ITEM_LANCE_JAVELIN);
+        n_want = m10_build_armory_shopping_list(GRADO_CHAR_DUESSEL, 9, 500u, 181u, 181u, 1, 12, inv_du, want);
+        EXPECT(n_want == 1 && want[0] == ITEM_AXE_STEEL);
+        n_want = m10_build_armory_shopping_list(GRADO_CHAR_DUESSEL, 15, 1200u, 181u, 181u, 1, 15, inv_du14, want);
+        EXPECT(n_want == 1 && want[0] == ITEM_AXE_SILVER);
+    }
 
     /* Case 1: Duessel starts with 0 Elixirs and sufficient funds -> CH-16 Vendor requests 2, buys 2, ends with 2. */
     {
@@ -4983,7 +5007,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
         BeginTrace(&tr);
         HostRunPhaseSwitchEvents();
         EndTrace();
-        EXPECT(CountRedUnitsAlive() == redBefore + 2);
+        EXPECT(CountRedUnitsAlive() == redBefore + 3);
         EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 1);
         sReinforceWarnChecksVerified++;
 
@@ -5050,7 +5074,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
             BeginTrace(&tr);
             HostRunPhaseSwitchEvents();
             EndTrace();
-            EXPECT(CountRedUnitsAlive() == redBefore + 2);
+            EXPECT(CountRedUnitsAlive() == redBefore + 3);
             EXPECT(CheckFlag(EVFLAG_TMP(22)));
             EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH12_SUMMON_WAVE) == 1);
             val = 0;
@@ -5066,7 +5090,7 @@ static void RunCompiledAllChaptersReinforceWarnConsistencyContract(void)
                 memset(sTestBmMapTerrainRows[y], TERRAIN_PLAINS, sizeof(sTestBmMapTerrainRows[y]));
             GradoCh12_SummonPhantomWave(6);
             EXPECT(gEventSlots[EVT_SLOT_C] == 1 && CheckFlag(EVFLAG_TMP(23)));
-            EXPECT(CountRedUnitsAlive() == redBefore + 4);
+            EXPECT(CountRedUnitsAlive() == redBefore + 6);
         }
 
         /* 2h. CH-00 & CH-01 shared eligibility regression (r5098765806):

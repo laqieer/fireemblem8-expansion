@@ -3386,6 +3386,8 @@ static bool eval_unit_attack_option(
         return false;
     if (ch_idx >= 15 && !is_boss && !orko && !ally_finish && on_seize_gate && risk >= my_hp - 2)
         return false;
+    if (ch_idx >= 9 && ch_idx < 18 && my_pid == PID_CORMAG && risk >= my_hp - 4)
+        return false;
     if (ch_idx >= 18 && !(ch_idx == 21 && is_boss) && (is_full || ch_idx > 18 || ch17_phantoms_left > 1)
         && (my_pid == PID_DUESSEL || my_pid == PID_CORMAG || my_max_hp < 36) && risk >= my_hp - 4)
         return false;
@@ -3792,12 +3794,14 @@ static bool legal_act_one_unit(struct mCore * core, enum DriverMode mode, uint32
             gx = shop_x; gy = shop_y;
         }
     }
-    if (shop_want_n == 0 && ((is_full && ch_idx == 15) || ch_idx == 17)
+    if (shop_want_n == 0 && ((is_full && ch_idx == 2 && read_perm_flag(core, 120) != 0) || ch_idx == 9 || ch_idx == 15 || ch_idx == 17)
         && !(gShoppedPidMask & (1u << (my_pid & 31u)))) {
         shop_want_n = build_armory_shopping_list(core, unit, ch_idx, shop_want);
         if (shop_want_n > 0) {
-            if (ch_idx == 15) { shop_x = 5; shop_y = 15; }
-            else              { shop_x = 22; shop_y = 3; }
+            if (ch_idx == 2)       { shop_x = 1;  shop_y = 10; }
+            else if (ch_idx == 9)  { shop_x = 5;  shop_y = 13; }
+            else if (ch_idx == 15) { shop_x = 5;  shop_y = 15; }
+            else                   { shop_x = 22; shop_y = 3; }
             shop_is_vendor = false;
             gx = shop_x; gy = shop_y;
         }
@@ -4602,7 +4606,7 @@ static bool legal_play_chapter(struct mCore * core, enum DriverMode mode, int ch
     struct BoundFinisherPlan pending_finish;
     memset(&pending_finish, 0, sizeof(pending_finish));
     gCurLegalIsFull = (mode == MODE_LEGAL_FULL);
-    int max_turns = (ch_idx == 21) ? 40 : 28;
+    int max_turns = (ch_idx == 21) ? 45 : 36;
     *out_turns = 0;
 
     while (true) {

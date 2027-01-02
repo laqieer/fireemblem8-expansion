@@ -1720,9 +1720,9 @@ static int RunTestStatePairwise(int * outPairsCovered)
         GradoCh14_InitOpeningState();
         ch14Red = CountFactionUnits(FACTION_RED);
         if (salt == GRADO_SALTROAD_SUPPRESS)
-            EXPECT(ch14Red == 4);
+            EXPECT(ch14Red == 15);
         else
-            EXPECT(ch14Red == 3);
+            EXPECT(ch14Red == 14);
 
         /* 6. CH-16 callbacks (RAUSTEN_MED -> evacuee HP, WYVERN==SHIELD -> +500G, RAUSTEN_DATA==RETAIN -> extra Gorgon) */
         ResetTestWorld(GRADO_CHAPTER_CH16);
@@ -1735,7 +1735,7 @@ static int RunTestStatePairwise(int * outPairsCovered)
         GradoCh16_InitOpeningState();
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + ((wyv == GRADO_WYVERN_SHIELD) ? 500u : 0u));
         ch16Red = CountFactionUnits(FACTION_RED);
-        EXPECT(ch16Red == ((data == GRADO_RAUSTEN_DATA_RETAIN) ? 4 : 3));
+        EXPECT(ch16Red == ((data == GRADO_RAUSTEN_DATA_RETAIN) ? 14 : 13));
 
         /* 7. CH-FINAL opening (FEAT-DREAM-READ + Med NPC) + full EventScr ending overlays + Village ending card! */
         ResetTestWorld(GRADO_CHAPTER_CHFINAL);
@@ -1747,7 +1747,7 @@ static int RunTestStatePairwise(int * outPairsCovered)
         if (med == GRADO_RAUSTEN_MED_REFUSE) EXPECT(medNpc == NULL);
         else EXPECT(medNpc != NULL);
         chFinalRed = CountFactionUnits(FACTION_RED);
-        EXPECT(chFinalRed == 3 + (truth == GRADO_TRUTH_SEALED) + (ration == GRADO_RATION_CAPITAL) + (data == GRADO_RAUSTEN_DATA_RETAIN));
+        EXPECT(chFinalRed == 13 + (truth == GRADO_TRUTH_SEALED) + (ration == GRADO_RATION_CAPITAL) + (data == GRADO_RAUSTEN_DATA_RETAIN));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_GORGON, 4, 2) == (truth == GRADO_TRUTH_SEALED));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_WIGHT, 20, 5) == (ration == GRADO_RATION_CAPITAL));
         EXPECT(HasRedUnitAt(GRADO_CHAR_CHFINAL_ECHO_FOE, CLASS_MOGALL, 14, 4) == (data == GRADO_RAUSTEN_DATA_RETAIN));

@@ -54,6 +54,20 @@ static const struct UnitDefinition sGradoCh09Enemies[] = {
     { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 10, .autolevel = TRUE, .xPosition = 11,  .yPosition = 2, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH01_MONSTER,      .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 18, .yPosition = 4, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
     { .charIndex = GRADO_CHAR_BOSS_CH09_AGITATOR,.classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 17, .yPosition = 3, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 10, .autolevel = TRUE, .xPosition = 7,  .yPosition = 1, .items = { ITEM_LANCE_IRON }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 10, .autolevel = TRUE, .xPosition = 14, .yPosition = 1, .items = { ITEM_SWORD_IRON }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 10, .autolevel = TRUE, .xPosition = 8,  .yPosition = 1, .items = { ITEM_BOW_IRON }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_MAGE,      .allegiance = FACTION_ID_RED, .level = 10, .autolevel = TRUE, .xPosition = 13, .yPosition = 1, .items = { ITEM_ANIMA_FIRE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH01_MONSTER,      .classIndex = CLASS_BONEWALKER,.allegiance = FACTION_ID_RED, .level = 10, .autolevel = TRUE, .xPosition = 2,  .yPosition = 4, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH01_MONSTER,      .classIndex = CLASS_MOGALL,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 19, .yPosition = 1, .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 5,  .yPosition = 4, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_SHAMAN,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 16, .yPosition = 1, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh09HardExtra[] = {
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 3,  .yPosition = 1, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH09_RIOTER,       .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 17, .yPosition = 1, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -84,7 +98,11 @@ void GradoCh09_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_ELNA) == NULL)
         Grado_LoadUnitsSafe(sGradoCh09NpcUnits);
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH09_AGITATOR) == NULL)
+    {
         GradoM4_LoadEnemyUnits(sGradoCh09Enemies, GRADO_CHAPTER_CH09);
+        if (Grado_IsHardMode())
+            GradoM4_LoadEnemyUnits(sGradoCh09HardExtra, GRADO_CHAPTER_CH09);
+    }
     gPlaySt.xCursor = 10;
     gPlaySt.yCursor = 12;
     SetCursorMapPosition(10, 12);

@@ -2059,7 +2059,7 @@ static void RunTestEconomyAndTradeoffs(u32 outAnchorGold[8])
         GradoState_WriteSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH10, GRADO_TRUTH_SEALED);
         GradoCh12_InitOpeningState();
         { int b = CountFactionAlive(FACTION_RED); GradoCh12_SummonPhantomWave(3); GradoCh12_SummonPhantomWave(6); sumSeal = CountFactionAlive(FACTION_RED) - b; }
-        EXPECT(sumFull == 2 && sumLim == 4 && sumSeal == 4);
+        EXPECT(sumFull == 3 && sumLim == 6 && sumSeal == 6);
 
         /* CH-FINAL witness wave: SEALED spawns extra Gorgon & sets GRADO_FLAG_FINAL_WITNESS=1 */
         ResetWorld(GRADO_CHAPTER_CHFINAL, 0, 1);
@@ -2819,6 +2819,9 @@ static void RunTestDifficultyClearableAndFiniteReinforcements(void)
 
         /* Monotone enemy scaling against REAL src/bmunit.c: Easy < Normal < Hard on every chapter! */
         EXPECT(cntRed[0] <= cntRed[1] && cntRed[1] <= cntRed[2]);
+        /* All 16 scaled chapters CH-05X..CH-FINAL must spawn >= 2 HardExtra enemies on Hard. */
+        if (ch >= GRADO_CHAPTER_CH05X)
+            EXPECT(cntRed[2] >= cntRed[1] + 2);
         EXPECT(sumPow[0] < sumPow[1] && sumPow[1] < sumPow[2]);
         EXPECT(sumStats[0] < sumStats[1] && sumStats[1] < sumStats[2]);
 
@@ -4459,12 +4462,13 @@ static int SimPerformRealStaffAction(
         hBu.wexpMultiplier = 1;
 
         sExp = GetBattleUnitStaffExp(&hBu);
-        if (!(healer->pClassData->attributes & CA_PROMOTED) && healer->exp != UNIT_EXP_DISABLED)
+        if (healer->exp != UNIT_EXP_DISABLED)
         {
-            if (staffId == ITEM_STAFF_HEAL)    { EXPECT(sExp == 11); staffExpSpotChecked[0] = 1; }
-            if (staffId == ITEM_STAFF_MEND)    { EXPECT(sExp == 12); staffExpSpotChecked[1] = 1; }
-            if (staffId == ITEM_STAFF_PHYSIC)  { EXPECT(sExp == 22); staffExpSpotChecked[2] = 1; }
-            if (staffId == ITEM_STAFF_RESTORE) { EXPECT(sExp == 20); staffExpSpotChecked[3] = 1; }
+            int promoted = ((healer->pClassData->attributes & CA_PROMOTED) != 0) ? 1 : 0;
+            if (staffId == ITEM_STAFF_HEAL)    { EXPECT(sExp == (promoted ? 5  : 11)); staffExpSpotChecked[0] = 1; }
+            if (staffId == ITEM_STAFF_MEND)    { EXPECT(sExp == (promoted ? 6  : 12)); staffExpSpotChecked[1] = 1; }
+            if (staffId == ITEM_STAFF_PHYSIC)  { EXPECT(sExp == (promoted ? 11 : 22)); staffExpSpotChecked[2] = 1; }
+            if (staffId == ITEM_STAFF_RESTORE) { EXPECT(sExp == (promoted ? 10 : 20)); staffExpSpotChecked[3] = 1; }
         }
 
         hBu.weapon = GetItemAfterUse(hBu.weapon);
@@ -5232,7 +5236,9 @@ static void SimulateMandatoryNoGrindPath(int simFlags, struct NoGrindSimReport *
     else
     {
         out->ok = 0;
-        if (out->shopPurchasesFailed > 0)
+        if (out->staffUsesRemaining <= 0 && out->healsExecuted == 0)
+            out->failReason = "healing_supply_exhausted";
+        else if (out->shopPurchasesFailed > 0)
             out->failReason = "insufficient_gold";
         else if (firstMissedAnchor != NULL)
             out->failReason = firstMissedAnchor;
@@ -6421,13 +6427,14 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                  || cid == GRADO_CHAR_LARACHEL || cid == GRADO_CHAR_SALEH) ? 1 : 0;
         isThief  = ((UNIT_CATTRIBUTES(u) & CA_THIEF) != 0 || u->pClassData->number == CLASS_ROGUE) ? 1 : 0;
 
-        /* 1. Thief: equip Lockpick / Chest Key first */
-        if (isThief)
+        /* 1. Thief: equip Lockpick / Chest Key first; fallback: give Chest Key from Supply to a non-leader if no Thief is alive */
+        if (isThief || (ch == GRADO_CHAPTER_CH10 && !isHealer && cid != GRADO_CHAR_AMELIA
+                        && GetUnitItemCount(u) < UNIT_ITEM_COUNT))
         {
             for (ci = 0; ci < 200; ci++)
             {
                 u16 id = GetItemIndex(sTestConvoyItems[ci]);
-                if (id == ITEM_LOCKPICK || id == ITEM_CHESTKEY)
+                if ((isThief && id == ITEM_LOCKPICK) || id == ITEM_CHESTKEY)
                 {
                     if (UnitAddItem(u, sTestConvoyItems[ci]) == TRUE)
                     {
@@ -6514,13 +6521,14 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
             }
         }
 
-        /* 3. Best primary weapon (1-range preferred) + optional 1-2 range */
+        /* 3. Best primary weapon (1-range preferred) + optional 1-2 range (+ 3rd backup on high-density late chapters) */
         {
-            int pass, maxPass = 2;
+            int pass, maxPass = (ch >= GRADO_CHAPTER_CH12 && ch != GRADO_CHAPTER_CH17 && ch != GRADO_CHAPTER_CHFINAL
+                                 && !isHealer && !isThief && u->pow >= 14) ? 3 : 2;
             for (pass = 0; pass < maxPass; pass++)
             {
                 int bestCi = -1, bestSc = -1;
-                if (GetUnitItemCount(u) >= ((ch == GRADO_CHAPTER_CHFINAL) ? (UNIT_ITEM_COUNT - 1) : UNIT_ITEM_COUNT))
+                if (GetUnitItemCount(u) >= ((ch == GRADO_CHAPTER_CHFINAL || maxPass == 3) ? (UNIT_ITEM_COUNT - 1) : UNIT_ITEM_COUNT))
                     break;
                 if (isHealer && pass == 1)
                     break;
@@ -6528,9 +6536,6 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
                     break;
                 for (ci = 0; ci < 200; ci++)
                 {
-                    if ((ch == GRADO_CHAPTER_CH17 || ch == GRADO_CHAPTER_CH18)
-                        && GetItemIndex(sTestConvoyItems[ci]) == ITEM_AXE_SILVER)
-                        continue;
                     {
                         int wantRanged = (ch == GRADO_CHAPTER_CHFINAL && u->pow >= 18 && u->ranks[ITYPE_AXE] > 0) ? (pass == 0) : (pass == 1);
                         int sc = LegalWeaponScoreForPrep(u, sTestConvoyItems[ci], wantRanged);
@@ -6564,7 +6569,7 @@ static void LegalPrepEquipDeployedUnits(u8 ch)
             {
                 u16 wantMed = (medPass == 0) ? ITEM_ELIXIR : ITEM_VULNERARY;
                 int gotMed = 0;
-                if (medPass == 0 && ((ch == GRADO_CHAPTER_CH17 && (u->pow < 17 || ch17Elixirs >= 2)) || ch == GRADO_CHAPTER_CH18))
+                if (medPass == 0 && ((ch == GRADO_CHAPTER_CH17 && (u->pow < 17 || ch17Elixirs >= 3)) || ch == GRADO_CHAPTER_CH18))
                     continue;
                 for (ci = 0; ci < 200; ci++)
                 {
@@ -7006,15 +7011,15 @@ static int LegalTryOpenChestOnTile(
 
 static u16 LegalPickWantedShopItem(u8 ch, const u16 * shopList)
 {
-    static const u16 kWantList[12] = {
+    static const u16 kWantList[13] = {
         ITEM_STAFF_RESTORE,
         ITEM_STAFF_PHYSIC, ITEM_STAFF_MEND, ITEM_STAFF_HEAL,
-        ITEM_ELIXIR, ITEM_VULNERARY,
+        ITEM_ELIXIR, ITEM_VULNERARY, ITEM_CHESTKEY,
         ITEM_LANCE_SILVER, ITEM_SWORD_SILVER, ITEM_AXE_SILVER,
         ITEM_LANCE_STEEL, ITEM_SWORD_STEEL, ITEM_AXE_STEEL
     };
     int k;
-    for (k = 0; k < 12; k++)
+    for (k = 0; k < 13; k++)
     {
         u16 id = kWantList[k];
         u16 item;
@@ -7023,6 +7028,8 @@ static u16 LegalPickWantedShopItem(u8 ch, const u16 * shopList)
         if (!ShopContainsItem(shopList, id))
             continue;
         if (id == ITEM_STAFF_RESTORE && LegalPartyHasItemId(ITEM_STAFF_RESTORE))
+            continue;
+        if (id == ITEM_CHESTKEY && (ch != GRADO_CHAPTER_CH06 || SimConvoyCountItemId(ITEM_CHESTKEY) >= 1))
             continue;
         if (SimIsHealStaffId(id) && SimCountTotalUsesByKind(1) >= 75)
             continue;
@@ -7033,10 +7040,11 @@ static u16 LegalPickWantedShopItem(u8 ch, const u16 * shopList)
         }
         else if (SimIsMedicineItemId(id) && SimCountTotalUsesByKind(2) >= 24)
             continue;
-        if (isSilver && ((ch != GRADO_CHAPTER_CH14 && !(ch == GRADO_CHAPTER_CH16 && id == ITEM_AXE_SILVER))
+        if (isSilver && ((ch != GRADO_CHAPTER_CH14
+                          && !(ch == GRADO_CHAPTER_CH16 && (id == ITEM_AXE_SILVER || id == ITEM_LANCE_SILVER)))
                          || SimConvoyCountItemId(id) >= ((ch == GRADO_CHAPTER_CH16) ? 1 : 2)))
             continue;
-        if (id != ITEM_STAFF_RESTORE && !SimIsHealStaffId(id) && !SimIsMedicineItemId(id) && !isSilver && SimCountTotalUsesByKind(0) >= 240)
+        if (id != ITEM_STAFF_RESTORE && id != ITEM_CHESTKEY && !SimIsHealStaffId(id) && !SimIsMedicineItemId(id) && !isSilver && SimCountTotalUsesByKind(0) >= 240)
             continue;
         item = (u16)MakeNewItem(id);
         cost = (u32)GetItemCost(item);
@@ -7055,10 +7063,13 @@ static int LegalShopWantsAnyItem(u8 ch, const u16 * shopList)
 static int LegalTryShopOnTile(u8 ch, const u16 * shopList)
 {
     int bought = 0;
-    int maxBuys = (ch == GRADO_CHAPTER_CH16) ? 4 : 1;
+    int maxBuys = (ch == GRADO_CHAPTER_CH16) ? 4 : ((ch == GRADO_CHAPTER_CH06) ? 2 : 1);
     while (bought < maxBuys)
     {
-        u16 id = LegalPickWantedShopItem(ch, shopList);
+        u16 id = (ch == GRADO_CHAPTER_CH06 && bought > 0)
+            ? ((ShopContainsItem(shopList, ITEM_CHESTKEY) && SimConvoyCountItemId(ITEM_CHESTKEY) == 0
+                && gPlaySt.partyGoldAmount >= 300u) ? ITEM_CHESTKEY : 0)
+            : LegalPickWantedShopItem(ch, shopList);
         u16 item;
         u32 cost;
         if (id == 0)
@@ -7247,6 +7258,8 @@ static int LegalHasUpcomingRedTurnEvent(const struct ChapterEventGroup * grp, in
 static int LegalIsLateHealer(u8 ch, u8 cid)
 {
     if (ch < GRADO_CHAPTER_CH17)
+        return 0;
+    if (ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) == 1)
         return 0;
     if (cid == GRADO_CHAR_LARACHEL || cid == GRADO_CHAR_NATASHA || cid == GRADO_CHAR_ELNA)
         return 1;
@@ -7643,7 +7656,9 @@ static int LegalEvaluateAttackAdmissible(
 
     out->threat = LegalEstimateEnemyThreatAt(
         u, x, y,
-        ((isAmelia || isLateHealer) ? (certainKill ? foe : NULL) : (teamKills ? foe : NULL)));
+        ((isAmelia || isLateHealer
+          || (atkCid == GRADO_CHAR_CORMAG && ch == GRADO_CHAPTER_CH08))
+         ? (certainKill ? foe : NULL) : (teamKills ? foe : NULL)));
     if (isLateHealer && out->threat > 0)
         admissible = 0;
 
@@ -7732,7 +7747,7 @@ static int LegalCanReadyAllyFinishFoe(
             continue;
         {
             int ms, holdsMed = 0, hasUsableStaff = 0;
-            int medPct = (ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? 95
+            int medPct = (ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 4) ? 95
                        : ((ch == GRADO_CHAPTER_CH17 && ally->pCharacterData->number == GRADO_CHAR_SALEH) ? 65 : 55);
             for (ms = 0; ms < UNIT_ITEM_COUNT; ms++)
             {
@@ -8388,7 +8403,8 @@ static int LegalActBlueUnit(
             static const int kDy[4] = { 0, 0, 1, -1 };
             int wantDrop = (CountFactionAlive(FACTION_RED) == 0
                 || rom->goalWindowDataType == GOAL_TYPE_SEIZE
-                || ch == GRADO_CHAPTER_CH16) ? 1 : 0;
+                || ch == GRADO_CHAPTER_CH16
+                || (ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) == 1)) ? 1 : 0;
             int bestX = oldX, bestY = oldY, minTh = 999999, bestCarryDist = -999999, bestDropX = -1, bestDropY = -1;
             int waterDist[32][32];
             int hasWaterRefuge = 0;
@@ -8450,14 +8466,17 @@ static int LegalActBlueUnit(
                     }
                     if (hasWaterRefuge && waterDist[y][x] < 9999)
                         carrySc = 2000 - waterDist[y][x] * 50;
-                    else if (th > 0)
+                    else if (th > 0 || ch == GRADO_CHAPTER_CH17 || ch == GRADO_CHAPTER_CH18 || ch == GRADO_CHAPTER_CHFINAL)
                     {
                         int openSpace = 0, dy, ox;
                         for (dy = -3; dy <= 3; dy++)
                             for (ox = -3; ox <= 3; ox++)
                                 if (abs(ox) + abs(dy) <= 3 && LegalTerrainStepCost(u, x + ox, y + dy) > 0)
                                     openSpace++;
-                        carrySc = minEd * 14 + openSpace * 2;
+                        carrySc = minEd * 14 + openSpace * ((ch == GRADO_CHAPTER_CH17) ? 14 : 2)
+                                + ((ch == GRADO_CHAPTER_CH17)
+                                   ? (y * 28 - ((x <= 3) ? 160 : 0) - ((x > 12) ? (x - 12) * 80 : 0))
+                                   : ((ch == GRADO_CHAPTER_CHFINAL) ? (y * 28) : 0));
                     }
                     else
                         carrySc = minEd * 14 - minAd * 5;
@@ -8560,8 +8579,9 @@ static int LegalActBlueUnit(
         }
     }
 
-    /* 1. Legal Chest Opening (Thief / opener standing on or reaching a closed chest tile) */
-    if (isThief && (GetUnitKeyItemSlotForTerrain(u, TERRAIN_CHEST_FULL) >= 0 || u->pClassData->number == CLASS_ROGUE))
+    /* 1. Legal Chest Opening (Thief / opener carrying Lockpick or Chest Key reaching a closed chest tile) */
+    if ((isThief || (!isAmelia && GetUnitItemSlot(u, ITEM_CHESTKEY) >= 0))
+        && (GetUnitKeyItemSlotForTerrain(u, TERRAIN_CHEST_FULL) >= 0 || u->pClassData->number == CLASS_ROGUE))
     {
         u8 chestMask[32][32];
         int hasChest = 0;
@@ -8575,12 +8595,14 @@ static int LegalActBlueUnit(
                     /* Skip optional Lyon's Box on CH-05 so mandatory MNC2(CH-06) branch executes */
                     if (ch == GRADO_CHAPTER_CH05 && x == 8 && y == 2)
                         continue;
-                    /* Skip legendary chests on CH-17 so no-legendary rule holds */
-                    if (ch == GRADO_CHAPTER_CH17 && ((x == 3 && y == 2) || (x == 22 && y == 2)))
+                    /* Skip CH-17 chests (legendary chests are barred by no-legendary rule,
+                     * and the 4 charging Phantom Generals punish early east-corridor looting) */
+                    if (ch == GRADO_CHAPTER_CH17)
                         continue;
                     chestMask[y][x] = 1;
                     hasChest = 1;
-                    if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y))
+                    if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y)
+                        && LegalEstimateEnemyThreatAt(u, x, y, NULL) == 0)
                     {
                         if (!LegalVerifyMoveStep(u, oldX, oldY, x, y, rep))
                             return 0;
@@ -8605,7 +8627,7 @@ static int LegalActBlueUnit(
                 {
                     if (moveDist[y][x] <= UNIT_MOV(u) && LegalCanStopOn(u, x, y) && gDist[y][x] < bestD)
                     {
-                        if (LegalEstimateEnemyThreatAt(u, x, y, NULL) < u->curHP)
+                        if (LegalEstimateEnemyThreatAt(u, x, y, NULL) == 0)
                         {
                             bestD = gDist[y][x];
                             bestX = x;
@@ -8695,6 +8717,23 @@ static int LegalActBlueUnit(
                         }
                         if (ally->pCharacterData->number == GRADO_CHAR_AMELIA || (ally->state & US_RESCUING) != 0)
                             sc += 500;
+                        if (ch == GRADO_CHAPTER_CHFINAL)
+                        {
+                            /* Prefer healing from the enemy-away side of the ally so the healer
+                             * does not body-block a frontline fighter in 1-tile corridors. */
+                            int ej, minEd = 10;
+                            for (ej = FACTION_RED + 1; ej < FACTION_PURPLE; ej++)
+                            {
+                                struct Unit * foe = GetUnit(ej);
+                                int ed;
+                                if (!LegalIsUnitOnMap(foe))
+                                    continue;
+                                ed = LegalManhattan(x, y, foe->xPos, foe->yPos);
+                                if (ed < minEd)
+                                    minEd = ed;
+                            }
+                            sc += minEd * 3;
+                        }
                         if (sc > bestScore)
                         {
                             bestScore = sc;
@@ -8722,7 +8761,7 @@ static int LegalActBlueUnit(
 
     /* 3. Self-Vulnerary/Elixir if wounded below 55% HP (or Amelia below 65% HP),
      *    unless a non-Lord unit can deliver a 1-hit finishing blow to solo BOSS-DREAM! */
-    if (u->curHP * 100 < GetUnitMaxHp(u) * ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? 95 : ((ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_DUESSEL) ? 80 : ((isAmelia || (ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_SALEH)) ? 65 : 55))))
+    if (u->curHP * 100 < GetUnitMaxHp(u) * ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 4) ? 95 : ((ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_DUESSEL) ? 80 : ((isAmelia || (ch == GRADO_CHAPTER_CH17 && u->pCharacterData->number == GRADO_CHAR_SALEH)) ? 65 : 55))))
     {
         int skipForBossFinish = 0;
         if (ch == GRADO_CHAPTER_CHFINAL && !isAmelia && CountFactionAlive(FACTION_RED) == 1)
@@ -8781,6 +8820,11 @@ static int LegalActBlueUnit(
             ms = bestMedSlot;
             {
                 int safeX = oldX, safeY = oldY, bestTh = LegalEstimateEnemyThreatAt(u, oldX, oldY, NULL);
+                int holdBossElixir = (ch == GRADO_CHAPTER_CHFINAL
+                    && CountFactionAlive(FACTION_RED) == 1
+                    && GetItemIndex(u->items[ms]) == ITEM_ELIXIR
+                    && bestTh > 0 && GetUnitMaxHp(u) > bestTh + 6) ? 1 : 0;
+                if (!holdBossElixir)
                 for (y = 0; y < gBmMapSize.y; y++)
                 {
                     for (x = 0; x < gBmMapSize.x; x++)
@@ -8820,7 +8864,8 @@ after_self_medicine:
         && (SimCountTotalUsesByKind(1) < 60 || SimCountTotalUsesByKind(2) < 18 || SimCountTotalUsesByKind(0) < 200
             || (ch == GRADO_CHAPTER_CH16 && gPlaySt.partyGoldAmount >= 1000u
                 && (SimConvoyCountItemId(ITEM_ELIXIR) < 6
-                    || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1))))
+                    || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1
+                    || SimConvoyCountItemId(ITEM_LANCE_SILVER) < 1))))
     {
         int sx = -1, sy = -1;
         const u16 * slist = NULL;
@@ -8932,6 +8977,8 @@ after_self_medicine:
                                 NULL, NULL, avoidX, avoidY, -1, -1,
                                 *ioHealsClaimed, 0, &candPlan, &ev))
                             continue;
+                        if (isThief && (!ev.kills || LegalEstimateEnemyThreatAt(u, x, y, foe) > 0))
+                            continue;
 
                         sc = LegalScoreAttackOption(ch, foe, foe->curHP, &ev);
                         if (sc > bestScore)
@@ -8995,12 +9042,12 @@ after_self_medicine:
         memset(&bestAdvBh, 0, sizeof(bestAdvBh));
         int hasWeapon = (GetUnitEquippedWeaponSlot(u) >= 0) ? 1 : 0;
         u8 advCid = u->pCharacterData->number;
-        int isCautiousSupport = (!hasWeapon || LegalIsLateHealer(ch, advCid)) ? 1 : 0;
+        int isCautiousSupport = (!hasWeapon || isThief || LegalIsLateHealer(ch, advCid)) ? 1 : 0;
         int seizeBlocked = (rom->goalWindowDataType == GOAL_TYPE_SEIZE
             && (LegalUnitAt(rom->destPosX, rom->destPosY, u) != NULL
                 || LegalHasUpcomingRedTurnEvent(grp, turn)
                 || (ch == GRADO_CHAPTER_CH11 && !GradoCh11_IsGrainDelivered()))) ? 1 : 0;
-        int protectLeader = (isAmelia && ch != CHAPTER_L_4 && ch != GRADO_CHAPTER_CH16
+        int protectLeader = (isAmelia && ch != CHAPTER_L_4 && (ch != GRADO_CHAPTER_CH16 || turn < 4)
                              && !(u->pClassData->attributes & CA_PROMOTED)
                              && (rom->goalWindowDataType != GOAL_TYPE_SEIZE || seizeBlocked)) ? 1 : 0;
 
@@ -9253,17 +9300,33 @@ after_self_medicine:
                         if (dr != NULL && LegalIsUnitOnMap(dr)
                             && LegalManhattan(foe->xPos, foe->yPos, dr->xPos, dr->yPos) <= 2)
                         {
+                            int hasRange2 = 0, ws;
+                            for (ws = 0; ws < UNIT_ITEM_COUNT; ws++)
+                            {
+                                u16 wpn = u->items[ws];
+                                if (wpn != 0 && SimIsAllowedItem(wpn, 0)
+                                    && CanUnitUseWeapon(u, wpn) == TRUE
+                                    && GetItemMaxRange(wpn) >= 2)
+                                {
+                                    hasRange2 = 1;
+                                    break;
+                                }
+                            }
                             int rx, ry;
                             for (ry = 0; ry < gBmMapSize.y; ry++)
                             {
                                 for (rx = 0; rx < gBmMapSize.x; rx++)
                                 {
-                                    if (LegalManhattan(rx, ry, foe->xPos, foe->yPos) == 2
-                                        && LegalManhattan(rx, ry, dr->xPos, dr->yPos) > 2
-                                        && LegalCanStopOn(u, rx, ry))
+                                    int fd = LegalManhattan(rx, ry, foe->xPos, foe->yPos);
+                                    if (hasRange2
+                                        ? (fd == 2 && LegalManhattan(rx, ry, dr->xPos, dr->yPos) > 2)
+                                        : (fd == UNIT_MOV(foe) + 2 && LegalManhattan(rx, ry, dr->xPos, dr->yPos) > 4))
                                     {
-                                        targetMask[ry][rx] = 1;
-                                        markedSafeRing = 1;
+                                        if (LegalCanStopOn(u, rx, ry))
+                                        {
+                                            targetMask[ry][rx] = 1;
+                                            markedSafeRing = 1;
+                                        }
                                     }
                                 }
                             }
@@ -9381,6 +9444,8 @@ after_self_medicine:
                         continue;
                     if (isAmelia && threat > 0 && threat >= u->curHP - 6)
                         continue;
+                    if (advCid == GRADO_CHAR_CORMAG && ch == GRADO_CHAPTER_CH08 && threat > 0 && threat >= u->curHP - 16)
+                        continue;
                     if (isCautiousSupport && (yieldSafeTileToLeader ? (threat > 0 && threat >= u->curHP - 4)
                         : ((ch == GRADO_CHAPTER_CHFINAL && CountFactionAlive(FACTION_RED) <= 2) ? (threat >= u->curHP) : (threat > 0))))
                         continue;
@@ -9404,7 +9469,7 @@ after_self_medicine:
                         int canCounterBait = 0;
                         if (ch == GRADO_CHAPTER_CHFINAL
                             && (CountFactionAlive(FACTION_RED) == 1
-                                || (CountFactionAlive(FACTION_RED) == 2 && turn >= 6))
+                                || (CountFactionAlive(FACTION_RED) <= 4 && turn >= 6))
                             && !isAmelia && !isCautiousSupport
                             && u->curHP > threat + 6 && threat > 0)
                         {
@@ -9446,6 +9511,11 @@ after_self_medicine:
                         }
                         if (canCounterBait)
                             sc = 5000 - threat * 30 - gDist[y][x] * 10;
+                        else if (ch == GRADO_CHAPTER_CHFINAL
+                                 && CountFactionAlive(FACTION_RED) <= 4 && turn >= 6
+                                 && !isAmelia && !isCautiousSupport
+                                 && u->maxHP >= 45 && u->curHP > threat + 10)
+                            sc = -gDist[y][x] * 45 - threat * 4;
                         else
                             sc = -gDist[y][x] * 20 - threat * 18;
                     }
@@ -10531,7 +10601,8 @@ static int LegalSimRunChapter(
                             || cid == GRADO_CHAR_TANA)
                         && gPlaySt.partyGoldAmount >= 1000u
                         && (SimConvoyCountItemId(ITEM_ELIXIR) < 6
-                            || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1))
+                            || SimConvoyCountItemId(ITEM_AXE_SILVER) < 1
+                            || SimConvoyCountItemId(ITEM_LANCE_SILVER) < 1))
                     {
                         preHeal = 1;
                     }
@@ -11012,7 +11083,10 @@ static void RunLegalTurnClearabilitySuite(void)
         {
             struct Unit * ru = GetUnit(i);
             if (ru != NULL && LegalIsUnitOnMap(ru) && ru->pClassData->number == CLASS_FIGHTER)
+            {
                 fighter = ru;
+                break;
+            }
         }
         EXPECT(fighter != NULL && fighter->xPos == 14 && fighter->yPos == 5);
         EXPECT(AreUnitsAllied(fighter->index, envoy->index) == 0);
@@ -11440,6 +11514,7 @@ static void RunLegalTurnClearabilitySuite(void)
         GetUnitFromCharId(GRADO_CHAR_KNOLL)->xPos = 9;
         GetUnitFromCharId(GRADO_CHAR_KNOLL)->yPos = 3;
         elna->xPos = 8; elna->yPos = 2; elna->res = 20;
+        weiss->xPos = 8; weiss->yPos = 9;
         InitRN(0x2468);
         EXPECT(LegalSimRunChapter(GRADO_CHAPTER_CH10, 15, &ch10Rep) == 1);
         EXPECT(ch10Rep.ok == 1);

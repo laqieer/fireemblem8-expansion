@@ -51,9 +51,25 @@ static const struct UnitDefinition sGradoCh16Evacuees[] = {
 };
 
 static const struct UnitDefinition sGradoCh16Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_WIGHT,   .allegiance = FACTION_ID_RED, .level = 6,  .autolevel = TRUE, .xPosition = 20, .yPosition = 6, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_CYCLOPS, .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 20, .yPosition = 14, .itemDrop = TRUE, .items = { ITEM_AXE_BATTLEAXE, ITEM_HEROCREST }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_WEISS,            .classIndex = CLASS_DRUID,   .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 23, .yPosition = 8, .itemDrop = TRUE, .items = { ITEM_DARK_FENRIR, ITEM_DARK_NOSFERATU }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 6,  .autolevel = TRUE, .xPosition = 20, .yPosition = 6,  .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_CYCLOPS,        .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 20, .yPosition = 14, .itemDrop = TRUE, .items = { ITEM_AXE_BATTLEAXE, ITEM_HEROCREST }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_WEISS,            .classIndex = CLASS_DRUID,          .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 23, .yPosition = 8,  .itemDrop = TRUE, .items = { ITEM_DARK_FENRIR, ITEM_DARK_NOSFERATU }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_BONEWALKER,     .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 19, .yPosition = 2,  .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_BONEWALKER_BOW, .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 21, .yPosition = 2,  .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_MOGALL,         .allegiance = FACTION_ID_RED, .level = 15, .autolevel = TRUE, .xPosition = 22, .yPosition = 4,  .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_REVENANT,       .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 18, .yPosition = 15, .items = { ITEM_MONSTER_FETIDCLW }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_TARVOS,         .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 17, .yPosition = 16, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_BAEL,           .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 20, .yPosition = 15, .items = { ITEM_MONSTER_VENINCLW }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 23, .yPosition = 6,  .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_WIGHT_BOW,      .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 24, .yPosition = 7,  .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_GARGOYLE,       .allegiance = FACTION_ID_RED, .level = 16, .autolevel = TRUE, .xPosition = 24, .yPosition = 10, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_ARCH_MOGALL,    .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 22, .yPosition = 12, .items = { ITEM_MONSTER_EVILEYE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh16HardExtra[] = {
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 24, .yPosition = 9,  .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_MAELDUIN,       .allegiance = FACTION_ID_RED, .level = 4,  .autolevel = TRUE, .xPosition = 23, .yPosition = 13, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -141,6 +157,8 @@ static void GradoCh16_InitOpeningUnits(void)
     if (GetUnitFromCharId(GRADO_CHAR_WEISS) == NULL)
     {
         GradoM4_LoadEnemyUnits(sGradoCh16Enemies, GRADO_CHAPTER_CH16);
+        if (Grado_IsHardMode())
+            GradoM4_LoadEnemyUnits(sGradoCh16HardExtra, GRADO_CHAPTER_CH16);
         if (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH16, &data) == GRADO_STATE_VALUE_VALID
             && data == GRADO_RAUSTEN_DATA_RETAIN)
             GradoM4_LoadEnemyUnits(sGradoCh16RetainedDataExtra, GRADO_CHAPTER_CH16);

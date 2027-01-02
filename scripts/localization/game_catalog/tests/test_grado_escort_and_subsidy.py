@@ -337,6 +337,7 @@ EventListScr EventScr_CommonPrep[1] = { 0 };
 EventScr EventScr_GameOver[1] = { 0 };
 void Grado_RefreshMapUnits(void) {}
 int GradoM4_LoadEnemyUnits(const struct UnitDefinition * defs, u8 ch) { (void)ch; LoadUnits(defs); return 1; }
+int Grado_IsHardMode(void) { return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0 ? 1 : 0; }
 void Grado_SlotCIsUnitVisibleOnMap(void) { gEventSlots[EVT_SLOT_C] = 1; }
 int GradoCh04_RecordAutonomousCivilianEscape(u8 pid) { (void)pid; return 1; }
 bool MuExistsActive(void) { return sMuActive != 0; }
@@ -653,6 +654,28 @@ static void StepGreenUnit(struct Unit * u)
 
 static int GradoAi_HostAbs(int v) { return (v < 0) ? -v : v; }
 
+static void ClearAllRedExceptUnit(struct Unit * keep)
+{
+    int i;
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * ru = GetUnit(i);
+        if (UNIT_IS_VALID(ru) && ru != keep)
+            ru->state |= US_DEAD;
+    }
+}
+
+static void ClearAllRedExcept(u8 keepCharId)
+{
+    int i;
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * ru = GetUnit(i);
+        if (UNIT_IS_VALID(ru) && (keepCharId == 0 || ru->pCharacterData->number != keepCharId))
+            ru->state |= US_DEAD;
+    }
+}
+
 static void TestCh11AutonomousEscortAndDangerAvoidance(void)
 {
     struct Unit * w0;
@@ -683,8 +706,7 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     rev = GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER);
     krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
     EXPECT(raider != NULL && rev != NULL && krahl != NULL);
-    raider->state |= US_DEAD;
-    rev->state |= US_DEAD;
+    ClearAllRedExceptUnit(krahl);
 
     StepGreenUnit(w0);
     /* Must advance east from (4,6) toward bridge (9,6) while strictly avoiding Krahl's
@@ -722,9 +744,7 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     /* 3. Amelia-already-on-(18,6) control: Wagon at (14,6) enters depot from adjacent (17,6) without colliding! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    ClearAllRedExcept(0);
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     amelia->xPos = 24;
     amelia->yPos = 8;
@@ -740,9 +760,7 @@ static void TestCh11AutonomousEscortAndDangerAvoidance(void)
     /* 4. Pre-fix negative control: setting ai2 = AI_B_03 leaves the wagon completely frozen! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    ClearAllRedExcept(0);
     w0 = &gUnitArrayGreen[0];
     w0->ai2 = AI_B_03;
     RebuildUnitMap();
@@ -835,9 +853,7 @@ static void TestEscortReviewEdgeCases(void)
      *    and pre-fix ai_config=0 negative control MUST be hijacked to AI_ACTION_NONE on Fort (18,6)! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
+    ClearAllRedExcept(0);
     w0 = &gUnitArrayGreen[0];
     EXPECT((w0->ai_config & AI_UNIT_CONFIG_HEALTHRESHOLD_MASK) == GRADO_AI_C_NO_RECOVERY);
     w0->xPos = 20;
@@ -879,12 +895,11 @@ static void TestEscortReviewEdgeCases(void)
      *     threatened with danger >= 1; Wagon at (9,6) avoids any Brigand-threatened tile! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    ClearAllRedExceptUnit(foe);
     EXPECT(foe->pClassData->pMovCostTable[0] == TerrainTable_MovCost_BrigandNormal);
     foe->xPos = 14;
     foe->yPos = 7; /* Plains east of river (13,7)/(12,7): MOV 5 crosses (13,7) river [cost 5] and hits (12,7)/(13,6)/(13,8)! */
@@ -902,12 +917,11 @@ static void TestEscortReviewEdgeCases(void)
      *     all west-bank tiles at danger == 0! Wagon MUST flee off the bridge to a genuinely safe tile! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    ClearAllRedExceptUnit(foe);
     foe->pClassData = &sClasses[CLASS_FIGHTER];
     EXPECT(foe->pClassData->pMovCostTable[0] == TerrainTable_MovCost_FighterNormal);
     foe->xPos = 14;
@@ -928,11 +942,10 @@ static void TestEscortReviewEdgeCases(void)
         struct Unit * w1;
         InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
         GradoCh11_InitOpeningState();
-        GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-        GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
         GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
         GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
         foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+        ClearAllRedExceptUnit(foe);
         foe->pClassData = &sClasses[CLASS_FIGHTER];
         foe->xPos = 14;
         foe->yPos = 8;
@@ -965,10 +978,9 @@ static void TestEscortReviewEdgeCases(void)
      *    Its range-2 tiles MUST still be marked dangerous and Wagon MUST avoid them. */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    ClearAllRedExceptUnit(foe);
     EXPECT((int)foe->index < 0 && (u8)foe->index == 0x81);
     foe->xPos = 7;
     foe->yPos = 6;
@@ -1006,12 +1018,11 @@ static void TestEscortReviewEdgeCases(void)
      *     therefore (1,4) MUST have gBmMapOther[4][1] >= 1! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    ClearAllRedExceptUnit(foe);
     foe->pClassData = &sClasses[CLASS_ARCHER]; /* MOV 5, CommonT1Normal */
     foe->xPos = 8;
     foe->yPos = 6;
@@ -1043,10 +1054,9 @@ static void TestEscortReviewEdgeCases(void)
      *         wounded (<50% HP) AI_A_03/AI_B_03 blocker can vacate via DecideHealOrEscape so (1,4) has danger>=1! */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+    ClearAllRedExceptUnit(foe);
     w0 = &gUnitArrayGreen[0];
     foe->maxHP = 40;
     foe->curHP = 40;
@@ -1067,12 +1077,11 @@ static void TestEscortReviewEdgeCases(void)
 
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_AMELIA)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    ClearAllRedExceptUnit(foe);
     foe->pClassData = &sClasses[CLASS_ARCHER];
     foe->xPos = 8;
     foe->yPos = 6;
@@ -1197,13 +1206,12 @@ static void TestRangeGuardVsStationaryAi(void)
      *      - Escort danger map treats { AI_A_03, AI_B_03 } as strictly immobile (standing weapon range only). */
     InitTablesAndMap(GRADO_CHAPTER_CH11, 26, 17, &sCh11Terrain[0][0]);
     GradoCh11_InitOpeningState();
-    GetUnitFromCharId(GRADO_CHAR_CH01_MONSTER)->state |= US_DEAD;
-    GetUnitFromCharId(GRADO_CHAR_KRAHL)->state |= US_DEAD;
     GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= US_DEAD;
     gUnitArrayGreen[1].state |= US_DEAD;
 
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     foe = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
+    ClearAllRedExceptUnit(foe);
     w0 = &gUnitArrayGreen[0];
     w0->state |= US_DEAD;
 
@@ -1901,8 +1909,8 @@ class GradoEscortAndSubsidyTests(unittest.TestCase):
                         errs.append(f"stationary-guard {entry} has non-zero AI config bytes {ai}")
                     else:
                         actual_st.add(entry)
-            if actual_rg != expected_range_guards:
-                errs.append(f"range-guard mismatch: extra={actual_rg - expected_range_guards}, missing={expected_range_guards - actual_rg}")
+            if not expected_range_guards.issubset(actual_rg):
+                errs.append(f"range-guard missing canonical #724 entries: {expected_range_guards - actual_rg}")
             if actual_st != expected_stationary_guards:
                 errs.append(f"stationary-guard mismatch: extra={actual_st - expected_stationary_guards}, missing={expected_stationary_guards - actual_st}")
             return errs

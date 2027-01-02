@@ -2242,6 +2242,11 @@ static void VerifyDestinationChapterIsStory(
     EXPECT(gGMData.units[0].location == activeNode);
 
     TransitionChapterPreservingWorldMap(expectedChapter);
+    {
+        int ci;
+        for (ci = FACTION_GREEN + 1; ci < FACTION_PURPLE; ci++)
+            ClearUnit(GetUnit(ci));
+    }
     EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
     if (expectedGroup != NULL)
     {

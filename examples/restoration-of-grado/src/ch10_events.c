@@ -53,9 +53,24 @@ static const struct UnitDefinition sGradoCh10Witnesses[] = {
 };
 
 static const struct UnitDefinition sGradoCh10Enemies[] = {
-    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MYRMIDON, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 2,  .yPosition = 12, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SHAMAN,   .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 16, .yPosition = 12, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_WEISS,         .classIndex = CLASS_DRUID,    .allegiance = FACTION_ID_RED, .level = 5,  .xPosition = 10, .yPosition = 13, .items = { ITEM_DARK_FLUX, ITEM_STAFF_SLEEP }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MYRMIDON,  .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 2,  .yPosition = 12, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SHAMAN,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 16, .yPosition = 12, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_WEISS,         .classIndex = CLASS_DRUID,     .allegiance = FACTION_ID_RED, .level = 5,  .xPosition = 10, .yPosition = 13, .items = { ITEM_DARK_FLUX, ITEM_STAFF_SLEEP }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 4,  .yPosition = 12, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 8,  .yPosition = 12, .items = { ITEM_LANCE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 12, .yPosition = 12, .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 18, .yPosition = 12, .items = { ITEM_BOW_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MAGE,      .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 3,  .yPosition = 14, .items = { ITEM_ANIMA_FIRE }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SHAMAN,    .allegiance = FACTION_ID_RED, .level = 11, .autolevel = TRUE, .xPosition = 19, .yPosition = 14, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MYRMIDON,  .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 8,  .yPosition = 14, .items = { ITEM_SWORD_IRON }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 12, .yPosition = 14, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 10, .yPosition = 14, .items = { ITEM_BOW_IRON }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh10HardExtra[] = {
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_MYRMIDON,  .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 5,  .yPosition = 14, .items = { ITEM_SWORD_STEEL }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH10_ASSASSIN, .classIndex = CLASS_SHAMAN,    .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 16, .yPosition = 14, .items = { ITEM_DARK_FLUX }, .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };
 
@@ -66,7 +81,11 @@ void GradoCh10_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_CH10_WITNESS) == NULL)
         Grado_LoadUnitsSafe(sGradoCh10Witnesses);
     if (GetUnitFromCharId(GRADO_CHAR_WEISS) == NULL)
+    {
         GradoM4_LoadEnemyUnits(sGradoCh10Enemies, GRADO_CHAPTER_CH10);
+        if (Grado_IsHardMode())
+            GradoM4_LoadEnemyUnits(sGradoCh10HardExtra, GRADO_CHAPTER_CH10);
+    }
     gPlaySt.xCursor = 10;
     gPlaySt.yCursor = 7;
     SetCursorMapPosition(10, 7);
