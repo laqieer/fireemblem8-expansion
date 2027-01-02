@@ -478,11 +478,20 @@ class CustomTilesetPipelineTests(unittest.TestCase):
                 ("layer_dims", '<layer id="1" name="Tile Layer 1" width="15" height="10">', '<layer id="1" name="Tile Layer 1" width="10" height="15">', "layer dimensions"),
                 ("offsetx", '<layer id="1" name="Tile Layer 1" width="15" height="10">', '<layer id="1" name="Tile Layer 1" width="15" height="10" offsetx="16">', "offsetx"),
                 ("layer_x", '<layer id="1" name="Tile Layer 1" width="15" height="10">', '<layer id="1" name="Tile Layer 1" width="15" height="10" x="1">', "nonzero layer x"),
+                ("group", "</map>", ' <group id="2" name="G"><layer id="3" name="L2" width="15" height="10"><data encoding="csv">' + ",".join(["2"] * 150) + "</data></layer></group>\n</map>", "unsupported <map> child <group>"),
             ):
                 bad_tmx = td_path / f"bad_geom_{label}.tmx"
                 bad_tmx.write_text(base_authored.replace(old_frag, new_frag, 1), encoding="utf-8")
                 with self.assertRaisesRegex(custom_tileset.CustomTilesetError, err_pat):
                     custom_tileset.import_authored_tmx(tsx_path, bad_tmx, tmx_out=td_path / f"out_geom_{label}.tmx")
+
+            # Non-boolean opaque_only fails closed
+            bad_b = json.loads(json.dumps(base_spec))
+            bad_b["metatiles"][0]["opaque_only"] = "false"
+            p_b = td_path / "bad_opaque_str.json"
+            p_b.write_text(json.dumps(bad_b), encoding="utf-8")
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "must be a boolean"):
+                custom_tileset.compile_custom_tileset(p_b, repo_root=ROOT)
 
     def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
         """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""

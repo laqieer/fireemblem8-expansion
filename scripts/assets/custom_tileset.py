@@ -579,6 +579,14 @@ def import_authored_tmx(
         )
     if root.attrib.get("infinite", "0") != "0":
         raise CustomTilesetError(f"{authored_tmx_path}: infinite TMX maps are unsupported")
+    for child in list(root):
+        if child.tag not in {"tileset", "layer"}:
+            raise CustomTilesetError(
+                f"{authored_tmx_path}: unsupported <map> child <{child.tag}> "
+                "(only a single <tileset> and single flat <layer> are supported)"
+            )
+    if len(root.findall(".//layer")) != 1:
+        raise CustomTilesetError(f"{authored_tmx_path}: expected exactly 1 tile <layer>")
 
     w = int(root.attrib["width"])
     h = int(root.attrib["height"])
@@ -822,7 +830,9 @@ def compile_custom_tileset(
         pal_bank = _require_int(raw_mt["palette_bank"], f"{mt_name}: palette_bank")
         terrain = str(raw_mt["terrain"])
         resample = str(raw_mt.get("resample", "box"))
-        opaque_only = bool(raw_mt.get("opaque_only", True))
+        opaque_only = raw_mt.get("opaque_only", True)
+        if not isinstance(opaque_only, bool):
+            raise CustomTilesetError(f"{mt_name}: opaque_only must be a boolean, got {opaque_only!r}")
         crop = raw_mt.get("crop")
         src_path = repo_root / str(raw_mt["source_image"])
 
