@@ -99,6 +99,14 @@ void InitMapForMinimap(int chapterId) {
 void ApplyWaterShadowsBmMap(void) {
     int ix, iy;
 
+#ifdef MODERN
+    /* Vanilla water-shadow substitutions write fixed metatiles 182/183/214/215
+     * (0x2D8/0x2DC/0x358/0x35C) that only exist in vanilla water-shadow tilesets.
+     * Skip them when the active chapter uses a custom tile configuration (slots 236..255). */
+    if (GetROMChapterStruct(gPlaySt.chapterIndex)->map.tileConfigId >= EXPANSION_CHAPTER_ASSET_CUSTOM_BASE)
+        return;
+#endif
+
     // Automatic water shadows?
 
     for (iy = 0; iy < gBmMapSize.y; ++iy) {

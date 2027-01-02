@@ -508,6 +508,135 @@ def format_tiled_tsx(
     return tsx_text
 
 
+def _load_tsx_metatile_map(tsx_path: Path) -> tuple[str, dict[int, int]]:
+    """Parse a generated custom-tileset `.tsx` and return (tileset_name, {local_tile_id: fe8_metatile_id})."""
+    if not tsx_path.is_file():
+        raise CustomTilesetError(f"missing TSX tileset file: {tsx_path}")
+    raw = tsx_path.read_bytes()
+    if b"<!" in raw:
+        raise CustomTilesetError(f"{tsx_path}: XML DTD/entity declarations are unsupported")
+    try:
+        root = ElementTree.fromstring(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ElementTree.ParseError) as exc:
+        raise CustomTilesetError(f"{tsx_path}: malformed TSX XML: {exc}") from exc
+    if root.tag != "tileset":
+        raise CustomTilesetError(f"{tsx_path}: root element must be <tileset>")
+    ts_name = root.attrib.get("name", "")
+    mapping: dict[int, int] = {}
+    for tile_el in root.findall("./tile"):
+        local_id = int(tile_el.attrib["id"])
+        mt_id: int | None = None
+        for prop in tile_el.findall("./properties/property"):
+            if prop.attrib.get("name") == "fe8_metatile_id":
+                mt_id = int(prop.attrib["value"])
+                break
+        if mt_id is None or not (1 <= mt_id < METATILE_COUNT):
+            raise CustomTilesetError(f"{tsx_path}: tile id={local_id} missing valid fe8_metatile_id property")
+        mapping[local_id] = mt_id
+    if not mapping:
+        raise CustomTilesetError(f"{tsx_path}: TSX defines no FE8 tile mappings")
+    return ts_name, mapping
+
+
+def import_authored_tmx(
+    tsx_path: Path,
+    authored_tmx_path: Path,
+    *,
+    tmx_out: Path | None = None,
+    mar_out: Path | None = None,
+) -> dict[str, Any]:
+    """Convert a Tiled-authored `.tmx` referencing a generated `.tsx` into canonical `tmx-safe-v1` (and optional `.mar`).
+
+    Tiled writes compact local GIDs (`firstgid + tile.id`) for external `.tsx` palettes rather than FE8's
+    `(metatile_id << 2) + 1` encoding. This converter remaps every cell strictly through the `.tsx`'s
+    `fe8_metatile_id` properties, validates FE8 viewport/pool dimensions, rejects flip flags or unmapped IDs,
+    and emits canonical `tmx-safe-v1` verified by `scripts/assets/tmx.py:parse_tmx`.
+    """
+    ts_name, local_to_mt = _load_tsx_metatile_map(tsx_path)
+    if not authored_tmx_path.is_file():
+        raise CustomTilesetError(f"missing authored TMX file: {authored_tmx_path}")
+    raw = authored_tmx_path.read_bytes()
+    if b"<!" in raw:
+        raise CustomTilesetError(f"{authored_tmx_path}: XML DTD/entity declarations are unsupported")
+    try:
+        root = ElementTree.fromstring(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ElementTree.ParseError) as exc:
+        raise CustomTilesetError(f"{authored_tmx_path}: malformed TMX XML: {exc}") from exc
+    if root.tag != "map":
+        raise CustomTilesetError(f"{authored_tmx_path}: root element must be <map>")
+
+    w = int(root.attrib["width"])
+    h = int(root.attrib["height"])
+    _validate_map_dimensions(w, h, context=f"authored TMX {authored_tmx_path}")
+
+    tilesets = root.findall("./tileset")
+    if len(tilesets) != 1:
+        raise CustomTilesetError(f"{authored_tmx_path}: expected exactly 1 <tileset>, got {len(tilesets)}")
+    ts_el = tilesets[0]
+    firstgid = int(ts_el.attrib.get("firstgid", "0"))
+    if firstgid <= 0:
+        raise CustomTilesetError(f"{authored_tmx_path}: invalid tileset firstgid {firstgid!r}")
+    src_attr = ts_el.attrib.get("source")
+    if not src_attr:
+        raise CustomTilesetError(f"{authored_tmx_path}: authored TMX must reference external TSX source")
+    resolved_src = (authored_tmx_path.parent / src_attr).resolve()
+    if resolved_src != tsx_path.resolve():
+        raise CustomTilesetError(
+            f"{authored_tmx_path}: tileset source {src_attr!r} resolves to {resolved_src}, expected {tsx_path.resolve()}"
+        )
+
+    layers = root.findall("./layer")
+    if len(layers) != 1:
+        raise CustomTilesetError(f"{authored_tmx_path}: expected exactly 1 <layer>, got {len(layers)}")
+    data_el = layers[0].find("./data")
+    if data_el is None or data_el.attrib.get("encoding") != "csv" or data_el.text is None:
+        raise CustomTilesetError(f"{authored_tmx_path}: layer must use CSV <data encoding=\"csv\">")
+
+    tokens = [tok.strip() for tok in data_el.text.strip().split(",") if tok.strip() != ""]
+    if len(tokens) != w * h:
+        raise CustomTilesetError(f"{authored_tmx_path}: expected {w * h} CSV cells, got {len(tokens)}")
+
+    grid: list[list[int]] = []
+    for y in range(h):
+        row: list[int] = []
+        for x in range(w):
+            gid = int(tokens[y * w + x])
+            if gid & 0xE0000000:
+                raise CustomTilesetError(
+                    f"{authored_tmx_path}: cell ({x},{y}) GID 0x{gid:08X} uses unsupported Tiled flip/rotate flags"
+                )
+            if gid == 0:
+                raise CustomTilesetError(f"{authored_tmx_path}: cell ({x},{y}) is empty (GID 0)")
+            local_id = gid - firstgid
+            if local_id not in local_to_mt:
+                raise CustomTilesetError(
+                    f"{authored_tmx_path}: cell ({x},{y}) GID {gid} (local tile {local_id}) not in {tsx_path.name}"
+                )
+            row.append(local_to_mt[local_id])
+        grid.append(row)
+
+    safe_tmx_text = encode_tmx_safe_v1(grid)
+    mar_bytes = encode_mar_bytes(grid)
+    written: list[str] = []
+    if tmx_out is not None:
+        tmx_out.parent.mkdir(parents=True, exist_ok=True)
+        tmx_out.write_text(safe_tmx_text, encoding="utf-8")
+        tmx_adapter.parse_tmx(str(tmx_out))
+        written.append(str(tmx_out))
+    if mar_out is not None:
+        mar_out.parent.mkdir(parents=True, exist_ok=True)
+        mar_out.write_bytes(mar_bytes)
+        mar_out.with_suffix(".json").write_text(json.dumps({"width": w, "height": h}, indent=2) + "\n", encoding="utf-8")
+        written.extend([str(mar_out), str(mar_out.with_suffix(".json"))])
+    return {
+        "tileset": ts_name,
+        "width": w,
+        "height": h,
+        "cells": w * h,
+        "written": written,
+    }
+
+
 def render_gba_map_png(
     object_type_png: Path,
     palette_pal: Path,
@@ -944,6 +1073,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_ren.add_argument("--output", type=Path, required=True)
     p_ren.add_argument("--repo-root", type=Path, default=REPO_ROOT)
 
+    p_imp = sub.add_parser("import-tmx", help="Convert Tiled-authored TSX-backed .tmx into canonical tmx-safe-v1/.mar")
+    p_imp.add_argument("--tsx", type=Path, required=True)
+    p_imp.add_argument("--input", type=Path, required=True)
+    p_imp.add_argument("--tmx-out", type=Path, default=None)
+    p_imp.add_argument("--mar-out", type=Path, default=None)
+
     args = parser.parse_args(argv)
     try:
         if args.command == "validate":
@@ -975,6 +1110,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     tmx_adapter.parse_tmx(str(path))
                 elif path.suffix == ".tsx":
                     ElementTree.fromstring(path.read_text(encoding="utf-8"))
+            print(json.dumps({"ok": True, **summary}, indent=2))
+        elif args.command == "import-tmx":
+            if args.tmx_out is None and args.mar_out is None:
+                raise CustomTilesetError("import-tmx requires at least one of --tmx-out or --mar-out")
+            summary = import_authored_tmx(
+                args.tsx, args.input, tmx_out=args.tmx_out, mar_out=args.mar_out
+            )
             print(json.dumps({"ok": True, **summary}, indent=2))
         else:
             spec = load_tileset_spec(args.spec)

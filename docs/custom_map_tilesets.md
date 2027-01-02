@@ -87,7 +87,12 @@ python3 -m scripts.assets.custom_tileset render-map \
 - `astral_sanctum.tsx` and `astral_sanctum_atlas_preview.png` let map authors
   inspect metatile IDs, `tmx-safe-v1` GIDs (`(metatile << 2) + 1`), and terrain
   tags directly in Tiled while keeping the built `.tmx` strictly compliant with
-  [`tmx-safe-v1`](tmx_map_layouts.md).
+  [`tmx-safe-v1`](tmx_map_layouts.md). When painting a new map in Tiled against
+  the generated `.tsx` palette (which writes compact local GIDs `firstgid +
+  tile.id`), run `python3 -m scripts.assets.custom_tileset import-tmx --tsx
+  <tileset.tsx> --input <authored.tmx> --tmx-out <safe.tmx> --mar-out
+  <out.mar>` to remap local tile IDs via `fe8_metatile_id` into canonical
+  `tmx-safe-v1` and `.mar` + `.json`.
 - `sample_sanctum.mar` + `sample_sanctum.json` are directly consumable by
   `scripts/mar_to_map.py`, `Makefile` `.bin.lz` rules, and FEMapCreator.
 

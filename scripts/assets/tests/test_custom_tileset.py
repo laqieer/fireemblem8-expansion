@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -410,8 +411,13 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             self.assertEqual(rc_tmx, 1)
 
             # 18. Makefile provides a real build rule for assets/custom_tilesets/*.S -> *.bin -> *.bin.lz
+            #     (-W forces the prerequisite newer so the recipe prints even in an already-built checkout)
             cp_mk = subprocess.run(
-                ["make", "-n", "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.bin.lz"],
+                [
+                    "make", "-n",
+                    "-W", "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
+                    "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.bin.lz",
+                ],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -420,6 +426,48 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             self.assertEqual(cp_mk.returncode, 0, cp_mk.stdout + cp_mk.stderr)
             self.assertIn("TileConfigurationAstralSanctum.S", cp_mk.stdout)
             self.assertIn("TileConfigurationAstralSanctum.bin.lz", cp_mk.stdout)
+
+            # 19. import-tmx converts Tiled-authored TSX compact GIDs (firstgid + tile.id) into canonical tmx-safe-v1 + .mar
+            #     without weakening tmx.parse_tmx, and rejects flipped, blank, unmapped, or mismatched-TSX inputs
+            tsx_path = SANCTUM_DIR / "astral_sanctum.tsx"
+            rel_tsx = os.path.relpath(tsx_path, td_path)
+            compact_rows = [",".join(["1"] * 15) for _ in range(10)]
+            compact_rows[2] = ",".join(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "1"])
+            authored_tmx = td_path / "authored.tmx"
+            authored_tmx.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<map version="1.10" tiledversion="1.10.2" orientation="orthogonal" renderorder="right-down" '
+                'width="15" height="10" tilewidth="16" tileheight="16" infinite="0">\n'
+                f' <tileset firstgid="1" source="{rel_tsx}"/>\n'
+                ' <layer id="1" name="Tile Layer 1" width="15" height="10">\n'
+                '  <data encoding="csv">\n' + ",\n".join(compact_rows) + '\n  </data>\n'
+                ' </layer>\n'
+                '</map>\n',
+                encoding="utf-8",
+            )
+            safe_out = td_path / "converted_safe.tmx"
+            mar_out = td_path / "converted_safe.mar"
+            rc_imp = custom_tileset.main([
+                "import-tmx",
+                "--tsx", str(tsx_path),
+                "--input", str(authored_tmx),
+                "--tmx-out", str(safe_out),
+                "--mar-out", str(mar_out),
+            ])
+            self.assertEqual(rc_imp, 0)
+            w_s, h_s, vals_s = tmx_adapter.parse_tmx(str(safe_out))
+            self.assertEqual((w_s, h_s), (15, 10))
+            # Compact GID 1 (TSX tile id=0 -> fe8_metatile_id=1) MUST become FE8 metatile 1 (safe val = 1<<2 = 4, GID = 5), NOT blank 0!
+            self.assertEqual(vals_s[0], 1 << 2)
+            self.assertEqual(vals_s[2 * 15 + 1], 2 << 2)
+            self.assertEqual(vals_s[2 * 15 + 13], 14 << 2)
+
+            # Negative controls for import-tmx: flipped GID, blank GID 0, unmapped GID 99
+            for label, bad_cell in (("flipped", str(0x80000001)), ("blank", "0"), ("unmapped", "99")):
+                bad_tmx = td_path / f"bad_authored_{label}.tmx"
+                bad_tmx.write_text(authored_tmx.read_text(encoding="utf-8").replace("1,2,3", f"{bad_cell},2,3", 1), encoding="utf-8")
+                with self.assertRaises(custom_tileset.CustomTilesetError):
+                    custom_tileset.import_authored_tmx(tsx_path, bad_tmx, tmx_out=td_path / f"out_{label}.tmx")
 
     def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
         """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""

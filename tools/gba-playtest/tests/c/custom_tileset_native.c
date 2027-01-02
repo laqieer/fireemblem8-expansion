@@ -37,6 +37,10 @@ struct CustomTilesetProbe
     u32 palFogEntry;
     u32 customSlot236NonNull;
     u32 customSlot240Null;
+    u32 waterTileBeforeRefresh;
+    u32 waterTileAfterRefresh;
+    u32 waterTerrainAfterRefresh;
+    u32 vanillaWaterTileAfterRefresh;
 };
 
 EWRAM_DATA volatile struct CustomTilesetProbe gCustomTilesetProbe;
@@ -55,6 +59,8 @@ EWRAM_DATA struct MusicPlayerInfo gMPlayInfo_SE7_EVT;
 
 static u8 sFogMap[12][16];
 static u8 * sFogRows[12];
+static u8 sTerrainMap[16][18];
+static u8 * sTerrainRows[16];
 
 struct ROMChapterData CONST_DATA gChapterDataTable[] = {
     {
@@ -64,6 +70,18 @@ struct ROMChapterData CONST_DATA gChapterDataTable[] = {
             .paletteId = 237,
             .tileConfigId = 238,
             .mainLayerId = 239,
+            .objAnimId = 0,
+            .paletteAnimId = 0,
+            .changeLayerId = 0,
+        },
+    },
+    {
+        .map = {
+            .obj1Id = 1,
+            .obj2Id = 0,
+            .paletteId = 2,
+            .tileConfigId = 1,
+            .mainLayerId = 4,
             .objAnimId = 0,
             .paletteAnimId = 0,
             .changeLayerId = 0,
@@ -103,6 +121,9 @@ void m4aMPlayPanpotControl(struct MusicPlayerInfo * p, u16 t, s8 pan) { (void)p;
 void (*ReadSramFast)(const void *, void *, u32) = UnexpectedRead;
 const void * GetExtraMapMapReadAddr(void) { UnexpectedRoute(); }
 u32 GetExtraMapMapSize(void) { UnexpectedRoute(); }
+void ApplyEnabledMapChanges(void) {}
+void RefreshAllLightRunes(void) {}
+void ApplyWaterShadowsBmMap(void);
 
 void AgbMain(void)
 {
@@ -122,6 +143,28 @@ void AgbMain(void)
     gCustomTilesetProbe.height = gBmMapSize.y;
 
     UnpackChapterMapGraphics(0);
+    for (y = 0; y < 16; ++y)
+        sTerrainRows[y] = &sTerrainMap[y][1];
+    gBmMapTerrain = &sTerrainRows[2];
+    RefreshTerrainBmMap();
+
+    /* Exercise real RefreshChapterMap() -> ApplyWaterShadowsBmMap() on custom tileset (slot 238):
+     * place floor left of water cell (2,4) and verify water metatile & terrain are NOT overwritten
+     * with vanilla water-shadow metatiles 182/183/214/215! */
+    gCustomTilesetProbe.waterTileBeforeRefresh = gBmMapBaseTiles[4][2];
+    RefreshChapterMap();
+    gCustomTilesetProbe.waterTileAfterRefresh = gBmMapBaseTiles[4][2];
+    gCustomTilesetProbe.waterTerrainAfterRefresh = GetTrueTerrainAt(2, 4);
+
+    /* Vanilla negative control (chapter 1, tileConfigId=1 < 236): water at (2,4) with floor
+     * at both left (1,4) and top (2,3) MUST still substitute vanilla water-shadow metatile 0x358 (index 214). */
+    gPlaySt.chapterIndex = 1;
+    ApplyWaterShadowsBmMap();
+    gCustomTilesetProbe.vanillaWaterTileAfterRefresh = gBmMapBaseTiles[4][2];
+
+    /* Restore custom chapter 0 state for terrain and PPU framebuffer verification */
+    gPlaySt.chapterIndex = 0;
+    RefreshChapterMap();
 
     gCustomTilesetProbe.terrainRoof       = GetTrueTerrainAt(0, 0);
     gCustomTilesetProbe.terrainWall       = GetTrueTerrainAt(1, 1);

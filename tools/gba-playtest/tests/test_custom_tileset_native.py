@@ -21,7 +21,7 @@ from host_mode import live_artifact_testcase  # noqa: E402
 from probe_bindings import resolve_elf_symbol, resolve_elf_symbol_address  # noqa: E402
 
 
-PROBE_FMT = "<23I"
+PROBE_FMT = "<27I"
 PROBE_FIELDS = (
     "phase",
     "unexpectedCalls",
@@ -46,6 +46,10 @@ PROBE_FIELDS = (
     "palFogEntry",
     "customSlot236NonNull",
     "customSlot240Null",
+    "waterTileBeforeRefresh",
+    "waterTileAfterRefresh",
+    "waterTerrainAfterRefresh",
+    "vanillaWaterTileAfterRefresh",
 )
 
 
@@ -347,6 +351,11 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             self.assertEqual(day["palDayEntry"], struct.unpack_from("<H", palette_bytes, 2)[0])
             self.assertEqual(day["palFogEntry"], struct.unpack_from("<H", palette_bytes, 5 * 32 + 2)[0])
             self.assertNotEqual(day["palDayEntry"], day["palFogEntry"])
+            # RefreshChapterMap() preserves custom Astral Sanctum water cell (2,4) while vanilla chapter 1 substitutes 0x358
+            self.assertEqual(day["waterTileAfterRefresh"], day["waterTileBeforeRefresh"])
+            self.assertNotIn(day["waterTileAfterRefresh"], (0x2D8, 0x2DC, 0x358, 0x35C))
+            self.assertEqual(day["waterTerrainAfterRefresh"], 0x3C)
+            self.assertEqual(day["vanillaWaterTileAfterRefresh"], 0x358)
 
             # 2. Positive fog-of-war run with real PPU darkened-palette pixel verification
             fog_res = _run_case(
