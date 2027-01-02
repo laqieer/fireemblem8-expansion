@@ -61,7 +61,7 @@ static const struct UnitDefinition sGradoCh18xEnemies[] = {
 };
 
 static const struct UnitDefinition sGradoCh18xHardExtra[] = {
-    { .charIndex = GRADO_CHAR_CH18X_ECHO, .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 7,  .autolevel = TRUE, .xPosition = 8,  .yPosition = 14, .items = { ITEM_SWORD_STEEL },     .ai = { AI_A_00, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH18X_ECHO, .classIndex = CLASS_WIGHT,          .allegiance = FACTION_ID_RED, .level = 7,  .autolevel = TRUE, .xPosition = 3,  .yPosition = 2,  .items = { ITEM_SWORD_STEEL },     .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_CH18X_ECHO, .classIndex = CLASS_DEATHGOYLE,     .allegiance = FACTION_ID_RED, .level = 6,  .autolevel = TRUE, .xPosition = 22, .yPosition = 2,  .items = { ITEM_LANCE_STEEL },     .ai = { AI_A_00, AI_B_03, 0, 0 } },
     { 0 },
 };

@@ -3834,7 +3834,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             return dist
 
         def _audit_blue_turn1_safety(
-            ch, reds, *, max_min_hit: int = 0
+            ch, reds, *, allowed_1hit_chars: frozenset[str] = frozenset()
         ) -> list[str]:
             terr = ch.terrain_grid
             h, w = len(terr), len(terr[0])
@@ -3863,18 +3863,18 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             for bu in ch.player_start_units:
                 b_reach = _reach(terr, bu.class_index, bu.x, bu.y, blocked=red_coords)
                 min_hit = min(hitters.get(cell, 0) for cell in b_reach)
-                if min_hit > max_min_hit:
-                    traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {max_min_hit}")
+                slot_limit = 1 if bu.char_index in allowed_1hit_chars else 0
+                if min_hit > slot_limit:
+                    traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {slot_limit}")
             return traps
 
         # Audit every reachable Turn-1 opening-state variant on Normal and Hard using
         # each chapter's opening waves (explicitly excluding waves that arrive after Turn 1).
-        # Choice-conditional opening waves:
-        #   CH03: sGradoCh03LocalExtraHoldout (STATE-LEGITIMACY == LOCAL)
-        #   CH14: sGradoCh14HostileExtra (STATE-SALTROAD == SUPPRESS)
-        #   CH16: sGradoCh16RetainedDataExtra (STATE-RAUSTEN-DATA == RETAIN; pre-existing
-        #         Shadowshot Gorgon at (22,10) causes a single 1-hitter zone on Amelia/Natasha)
-        #   CHFINAL: 4 independent consequence waves (Witness/Abandon/DataNode/Martyr -> 16 states)
+        # Exact per-slot pre-existing 1-hitter baselines (all other slots in all 80 opening
+        # states MUST have strict min_t1_hitters == 0):
+        #   CH18X: GRADO_CHAR_KNOLL (Mogall@(19,3)) & GRADO_CHAR_NATASHA (Gargoyle@(19,13))
+        #   CH16 + sGradoCh16RetainedDataExtra: GRADO_CHAR_AMELIA & GRADO_CHAR_NATASHA
+        #          (pre-existing Shadowshot Gorgon@(22,10))
         import itertools
 
         t1_traps: list[str] = []
@@ -3899,11 +3899,13 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     has_retained_shadowshot = any(
                         w.array_name == "sGradoCh16RetainedDataExtra" for w in active_cond
                     )
-                    # Pre-existing canonical 1-hitter openings on CH18X isolated corners and
-                    # CH16 RetainedDataExtra Shadowshot Gorgon must never worsen to >= 2;
-                    # all other reachable opening states across all 22 chapters require 0 hitters.
-                    allowed_min_hit = 1 if (ch.key == "CH18X" or has_retained_shadowshot) else 0
-                    errs = _audit_blue_turn1_safety(ch, reds, max_min_hit=allowed_min_hit)
+                    if ch.key == "CH18X":
+                        allowed_1hit = frozenset({"GRADO_CHAR_KNOLL", "GRADO_CHAR_NATASHA"})
+                    elif ch.key == "CH16" and has_retained_shadowshot:
+                        allowed_1hit = frozenset({"GRADO_CHAR_AMELIA", "GRADO_CHAR_NATASHA"})
+                    else:
+                        allowed_1hit = frozenset()
+                    errs = _audit_blue_turn1_safety(ch, reds, allowed_1hit_chars=allowed_1hit)
                     if errs:
                         tag = f"{diff_label}:{'+'.join(w.array_name for w in active_cond) or 'base'}"
                         t1_traps.extend(f"[{tag}] {e}" for e in errs)
@@ -3971,7 +3973,7 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                 item_drop=False,
             ),
         ]
-        ch16_trap_errs = _audit_blue_turn1_safety(ch16, trap_reds, max_min_hit=0)
+        ch16_trap_errs = _audit_blue_turn1_safety(ch16, trap_reds)
         self.assertTrue(
             any("GRADO_CHAR_AMELIA" in e for e in ch16_trap_errs),
             f"Expected CH-16 Turn-1 Blue trap negative control to fail for Amelia, got {ch16_trap_errs}",
@@ -3986,11 +3988,35 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         ]
         self.assertEqual(len(ch16_retained_units), 1)
         ch16_retained_trap_errs = _audit_blue_turn1_safety(
-            ch16, trap_reds + ch16_retained_units, max_min_hit=1
+            ch16,
+            trap_reds + ch16_retained_units,
+            allowed_1hit_chars=frozenset({"GRADO_CHAR_AMELIA", "GRADO_CHAR_NATASHA"}),
         )
         self.assertTrue(
             any("GRADO_CHAR_AMELIA" in e for e in ch16_retained_trap_errs),
             f"Expected CH-16 RetainedDataExtra overlap negative control to fail for Amelia, got {ch16_retained_trap_errs}",
+        )
+
+        # Negative control 6: threatening previously safe CH-18X Cormag@(5,12) on Hard
+        # (even with only 1 hitter) MUST fail closed under strict per-slot baseline allowlists.
+        ch18x = next(c for c in gd.chapters if c.key == "CH18X")
+        ch18x_hard = [
+            u for w in ch18x.reinforcement_waves
+            if w.array_name == "sGradoCh18xHardExtra"
+            for u in w.units
+        ]
+        bad_ch18x_reds = list(ch18x.initial_enemies_normal) + [
+            dataclasses.replace(ch18x_hard[0], x=8, y=14),
+            ch18x_hard[1],
+        ]
+        ch18x_cormag_errs = _audit_blue_turn1_safety(
+            ch18x,
+            bad_ch18x_reds,
+            allowed_1hit_chars=frozenset({"GRADO_CHAR_KNOLL", "GRADO_CHAR_NATASHA"}),
+        )
+        self.assertTrue(
+            any("GRADO_CHAR_CORMAG" in e for e in ch18x_cormag_errs),
+            f"Expected CH-18X Cormag Hard regression negative control to fail closed, got {ch18x_cormag_errs}",
         )
 
 
