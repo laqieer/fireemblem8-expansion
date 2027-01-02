@@ -231,14 +231,18 @@ def _extract_subtile(grid: list[list[int]], tile_id: int) -> list[list[int]]:
 
 def _parse_tile_config_asm(tc_text: str) -> tuple[list[tuple[int, int, int, int]], list[str]]:
     quads: list[tuple[int, int, int, int]] = []
-    for m in re.finditer(
-        r"\bmetatile\s+(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)",
-        tc_text,
-    ):
-        quads.append((int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0), int(m.group(4), 0)))
     terrains: list[str] = []
+    mt_re = re.compile(
+        r"\bmetatile\s+(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)"
+    )
     for raw_line in tc_text.splitlines():
         line = raw_line.split("@", 1)[0].strip()
+        if not line:
+            continue
+        m = mt_re.search(line)
+        if m:
+            quads.append((int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0), int(m.group(4), 0)))
+            continue
         if line.startswith(".byte"):
             for tok in line[len(".byte") :].split(","):
                 tok = tok.strip()

@@ -211,6 +211,15 @@ class CustomTilesAndTerrainsTests(unittest.TestCase):
                 with self.assertRaisesRegex(custom_tiles.CustomTileError, "must be a boolean"):
                     custom_tiles.build_custom_tileset_outputs(p10, repo_root=ROOT)
 
+            # 11. Assembler '@' comments containing 'metatile ...' examples do not corrupt _parse_tile_config_asm
+            tc_with_comment = (
+                "@ Example: metatile 0x000E, 0x000E, 0x000E, 0x000E\n"
+                + (ROOT / "graphics/map/grado/TileConfiguration10.S").read_text(encoding="utf-8")
+            )
+            quads_c, terrains_c = custom_tiles._parse_tile_config_asm(tc_with_comment)
+            self.assertEqual(len(quads_c), 1024)
+            self.assertEqual(len(terrains_c), 1024)
+
     def test_ch05_and_ch05x_place_custom_library_tiles_and_lint_with_negative_control(self) -> None:
         """CH05 & CH05X place both TERRAIN_CUSTOM_0 & TERRAIN_CUSTOM_1; Grado rules pass, vanilla rules fail closed."""
         _, grado_terrains = custom_tiles._parse_tile_config_asm(
