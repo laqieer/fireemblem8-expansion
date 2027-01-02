@@ -3834,11 +3834,12 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             return dist
 
         def _audit_blue_turn1_safety(
-            ch, reds, *, allowed_1hit_chars: frozenset[str] = frozenset()
+            ch, reds, *, npcs=None, allowed_1hit_chars: frozenset[str] = frozenset()
         ) -> list[str]:
             terr = ch.terrain_grid
             h, w = len(terr), len(terr[0])
             red_coords = {(r.x, r.y) for r in reds}
+            npc_coords = {(n.x, n.y) for n in (ch.npc_units if npcs is None else npcs)}
             hitters: dict[tuple[int, int], int] = {}
             for r in reds:
                 rng = _wpn_range(r.items)
@@ -3861,8 +3862,17 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                     hitters[cell] = hitters.get(cell, 0) + 1
             traps: list[str] = []
             for bu in ch.player_start_units:
+                # Blue allies may traverse Green NPC tiles during Player Phase (AreUnitsAllied),
+                # but Green NPCs move after Player Phase so Blue cannot legally stop on them.
                 b_reach = _reach(terr, bu.class_index, bu.x, bu.y, blocked=red_coords)
-                min_hit = min(hitters.get(cell, 0) for cell in b_reach)
+                legal_stops = [
+                    cell for cell in b_reach
+                    if cell == (bu.x, bu.y) or cell not in npc_coords
+                ]
+                if not legal_stops:
+                    traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) no legal stopping tiles")
+                    continue
+                min_hit = min(hitters.get(cell, 0) for cell in legal_stops)
                 slot_limit = 1 if bu.char_index in allowed_1hit_chars else 0
                 if min_hit > slot_limit:
                     traps.append(f"{ch.key}: {bu.char_index}@({bu.x},{bu.y}) min_t1_hitters={min_hit} > {slot_limit}")
@@ -3891,11 +3901,13 @@ class GradoMapsOverhaulTests(unittest.TestCase):
             for diff_label, hard_waves in (("Normal", []), ("Hard", opening_hard)):
                 for mask in itertools.product((False, True), repeat=len(opening_cond)):
                     active_cond = [w for w, on in zip(opening_cond, mask) if on]
-                    reds = (
-                        list(ch.initial_enemies_normal)
-                        + [u for w in hard_waves for u in w.units]
-                        + [u for w in active_cond for u in w.units]
-                    )
+                    opening_units = [u for w in (hard_waves + active_cond) for u in w.units]
+                    reds = list(ch.initial_enemies_normal) + [
+                        u for u in opening_units if u.allegiance == "FACTION_ID_RED"
+                    ]
+                    npcs = list(ch.npc_units) + [
+                        u for u in opening_units if u.allegiance == "FACTION_ID_GREEN"
+                    ]
                     has_retained_shadowshot = any(
                         w.array_name == "sGradoCh16RetainedDataExtra" for w in active_cond
                     )
@@ -3905,7 +3917,9 @@ class GradoMapsOverhaulTests(unittest.TestCase):
                         allowed_1hit = frozenset({"GRADO_CHAR_AMELIA", "GRADO_CHAR_NATASHA"})
                     else:
                         allowed_1hit = frozenset()
-                    errs = _audit_blue_turn1_safety(ch, reds, allowed_1hit_chars=allowed_1hit)
+                    errs = _audit_blue_turn1_safety(
+                        ch, reds, npcs=npcs, allowed_1hit_chars=allowed_1hit
+                    )
                     if errs:
                         tag = f"{diff_label}:{'+'.join(w.array_name for w in active_cond) or 'base'}"
                         t1_traps.extend(f"[{tag}] {e}" for e in errs)
@@ -4017,6 +4031,61 @@ class GradoMapsOverhaulTests(unittest.TestCase):
         self.assertTrue(
             any("GRADO_CHAR_CORMAG" in e for e in ch18x_cormag_errs),
             f"Expected CH-18X Cormag Hard regression negative control to fail closed, got {ch18x_cormag_errs}",
+        )
+
+        # Negative control 7: a Green NPC occupying the sole unthreatened escape tile MUST NOT
+        # count as a legal Blue stopping destination (while still allowing allied traversal).
+        import types
+
+        synth_recruit = dataclasses.replace(
+            ch16.player_start_units[0],
+            char_index="GRADO_CHAR_AMELIA",
+            class_index="CLASS_RECRUIT",
+            x=1,
+            y=0,
+        )
+        synth_soldier = dataclasses.replace(
+            base_foe,
+            class_index="CLASS_SOLDIER",
+            x=3,
+            y=0,
+            items=["ITEM_LANCE_JAVELIN"],
+            ai=("AI_A_03", "AI_B_03", "0", "0"),
+        )
+        synth_npc_blocking = dataclasses.replace(
+            base_foe,
+            allegiance="FACTION_ID_GREEN",
+            class_index="CLASS_SOLDIER",
+            x=0,
+            y=0,
+        )
+        synth_ch = types.SimpleNamespace(
+            key="SYNTH_OCC",
+            terrain_grid=[["TERRAIN_PLAINS", "TERRAIN_PLAINS", "TERRAIN_PLAINS", "TERRAIN_PLAINS"]],
+            player_start_units=[synth_recruit],
+            npc_units=[],
+        )
+        # Positive control: (0,0) empty -> safe stopping tile exists.
+        self.assertEqual(_audit_blue_turn1_safety(synth_ch, [synth_soldier], npcs=[]), [])
+        # Negative control: (0,0) occupied by Green NPC -> no safe stopping tile, must fail closed.
+        occ_errs = _audit_blue_turn1_safety(synth_ch, [synth_soldier], npcs=[synth_npc_blocking])
+        self.assertTrue(
+            any("GRADO_CHAR_AMELIA" in e for e in occ_errs),
+            f"Expected Green-NPC-occupied escape negative control to fail closed, got {occ_errs}",
+        )
+        # Traversal control: Green NPC at (1,0) on 5-tile row still allows Blue at (2,0) to pass through to (0,0).
+        synth_ch_pass = types.SimpleNamespace(
+            key="SYNTH_TRAV",
+            terrain_grid=[["TERRAIN_PLAINS"] * 5],
+            player_start_units=[dataclasses.replace(synth_recruit, x=2, y=0)],
+            npc_units=[dataclasses.replace(synth_npc_blocking, x=1, y=0)],
+        )
+        self.assertEqual(
+            _audit_blue_turn1_safety(
+                synth_ch_pass,
+                [dataclasses.replace(synth_soldier, x=4, y=0)],
+            ),
+            [],
         )
 
 
