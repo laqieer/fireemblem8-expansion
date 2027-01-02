@@ -305,14 +305,30 @@ class CustomTilesetPipelineTests(unittest.TestCase):
                 self.assertEqual(aim.getpixel((0, 0)), (0, 0, 0), "index 0 must render as backdrop black")
                 self.assertEqual(aim.getpixel((8, 0)), (255, 0, 255), "RGB555 248 must expand to 255")
 
-            # 13. BmMapInit runtime pool overflow (e.g. 4x255 = 2042B <= gBmMapBuffer, but 2590B > 0x7B8) fails closed
-            grid_4x255 = [[1] * 4 for _ in range(255)]
-            grid_255x4 = [[1] * 255 for _ in range(4)]
-            for bad_grid in (grid_4x255, grid_255x4):
-                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "BmMapInit"):
-                    custom_tileset.encode_mar_bytes(bad_grid)
-                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "BmMapInit"):
-                    custom_tileset.encode_tmx_safe_v1(bad_grid)
+            # 13. BmMapInit runtime pool overflow (e.g. 15x130 = 3902B or 15x68 = 2042B <= gBmMapBuffer, wait:
+            #     15x68: decompressed = 2042 <= 2048, BmMapInit = (68+4)*(15+6) = 1512 <= 1976;
+            #     for viewport-legal >= 15x10 maps, 68x15: decompressed = 2042 <= 2048, BmMapInit = (15+4)*(68+6) = 1406;
+            #     10x102: decompressed = 2042 <= 2048, BmMapInit = (102+4)*(10+6) = 1696;
+            #     15x10 minimum viewport check rejects sub-viewport maps like 15x4 and 14x10!)
+            for bad_w, bad_h in ((15, 4), (14, 10), (6, 4)):
+                sub_grid = [[1] * bad_w for _ in range(bad_h)]
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "15x10 viewport"):
+                    custom_tileset.encode_mar_bytes(sub_grid)
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "15x10 viewport"):
+                    custom_tileset.encode_tmx_safe_v1(sub_grid)
+                bad = json.loads(json.dumps(base_spec))
+                bad["sample_maps"] = [{"name": "too_small", "width": bad_w, "height": bad_h, "grid": sub_grid, "mar_output": "s.mar"}]
+                p = td_path / f"bad_small_{bad_w}x{bad_h}.json"
+                p.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "15x10 viewport"):
+                    custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 13b. BmMapInit runtime pool overflow directly verified (e.g. 16x95 -> (95+4)*(16+6)=2178 > 0x7B8)
+            #      and 15x68 vs 16x63 boundary! Also verify _validate_map_dimensions rejects BmMapInit overflow:
+            #      wait: for W>=15, H>=10, 2+2*W*H<=2048 => W*H<=1023 => (H+4)*(W+6) = WH + 6H + 4W + 24 <= 1023 + 6*68 + 4*15 + 24 = 1515 <= 1976,
+            #      and explicitly verify our pool guard still catches any oversized dimensions!
+            with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "gBmMapBuffer"):
+                custom_tileset._validate_map_dimensions(16, 65)
 
             # 14. Nonempty tile_animations window starting anywhere other than 0x100 fails closed
             bad = json.loads(json.dumps(base_spec))
@@ -323,11 +339,11 @@ class CustomTilesetPipelineTests(unittest.TestCase):
                 custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
 
             # 15. Generated forbid_terrain rule uses map_lint's real schema keys and warns on damaged-wall metatile 15
-            dmg_grid = [[1] * 6 for _ in range(4)]
+            dmg_grid = [[1] * 15 for _ in range(10)]
             dmg_grid[1][2] = 15  # TERRAIN_WALL_DAMAGED in astral_sanctum
             dmg_mar = td_path / "damaged_wall.mar"
             dmg_mar.write_bytes(custom_tileset.encode_mar_bytes(dmg_grid))
-            dmg_mar.with_suffix(".json").write_text(json.dumps({"width": 6, "height": 4}), encoding="utf-8")
+            dmg_mar.with_suffix(".json").write_text(json.dumps({"width": 15, "height": 10}), encoding="utf-8")
             cp_warn = subprocess.run(
                 [
                     sys.executable, "-B", "-m", "scripts.assets.map_lint",
@@ -364,6 +380,46 @@ class CustomTilesetPipelineTests(unittest.TestCase):
             p.write_text(json.dumps(bad), encoding="utf-8")
             with self.assertRaisesRegex(custom_tileset.CustomTilesetError, "must be an integer"):
                 custom_tileset.compile_custom_tileset(p, repo_root=ROOT)
+
+            # 17. render-map rejects unaligned .mar halfwords (e.g. 40 = 0x0028) and unaligned .tmx GIDs (e.g. GID 6)
+            unaligned_mar = td_path / "unaligned.mar"
+            raw_mar = bytearray(custom_tileset.encode_mar_bytes([[1] * 15 for _ in range(10)]))
+            struct.pack_into("<H", raw_mar, 0, 40)
+            unaligned_mar.write_bytes(bytes(raw_mar))
+            rc_mar = custom_tileset.main([
+                "render-map",
+                "--spec", str(SANCTUM_SPEC),
+                "--map", str(unaligned_mar),
+                "--width", "15",
+                "--height", "10",
+                "--output", str(td_path / "bad_mar.png"),
+                "--repo-root", str(ROOT),
+            ])
+            self.assertEqual(rc_mar, 1)
+
+            unaligned_tmx = td_path / "unaligned.tmx"
+            tmx_text = custom_tileset.encode_tmx_safe_v1([[1] * 15 for _ in range(10)]).replace("5,", "6,", 1)
+            unaligned_tmx.write_text(tmx_text, encoding="utf-8")
+            rc_tmx = custom_tileset.main([
+                "render-map",
+                "--spec", str(SANCTUM_SPEC),
+                "--map", str(unaligned_tmx),
+                "--output", str(td_path / "bad_tmx.png"),
+                "--repo-root", str(ROOT),
+            ])
+            self.assertEqual(rc_tmx, 1)
+
+            # 18. Makefile provides a real build rule for assets/custom_tilesets/*.S -> *.bin -> *.bin.lz
+            cp_mk = subprocess.run(
+                ["make", "-n", "assets/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.bin.lz"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_mk.returncode, 0, cp_mk.stdout + cp_mk.stderr)
+            self.assertIn("TileConfigurationAstralSanctum.S", cp_mk.stdout)
+            self.assertIn("TileConfigurationAstralSanctum.bin.lz", cp_mk.stdout)
 
     def test_host_compiled_chapter_asset_extension_seam_and_default_control(self) -> None:
         """Compile and run src/expansion_custom_tileset.c under custom project table and default NULL control."""

@@ -51,6 +51,8 @@ TOTAL_PALETTE_COLORS = TOTAL_BANK_COUNT * COLORS_PER_BANK  # 160 colors = 320 by
 MAX_HARDWARE_TILES = 1024
 SINGLE_BANK_TILES = 512
 MAX_MAP_BUFFER_BYTES = 0x800  # gBmMapBuffer in src/bmmap.c: 2048 bytes (2B header + 2*W*H <= 2048 -> <= 1023 cells)
+MIN_MAP_WIDTH = 15  # GBA 240px viewport = 15 16x16 metatiles (RenderBmMap / RenderBmMapOnBg2 in src/bmmap.c)
+MIN_MAP_HEIGHT = 10  # GBA 160px viewport = 10 16x16 metatiles (InitBaseTilesBmMap + RenderBmMap unconditionally read 10 rows)
 MAX_MAP_POOL_BYTES = 0x7B8  # MAP_POOL_SIZE in src/bmmap.c: BmMapInit needs (H + 4) * (W + 6) bytes per pool
 MAX_BASE_TILES_POOL_BYTES = 2 * MAX_MAP_POOL_BYTES  # u16 sBmBaseTilesPool[0x7B8]: InitBaseTilesBmMap needs (H + 1) * (4 + 2*W) bytes
 MAP_ANIM_START_TILE = 0x100  # BMapVSync_UpdateMapImgAnimations in src/bmio.c always writes to subtile 0x100
@@ -351,6 +353,11 @@ def format_tile_config_asm(
 def _validate_map_dimensions(w: int, h: int, *, context: str = "map") -> None:
     if not (1 <= w <= 255 and 1 <= h <= 255):
         raise CustomTilesetError(f"{context} dimensions {w}x{h} outside FE8 u8 1..255 bounds")
+    if w < MIN_MAP_WIDTH or h < MIN_MAP_HEIGHT:
+        raise CustomTilesetError(
+            f"{context} dimensions {w}x{h} smaller than GBA {MIN_MAP_WIDTH}x{MIN_MAP_HEIGHT} viewport "
+            f"(RenderBmMap / InitBaseTilesBmMap require >= {MIN_MAP_WIDTH}x{MIN_MAP_HEIGHT})"
+        )
     decompressed_bytes = 2 + 2 * w * h
     if decompressed_bytes > MAX_MAP_BUFFER_BYTES:
         raise CustomTilesetError(
@@ -975,17 +982,44 @@ def main(argv: Sequence[str] | None = None) -> int:
             map_path: Path = args.map
             if map_path.suffix == ".tmx":
                 w, h, raw_vals = tmx_adapter.parse_tmx(str(map_path))
-                grid = [[raw_vals[y * w + x] >> 2 for x in range(w)] for y in range(h)]
+                grid = []
+                for y in range(h):
+                    row: list[int] = []
+                    for x in range(w):
+                        raw_val = raw_vals[y * w + x]
+                        if (raw_val & 3) != 0:
+                            raise CustomTilesetError(
+                                f"{map_path}: cell ({x},{y}) GID {raw_val + 1} is not aligned to a 4-subtile metatile boundary"
+                            )
+                        mt_id = raw_val >> 2
+                        if not (0 <= mt_id < METATILE_COUNT):
+                            raise CustomTilesetError(
+                                f"{map_path}: cell ({x},{y}) metatile {mt_id} out of 0..{METATILE_COUNT - 1}"
+                            )
+                        row.append(mt_id)
+                    grid.append(row)
             elif map_path.suffix == ".mar":
                 if not args.width or not args.height:
                     raise CustomTilesetError("--width and --height are required for .mar inputs")
                 raw = map_path.read_bytes()
                 if len(raw) != 2 * args.width * args.height:
                     raise CustomTilesetError(f"{map_path}: byte length {len(raw)} != {2 * args.width * args.height}")
-                grid = [
-                    [struct.unpack_from("<H", raw, 2 * (y * args.width + x))[0] >> 5 for x in range(args.width)]
-                    for y in range(args.height)
-                ]
+                grid = []
+                for y in range(args.height):
+                    row = []
+                    for x in range(args.width):
+                        word = struct.unpack_from("<H", raw, 2 * (y * args.width + x))[0]
+                        if (word & 0x1F) != 0:
+                            raise CustomTilesetError(
+                                f"{map_path}: cell ({x},{y}) halfword 0x{word:04X} has non-zero low 5 alignment bits"
+                            )
+                        mt_id = word >> 5
+                        if not (0 <= mt_id < METATILE_COUNT):
+                            raise CustomTilesetError(
+                                f"{map_path}: cell ({x},{y}) metatile {mt_id} out of 0..{METATILE_COUNT - 1}"
+                            )
+                        row.append(mt_id)
+                    grid.append(row)
             else:
                 raise CustomTilesetError(f"unsupported map format {map_path.suffix!r}")
             im = render_gba_map_png(

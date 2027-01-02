@@ -824,6 +824,10 @@ graphics/map/grado/%.bin: graphics/map/grado/%.S graphics/map/tile_config.inc
 	$(AS) $(ASFLAGS) -g $< -o $(@:.bin=.o)
 	$(OBJCOPY) -O binary $(@:.bin=.o) $@
 
+assets/custom_tilesets/%.bin: assets/custom_tilesets/%.S graphics/map/tile_config.inc
+	$(AS) $(ASFLAGS) -g $< -o $(@:.bin=.o)
+	$(OBJCOPY) -O binary $(@:.bin=.o) $@
+
 CODEQL_TEST_DIR := build/tests/codeql
 CODEQL_TEST_CFLAGS := -std=gnu11 -DMODERN -Iinclude -ffunction-sections \
 	-fdata-sections -Wall -Wextra -Werror -fsanitize=address,undefined \
