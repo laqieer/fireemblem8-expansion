@@ -771,7 +771,7 @@ class ModernMakePerfWiringTests(unittest.TestCase):
                 release_header,
             )
 
-        # Exact 28-target bijection across the 4 parallel debug shards + linker-check recipe.
+        # Exact 29-target bijection across the 4 parallel debug shards + linker-check recipe.
         collected: list[str] = []
         for target_name in (
             "expansion-modern-native-project-shard-1-check",
@@ -790,8 +790,8 @@ class ModernMakePerfWiringTests(unittest.TestCase):
                     continue
                 after = line.split(" -m unittest ", 1)[1].split()
                 collected.extend(tok for tok in after if not tok.startswith("-"))
-        self.assertEqual(len(collected), 28)
-        self.assertEqual(len(set(collected)), 28)
+        self.assertEqual(len(collected), 29)
+        self.assertEqual(len(set(collected)), 29)
 
     def test_orthogonal_profile_rom_bundles_and_warmup_gate(self):
         debug_db = self._make_db("MODERN_CONFIG=debug", "MODERN_ABI=aapcs")

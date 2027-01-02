@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "Generated map_lint ruleset for custom tileset AstralSanctum (issue #709).",
+  "tilesets": {
+    "100": {
+      "name": "AstralSanctum",
+      "object_type_png": "graphics/map/custom_tilesets/astral_sanctum/ObjectTypeAstralSanctum.png",
+      "tile_config_asm": "graphics/map/custom_tilesets/astral_sanctum/TileConfigurationAstralSanctum.S",
+      "palette_pal": "graphics/map/custom_tilesets/astral_sanctum/MapPaletteAstralSanctum.pal",
+      "anim_png": null,
+      "open_ground_groups": {
+        "MARBLE": [
+          1,
+          2
+        ]
+      },
+      "default_by_terrain": {
+        "TERRAIN_FLOOR_REGULAR": 1,
+        "TERRAIN_FLOOR_MAGIC": 4,
+        "TERRAIN_WALL_REGULAR": 5,
+        "TERRAIN_ROOF": 6,
+        "TERRAIN_PILLAR": 7,
+        "TERRAIN_STAIRS": 8,
+        "TERRAIN_THRONE": 9,
+        "TERRAIN_CHEST_FULL": 10,
+        "TERRAIN_CHEST_EMPTY": 11,
+        "TERRAIN_DOOR": 12,
+        "TERRAIN_BRACE": 13,
+        "TERRAIN_FENCE_REGULAR": 14,
+        "TERRAIN_WALL_DAMAGED": 15,
+        "TERRAIN_WATER": 16
+      }
+    }
+  },
+  "rules": [
+    {
+      "id": "valid-metatile-and-allowed-palette",
+      "kind": "allowed_metatiles",
+      "enabled": true,
+      "severity": "error",
+      "autofix": true,
+      "description": "Reject TERRAIN_NONE and out-of-range metatiles in custom tileset maps."
+    },
+    {
+      "id": "no-unscripted-damaged-walls",
+      "kind": "forbid_terrain",
+      "enabled": true,
+      "severity": "warning",
+      "autofix": false,
+      "forbidden_terrains": [
+        "TERRAIN_WALL_DAMAGED"
+      ],
+      "replace_with_terrain": "TERRAIN_WALL_REGULAR",
+      "description": "Warn on damaged walls unless explicitly scripted with chapter obstacle HP."
+    }
+  ]
+}
